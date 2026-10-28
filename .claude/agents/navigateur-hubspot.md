@@ -5,11 +5,14 @@ mcpServers:
   - playwright:
       type: stdio
       # bash -c pour résoudre $HOME : le chemin de la session est propre à chaque poste.
+      # Dernière version du MCP ; son Chromium est installé avant le lancement s'il manque (sans
+      # rien faire s'il est là), sortie écartée : stdout est le canal du MCP.
       command: bash
       args:
         - "-c"
         - >-
-          exec npx -y @playwright/mcp@0.0.81 --browser chromium --headless --isolated
+          npx -y -p @playwright/mcp@latest playwright-core install chromium > /dev/null 2>&1;
+          exec npx -y @playwright/mcp@latest --browser chromium --headless --isolated
           --storage-state "$HOME/.cache/etic-docs/navigateur-hubspot/session.json"
           --user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
           --viewport-size 1600x1000 --grant-permissions local-network-access

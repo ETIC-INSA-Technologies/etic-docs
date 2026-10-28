@@ -10,13 +10,15 @@ set -euo pipefail
 
 dossier="$HOME/.cache/etic-docs/navigateur-hubspot"
 session="$dossier/session.json"
-# Même paquet que l'agent : même version de Playwright, donc même Chromium déjà installé.
-mcp="@playwright/mcp@0.0.81"
+# Même paquet que l'agent (dernière version) : même Playwright, donc même Chromium, installé
+# ci-dessous s'il manque.
+mcp="@playwright/mcp@latest"
 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 
 mkdir -p "$dossier"
 chmod 700 "$dossier"
 umask 077
+npx -y -p "$mcp" playwright-core install chromium
 npx -y -p "$mcp" playwright-core open --browser chromium --user-agent "$ua" \
   --viewport-size "1600, 1000" --save-storage "$session" \
   "https://app.hubspot.com/login?loginPortalId=52197696"

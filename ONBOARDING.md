@@ -103,8 +103,7 @@ sans fenêtre :
 /methode:installer-navigateur
 ```
 
-S'il te manque Chromium, il te donnera la commande à lancer (`npx -y playwright@latest install
-chromium`). L'agent apparaît à la session suivante.
+S'il te manque Chromium, il l'installe. L'agent apparaît à la session suivante.
 
 ⚠️ Ne lance **pas** `/methode:initialiser-methode` : le dépôt est déjà initialisé.
 
