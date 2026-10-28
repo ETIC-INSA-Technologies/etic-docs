@@ -5,4 +5,4 @@
 # Digest obligatoire : en mars 2026, des étiquettes de l'image Trivy sur Docker Hub ont été
 # remplacées par un voleur d'identifiants (GHSA de aquasecurity/trivy, « supply chain
 # temporarily compromised ») ; une image référencée par digest n'était pas touchée.
-FROM aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
+FROM aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
