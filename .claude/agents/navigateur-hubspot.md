@@ -67,7 +67,8 @@ Chaque action de navigateur est lente et coûteuse : aller droit au but.
 - Pour un débordement ou un alignement : mesurer (`browser_evaluate`) plutôt que juger sur capture.
 - Captures sous `.playwright-mcp/` du répertoire de travail (seule racine autorisée), nom
   explicite (`filename: ".playwright-mcp/carte-sans-etude.png"`), cadrées sur la carte quand c'est
-  possible (`element` + `ref`). Relis-les avec `Read` avant d'en parler.
+  possible (`element` + `target`, la référence de l'instantané). Relis-les avec `Read` avant
+  d'en parler.
 
 ## Fin de tâche, toujours, y compris après un échec
 

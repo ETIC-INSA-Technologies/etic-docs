@@ -174,6 +174,9 @@ lancer_hs() {
       exit 1
     }
   fi
+  # Sinon hs ouvre sa page de développement local dans le navigateur à chaque démarrage. Aucune
+  # option de `hs project dev` ne l'empêche : réglage global de la CLI, posé à chaque poste.
+  hs config set --auto-open-browser=false >/dev/null 2>&1 || true
   # Session à part : `stop` arrête tout le groupe (ce shell, script, hs et son esbuild) par le
   # PID que le shell écrit. L'app a deux cartes : hs demande, sur un terminal, lesquelles servir.
   # `script` lui en donne un, et l'entrée répond « toutes » (a, Entrée) dès que la question

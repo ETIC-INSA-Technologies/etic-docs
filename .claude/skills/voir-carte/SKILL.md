@@ -44,8 +44,8 @@ Playwright est lent (~30 s et ~55 k jetons par passage d'agent, plus chaque capt
      être celle de l'utilisateur dédié au compte de test, celui de la session du navigateur
      (`hs account auth --account=52197696 --name=compte-de-test-etic-docs`, sans `--default` ;
      `hs auth` est refusé avec la configuration globale ; action de Lino).
-   - Un onglet s'ouvre chez Lino à chaque `start` → `hs config set --auto-open-browser=false`
-     (réglage global de la CLI, fait le 2026-10-22 sur le poste de Lino).
+   - Pas d'onglet ouvert chez Lino : `start` pose lui-même `hs config set
+     --auto-open-browser=false` (réglage global de la CLI, propre à chaque poste).
 2. **La fiche** : transaction(s) de test du compte 52197696, par le MCP `hubspot-test`
    (`search_crm_objects`, `DEAL`, requête « Transaction de test carte » ; créée le 2026-10-22, id
    66572312369). URL : `https://app.hubspot.com/contacts/52197696/record/0-3/<id>`. Introuvable :
