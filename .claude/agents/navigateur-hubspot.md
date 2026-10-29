@@ -1,6 +1,6 @@
 ---
 name: navigateur-hubspot
-description: Pilote un Chromium headless (MCP Playwright) connecté au compte de test HubSpot d'ETIC Docs (portail 52197696) pour voir et tester la carte HubSpot dans une vraie fiche — captures, parcours cliqué, console. Session enregistrée par Lino (script de connexion), rechargée à chaque lancement. Lui donner la fiche (URL ou id de transaction), ce qu'il faut regarder ou cliquer, et les captures voulues. Pour l'admin ETIC Docs ou toute autre page : l'agent `navigateur`.
+description: "Pilote un Chromium headless (MCP Playwright) connecté au compte de test HubSpot d'ETIC Docs (portail 52197696) pour voir et tester la carte HubSpot dans une vraie fiche — captures, parcours cliqué, console. Session enregistrée par Lino (script de connexion), rechargée à chaque lancement. Lui donner la fiche (URL ou id de transaction), ce qu'il faut regarder ou cliquer, et les captures voulues. Pour l'admin ETIC Docs ou toute autre page : l'agent `navigateur`."
 mcpServers:
   - playwright:
       type: stdio
