@@ -109,17 +109,17 @@ def test_met03_libelle_hubspot_hors_perimetre_ignore_sans_erreur() -> None:
     assert role_metier_connu("Prescripteur") is None
 
 
-async def test_met03_les_libelles_servis_par_l_api_v4_designent_les_quatre_roles(
+async def test_met03_les_libelles_servis_par_l_api_designent_les_quatre_roles(
     respx_router: respx.MockRouter,
 ) -> None:
-    """De la réponse de l'API v4, telle que HubSpot la sert, aux rôles : le chemin réel.
+    """De la lecture des associations, telle que HubSpot la sert, aux rôles : le chemin réel.
 
     `associationTypes[].label` porte le libellé **affiché** ; l'association non libellée
     (`HUBSPOT_DEFINED`, `label: null`) l'accompagne toujours et ne désigne rien.
     """
     non_libellee = {"category": "HUBSPOT_DEFINED", "typeId": 3, "label": None}
     respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/D/associations/contacts"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/D/associations/contacts"
     ).mock(
         return_value=httpx.Response(
             200,

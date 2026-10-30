@@ -27,10 +27,10 @@ from app.core.errors import AppError
 from app.models import Incoherence
 from app.services import alignement_hubspot, etudes
 from tests.aides import erreur, evenements_audit
-from tests.conftest import CHEMIN_TRANSACTION_HUBSPOT, HOTE_HUBSPOT
+from tests.conftest import HOTE_HUBSPOT, MOTIF_TRANSACTION_HUBSPOT
 
 CHEMIN_VERIFIER = "/api/v1/incoherences/verifier"
-CHEMIN_BATCH_TRANSACTIONS = "/crm/v3/objects/deals/batch/read"
+CHEMIN_BATCH_TRANSACTIONS = "/crm/objects/2026-09/deals/batch/read"
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +83,7 @@ def _hubspot(
         )
 
     unitaire = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path__startswith=CHEMIN_TRANSACTION_HUBSPOT
+        method="GET", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
     ).mock(side_effect=_lire)
     lot = respx_router.route(method="POST", host=HOTE_HUBSPOT, path=CHEMIN_BATCH_TRANSACTIONS)
     if statut_batch is not None:

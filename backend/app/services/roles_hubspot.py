@@ -25,9 +25,10 @@ confusion enverrait les conventions d'étude, conventions cadres et bons de comm
 mauvais contact — un incident contractuel, pas un bug d'affichage. Ce piège est la raison
 d'être de ce module : la traduction se fait **ici et nulle part ailleurs**.
 
-**On compare le libellé affiché, jamais le nom interne** (corrigé le 2026-10-14). L'API v4 des
+**On compare le libellé affiché, jamais le nom interne** (corrigé le 2026-10-14). L'API des
 associations ne sert que le libellé affiché (`associationTypes[].label`, « Intervenant.e »),
-tout comme la liste des libellés du portail (`GET /crm/v4/associations/deals/contacts/labels`) ;
+tout comme la liste des libellés du portail
+(`GET /crm/associations/2026-09/deals/contacts/labels`) ;
 le nom interne n'est visible que dans les paramètres de HubSpot. Il reste cité ici parce que
 c'est lui que montrent ces paramètres, et qu'il y piège le lecteur. Le libellé est comparé tel
 quel, casse et ponctuation comprises : « Intervenant.e » n'est pas « Intervenant·e ».

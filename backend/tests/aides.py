@@ -111,13 +111,14 @@ def _lectures(routeur: Any, chemin: str) -> int:
 
 
 def lectures_transaction(routeur: Any, hubspot_deal_id: str) -> int:
-    """Lectures `GET /crm/v3/objects/deals/{id}` reçues par le HubSpot simulé (`respx_router`)."""
-    return _lectures(routeur, f"/crm/v3/objects/deals/{hubspot_deal_id}")
+    """Lectures `GET /crm/objects/2026-09/deals/{id}` reçues par le HubSpot simulé — ce chemin
+    exactement : il est aussi le début de celui des associations de la transaction."""
+    return _lectures(routeur, f"/crm/objects/2026-09/deals/{hubspot_deal_id}")
 
 
 def lectures_associations_contacts(routeur: Any, hubspot_deal_id: str) -> int:
     """Lectures des associations de contacts d'une transaction reçues par le HubSpot simulé."""
-    return _lectures(routeur, f"/crm/v4/objects/deals/{hubspot_deal_id}/associations/contacts")
+    return _lectures(routeur, f"/crm/objects/2026-09/deals/{hubspot_deal_id}/associations/contacts")
 
 
 def appels(routeur: Any, methode: str, prefixe: str) -> int:

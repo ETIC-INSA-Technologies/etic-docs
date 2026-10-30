@@ -482,7 +482,7 @@ async def lire_contacts_etic(
 
     Chaque contact est désigné sur la transaction par une propriété (`PROPRIETES_CONTACTS_ETIC`)
     lue **avec elle** — aucun appel de plus —, qui contient un identifiant de propriétaire.
-    Par propriétaire distinct, en parallèle : `GET /crm/v3/owners/{id}` (son utilisateur), puis
+    Par propriétaire distinct, en parallèle : `GET /crm/owners/2026-09/{id}` (son utilisateur), puis
     le membre de l'annuaire dont `hubspot_id` est cet utilisateur, avec son e-mail et son
     téléphone. Deux contacts tenus par la même personne ne la lisent qu'une fois.
 

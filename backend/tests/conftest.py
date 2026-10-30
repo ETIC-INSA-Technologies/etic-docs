@@ -405,7 +405,9 @@ def requete_carte(
 
 
 #: Route HubSpot lue par `/carte/contexte` pour détecter un renommage de transaction (MET-15).
-CHEMIN_TRANSACTION_HUBSPOT = "/crm/v3/objects/deals/"
+#: Le chemin seul : celui des associations de la transaction le prolonge, et ne doit pas s'y
+#: confondre.
+MOTIF_TRANSACTION_HUBSPOT = r"^/crm/objects/2026-09/deals/[^/]+$"
 
 
 @pytest.fixture
@@ -419,7 +421,7 @@ def entreprises_associees_hubspot() -> dict[str, str]:
 def transaction_hubspot(
     respx_router: respx.MockRouter, entreprises_associees_hubspot: dict[str, str]
 ) -> Callable[..., respx.Route]:
-    """Déclare `GET /crm/v3/objects/deals/{id}` — relu par la carte, la création et la synchro.
+    """Déclare `GET /crm/objects/2026-09/deals/{id}` — relu par la carte, la création et la synchro.
 
     Sans `dealname` explicite, la réponse **dérive le nom du numéro contenu dans l'identifiant
     de transaction** (`DEAL-0421` → « 0421 - … ») avec le type `CE` : le cas nominal est donc
@@ -443,7 +445,7 @@ def transaction_hubspot(
         proprietes: dict[str, str] | None = None,
     ) -> respx.Route:
         route = respx_router.route(
-            method="GET", host=HOTE_HUBSPOT, path__startswith=CHEMIN_TRANSACTION_HUBSPOT
+            method="GET", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
         )
         if statut_http is not None:
             return route.mock(return_value=httpx.Response(statut_http))
@@ -481,12 +483,12 @@ def transaction_hubspot(
 
 
 #: Recherche de transactions — sert à retrouver la convention cadre d'un bon de commande.
-CHEMIN_RECHERCHE_TRANSACTIONS = "/crm/v3/objects/deals/search"
+CHEMIN_RECHERCHE_TRANSACTIONS = "/crm/objects/2026-09/deals/search"
 
 
 @pytest.fixture
 def recherche_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
-    """Déclare `POST /crm/v3/objects/deals/search` avec les transactions rendues.
+    """Déclare `POST /crm/objects/2026-09/deals/search` avec les transactions rendues.
 
     `resultats` est une suite de `(deal_id, dealname, type_contrat)`. Le filtrage réel de HubSpot
     n'est pas simulé : le service doit filtrer lui-même sur la forme exacte du nom, et ces tests
@@ -520,13 +522,13 @@ def recherche_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Rou
     return _installer
 
 
-#: Associations sortantes d'une transaction (API v4, libellés inclus) et lecture groupée des
+#: Associations sortantes d'une transaction (libellés inclus) et lecture groupée des
 #: contacts : les deux appels de `contacts_associes`. GEN-01 fait les deux ; la
 #: resynchronisation (MET-09), qui ne lit que les libellés, se contente du premier.
-MOTIF_ASSOCIATIONS_CONTACTS = r"/crm/v4/objects/deals/[^/]+/associations/contacts"
-MOTIF_ASSOCIATIONS_ENTREPRISES = r"/crm/v4/objects/deals/[^/]+/associations/companies"
-CHEMIN_BATCH_CONTACTS = "/crm/v3/objects/contacts/batch/read"
-CHEMIN_ENTREPRISE_HUBSPOT = "/crm/v3/objects/companies/"
+MOTIF_ASSOCIATIONS_CONTACTS = r"/crm/objects/2026-09/deals/[^/]+/associations/contacts"
+MOTIF_ASSOCIATIONS_ENTREPRISES = r"/crm/objects/2026-09/deals/[^/]+/associations/companies"
+CHEMIN_BATCH_CONTACTS = "/crm/objects/2026-09/contacts/batch/read"
+CHEMIN_ENTREPRISE_HUBSPOT = "/crm/objects/2026-09/companies/"
 
 
 @pytest.fixture
@@ -534,7 +536,7 @@ def contacts_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Rout
     """Déclare les associations de contacts d'une transaction et leur lecture groupée.
 
     `contacts` est une suite de `(contact_id, libellés bruts, propriétés)`. Les libellés sont
-    les **libellés affichés** que l'API v4 sert (« Client.e », « Signataire », …), jamais les
+    les **libellés affichés** que l'API sert (« Client.e », « Signataire », …), jamais les
     noms internes : les traduire est le travail de `services/roles_hubspot.py`, et les tests
     doivent exercer cette traduction, pas la court-circuiter. Rend la route de la lecture
     groupée, pour vérifier qui l'emprunte.
@@ -588,7 +590,7 @@ def entreprise_hubspot(
 ) -> Callable[..., None]:
     """Déclare l'entreprise associée à une transaction (GEN-01). Aucune par défaut (HUB-06).
 
-    Servie par les deux chemins du client : l'association v4, et la lecture de la transaction
+    Servie par les deux chemins du client : l'association, et la lecture de la transaction
     qui la rapporte (`transaction_hubspot`)."""
 
     def _installer(
@@ -615,7 +617,7 @@ def entreprise_hubspot(
 
 @pytest.fixture
 def definitions_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
-    """Déclare les propriétés du portail pour un objet (`GET /crm/v3/properties/{objet}`).
+    """Déclare les propriétés du portail pour un objet (`GET /crm/properties/2026-09/{objet}`).
 
     Chaque définition est un dictionnaire comme HubSpot en sert (`name`, `label`, `type`,
     `options`, `hidden`…) ; `name` suffit, le reste est complété au plus simple. Lues par la
@@ -627,7 +629,7 @@ def definitions_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.R
         objet: str, *definitions: dict[str, Any], statut_http: int | None = None
     ) -> respx.Route:
         route = respx_router.route(
-            method="GET", host=HOTE_HUBSPOT, path=f"/crm/v3/properties/{objet}"
+            method="GET", host=HOTE_HUBSPOT, path=f"/crm/properties/2026-09/{objet}"
         )
         if statut_http is not None:
             return route.mock(return_value=httpx.Response(statut_http, json={"message": "x"}))
@@ -642,7 +644,7 @@ def definitions_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.R
 
 @pytest.fixture
 def lecture_groupee_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
-    """Déclare `POST /crm/v3/objects/{objet}/batch/read` : propriétés par identifiant.
+    """Déclare `POST /crm/objects/2026-09/{objet}/batch/read` : propriétés par identifiant.
 
     C'est la lecture des propriétés du portail que les balises désignent (§15.15). Les contacts
     ont déjà la leur (`contacts_hubspot`) : cette fixture sert la transaction et l'entreprise.
@@ -672,7 +674,7 @@ def lecture_groupee_hubspot(respx_router: respx.MockRouter) -> Callable[..., res
             )
 
         return respx_router.route(
-            method="POST", host=HOTE_HUBSPOT, path=f"/crm/v3/objects/{objet}/batch/read"
+            method="POST", host=HOTE_HUBSPOT, path=f"/crm/objects/2026-09/{objet}/batch/read"
         ).mock(side_effect=_repondre)
 
     return _installer

@@ -2,7 +2,7 @@
 
 Le chef de projet et le responsable suivi d'étude sont désignés sur la transaction par une
 propriété qui contient un identifiant de **propriétaire** HubSpot. La génération le traduit en
-utilisateur (`GET /crm/v3/owners/{id}`), puis retrouve le membre ETIC Members dont `hubspot_id`
+utilisateur (`GET /crm/owners/2026-09/{id}`), puis retrouve le membre ETIC Members dont `hubspot_id`
 est cet utilisateur, avec son e-mail et son téléphone. Rien de tout cela n'est lu sans balise
 qui l'emploie, ni conservé, ni journalisé.
 
@@ -40,10 +40,16 @@ from app.services.resolution_balises import (
     MembreEtic,
 )
 from tests import HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, VARIABLES
-from tests.aides import appels, erreur, evenements_audit, rattacher_balise
+from tests.aides import (
+    appels,
+    erreur,
+    evenements_audit,
+    lectures_transaction,
+    rattacher_balise,
+)
 from tests.conftest import CHEMIN_MEMBRES
 
-CHEMIN_OWNERS = "/crm/v3/owners/"
+CHEMIN_OWNERS = "/crm/owners/2026-09/"
 RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
 
 #: Propriétaire (et utilisateur) du chef de projet, et du responsable suivi d'étude.
@@ -82,7 +88,7 @@ EMAIL_OWNER = "owner.temoin@hubspot-temoin.test"
 
 @pytest.fixture
 def owners_hubspot(respx_router: respx.MockRouter):
-    """`GET /crm/v3/owners/{id}` : `{owner_id: user_id}` ; `None` sert le propriétaire sans
+    """`GET /crm/owners/2026-09/{id}` : `{owner_id: user_id}` ; `None` sert le propriétaire sans
     `userId` (utilisateur désactivé), un identifiant absent répond `404`."""
 
     def _installer(
@@ -596,7 +602,7 @@ def test_gen19_une_ce_imprime_son_chef_de_projet_de_bout_en_bout(
     )
     # Seul le chef de projet est employé : le responsable suivi d'étude n'est pas lu.
     assert appels(respx_router, "GET", CHEMIN_OWNERS) == 1
-    assert appels(respx_router, "GET", "/crm/v3/objects/deals/DEAL-0421") == 1
+    assert lectures_transaction(respx_router, "DEAL-0421") == 1
     payload = str(db.scalar(select(EtudeJson.payload).where(EtudeJson.etude_id == etude.id)))
     assert OWNER_CDP not in payload
     conserve = _valeurs_en_base(db) + str([e.details for e in evenements_audit(db)])

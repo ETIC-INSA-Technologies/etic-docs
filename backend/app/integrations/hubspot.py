@@ -16,7 +16,7 @@ entreprise. Rien d'autre. Aucune écriture : les Lots 1 et 2 ne modifient pas le
 Confondre les deux enverrait une convention d'étude au mauvais contact. C'est précisément
 pourquoi **ce client n'interprète pas les libellés** : il les restitue sous leur forme
 **canonique** — celle du portail d'ETIC —, et le mapping rôle métier ↔ libellé vit en un
-**unique** endroit du code, `app/services/roles_hubspot.py` (MET-03). L'API v4 sert le libellé
+**unique** endroit du code, `app/services/roles_hubspot.py` (MET-03). L'API sert le libellé
 **affiché** (« Intervenant.e »), jamais le nom interne : c'est lui qui est comparé. Ne dupliquez
 pas ce mapping ici : ce client ne connaît aucun libellé, seulement la table « canonique →
 portail » qu'on lui donne.
@@ -30,8 +30,8 @@ portail » qu'on lui donne.
   transaction est traduit en utilisateur HubSpot (`proprietaire`).
 
 Aucun scope d'écriture (`*.write`), aucun scope de schéma (`crm.schemas.*.read` : inutile, les
-libellés d'association sont servis en ligne par l'API v4, et la lecture des définitions de
-propriétés et des libellés d'association accepte les scopes de lecture des objets), aucun scope
+libellés d'association sont servis en ligne avec les associations, et la lecture des définitions
+de propriétés et des libellés d'association accepte les scopes de lecture des objets), aucun scope
 `tickets`, `quotes` ou `line_items` — seul le Lot 3 pourra demander les deux derniers, s'il les
 utilise (§7.4).
 
@@ -318,9 +318,15 @@ def vider_cache_proprietaires() -> None:
     _cache_proprietaires.vider()
 
 
-_LIMITE_ASSOCIATIONS: Final[int] = 500  # maximum accepté par l'API v4
-_LIMITE_RECHERCHE: Final[int] = 100  # maximum accepté par l'API de recherche v3
-_TAILLE_LOT_OBJETS: Final[int] = 100  # maximum accepté par le batch read v3, tout objet
+#: Version datée de l'API HubSpot, dans tous les chemins (`/crm/objects/{VERSION_API_HUBSPOT}/…`).
+#: Les anciennes versions `v4` et `v3` ne sont plus prises en charge après mars et septembre
+#: 2027. Changer de version datée se fait ici, après lecture du journal des changements de
+#: HubSpot ; les tests citent les chemins en toutes lettres et suivent le changement.
+VERSION_API_HUBSPOT: Final[str] = "2026-09"
+
+_LIMITE_ASSOCIATIONS: Final[int] = 500  # maximum accepté par la lecture des associations
+_LIMITE_RECHERCHE: Final[int] = 100  # une page de recherche, sans pagination
+_TAILLE_LOT_OBJETS: Final[int] = 100  # maximum accepté par le batch read, tout objet
 _TAILLE_LOT_TRANSACTIONS: Final[int] = 100  # idem
 
 
@@ -340,7 +346,7 @@ class ContactAssocie:
 
 @dataclass(frozen=True, slots=True)
 class Proprietaire:
-    """Un propriétaire HubSpot (`GET /crm/v3/owners/{id}`), réduit à son utilisateur (GEN-19).
+    """Un propriétaire HubSpot (`GET /crm/owners/2026-09/{id}`), réduit à son utilisateur (GEN-19).
 
     `user_id` : l'identifiant d'**utilisateur** du portail, celui que l'annuaire ETIC Members
     connaît sous `hubspot_id` ; `None` si l'utilisateur est désactivé.
@@ -454,16 +460,16 @@ class HubSpotClient:
 
         La même lecture rapporte les **entreprises associées** (`associations=companies`) : leurs
         identifiants, sans libellé — `entreprise_associee` n'en lit pas. Gardées comme les
-        associations de l'instance, elles épargnent à `entreprise_associee` la lecture v4 qui
-        précédait celle de l'entreprise, quand la transaction a été lue avant (une action après
-        sa resynchronisation).
+        associations de l'instance, elles épargnent à `entreprise_associee` la lecture des
+        associations qui précédait celle de l'entreprise, quand la transaction a été lue avant
+        (une action après sa resynchronisation).
         """
         cle = (deal_id, proprietes)
         if cle not in self._transactions:
             noms, inverse = _traduire_noms(proprietes, self._correspondance.proprietes_transaction)
             objet = await self._appeler(
                 "GET",
-                f"/crm/v3/objects/deals/{deal_id}",
+                f"/crm/objects/{VERSION_API_HUBSPOT}/deals/{deal_id}",
                 params={
                     "properties": ",".join(noms),
                     "associations": "companies",
@@ -476,7 +482,7 @@ class HubSpotClient:
 
     def _garder_entreprises(self, deal_id: str, objet: Any) -> None:
         """Garde les entreprises associées que la lecture de la transaction rapporte, sous la
-        forme des associations v4 (`toObjectId`), dans l'ordre servi et sans doublon.
+        forme des associations lues (`toObjectId`), dans l'ordre servi et sans doublon.
 
         HubSpot omet `associations` quand la transaction n'a aucune entreprise : c'est alors une
         liste vide, pas une lecture manquante. Il peut citer deux fois la même entreprise — une
@@ -534,7 +540,7 @@ class HubSpotClient:
             try:
                 reponse = await self._appeler(
                     "POST",
-                    "/crm/v3/objects/deals/batch/read",
+                    f"/crm/objects/{VERSION_API_HUBSPOT}/deals/batch/read",
                     json={
                         "properties": ["hs_object_id"],
                         "inputs": [{"id": identifiant} for identifiant in lot],
@@ -561,7 +567,7 @@ class HubSpotClient:
         propose pas d'opérateur « commence par » : `CONTAINS_TOKEN` ratisse large, et
         **l'appelant filtre** sur la forme exacte du nom. Ce client ne décide rien.
 
-        `POST /crm/v3/objects/deals/search` est une **lecture** malgré le verbe (le corps porte
+        `POST /crm/objects/2026-09/deals/search` est une **lecture** malgré le verbe (le corps porte
         les filtres) : couverte par `crm.objects.deals.read`, sans scope supplémentaire (INT-02).
         Rejouée comme un `GET` par `appeler_json` (timeout, `429`, `5xx`) : c'est une lecture,
         donc idempotente, et le rejeu est sans risque. Seul un appel qui consomme quelque chose
@@ -577,7 +583,7 @@ class HubSpotClient:
         )
         reponse = await self._appeler(
             "POST",
-            "/crm/v3/objects/deals/search",
+            f"/crm/objects/{VERSION_API_HUBSPOT}/deals/search",
             json={
                 "filterGroups": [
                     {
@@ -612,7 +618,7 @@ class HubSpotClient:
         """Contacts associés à la transaction **avec leurs libellés d'association** (§5.2).
 
         C'est le cœur de §5.2 : les rôles métier ne sont pas des propriétés de contact, ce sont
-        des **libellés portés par l'association** contact ↔ transaction. L'API v4 les sert en
+        des **libellés portés par l'association** contact ↔ transaction. L'API les sert en
         ligne (`associationTypes[].label`), ce qui évite tout appel au schéma d'associations —
         donc tout scope supplémentaire.
 
@@ -660,7 +666,7 @@ class HubSpotClient:
         n'en désigne qu'une comme entreprise principale de la transaction.
 
         Un appel si la transaction a déjà été lue par cette instance, qui en a gardé les
-        entreprises associées (`transaction`) ; sinon deux, en série — l'association v4, puis
+        entreprises associées (`transaction`) ; sinon deux, en série — l'association, puis
         l'entreprise.
         """
         associations = await self._associations(deal_id, "companies")
@@ -669,7 +675,7 @@ class HubSpotClient:
         entreprise_id = str(associations[0]["toObjectId"])
         objet = await self._appeler(
             "GET",
-            f"/crm/v3/objects/companies/{entreprise_id}",
+            f"/crm/objects/{VERSION_API_HUBSPOT}/companies/{entreprise_id}",
             params={"properties": ",".join(proprietes), "archived": "false"},
         )
         return EntrepriseAssociee(
@@ -743,7 +749,7 @@ class HubSpotClient:
         if depuis_cache and (en_cache := _cache_definitions.lire(cle)) is not None:
             return en_cache
         reponse = await self._appeler(
-            "GET", f"/crm/v3/properties/{objet}", params={"archived": "false"}
+            "GET", f"/crm/properties/{VERSION_API_HUBSPOT}/{objet}", params={"archived": "false"}
         )
         definitions = {
             str(definition["name"]): dict(definition)
@@ -773,7 +779,7 @@ class HubSpotClient:
             lot = ids[debut : debut + _TAILLE_LOT_OBJETS]
             reponse = await self._appeler(
                 "POST",
-                f"/crm/v3/objects/{objet}/batch/read",
+                f"/crm/objects/{VERSION_API_HUBSPOT}/{objet}/batch/read",
                 json={
                     "properties": list(noms),
                     "inputs": [{"id": identifiant} for identifiant in lot],
@@ -790,7 +796,7 @@ class HubSpotClient:
         supprimé, archivé (`404`), ou désigné par un identifiant qui n'est pas numérique, auquel
         cas rien n'est appelé.
 
-        `GET /crm/v3/owners/{ownerId}` (scope `crm.objects.owners.read`) : un appel par
+        `GET /crm/owners/2026-09/{ownerId}` (scope `crm.objects.owners.read`) : un appel par
         propriétaire, plutôt que la liste paginée de tous les propriétaires, qui servirait le nom
         et l'e-mail de chacun pour en garder un ou deux (NFR-05). Le `userId` est le seul champ
         lu de la réponse ; HubSpot l'omet pour un utilisateur **désactivé** (`user_id` à `None`).
@@ -805,7 +811,7 @@ class HubSpotClient:
         try:
             objet = await self._appeler(
                 "GET",
-                f"/crm/v3/owners/{owner_id}",
+                f"/crm/owners/{VERSION_API_HUBSPOT}/{owner_id}",
                 params={"idProperty": "id", "archived": "false"},
             )
         except IntegrationError as erreur:
@@ -826,7 +832,9 @@ class HubSpotClient:
         c'est lui que la correspondance des rôles compare. Couvert par les scopes de lecture
         des objets, comme la lecture des associations (INT-02).
         """
-        reponse = await self._appeler("GET", "/crm/v4/associations/deals/contacts/labels")
+        reponse = await self._appeler(
+            "GET", f"/crm/associations/{VERSION_API_HUBSPOT}/deals/contacts/labels"
+        )
         return [
             str(entree["label"])
             for entree in (reponse or {}).get("results") or []
@@ -836,7 +844,7 @@ class HubSpotClient:
     # ------------------------------------------------------------------ interne
 
     async def _associations(self, deal_id: str, vers: str) -> list[dict[str, Any]]:
-        """Associations sortantes d'une transaction (API v4, libellés inclus), paginées.
+        """Associations sortantes d'une transaction (libellés inclus), paginées.
 
         Lues une fois par instance (docstring de la classe) : la resynchronisation lit les
         associations de contacts sans propriétés, le contrôle ou le contexte qui la suit ne
@@ -850,7 +858,7 @@ class HubSpotClient:
         while True:
             page = await self._appeler(
                 "GET",
-                f"/crm/v4/objects/deals/{deal_id}/associations/{vers}",
+                f"/crm/objects/{VERSION_API_HUBSPOT}/deals/{deal_id}/associations/{vers}",
                 params=params,
             )
             resultats.extend(page.get("results") or [])
@@ -865,7 +873,7 @@ class HubSpotClient:
     ) -> dict[str, dict[str, Any]]:
         """Lecture groupée des contacts (un appel par lot de 100, quotas HubSpot obligent).
 
-        `POST /crm/v3/objects/contacts/batch/read` est une **lecture** malgré le verbe POST (le
+        `POST /crm/objects/2026-09/contacts/batch/read` est une **lecture** malgré le verbe POST (le
         corps porte la liste d'identifiants) : elle est couverte par `crm.objects.contacts.read`
         et ne modifie rien — la contrainte « lecture seule » d'INT-02 est respectée.
 

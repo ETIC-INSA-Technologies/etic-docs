@@ -65,7 +65,7 @@ def _refus(reponse) -> tuple[list[str], str]:
 
 
 def _hubspot_lu(respx_router) -> int:
-    return appels(respx_router, "GET", "/crm/v3/properties/")
+    return appels(respx_router, "GET", "/crm/properties/2026-09/")
 
 
 # --- Lecture ----------------------------------------------------------------------------

@@ -37,7 +37,11 @@ from tests.aides import (
     lectures_transaction,
     rattacher_balise,
 )
-from tests.conftest import CHEMIN_CARTE_CONTEXTE
+from tests.conftest import (
+    CHEMIN_BATCH_CONTACTS,
+    CHEMIN_CARTE_CONTEXTE,
+    CHEMIN_ENTREPRISE_HUBSPOT,
+)
 from tests.faux_drive import MIME_PRESENTATION, erreur_http, requete_en_panne
 
 RACINE = "/api/v1/generation"
@@ -656,7 +660,7 @@ def test_met10_la_generation_ne_lit_la_transaction_qu_une_fois(
 ):
     """Le contexte (GEN-01) reprend la transaction et les associations de contacts que la
     resynchronisation vient de lire, et l'entreprise que la transaction a rapportée : une
-    lecture de l'entreprise, sans l'association v4 qui la précédait. Cinq appels en tout à
+    lecture de l'entreprise, sans l'association qui la précédait. Cinq appels en tout à
     HubSpot et à l'annuaire, dont un seul `batch/read` des contacts (six avant le 2026-10-19)."""
     reponse = _generer(client, entetes_manage, etude, type_ce)
 
@@ -664,10 +668,11 @@ def test_met10_la_generation_ne_lit_la_transaction_qu_une_fois(
     assert lectures_transaction(respx_router, "DEAL-0421") == 1
     assert lectures_associations_contacts(respx_router, "DEAL-0421") == 1
     assert (
-        appels(respx_router, "GET", "/crm/v4/objects/deals/DEAL-0421/associations/companies") == 0
+        appels(respx_router, "GET", "/crm/objects/2026-09/deals/DEAL-0421/associations/companies")
+        == 0
     )
-    assert appels(respx_router, "GET", "/crm/v3/objects/companies/") == 1
-    assert appels(respx_router, "POST", "/crm/v3/objects/contacts/batch/read") == 1
+    assert appels(respx_router, "GET", CHEMIN_ENTREPRISE_HUBSPOT) == 1
+    assert appels(respx_router, "POST", CHEMIN_BATCH_CONTACTS) == 1
     assert len(respx_router.calls) == 5
 
 
@@ -690,12 +695,10 @@ def test_civilite_du_signataire_lue_sans_appel_de_plus(
     assert reponse.status_code == 201, reponse.text
     texte = docs_slides_simule.texte(reponse.json()["drive_file_id"])
     assert texte == "M. / Monsieur Durand"
-    assert appels(respx_router, "POST", "/crm/v3/objects/contacts/batch/read") == 1
+    assert appels(respx_router, "POST", CHEMIN_BATCH_CONTACTS) == 1
     assert len(respx_router.calls) == 5
     (lecture,) = [
-        appel
-        for appel in respx_router.calls
-        if appel.request.url.path == "/crm/v3/objects/contacts/batch/read"
+        appel for appel in respx_router.calls if appel.request.url.path == CHEMIN_BATCH_CONTACTS
     ]
     assert "civilite_contact" in lecture.request.content.decode()
 
@@ -724,7 +727,7 @@ def test_met16_un_rm_est_depose_dans_le_dossier_de_son_intervenant(
     reponse = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
 
     assert reponse.status_code == 201, reponse.text
-    assert appels(respx_router, "POST", "/crm/v3/objects/contacts/batch/read") == 2
+    assert appels(respx_router, "POST", CHEMIN_BATCH_CONTACTS) == 2
     assert len(respx_router.calls) == 6
     corps = reponse.json()
     assert corps["hubspot_contact_id"] == INTERVENANT
@@ -1124,7 +1127,7 @@ def _lectures_groupees(respx_router, objet: str) -> list[dict[str, Any]]:
         json.loads(appel.request.content)
         for appel in respx_router.calls
         if appel.request.method == "POST"
-        and appel.request.url.path == f"/crm/v3/objects/{objet}/batch/read"
+        and appel.request.url.path == f"/crm/objects/2026-09/{objet}/batch/read"
     ]
 
 
@@ -1157,7 +1160,7 @@ def test_gen02_une_propriete_du_portail_se_remplit_de_bout_en_bout(
         {"properties": ["mode_de_paiement"], "inputs": [{"id": "DEAL-0421"}]}
     ]
     # Les contacts ne sont lus qu'une fois, par GEN-01 : aucune balise n'en désigne un.
-    assert appels(respx_router, "POST", "/crm/v3/objects/contacts/batch/read") == 1
+    assert appels(respx_router, "POST", CHEMIN_BATCH_CONTACTS) == 1
     # Rien de ce qui a été lu pour les balises n'est conservé (NFR-05).
     conserve = [str(entree.details) for entree in evenements_audit(db)]
     conserve.append(str(db.get(Document, reponse.json()["id"]).__dict__))
@@ -1185,7 +1188,7 @@ def test_gen02_les_definitions_du_portail_se_lisent_une_fois_pour_deux_generatio
             "réglée par Virement bancaire, Chèque."
         )
 
-    assert appels(respx_router, "GET", "/crm/v3/properties/") == 2
+    assert appels(respx_router, "GET", "/crm/properties/2026-09/") == 2
 
 
 def test_gen02_des_options_illisibles_impriment_la_valeur_interne_sans_bloquer(
@@ -1285,10 +1288,10 @@ def test_nfr05_sans_balise_du_portail_la_generation_n_interroge_pas_hubspot_de_p
     reponse = _generer(client, entetes_manage, etude, type_ce)
 
     assert reponse.status_code == 201, reponse.text
-    assert appels(respx_router, "GET", "/crm/v3/properties/") == 0
-    assert appels(respx_router, "POST", "/crm/v3/objects/deals/batch/read") == 0
-    assert appels(respx_router, "POST", "/crm/v3/objects/companies/batch/read") == 0
-    assert appels(respx_router, "POST", "/crm/v3/objects/contacts/batch/read") == 1
+    assert appels(respx_router, "GET", "/crm/properties/2026-09/") == 0
+    assert appels(respx_router, "POST", "/crm/objects/2026-09/deals/batch/read") == 0
+    assert appels(respx_router, "POST", "/crm/objects/2026-09/companies/batch/read") == 0
+    assert appels(respx_router, "POST", CHEMIN_BATCH_CONTACTS) == 1
 
 
 # --- GEN-05 — export PDF ----------------------------------------------------------------

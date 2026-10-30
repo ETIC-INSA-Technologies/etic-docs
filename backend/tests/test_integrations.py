@@ -334,7 +334,7 @@ async def test_nfr08_correlation_id_propage(route, regler_rejeu) -> None:
 async def test_int01_lecture_de_la_transaction(respx_router: respx.MockRouter) -> None:
     """INT-01 : la transaction est lue avec `dealname`, source du numéro d'étude (MET-13)."""
     route = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-1"
     ).mock(
         return_value=httpx.Response(
             200, json={"id": "DEAL-1", "properties": {"dealname": "0421 - Refonte"}}
@@ -361,7 +361,7 @@ async def test_int01_le_client_hubspot_reutilise_ses_connexions(
     ne doit pas se retrouver dans le client partagé.
     """
     route = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-1"
     ).mock(return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}}))
 
     premier = HubSpotClient(token="jeton-a")
@@ -382,7 +382,9 @@ async def test_int01_le_client_hubspot_reutilise_ses_connexions(
 async def test_met03_libelles_d_association_renvoyes_bruts(respx_router: respx.MockRouter) -> None:
     """MET-03/INT-01 : le client HubSpot n'interprète **rien** — les libellés sortent bruts."""
     respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/contacts"
+        method="GET",
+        host=HOTE_HUBSPOT,
+        path="/crm/objects/2026-09/deals/DEAL-1/associations/contacts",
     ).mock(
         return_value=httpx.Response(
             200,
@@ -397,7 +399,7 @@ async def test_met03_libelles_d_association_renvoyes_bruts(respx_router: respx.M
         )
     )
     respx_router.route(
-        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/contacts/batch/read"
     ).mock(
         return_value=httpx.Response(
             200, json={"results": [{"id": "501", "properties": {"firstname": "Clara"}}]}
@@ -420,13 +422,15 @@ async def test_int01_une_instance_garde_transaction_et_associations(
     """Une instance ne relit ni la transaction ni ses associations ; les propriétés des
     contacts, demandées par jeux différents, sont relues. Une autre instance relit tout."""
     transaction = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-1"
     ).mock(return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}}))
     associations = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/contacts"
+        method="GET",
+        host=HOTE_HUBSPOT,
+        path="/crm/objects/2026-09/deals/DEAL-1/associations/contacts",
     ).mock(return_value=httpx.Response(200, json={"results": [{"toObjectId": 1}]}))
     lecture_groupee = respx_router.route(
-        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/contacts/batch/read"
     ).mock(return_value=httpx.Response(200, json={"results": []}))
 
     hubspot = HubSpotClient()
@@ -447,7 +451,9 @@ async def test_int01_transaction_sans_entreprise_vaut_none(
 ) -> None:
     """INT-01/HUB-06 : une transaction sans entreprise est un cas normal, pas une erreur."""
     respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/companies"
+        method="GET",
+        host=HOTE_HUBSPOT,
+        path="/crm/objects/2026-09/deals/DEAL-1/associations/companies",
     ).mock(return_value=httpx.Response(200, json={"results": []}))
 
     hubspot = HubSpotClient()
@@ -458,10 +464,10 @@ async def test_int01_la_transaction_lue_rapporte_son_entreprise(
     respx_router: respx.MockRouter,
 ) -> None:
     """La lecture de la transaction demande ses entreprises associées : l'instance qui l'a lue
-    lit l'entreprise **sans** l'association v4 — un appel au lieu de deux, en série. Une
+    lit l'entreprise **sans** l'association — un appel au lieu de deux, en série. Une
     entreprise citée deux fois (association principale, sans libellé) n'en fait qu'une."""
     transaction = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-1"
     ).mock(
         return_value=httpx.Response(
             200,
@@ -479,12 +485,14 @@ async def test_int01_la_transaction_lue_rapporte_son_entreprise(
             },
         )
     )
-    association_v4 = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/companies"
+    lecture_association = respx_router.route(
+        method="GET",
+        host=HOTE_HUBSPOT,
+        path="/crm/objects/2026-09/deals/DEAL-1/associations/companies",
     ).mock(return_value=httpx.Response(200, json={"results": []}))
-    respx_router.route(method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/companies/E-7").mock(
-        return_value=httpx.Response(200, json={"id": "E-7", "properties": {"name": "Cliente"}})
-    )
+    respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/companies/E-7"
+    ).mock(return_value=httpx.Response(200, json={"id": "E-7", "properties": {"name": "Cliente"}}))
 
     hubspot = HubSpotClient()
     await hubspot.transaction("DEAL-1")
@@ -493,7 +501,7 @@ async def test_int01_la_transaction_lue_rapporte_son_entreprise(
     assert transaction.calls[0].request.url.params["associations"] == "companies"
     assert entreprise is not None
     assert (entreprise.entreprise_id, entreprise.proprietes["name"]) == ("E-7", "Cliente")
-    assert association_v4.call_count == 0
+    assert lecture_association.call_count == 0
 
 
 async def test_int01_une_transaction_lue_sans_entreprise_n_en_a_aucune(
@@ -501,18 +509,18 @@ async def test_int01_une_transaction_lue_sans_entreprise_n_en_a_aucune(
 ) -> None:
     """HubSpot omet `associations` quand la transaction n'a pas d'entreprise : c'est une
     réponse, pas une lecture manquante — rien n'est relu (HUB-06). Une transaction rendue sous
-    un autre identifiant (fusionnée), elle, ne dit rien de celle demandée : l'association v4 est
+    un autre identifiant (fusionnée), elle, ne dit rien de celle demandée : l'association est
     lue."""
-    respx_router.route(method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1").mock(
-        return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}})
-    )
-    respx_router.route(method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-2").mock(
-        return_value=httpx.Response(200, json={"id": "DEAL-9", "properties": {}})
-    )
-    association_v4 = respx_router.route(
+    respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-1"
+    ).mock(return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}}))
+    respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-2"
+    ).mock(return_value=httpx.Response(200, json={"id": "DEAL-9", "properties": {}}))
+    lecture_association = respx_router.route(
         method="GET",
         host=HOTE_HUBSPOT,
-        path__regex=r"/crm/v4/objects/deals/[^/]+/associations/companies",
+        path__regex=r"/crm/objects/2026-09/deals/[^/]+/associations/companies",
     ).mock(return_value=httpx.Response(200, json={"results": []}))
 
     hubspot = HubSpotClient()
@@ -520,18 +528,20 @@ async def test_int01_une_transaction_lue_sans_entreprise_n_en_a_aucune(
     await hubspot.transaction("DEAL-2")
 
     assert await hubspot.entreprise_associee("DEAL-1") is None
-    assert association_v4.call_count == 0
+    assert lecture_association.call_count == 0
     assert await hubspot.entreprise_associee("DEAL-2") is None
-    assert association_v4.call_count == 1
+    assert lecture_association.call_count == 1
 
 
 async def test_int02_aucune_ecriture_vers_hubspot(respx_router: respx.MockRouter) -> None:
     """INT-02 : le seul `POST` du client est un `batch/read` — aucune écriture dans le CRM."""
     respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/contacts"
+        method="GET",
+        host=HOTE_HUBSPOT,
+        path="/crm/objects/2026-09/deals/DEAL-1/associations/contacts",
     ).mock(return_value=httpx.Response(200, json={"results": [{"toObjectId": 1}]}))
     lecture_groupee = respx_router.route(
-        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/contacts/batch/read"
     ).mock(return_value=httpx.Response(200, json={"results": []}))
 
     hubspot = HubSpotClient()
@@ -553,7 +563,7 @@ async def test_nfr07_les_post_de_lecture_hubspot_sont_rejoues(
     `POST` ») ; c'est le comportement réel, et voulu, qui est figé ici."""
     regler_rejeu(1)
     recherche = respx_router.route(
-        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/search"
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/search"
     ).mock(side_effect=[httpx.Response(503), httpx.Response(200, json={"results": []})])
 
     hubspot = HubSpotClient(token="jeton", base_url=BASE_HUBSPOT)
@@ -571,7 +581,9 @@ async def test_nfr05_contacts_associes_sans_proprietes_en_un_seul_appel(
     chaque contact sans en rien faire (NFR-05).
     """
     respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/contacts"
+        method="GET",
+        host=HOTE_HUBSPOT,
+        path="/crm/objects/2026-09/deals/DEAL-1/associations/contacts",
     ).mock(
         return_value=httpx.Response(
             200,
@@ -579,7 +591,7 @@ async def test_nfr05_contacts_associes_sans_proprietes_en_un_seul_appel(
         )
     )
     lecture_groupee = respx_router.route(
-        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/contacts/batch/read"
     ).mock(return_value=httpx.Response(200, json={"results": []}))
 
     hubspot = HubSpotClient()
@@ -599,7 +611,7 @@ async def test_nfr07_budget_de_rejeu_hubspot(respx_router: respx.MockRouter, reg
     l'utilisateur a vu une erreur."""
     regler_rejeu(2)
     route = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-1"
     ).mock(return_value=httpx.Response(503, headers={"Retry-After": "30"}))
 
     hubspot = HubSpotClient(token="jeton", base_url=BASE_HUBSPOT)

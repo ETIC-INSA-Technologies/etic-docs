@@ -60,14 +60,14 @@ def _proprietes(
         else {"message": "x"}
     )
     return respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path=f"/crm/v3/properties/{objet}"
+        method="GET", host=HOTE_HUBSPOT, path=f"/crm/properties/2026-09/{objet}"
     ).mock(return_value=httpx.Response(statut, json=corps))
 
 
 def _libelles(respx_router: respx.MockRouter, *libelles: str, statut: int = 200) -> respx.Route:
     corps = {"results": [{"category": "USER_DEFINED", "typeId": 1, "label": x} for x in libelles]}
     return respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/associations/deals/contacts/labels"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/associations/2026-09/deals/contacts/labels"
     ).mock(return_value=httpx.Response(statut, json=corps))
 
 
@@ -358,7 +358,7 @@ async def test_la_transaction_est_lue_sous_les_noms_du_portail(
     respx_router: respx.MockRouter,
 ) -> None:
     route = respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-1"
     ).mock(
         return_value=httpx.Response(
             200,
@@ -384,7 +384,7 @@ async def test_la_transaction_est_lue_sous_les_noms_du_portail(
 
 
 def _transaction(respx_router: respx.MockRouter, type_contrat: str | None) -> None:
-    respx_router.route(method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/D").mock(
+    respx_router.route(method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/D").mock(
         return_value=httpx.Response(
             200,
             json={
@@ -452,7 +452,7 @@ async def test_la_recherche_de_cc_filtre_sur_la_propriete_et_la_valeur_du_portai
     respx_router: respx.MockRouter,
 ) -> None:
     route = respx_router.route(
-        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/search"
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/search"
     ).mock(
         return_value=httpx.Response(
             200, json={"results": [{"id": "9", "properties": {"contract_type": "Cadre"}}]}
@@ -483,7 +483,7 @@ async def test_les_proprietes_de_contact_sont_rendues_sous_leur_nom_canonique(
     respx_router: respx.MockRouter,
 ) -> None:
     route = respx_router.route(
-        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/contacts/batch/read"
     ).mock(
         return_value=httpx.Response(
             200, json={"results": [{"id": "7", "properties": {"ssn": "1850775123456"}}]}
@@ -506,7 +506,7 @@ async def test_les_libelles_d_association_sont_rendus_sous_leur_libelle_d_etic(
 ) -> None:
     libelle_client = roles_hubspot.libelle_par_defaut("client")
     respx_router.route(
-        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/D/associations/contacts"
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/D/associations/contacts"
     ).mock(
         return_value=httpx.Response(
             200,
