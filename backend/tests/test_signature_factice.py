@@ -11,24 +11,73 @@ Aucun appel réseau n'intervient : le double est en mémoire, et le `respx` auto
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 
 import pytest
 
+from app.core.config import get_settings
 from app.core.constants import STATUTS_DOCUMENT
 from app.integrations.base import IntegrationError
+from app.integrations.signature import SignatureDesactiveeError, fournisseur_signature
 from app.integrations.signature.base import (
     DemandeSignature,
     DossierSignature,
+    EmplacementSignature,
     FournisseurSignature,
     SignataireSignature,
+    StatutSignataire,
     StatutSignature,
 )
 from app.integrations.signature.factice import FournisseurSignatureFactice
+from app.integrations.signature.liveconsent import FournisseurSignatureLiveConsent
 from tests.aides import RACINE_APP, modules_applicatifs, source
 
 SIGNATAIRE = SignataireSignature(
     nom_complet="Clara Dupont", email="clara@exemple.test", role="signataire"
 )
+
+
+def test_int06_la_fabrique_sert_le_double_partage_en_dev(fournisseur) -> None:
+    """INT-06 : en dev, `fournisseur_signature()` rend le double partagé — sans réseau."""
+    assert fournisseur_signature() is fournisseur
+
+
+def test_int06_la_fabrique_refuse_le_double_hors_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+    """INT-06 : hors dev, un document dit « envoyé » que personne n'a reçu serait pire qu'un
+    échec — la fabrique refuse le double, même si la garde de démarrage a été contournée."""
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.setenv("SIGNATURE_FOURNISSEUR", "factice")
+    get_settings.cache_clear()
+
+    with pytest.raises(RuntimeError, match="SIGNATURE_FOURNISSEUR=factice"):
+        fournisseur_signature()
+
+
+def test_int06_hors_dev_sans_configuration_l_envoi_est_desactive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """INT-06 : hors dev, `SIGNATURE_FOURNISSEUR` absent vaut `aucun` — l'application démarre
+    sans proposer l'envoi, et la fabrique le dit plutôt que de servir le double."""
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.delenv("SIGNATURE_FOURNISSEUR", raising=False)
+    get_settings.cache_clear()
+
+    assert get_settings().signature_disponible is False
+    with pytest.raises(SignatureDesactiveeError):
+        fournisseur_signature()
+
+
+def test_int06_la_fabrique_sert_liveconsent_quand_il_est_configure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """INT-06 : `SIGNATURE_FOURNISSEUR=liveconsent` câble le prestataire réel."""
+    monkeypatch.setenv("SIGNATURE_FOURNISSEUR", "LiveConsent")
+    get_settings.cache_clear()
+
+    fournisseur = fournisseur_signature()
+
+    assert isinstance(fournisseur, FournisseurSignatureLiveConsent)
+    assert isinstance(fournisseur, FournisseurSignature)
 
 
 @pytest.fixture
@@ -57,14 +106,21 @@ def test_int06_le_factice_satisfait_le_protocole(fournisseur) -> None:
 
 
 def test_int06_le_protocole_n_expose_que_le_necessaire() -> None:
-    """INT-06 : quatre opérations — toute méthode de plus serait une supposition (§14.6)."""
+    """INT-06 : six opérations — ce qu'un prestataire a de plus reste sur sa classe (§14.6)."""
     operations = {
         nom
         for nom in dir(FournisseurSignature)
         if not nom.startswith("_") and callable(getattr(FournisseurSignature, nom, None))
     }
 
-    assert operations == {"envoyer", "statut", "annuler", "telecharger_signe"}
+    assert operations == {
+        "envoyer",
+        "retrouver",
+        "statut",
+        "annuler",
+        "relancer",
+        "telecharger_signe",
+    }
 
 
 def test_int06_statuts_alignes_sur_la_machine_a_etats_du_document() -> None:
@@ -125,6 +181,29 @@ async def test_int06_annulation_d_un_dossier_ouvert(fournisseur) -> None:
     assert annule.details["motif_annulation"] == "devis revu"
 
 
+async def test_int06_retrouver_par_la_reference(fournisseur) -> None:
+    """INT-06 : un envoi au sort incertain se retrouve par sa référence ; une référence inconnue
+    rend `None`."""
+    cree = await fournisseur.envoyer(replace(_demande(), reference="7"))
+
+    trouve = await fournisseur.retrouver("7")
+
+    assert trouve is not None
+    assert trouve.dossier_id == cree.dossier_id
+    assert await fournisseur.retrouver("8") is None
+
+
+async def test_int06_la_relance_repousse_l_echeance(fournisseur) -> None:
+    """INT-06 : l'échéance est un champ neutre (`expire_le`), repoussée par une relance."""
+    dossier = await fournisseur.envoyer(_demande())
+    assert dossier.expire_le is not None
+
+    relance = await fournisseur.relancer(dossier.dossier_id)
+
+    assert relance.expire_le is not None
+    assert relance.expire_le >= dossier.expire_le
+
+
 # --- Erreurs : contrat `IntegrationError` (NFR-06) ----------------------------------------------
 
 
@@ -159,13 +238,18 @@ async def test_int06_telechargement_avant_signature_refuse(fournisseur) -> None:
 
 
 async def test_int06_pas_de_retour_arriere_cote_fournisseur(fournisseur) -> None:
-    """INT-06/DATA-03 : le double ne contredit pas la machine à états du document."""
+    """INT-06/DATA-03 : le double ne contredit pas la machine à états du document — un dossier
+    signé ne s'annule plus (`statut_incompatible`, le code du contrat)."""
     dossier = await fournisseur.envoyer(_demande())
     fournisseur.avancer(dossier.dossier_id, StatutSignature.SIGNE)
 
     with pytest.raises(IntegrationError) as capture:
         await fournisseur.annuler(dossier.dossier_id)
 
+    assert capture.value.code == "statut_incompatible"
+    assert capture.value.status == 412
+    with pytest.raises(IntegrationError) as capture:
+        fournisseur.avancer(dossier.dossier_id, StatutSignature.BROUILLON)
     assert capture.value.code == "invalid_status_transition"
 
 
@@ -184,21 +268,61 @@ async def test_int06_isolation_confirmee_par_la_fixture(fournisseur) -> None:
     assert fournisseur._dossiers == {}
 
 
-#: Seuls fichiers autorisés à nommer un prestataire : la **documentation** de l'abstraction,
-#: qui doit bien dire de quoi elle abstrait. Une implémentation, elle, n'est pas attendue aux
-#: Lots 1 et 2 — d'où une liste nominative plutôt qu'un dossier entier : l'exclusion précédente
-#: (« un segment `signature` dans les deux derniers ») aurait laissé passer un futur
-#: `integrations/signature/liveconsent.py`, c'est-à-dire exactement ce que ce test interdit.
+async def test_int06_relance_d_un_dossier_ouvert(fournisseur) -> None:
+    """INT-06 : un dossier envoyé se relance ; un dossier terminé, non (`statut_incompatible`)."""
+    dossier = await fournisseur.envoyer(_demande())
+
+    relance = await fournisseur.relancer(dossier.dossier_id)
+    assert relance.statut is StatutSignature.ENVOYE
+    assert relance.details["relances"] == 1
+
+    fournisseur.avancer(dossier.dossier_id, StatutSignature.SIGNE)
+    with pytest.raises(IntegrationError) as capture:
+        await fournisseur.relancer(dossier.dossier_id)
+    assert capture.value.code == "statut_incompatible"
+
+
+async def test_int06_suivi_par_signataire_dans_l_ordre(fournisseur) -> None:
+    """INT-06 : signature dans l'ordre — le premier est sollicité, le second attend ; le suivi
+    ne porte ni e-mail ni téléphone (MET-18)."""
+    president = SignataireSignature(
+        nom_complet="Alice Martin",
+        email="presidence@exemple.test",
+        role="president",
+        ordre=1,
+        emplacements=(EmplacementSignature(page=3, x=100, y=150),),
+    )
+    signataire = SignataireSignature(
+        nom_complet="Clara Dupont", email="clara@exemple.test", role="signataire", ordre=2
+    )
+    dossier = await fournisseur.envoyer(_demande(signataires=(signataire, president)))
+
+    assert [(s.ordre, s.role, s.statut) for s in dossier.signataires] == [
+        (1, "president", StatutSignataire.ENVOYE),
+        (2, "signataire", StatutSignataire.EN_ATTENTE),
+    ]
+    assert not hasattr(dossier.signataires[0], "email")
+
+    signe = fournisseur.avancer(dossier.dossier_id, StatutSignature.SIGNE)
+    assert {s.statut for s in signe.signataires} == {StatutSignataire.SIGNE}
+
+
+#: Seuls fichiers autorisés à nommer un prestataire : la documentation de l'abstraction, la
+#: fabrique qui le choisit, la configuration qui porte ses identifiants, et son module. Une
+#: liste nominative plutôt qu'un dossier entier : un second module de prestataire, ou un
+#: service qui l'appellerait directement, doit faire échouer ce test.
 FICHIERS_AUTORISES_A_CITER_LE_PRESTATAIRE: frozenset[str] = frozenset(
     {
+        "core/config.py",
         "integrations/signature/__init__.py",
         "integrations/signature/base.py",
+        "integrations/signature/liveconsent.py",
     }
 )
 
 
-def test_int06_aucun_code_prestataire_dans_le_lot_1() -> None:
-    """INT-06 : « aucun code LiveConsent dans les Lots 1 et 2 » — vérifiable par recherche."""
+def test_int06_code_prestataire_confine_a_son_module() -> None:
+    """INT-06 : le prestataire n'est nommé qu'à la frontière — vérifiable par recherche."""
     fautifs = [
         chemin
         for chemin in (str(module.relative_to(RACINE_APP)) for module in modules_applicatifs())

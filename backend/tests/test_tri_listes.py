@@ -271,9 +271,10 @@ def test_documents_une_seule_jointure_par_table(client, entetes_manage, catalogu
     assert {item["type_code"] for item in reponse.json()["items"]} == {"CX", "FA"}
     # Puis des chargements groupés pour toute la page (§15.14) : les types d'avenant de chaque
     # type, les avenants des lignes — jamais une requête par ligne. Sans avenant dans la page,
-    # aucun document d'origine à lire.
-    comptage, page, *avenants = requetes
+    # aucun document d'origine à lire. Enfin les derniers dossiers de signature (SIG-09).
+    comptage, page, *avenants, dossiers = requetes
     assert len(avenants) == 2
+    assert "DOSSIERS_SIGNATURE" in dossiers.upper()
     assert comptage.upper().startswith("SELECT COUNT(*)")
     assert "JOIN" not in comptage.upper()
     assert page.upper().count("JOIN ETUDES") == 1

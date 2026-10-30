@@ -1,9 +1,16 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { Colonne } from "../../hooks/useColonnes";
 import { useExporterPdf } from "../../hooks/useGeneration";
+import { formaterDate } from "../../lib/format";
 import { libelleStatut } from "../../lib/libelles";
+import { LIBELLES_SIGNATURE, ORDRE_SIGNATURE } from "../../lib/signature";
 import { estActivationLigne } from "../../lib/ligne";
-import type { Document, StatutDocument } from "../../types/api";
+import type {
+  ActionSignature,
+  Document,
+  SignatureDocument,
+  StatutDocument,
+} from "../../types/api";
 import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { CellulesColonnes } from "../Colonnes";
@@ -11,6 +18,46 @@ import { ErrorState } from "../ErrorState";
 import { IconeExterne } from "../Icones";
 import { LienExterne } from "../LienExterne";
 import { Td, Tr } from "../Table";
+
+/**
+ * SIG-09 — suivi de la signature électronique, sous le nom du fichier : où en est chaque
+ * signataire (« Président : signé · Signataire : en attente »), le motif d'un retour en
+ * brouillon (refus, expiration, annulation) et le lien du PDF signé.
+ */
+function SuiviSignature({ signature }: { signature: SignatureDocument }) {
+  const signataires = [...signature.signataires].sort((a, b) => a.ordre - b.ordre);
+  if (signataires.length === 0 && !signature.motif_fin && !signature.lien_pdf_signe) {
+    return null;
+  }
+  return (
+    <div className="mt-1 grid gap-0.5 text-xs font-normal text-muted">
+      {signataires.length > 0 && (
+        <p>
+          {signataires
+            .map(
+              (signataire) =>
+                `${signataire.role_libelle} : ${signataire.statut_libelle}` +
+                (signataire.statut === "signe" && signataire.horodatage
+                  ? ` le ${formaterDate(signataire.horodatage)}`
+                  : ""),
+            )
+            .join(" · ")}
+        </p>
+      )}
+      {signature.motif_fin && (
+        <p>
+          {signature.statut_libelle ? `${signature.statut_libelle} : ` : ""}
+          {signature.motif_fin}
+        </p>
+      )}
+      {signature.lien_pdf_signe && (
+        <p>
+          <LienExterne href={signature.lien_pdf_signe}>PDF signé</LienExterne>
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Une ligne de l'explorateur. Un clic dessus ouvre le fichier sur le Drive
@@ -24,7 +71,8 @@ import { Td, Tr } from "../Table";
  *
  * Les boutons de statut viennent de `transitions_possibles`, calculé par le
  * serveur : l'interface ne recopie pas la machine à états. Un document signé
- * (état final) n'en porte aucun.
+ * (état final) n'en porte aucun. De même, les actions de signature électronique
+ * viennent de `signature.actions`, et son suivi s'affiche sous le nom du fichier.
  */
 export function LigneDocument({
   document,
@@ -33,10 +81,14 @@ export function LigneDocument({
   rang = null,
   actions,
   onRattacherLivrable,
+  onSignature,
 }: {
   document: Document;
   colonnes: Colonne<Document>[];
   onChangerStatut: (vers: StatutDocument) => void;
+  /** SIG-04, SIG-08 — ouvre la confirmation d'une action de signature ; la boîte est rendue
+   *  par l'écran, hors du tableau. */
+  onSignature?: (action: ActionSignature) => void;
   /** MET-20 — ouvre le rattachement d'un document de livrable à un autre livrable ; la
    *  fenêtre est rendue par l'écran, hors du tableau. */
   onRattacherLivrable?: () => void;
@@ -75,6 +127,7 @@ export function LigneDocument({
             </LienExterne>
           )}
         </span>
+        {document.signature && <SuiviSignature signature={document.signature} />}
         {pdf.error && (
           <div className="mt-2 max-w-md">
             <ErrorState erreur={pdf.error} compact />
@@ -110,6 +163,22 @@ export function LigneDocument({
               Passer à « {libelleStatut(vers)} »
             </Button>
           ))}
+          {/* SIG-04, SIG-08 — les seules actions de signature que le serveur sert ; chacune se
+              confirme dans une boîte rendue par l'écran. */}
+          {onSignature &&
+            ORDRE_SIGNATURE.filter((action) => document.signature?.actions.includes(action)).map(
+              (action) => (
+                <Button
+                  key={action}
+                  taille="sm"
+                  variante="discret"
+                  className="whitespace-nowrap"
+                  onClick={() => onSignature(action)}
+                >
+                  {LIBELLES_SIGNATURE[action].bouton}
+                </Button>
+              ),
+            )}
           {/* MET-20 — un document de livrable se rattache à un autre livrable de son étude. */}
           {document.livrable && onRattacherLivrable && (
             <Button

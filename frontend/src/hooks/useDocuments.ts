@@ -1,13 +1,22 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import {
+  agirSignature,
+  apercevoirSignature,
   changerStatutDocument,
   importerDocument,
   listerDocuments,
   rattacherLivrable,
 } from "../api/documents";
 import { invaliderCles } from "../lib/queryClient";
-import type { Document, Paginated, ParamsDocuments, StatutDocument } from "../types/api";
+import type {
+  ActionSignature,
+  ApercuSignature,
+  Document,
+  Paginated,
+  ParamsDocuments,
+  StatutDocument,
+} from "../types/api";
 import { invaliderApresSynchro } from "./useEtudes";
 import { useListePaginee } from "./useListePaginee";
 
@@ -78,6 +87,37 @@ export function useRattacherLivrable() {
         intervenants: false,
       });
     },
+  });
+}
+
+/**
+ * SIG-02 — signataires d'un envoi, lus à l'ouverture de la confirmation. Jamais gardés en cache
+ * (`gcTime: 0`) ni relus en fond — hors de `clesDocuments`, qu'une écriture relit : chaque
+ * lecture interroge HubSpot et l'annuaire, et nom et e-mail ne servent qu'à cette confirmation
+ * (MET-18). Une seconde ouverture relit l'état présent.
+ */
+export function useApercuSignature(id: number, actif: boolean) {
+  return useQuery<ApercuSignature, ApiError>({
+    queryKey: ["signature-apercu", id],
+    queryFn: ({ signal }) => apercevoirSignature(id, signal),
+    enabled: actif,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * SIG-04, SIG-08 — envoi en signature, annulation ou relance. Succès comme refus : la liste est
+ * relue — un refus `signature_terminee` dit que le prestataire a clos l'envoi, et le serveur
+ * vient d'en appliquer l'issue au document.
+ */
+export function useActionSignature() {
+  const queryClient = useQueryClient();
+  return useMutation<Document, ApiError, { id: number; action: ActionSignature }>({
+    mutationFn: ({ id, action }) => agirSignature(id, action),
+    onSettled: () => invaliderDocuments(queryClient),
   });
 }
 

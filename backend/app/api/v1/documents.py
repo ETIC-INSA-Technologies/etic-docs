@@ -22,7 +22,10 @@ from app.schemas.document import (
     StatutDocument,
     TriDocuments,
 )
+from app.schemas.signature import ApercuSignatureOut
 from app.services import documents, generation
+from app.services.signature import envoi as envoi_signature
+from app.services.signature.sortie import apercu_signature_out
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -246,7 +249,76 @@ async def exporter_pdf(
 
     Pas de resynchronisation (MET-10) : un export ne lit ni n'écrit le JSON d'étude.
     """
-    document = await generation.exporter_pdf(
+    exporte = await generation.exporter_pdf(
+        db, document_id=document_id, principal=principal, request=request
+    )
+    return await run_in_threadpool(documents.document_gestion_out, exporte.document)
+
+
+# --- Signature électronique (Lot 3, SIG-01 à SIG-10) ---------------------------------------
+
+IdDocument = Annotated[int, Path(ge=1, description="Document à envoyer en signature.")]
+
+
+@router.get(
+    "/{document_id}/signature/apercu",
+    summary="Signataires d'un envoi en signature, avant confirmation (SIG-02, SIG-04)",
+)
+async def apercu_signature(
+    db: SessionDb, principal: Gestion, document_id: IdDocument
+) -> ApercuSignatureOut:
+    """Le président d'ETIC, puis la contrepartie, avec nom et e-mail lus à l'instant (jamais
+    persistés, MET-18), ou ce qui empêche l'envoi pour chacun (`refus`). Rien n'est écrit.
+
+    Refus : `409 signature_desactivee` ; `404` ; `409 document_non_signable` (nature, origine,
+    statut) ; `409 signature_en_cours` ; `502` si HubSpot ou l'annuaire est indisponible.
+    """
+    document, prevus = await envoi_signature.apercu(db, document_id=document_id)
+    return apercu_signature_out(document.id, prevus)
+
+
+@router.post("/{document_id}/signature", summary="Envoie un document en signature (SIG-04)")
+async def envoyer_en_signature(
+    db: SessionDb, principal: Gestion, request: Request, document_id: IdDocument
+) -> DocumentGestionOut:
+    """Resynchronise l'étude (MET-10), exporte le PDF à jour, y place les signatures, crée la
+    demande chez le prestataire et passe le document à `envoye` — ou ne change rien.
+
+    Refus : ceux de l'aperçu ; ceux de la resynchronisation ; `409 signataire_manquant`
+    (`details.refus`) ; ceux de l'export PDF ; `409 emplacement_signature_absent` ;
+    `409 credits_insuffisants` ; `502` si un service est indisponible.
+    """
+    document = await envoi_signature.envoyer(
+        db, document_id=document_id, principal=principal, request=request
+    )
+    return await run_in_threadpool(documents.document_gestion_out, document)
+
+
+@router.post(
+    "/{document_id}/signature/annulation", summary="Annule l'envoi en signature en cours (SIG-08)"
+)
+async def annuler_signature(
+    db: SessionDb, principal: Gestion, request: Request, document_id: IdDocument
+) -> DocumentGestionOut:
+    """La demande est abandonnée chez le prestataire, le document revient en `brouillon`.
+
+    Refus : `409 signature_desactivee` ; `404` ; `409 aucun_envoi_en_cours` ;
+    `409 signature_terminee` (le prestataire l'a déjà close : son issue est appliquée) ; `502`.
+    """
+    document = await envoi_signature.annuler(
+        db, document_id=document_id, principal=principal, request=request
+    )
+    return await run_in_threadpool(documents.document_gestion_out, document)
+
+
+@router.post(
+    "/{document_id}/signature/relance", summary="Relance les signataires d'un envoi (SIG-08)"
+)
+async def relancer_signature(
+    db: SessionDb, principal: Gestion, request: Request, document_id: IdDocument
+) -> DocumentGestionOut:
+    """Nouvelle notification aux signataires, validité prolongée. Refus : ceux de l'annulation."""
+    document = await envoi_signature.relancer(
         db, document_id=document_id, principal=principal, request=request
     )
     return await run_in_threadpool(documents.document_gestion_out, document)

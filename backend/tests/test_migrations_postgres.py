@@ -25,6 +25,7 @@ from app.core.constants import (
 )
 from app.core.natures import CODES_NATURE
 from app.models import Base
+from app.models.dossier_signature import STATUTS_DOSSIER_SIGNATURE
 from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
 from tests.aides import charger_module
 
@@ -48,6 +49,7 @@ def test_chaque_liste_fermee_des_modeles_est_reconnue(controles: ModuleType) -> 
     assert listes["ck_documents_statut"] == set(STATUTS_DOCUMENT)
     assert listes["ck_types_document_nature"] == set(CODES_NATURE)
     assert listes["ck_types_document_templates_type_contrat"] == set(TYPES_CONTRAT)
+    assert listes["ck_dossiers_signature_statut"] == set(STATUTS_DOSSIER_SIGNATURE)
 
 
 def test_une_contrainte_composee_n_est_pas_une_liste(controles: ModuleType) -> None:
@@ -64,6 +66,7 @@ def test_le_predicat_de_l_index_partiel_est_compare(controles: ModuleType) -> No
 
     assert predicats["uq_analyses_phasage_ouverte"] == set(ETATS_ANALYSE_OUVERTS)
     assert predicats["uq_incoherences_ouverte"] == frozenset()
+    assert predicats["uq_dossiers_signature_ouvert"] == {"envoye"}
 
 
 def test_une_valeur_sans_migration_est_signalee(controles: ModuleType) -> None:
@@ -94,6 +97,7 @@ def test_chaque_cle_etrangere_des_modeles_dit_sa_suppression(controles: ModuleTy
     assert contraintes["fk_types_document_balises_balise_id"] == ("f", "c")
     assert contraintes["fk_types_document_balises_type_document_id"] == ("f", "c")
     assert contraintes["fk_analyses_phasage_etude_id_etudes"] == ("f", "c")
+    assert contraintes["fk_dossiers_signature_document_id"] == ("f", "c")
     assert contraintes["pk_etudes"] == ("p", None)
     assert contraintes["ck_etudes_convention_cadre"] == ("c", None)
 

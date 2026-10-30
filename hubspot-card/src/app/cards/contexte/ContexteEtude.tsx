@@ -1,7 +1,7 @@
 /**
  * Contexte React de l'étude affichée par la carte d'étude : ce que ses onglets, ses tableaux de
  * documents et sa génération lisent sans se le faire passer de main en main — drapeaux, types
- * générables, export PDF et son échec par onglet, lien de l'admin.
+ * générables, export PDF et son échec par onglet, actions de signature, lien de l'admin.
  *
  * Fourni par `milieu/EtudeMilieu.tsx` autour de l'état nominal (étude connue), une fois les hooks
  * de la carte montés ; un composant le lit par `useEtude()`. Modèle : `contexts/` de
@@ -12,7 +12,11 @@
 import { createContext, useContext, type ReactNode } from 'react';
 
 import type { ErreurApi } from '../api/client.ts';
-import type { ContexteCarte, TypeGenerable } from '../api/types.ts';
+import type {
+  ActionSignature,
+  ContexteCarte,
+  TypeGenerable,
+} from '../api/types.ts';
 import type { DrapeauxEcriture } from '../drapeaux.ts';
 
 export type Onglet = 'documents' | 'intervenants' | 'phasage' | 'tresorerie';
@@ -39,6 +43,14 @@ export interface ValeurEtude extends Omit<DrapeauxEcriture, 'peutEcrire'> {
   exportPdfEnCours: number | null;
   /** Échec du dernier export, et l'onglet d'où il est parti : il s'y affiche. */
   erreurExport: { onglet: Onglet; erreur: ErreurApi } | null;
+  /**
+   * SIG-04, SIG-08 — envoie, annule ou relance la signature d'un document, depuis sa fenêtre
+   * de confirmation ; `null` au succès, qui la referme, l'erreur sinon, qu'elle affiche.
+   */
+  agirSignature: (
+    action: ActionSignature,
+    documentId: number,
+  ) => Promise<ErreurApi | null>;
   /** HUB-05 — lien de l'étude dans l'admin, servi aux seuls comptes `manage` ; `null` sinon. */
   lienAdmin: string | null;
 }

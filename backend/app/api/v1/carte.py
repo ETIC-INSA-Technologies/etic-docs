@@ -24,8 +24,9 @@ intervenants, resynchronisation) ; `/resume` ne lit que la base.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
@@ -50,7 +51,7 @@ from app.core.db import SessionDb
 from app.core.errors import conflict, forbidden, not_found
 from app.core.horloge import en_utc
 from app.core.natures import CIBLE_INTERVENANT, CIBLE_LIVRABLE
-from app.models import Document, Etude, EtudeJson, Incoherence
+from app.models import Document, DossierSignature, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
     AnalyseCarteOut,
     CarteContexteOut,
@@ -70,7 +71,7 @@ from app.schemas.carte import (
     ResumeCarteOut,
     analyse_carte_out,
 )
-from app.schemas.etude import IdentifiantTransaction, TransactionHubSpotIn
+from app.schemas.etude import DocumentCarteIn, IdentifiantTransaction, TransactionHubSpotIn
 from app.schemas.frais import FraisCarteIn, FraisCarteLectureIn, FraisOut
 from app.schemas.generation import (
     AcompteGenerationCarteIn,
@@ -86,6 +87,7 @@ from app.schemas.generation import (
 )
 from app.schemas.phasage import LienDepotOut
 from app.schemas.retribution import FenetreRetributionOut, RetributionCarteIn
+from app.schemas.signature import ApercuSignatureOut, SignatureCarteIn
 from app.services import (
     alignement_hubspot,
     analyse_phasage,
@@ -104,6 +106,8 @@ from app.services import (
     synchronisation_action,
 )
 from app.services.generation import correction as correction_generation
+from app.services.signature import envoi as envoi_signature
+from app.services.signature import sortie as sortie_signature
 
 router = APIRouter(prefix="/carte", tags=["carte"])
 
@@ -200,8 +204,12 @@ def _jeh_par_intervenant(payload: Any) -> dict[str, int]:
     }
 
 
+#: Construction d'un document servi, ses lectures faites (`_sortie_documents`).
+SortieDocument = Callable[[Document], DocumentCarteOut]
+
+
 def _intervenants_out(
-    payload: Any, documents_intervenant: Sequence[Document]
+    payload: Any, documents_intervenant: Sequence[Document], sortir: SortieDocument
 ) -> list[IntervenantCarteOut]:
     """Section « Gestion intervenants » (HUB-03) : les personnes, leurs JEH, leurs documents.
 
@@ -220,7 +228,7 @@ def _intervenants_out(
         # ne peut pas l'imposer (`models/document.py`) ; un document qui n'en désigne aucun
         # n'est affichable sous personne, et `_documents_out` le fait compter comme écarté.
         if ligne.hubspot_contact_id:
-            par_contact.setdefault(ligne.hubspot_contact_id, []).append(_document_out(ligne))
+            par_contact.setdefault(ligne.hubspot_contact_id, []).append(sortir(ligne))
     return [
         IntervenantCarteOut(
             hubspot_contact_id=contact,
@@ -238,7 +246,9 @@ def _fraicheur_out(ligne: EtudeJson | None) -> FraicheurCarteOut | None:
     return FraicheurCarteOut(sync_at=en_utc(ligne.sync_at))
 
 
-def _document_out(document: Document) -> DocumentCarteOut:
+def _document_out(
+    document: Document, *, dossiers: Mapping[int, DossierSignature]
+) -> DocumentCarteOut:
     return DocumentCarteOut(
         id=document.id,
         nom_fichier=document.nom_fichier,
@@ -248,8 +258,17 @@ def _document_out(document: Document) -> DocumentCarteOut:
         lien_drive=documents.lien_drive(document.drive_file_id),
         lien_pdf=documents.lien_pdf(document),
         origine=document.origine,  # type: ignore[arg-type]
+        signature=sortie_signature.signature_out(document, dossiers.get(document.id)),
         **avenants.champs_sortie(document),
     )
+
+
+def _sortie_documents(db: Session, lignes: Sequence[Document]) -> SortieDocument:
+    """La construction des documents servis, leurs dossiers de signature lus en une fois (SIG-09).
+    Les actions de signature ne dépendent que de l'état : la carte ne les montre qu'avec
+    `eticdocs.write` (`ecritureOuverte`), et les routes l'exigent."""
+    dossiers = sortie_signature.derniers_dossiers(db, (ligne.id for ligne in lignes))
+    return partial(_document_out, dossiers=dossiers)
 
 
 def _repartir(
@@ -280,7 +299,7 @@ def _repartir(
 
 
 def _livrables_out(
-    payload: Any, documents_livrable: Sequence[Document]
+    payload: Any, documents_livrable: Sequence[Document], sortir: SortieDocument
 ) -> list[LivrableSectionCarteOut]:
     """Section « Livrables » (MET-20) : chaque livrable du JSON et ses documents de livrable.
 
@@ -293,7 +312,7 @@ def _livrables_out(
         # MET-20 : un document de livrable en désigne un ; la base ne peut pas l'imposer, et un
         # document qui n'en désigne aucun fait annoncer une liste incomplète (`_documents_out`).
         if ligne.livrable_id:
-            par_livrable.setdefault(ligne.livrable_id, []).append(_document_out(ligne))
+            par_livrable.setdefault(ligne.livrable_id, []).append(sortir(ligne))
     liste = payload.get("livrables") if isinstance(payload, dict) else None
     sortie: list[LivrableSectionCarteOut] = []
     for numero, livrable in enumerate(liste if isinstance(liste, list) else [], start=1):
@@ -318,6 +337,7 @@ def _livrables_out(
 def _documents_out(
     par_famille: Mapping[str, list[Document]],
     *,
+    sortir: SortieDocument,
     total: int,
     intervenants: Sequence[IntervenantCarteOut],
     livrables: Sequence[LivrableSectionCarteOut] = (),
@@ -331,7 +351,7 @@ def _documents_out(
     lui fait annoncer une liste incomplète, au lieu de le perdre en silence.
     """
     sections = {
-        famille: [_document_out(ligne) for ligne in par_famille[famille]]
+        famille: [sortir(ligne) for ligne in par_famille[famille]]
         for famille in (
             FAMILLE_COMMERCIAL,
             FAMILLE_CONTRACTUEL,
@@ -414,16 +434,21 @@ def _lire_contexte(db: Session, hubspot_deal_id: str) -> _LectureContexte:
     ligne = etudes_json.chercher(db, etude.id)
     payload = None if ligne is None else ligne.payload
     lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
+    sortir = _sortie_documents(db, lignes)
     documents_intervenant, documents_livrable, par_famille = _repartir(lignes)
-    intervenants = _intervenants_out(payload, documents_intervenant)
-    livrables = _livrables_out(payload, documents_livrable)
+    intervenants = _intervenants_out(payload, documents_intervenant, sortir)
+    livrables = _livrables_out(payload, documents_livrable, sortir)
     return _LectureContexte(
         etude=etude,
         fraicheur=_fraicheur_out(ligne),
         intervenants=intervenants,
         livrables=livrables,
         documents=_documents_out(
-            par_famille, total=total, intervenants=intervenants, livrables=livrables
+            par_famille,
+            sortir=sortir,
+            total=total,
+            intervenants=intervenants,
+            livrables=livrables,
         ),
         types_generables=generation.types_generables(db, etude.type_contrat),
     )
@@ -1164,18 +1189,124 @@ async def exporter_pdf(
     la transaction dans leur corps, et la vérification ci-dessus l'exige de toute façon.
     """
     _exiger(principal, PERMISSION_WRITE)
-    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
-    await run_in_threadpool(_document_de_l_etude, db, etude, donnees.document_id)
+    await _controler_document(db, donnees)
     with chronometrage.mesurer(request, "export_pdf"):
         await generation.exporter_pdf(
             db, document_id=donnees.document_id, principal=principal, request=request
         )
+    return await _contexte_document(db, principal, request, response, donnees, "documents_pdf")
+
+
+@router.post(
+    "/documents/signature/apercu",
+    summary="Signataires d'un envoi en signature, avant confirmation (SIG-02, SIG-04)",
+)
+async def apercu_signature(
+    db: SessionDb, principal: CarteAction, donnees: SignatureCarteIn
+) -> ApercuSignatureOut:
+    """Le président d'ETIC puis la contrepartie, nom et e-mail lus à l'instant, ou ce qui
+    empêche l'envoi pour chacun (`refus`) : ce que la confirmation affiche. Rien n'est écrit.
+
+    `eticdocs.write` requis, comme l'envoi. Refus : ceux de l'aperçu de l'admin
+    (`GET /documents/{id}/signature/apercu`), et `404` pour un document d'une autre étude.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    await _controler_document(db, donnees)
+    document, prevus = await envoi_signature.apercu(db, document_id=donnees.document_id)
+    return sortie_signature.apercu_signature_out(document.id, prevus)
+
+
+@router.post("/documents/signature", summary="Envoie un document en signature (SIG-04)")
+async def envoyer_en_signature(
+    db: SessionDb,
+    principal: CarteAction,
+    request: Request,
+    response: Response,
+    donnees: SignatureCarteIn,
+) -> CarteContexteOut:
+    """Resynchronise l'étude (MET-10), exporte le PDF à jour, crée la demande chez le prestataire
+    et passe le document à `envoye` ; rend le contexte, suivi des signataires compris.
+
+    Refus identiques à ceux de l'admin (`POST /documents/{id}/signature`)."""
+    _exiger(principal, PERMISSION_WRITE)
+    return await _agir_signature(
+        db, principal, request, response, donnees, envoi_signature.envoyer, "signature"
+    )
+
+
+@router.post(
+    "/documents/signature/annulation", summary="Annule l'envoi en signature en cours (SIG-08)"
+)
+async def annuler_signature(
+    db: SessionDb,
+    principal: CarteAction,
+    request: Request,
+    response: Response,
+    donnees: SignatureCarteIn,
+) -> CarteContexteOut:
+    """La demande est abandonnée chez le prestataire, le document revient en `brouillon`.
+    Refus identiques à ceux de l'admin."""
+    _exiger(principal, PERMISSION_WRITE)
+    return await _agir_signature(
+        db, principal, request, response, donnees, envoi_signature.annuler, "signature_annulation"
+    )
+
+
+@router.post("/documents/signature/relance", summary="Relance les signataires d'un envoi (SIG-08)")
+async def relancer_signature(
+    db: SessionDb,
+    principal: CarteAction,
+    request: Request,
+    response: Response,
+    donnees: SignatureCarteIn,
+) -> CarteContexteOut:
+    """Nouvelle notification aux signataires, validité prolongée. Refus identiques à ceux de
+    l'admin."""
+    _exiger(principal, PERMISSION_WRITE)
+    return await _agir_signature(
+        db, principal, request, response, donnees, envoi_signature.relancer, "signature_relance"
+    )
+
+
+async def _controler_document(db: Session, donnees: DocumentCarteIn) -> None:
+    """Garde des actions de la carte sur un document, après `_exiger` (que chaque route garde en
+    tête, contrôle structurel de `tests/test_auth_admin.py`) : l'étude de la transaction, puis
+    le document de cette étude (`404` sinon, `_document_de_l_etude`)."""
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    await run_in_threadpool(_document_de_l_etude, db, etude, donnees.document_id)
+
+
+async def _agir_signature(
+    db: Session,
+    principal: Principal,
+    request: Request,
+    response: Response,
+    donnees: SignatureCarteIn,
+    action: Callable[..., Awaitable[Document]],
+    route: str,
+) -> CarteContexteOut:
+    """Envoi, annulation ou relance (`envoi_signature`) après la garde, puis le contexte."""
+    await _controler_document(db, donnees)
+    with chronometrage.mesurer(request, "signature"):
+        await action(db, document_id=donnees.document_id, principal=principal, request=request)
+    return await _contexte_document(db, principal, request, response, donnees, route)
+
+
+async def _contexte_document(
+    db: Session,
+    principal: Principal,
+    request: Request,
+    response: Response,
+    donnees: DocumentCarteIn,
+    route: str,
+) -> CarteContexteOut:
+    """Le contexte rendu par une action sur un document, comme par toute écriture de la carte."""
     with chronometrage.mesurer(request, "lecture"):
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
     sortie = await _nommer(request, sortie)
-    chronometrage.publier(request, response, route="documents_pdf")
+    chronometrage.publier(request, response, route=route)
     return sortie
 
 

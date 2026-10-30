@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 from app.core import libelles
 from app.core.libelles import libelle
 from app.schemas.common import SORTIE_COMPLETE
+from app.schemas.signature import SignatureDocumentOut
 
 StatutDocument = Literal["brouillon", "envoye", "signe"]
 
@@ -169,8 +170,14 @@ class DocumentGestionOut(AvenantsOut):
         """Origine telle qu'elle s'affiche (`core/libelles.py`)."""
         return libelle(libelles.ORIGINES_DOCUMENT, self.origine)
 
-    #: Statuts d'arrivée admissibles, triés ; vide pour un état final (`signe`).
+    #: Statuts d'arrivée admissibles **à la main**, triés ; vide pour un état final (`signe`), et
+    #: pendant un envoi en signature électronique, que seul le prestataire clôt (SIG-10).
     transitions_possibles: list[StatutDocument]
+
+    #: Signature électronique du document (SIG-09) : dernier envoi, suivi par signataire et
+    #: actions possibles. Nul pour un document qui ne s'envoie pas en signature (PC, type libre)
+    #: et n'a jamais été envoyé.
+    signature: SignatureDocumentOut | None = None
 
 
 class DocumentStatutIn(BaseModel):

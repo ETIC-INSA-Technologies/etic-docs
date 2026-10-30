@@ -65,6 +65,9 @@ KEEPALIVE_SECONDES: Final[float] = 150.0
 SERVICE_HUBSPOT: Final[str] = "hubspot"
 SERVICE_DRIVE: Final[str] = "drive"
 SERVICE_ANNUAIRE: Final[str] = "annuaire"
+#: Prestataire de signature électronique (`integrations/signature/`) : un nom neutre, qui ne
+#: change pas avec le prestataire (INT-06).
+SERVICE_SIGNATURE: Final[str] = "signature"
 
 #: En-têtes d'authentification d'application d'ETIC Members (`AUTHENTICATION.md` §2.2), portés
 #: par le SSO (`auth/etic_members.py`) comme par l'annuaire (`integrations/annuaire.py`).

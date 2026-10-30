@@ -18,7 +18,7 @@ import {
   simulerApi,
 } from "../test/rendu";
 import { libelleStatut } from "../lib/libelles";
-import type { Document } from "../types/api";
+import type { ApercuSignature, Document, SignatureDocument } from "../types/api";
 
 function document(id: number, surcharge: Partial<Document> = {}): Document {
   return {
@@ -672,6 +672,242 @@ describe("changement de statut d'un document", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
     expect(appels).toHaveLength(1);
+  });
+});
+
+describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () => {
+  function signature(surcharge: Partial<SignatureDocument> = {}): SignatureDocument {
+    return {
+      statut: null,
+      statut_libelle: null,
+      signataires: [],
+      motif_fin: null,
+      lien_pdf_signe: null,
+      actions: ["envoyer"],
+      ...surcharge,
+    };
+  }
+
+  const APERCU: ApercuSignature = {
+    document_id: 1,
+    envoyable: true,
+    // Dans le désordre : la boîte les range par `ordre`.
+    signataires: [
+      {
+        ordre: 2,
+        role: "signataire",
+        role_libelle: "Signataire",
+        nom: "Claire Client",
+        email: "claire@client.example",
+        refus: null,
+      },
+      {
+        ordre: 1,
+        role: "president",
+        role_libelle: "Président",
+        nom: "Paul Président",
+        email: "president@etic.example",
+        refus: null,
+      },
+    ],
+  };
+
+  /** Faux `/api/v1/documents` : la liste, l'aperçu, et les POST de signature consignés. */
+  function routesSignature(
+    liste: Document[],
+    {
+      apercu = () => reponseJson(APERCU),
+      action = () => reponseJson(liste[0]),
+      posts = [],
+    }: {
+      apercu?: () => Response;
+      action?: () => Response;
+      posts?: string[];
+    } = {},
+  ): [string, (url: string, init?: RequestInit) => Response][] {
+    return [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/signature/apercu", apercu],
+      [
+        "/api/v1/documents",
+        (url, init) => {
+          if (init?.method === "POST") {
+            posts.push(url);
+            return action();
+          }
+          return reponseJson({ items: liste, total: liste.length, limit: 25, offset: 0 });
+        },
+      ],
+    ];
+  }
+
+  it("ne propose que les actions servies par le serveur", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesSignature([
+        document(1, {
+          transitions_possibles: [],
+          signature: signature({ statut: "envoye", actions: ["annuler", "relancer"] }),
+        }),
+        document(2, { transitions_possibles: [], signature: signature({ actions: [] }) }),
+      ]),
+    );
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    const boutonsDe = (nom: string) =>
+      ligneDe(nom)
+        .queryAllByRole("button")
+        .map((bouton) => bouton.textContent);
+    expect(boutonsDe("document-1.pdf")).toEqual(["Relancer les signataires", "Annuler l'envoi"]);
+    expect(boutonsDe("document-2.pdf")).toEqual([]);
+  });
+
+  it("confirme l'envoi avec les signataires dans l'ordre, puis l'envoie", async () => {
+    const posts: string[] = [];
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesSignature(
+        [document(1, { transitions_possibles: [], signature: signature() })],
+        { posts },
+      ),
+    );
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Envoyer en signature" }));
+
+    const modale = within(screen.getByRole("dialog"));
+    await modale.findByText("Paul Président · president@etic.example");
+    const roles = modale.getAllByRole("listitem").map((ligne) => ligne.textContent ?? "");
+    expect(roles[0]).toContain("1. Président");
+    expect(roles[1]).toContain("2. Signataire");
+    expect(posts).toEqual([]);
+
+    fireEvent.click(modale.getByRole("button", { name: "Envoyer" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatch(/\/api\/v1\/documents\/1\/signature$/);
+  });
+
+  it("montre le refus d'un signataire et ne propose pas l'envoi", async () => {
+    const refus = "Aucun contact « Signataire » n'est associé à la transaction.";
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesSignature([document(1, { transitions_possibles: [], signature: signature() })], {
+        apercu: () =>
+          reponseJson({
+            ...APERCU,
+            envoyable: false,
+            signataires: [
+              APERCU.signataires[1],
+              { ...APERCU.signataires[0], nom: null, email: null, refus },
+            ],
+          }),
+      }),
+    );
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Envoyer en signature" }));
+
+    const modale = within(screen.getByRole("dialog"));
+    expect(await modale.findByText(refus)).toBeDefined();
+    expect(modale.queryByRole("button", { name: "Envoyer" })).toBeNull();
+  });
+
+  it("nomme l'intervenant avant de confirmer une action de signature", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/etudes", etudesParNumero],
+      ...routesSignature([
+        document(1, {
+          nom_fichier: "rm.pdf",
+          hubspot_contact_id: "101",
+          transitions_possibles: [],
+          signature: signature({ statut: "envoye", actions: ["relancer"] }),
+        }),
+      ]),
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("rm.pdf");
+    fireEvent.click(ligneDe("rm.pdf").getByRole("button", { name: "Relancer les signataires" }));
+
+    const modale = within(screen.getByRole("dialog"));
+    expect(modale.getByText("Intervenant")).toBeDefined();
+    expect(await modale.findByText("Zoé Martin")).toBeDefined();
+  });
+
+  it("garde la boîte ouverte sur un refus du serveur, son message affiché", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesSignature(
+        [
+          document(1, {
+            transitions_possibles: [],
+            signature: signature({ statut: "envoye", actions: ["annuler"] }),
+          }),
+        ],
+        {
+          action: () =>
+            reponseErreur("conflict", 409, { raison: "signature_terminee" }),
+        },
+      ),
+    );
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Annuler l'envoi" }));
+    const modale = within(screen.getByRole("dialog"));
+    fireEvent.click(modale.getByRole("button", { name: "Annuler l'envoi" }));
+
+    expect(await modale.findByText("Refus : conflict.")).toBeDefined();
+    expect(screen.getByRole("dialog")).toBeDefined();
+  });
+
+  it("affiche le suivi, le motif d'un retour en brouillon et le PDF signé", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesSignature([
+        document(1, {
+          transitions_possibles: [],
+          signature: signature({
+            statut: "refuse",
+            statut_libelle: "Refusé",
+            motif_fin: "Claire Client a refusé de signer.",
+            lien_pdf_signe: "https://drive.google.com/open?id=signe",
+            signataires: [
+              {
+                ordre: 2,
+                role: "signataire",
+                role_libelle: "Signataire",
+                statut: "refuse",
+                statut_libelle: "refusé",
+                horodatage: null,
+              },
+              {
+                ordre: 1,
+                role: "president",
+                role_libelle: "Président",
+                statut: "en_attente",
+                statut_libelle: "en attente",
+                horodatage: null,
+              },
+            ],
+          }),
+        }),
+      ]),
+    );
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    const ligne = ligneDe("document-1.pdf");
+    expect(ligne.getByText("Président : en attente · Signataire : refusé")).toBeDefined();
+    expect(ligne.getByText("Refusé : Claire Client a refusé de signer.")).toBeDefined();
+    expect(ligne.getByRole("link", { name: /PDF signé/ }).getAttribute("href")).toBe(
+      "https://drive.google.com/open?id=signe",
+    );
   });
 });
 

@@ -63,7 +63,9 @@ from app.integrations.hubspot import (
     vider_cache_proprietaires,
 )
 from app.integrations.ia.factice import FournisseurIAFactice
+from app.integrations.signature import FACTICE_PARTAGE
 from app.integrations.signature.factice import FournisseurSignatureFactice
+from app.integrations.signature.liveconsent import vider_cache_jeton_liveconsent
 from app.main import create_app
 from app.models import Base, Document, Etude, EvenementAudit, LiaisonCompte, TypeDocument
 from app.services import analyse_phasage, parametres, statuts_document
@@ -77,10 +79,9 @@ from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive
 # États globaux (`ARCHITECTURE.md` §11)
 # --------------------------------------------------------------------------------------
 
-#: Instance unique du fournisseur de signature factice (INT-06). Le `Protocol` n'impose pas
-#: de constructeur : un singleton purgé entre deux tests reproduit la façon dont un vrai
-#: fournisseur serait câblé, tout en restant réinitialisable.
-FOURNISSEUR_SIGNATURE = FournisseurSignatureFactice()
+#: Instance unique du fournisseur de signature factice (INT-06) : celle que sert la fabrique
+#: `fournisseur_signature()` en dev, purgée entre deux tests.
+FOURNISSEUR_SIGNATURE: FournisseurSignatureFactice = FACTICE_PARTAGE
 
 
 def _purger_etats_globaux() -> None:
@@ -102,6 +103,7 @@ def _purger_etats_globaux() -> None:
     reinitialiser_client_docs_slides()
     installer_correspondance(CorrespondanceHubSpot())
     FOURNISSEUR_SIGNATURE.reinitialiser()
+    vider_cache_jeton_liveconsent()
     set_correlation_id(None)
 
 

@@ -63,6 +63,9 @@ function ComparaisonUnTemplate({
   const ecrites = new Set(cles.map((cle) => cle.cle));
   const absentes = lecture.data ? balisesType.filter((balise) => !ecrites.has(balise.cle)) : [];
   const constats = lecture.data?.constats ?? [];
+  // SIG-03 — directives de signature absentes d'un type signable : la génération passe, l'envoi
+  // en signature sera refusé. Non bloquant, donc dit à part, sans compter dans la concordance.
+  const constatsSignature = lecture.data?.constats_signature ?? [];
   const aJour =
     aAjouter.length === 0 &&
     inconnues.length === 0 &&
@@ -78,6 +81,17 @@ function ComparaisonUnTemplate({
         onReessayer={() => void lecture.refetch()}
         lignesSquelette={3}
       >
+        {constatsSignature.length > 0 && (
+          <div className="mb-4">
+            <Section titre={`Signature électronique, à compléter (${constatsSignature.length})`}>
+              {constatsSignature.map((constat, rang) => (
+                <li key={`${rang}-${constat.message}`} className="px-3 py-2 text-sm text-warn">
+                  {constat.message}
+                </li>
+              ))}
+            </Section>
+          </div>
+        )}
         {aJour ? (
           <p role="status" className="text-sm text-ok">
             Le template et les balises du type concordent ({cles.length} balise

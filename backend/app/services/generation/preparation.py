@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
@@ -294,6 +294,30 @@ def _est_brouillon_genere(document: Document) -> bool:
     )
 
 
+def conditions_meme_cible(
+    *,
+    etude_id: int,
+    type_document_id: int,
+    hubspot_contact_id: str | None,
+    document_parent_id: int | None,
+    livrable_id: str | None,
+) -> tuple[ColumnElement[bool], ...]:
+    """Les conditions (sur `Document`) de la **cible** d'une génération (GEN-06) : mêmes étude,
+    type, intervenant, document d'origine et livrable. Partagées par la recherche du document à
+    régénérer (`_document_de_meme_type`) et le refus d'une génération dont la cible est en
+    cours de signature (`ecriture._refuser_si_signature_en_cours`)."""
+    return (
+        Document.etude_id == etude_id,
+        Document.type_document_id == type_document_id,
+        # `== None` est compilé en `IS NULL` par SQLAlchemy : un document d'étude, qui ne
+        # désigne personne, se retrouve donc bien — un `= NULL` littéral n'aurait jamais
+        # rien rendu, et aucune CE ne se serait jamais régénérée.
+        Document.hubspot_contact_id == hubspot_contact_id,
+        Document.document_parent_id == document_parent_id,
+        Document.livrable_id == livrable_id,
+    )
+
+
 def _document_de_meme_type(
     db: Session,
     *,
@@ -325,14 +349,13 @@ def _document_de_meme_type(
     requete = (
         select(Document)
         .where(
-            Document.etude_id == etude_id,
-            Document.type_document_id == type_document_id,
-            # `== None` est compilé en `IS NULL` par SQLAlchemy : un document d'étude, qui ne
-            # désigne personne, se retrouve donc bien — un `= NULL` littéral n'aurait jamais
-            # rien rendu, et aucune CE ne se serait jamais régénérée.
-            Document.hubspot_contact_id == hubspot_contact_id,
-            Document.document_parent_id == document_parent_id,
-            Document.livrable_id == livrable_id,
+            *conditions_meme_cible(
+                etude_id=etude_id,
+                type_document_id=type_document_id,
+                hubspot_contact_id=hubspot_contact_id,
+                document_parent_id=document_parent_id,
+                livrable_id=livrable_id,
+            )
         )
         # Les avenants que `_regeneration` suggère (`avenants.types_possibles`), templates par
         # contrat compris : lus ici, dans l'exécuteur, plutôt que paresseusement sur la boucle

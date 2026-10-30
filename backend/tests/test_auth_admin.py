@@ -226,7 +226,12 @@ def test_auth01_callback_refuse_un_state_absent(client) -> None:
 #: rattaché à une étude et à un membre. Cette dernière est nommée route par route, et non par
 #: préfixe : le reste de `/api/v1/phasage` **est** l'admin (ADM-06) et doit garder `manage`.
 PREFIXES_HORS_ADMIN = ("/api/v1/auth", "/api/v1/carte")
-ROUTES_HORS_ADMIN = ("/api/v1/phasage/depot",)
+ROUTES_HORS_ADMIN = (
+    "/api/v1/phasage/depot",
+    # Rappel du prestataire de signature (SIG-05) : anonyme, il ne fait que déclencher la
+    # relecture du statut chez le prestataire, jamais une écriture sur sa parole.
+    "/api/v1/signature/retour/{jeton}",
+)
 
 
 def _gardes(dependant: Dependant) -> set[str]:

@@ -124,11 +124,10 @@ def libelle_hubspot(role_metier: str) -> str:
 
     Exemple : `libelle_hubspot("signataire")` → `"Signataire"`.
 
-    Ne désigne aucun contact : la génération reçoit les siens par leur **rôle métier**, déjà
-    résolu dans le contexte d'étude par la traduction **entrante** (`role_metier_connu`). Elle
-    ne sert qu'à citer le libellé à associer quand un contact manque (`resolution_balises`).
-    TODO(Lot 3 — INT-06, §7.4) : l'envoi en signature s'en servira pour demander à HubSpot les
-    contacts d'un libellé donné.
+    Ne désigne aucun contact : la génération et l'envoi en signature reçoivent les leurs par
+    leur **rôle métier**, résolu par la traduction **entrante** (`role_metier_connu`). Elle ne
+    sert qu'à citer le libellé à associer quand un contact manque ou manque d'e-mail
+    (`resolution_balises.contact_unique`, `services/signature/envoi.py`).
     """
     try:
         return _ROLE_VERS_LIBELLE[role_metier]

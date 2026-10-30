@@ -7,6 +7,8 @@ tous les endpoints metier. `/health` est monte a la racine (DEP-01).
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -45,6 +47,7 @@ from app.integrations.base import (
 from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
 from app.schemas.common import HealthOut
 from app.services import analyse_phasage, correspondance_hubspot
+from app.services.signature import suivi as suivi_signature
 
 logger = logging.getLogger(__name__)
 
@@ -233,10 +236,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Noms propres au portail HubSpot (`hubspot.*`) : relus en base et mis en vigueur avant la
     # première requête — le client HubSpot les lit sans session.
     await run_in_threadpool(correspondance_hubspot.charger_au_demarrage)
+    # SIG-05 : balayage de secours des dossiers de signature ouverts, qui rattrape un rappel
+    # perdu. Aucun quand la signature est desactivee, ni dans la suite de tests (periode nulle).
+    balayage = suivi_signature.demarrer_balayage()
 
     try:
         yield
     finally:
+        if balayage is not None:
+            balayage.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await balayage
         # Pool de connexions vers ETIC Members (`integrations/base.py::client_http_partage`).
         await fermer_clients_partages()
         logger.info("arret")

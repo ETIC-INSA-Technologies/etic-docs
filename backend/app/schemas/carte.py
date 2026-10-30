@@ -37,6 +37,7 @@ from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
 from app.schemas.incoherence import ActionMet10, LigneComparaison
 from app.schemas.phasage import AnalyseBaseOut, RepartitionIn, champs_analyse
+from app.schemas.signature import SignatureDocumentOut
 
 
 class EtudeCarteOut(BaseModel):
@@ -84,6 +85,11 @@ class DocumentCarteOut(AvenantsOut):
     #: Ce qui a fait entrer le fichier dans ETIC Docs. Seul un document `genere` s'exporte en
     #: PDF (GEN-05) : c'est ce champ qui décide de l'action « Exporter en PDF » de HUB-10.
     origine: OrigineDocument
+
+    #: Signature électronique (SIG-09) : dernier envoi, suivi par signataire, lien du PDF signé
+    #: et actions possibles — « Envoyer en signature », « Annuler l'envoi », « Relancer ». Nul
+    #: pour un document qui ne s'envoie pas en signature et n'a jamais été envoyé.
+    signature: SignatureDocumentOut | None
 
     @computed_field  # type: ignore[prop-decorator]
     @property

@@ -26,7 +26,7 @@ from app.schemas.corrections import (
     DemandePhasesOut,
 )
 from app.schemas.document import DocumentGestionOut, StatutDocument, TypeAvenantOut
-from app.schemas.etude import IdentifiantTransaction, IncoherencePrevue
+from app.schemas.etude import DocumentCarteIn, IdentifiantTransaction, IncoherencePrevue
 from app.schemas.etude_json.v4 import PourcentageAcompte, TypeClient
 from app.schemas.type_document import CibleDocument, FamilleDocument
 
@@ -429,17 +429,8 @@ class TypeClientGenerationCarteIn(ApercuGenerationCarteIn):
     type_client: TypeClient
 
 
-class ExportPdfCarteIn(BaseModel):
-    """Export PDF demandé depuis la carte (HUB-10).
-
-    La transaction accompagne le document : la carte d'une transaction n'agit que sur les
-    documents de **son** étude, et c'est le serveur qui le vérifie.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    hubspot_deal_id: IdentifiantTransaction
-    document_id: int = Field(ge=1)
+class ExportPdfCarteIn(DocumentCarteIn):
+    """Export PDF demandé depuis la carte (HUB-10) ; appartenance contrôlée (`DocumentCarteIn`)."""
 
 
 # --- Correction des phases et des livrables (GEN-17) ------------------------------------

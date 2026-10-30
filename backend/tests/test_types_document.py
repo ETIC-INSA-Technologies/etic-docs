@@ -802,6 +802,39 @@ def test_adm03_les_balises_d_un_type_inconnu_repondent_404(client, entetes_manag
 # --- Balises écrites dans le template (ADM-03, §15.15) ----------------------------------
 
 
+@pytest.mark.parametrize(
+    ("texte", "manquantes"),
+    [
+        ("Étude {{numero}}.", ["president", "recipient"]),
+        ("Étude {{numero}}. {{#signature president}}", ["recipient"]),
+        ("{{#signature president}} {{ #signature recipient }}", []),
+    ],
+)
+def test_sig03_le_template_d_un_type_signable_signale_ses_directives_manquantes(
+    client, entetes_manage, type_reference, drive_simule, docs_slides_simule, texte, manquantes
+):
+    """Constat **à part**, non bloquant (SIG-03) : la génération passe, l'envoi sera refusé. Les
+    directives ne sont pas des balises : elles ne figurent pas parmi les clés."""
+    type_document = type_reference(
+        "CE",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle CE", racine=RACINE_DRIVE, texte=texte
+        ),
+    )
+
+    reponse = client.get(f"{RACINE}/{type_document.id}/balises-template", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["constats"] == []
+    assert [c["code"] for c in corps["constats_signature"]] == ["signature_absente"] * len(
+        manquantes
+    )
+    for constat, role in zip(corps["constats_signature"], manquantes, strict=True):
+        assert f"{{{{#signature {role}}}}}" in constat["message"]
+    assert all("signature" not in cle["cle"] for cle in corps["cles"])
+
+
 def test_adm03_les_balises_du_template_sont_confrontees_au_referentiel(
     client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
 ):
@@ -828,6 +861,8 @@ def test_adm03_les_balises_du_template_sont_confrontees_au_referentiel(
             {"cle": "inconnue", "balise_id": None},
         ],
         "constats": [],
+        # Type libre : rien ne l'envoie en signature, aucune directive ne lui manque (SIG-03).
+        "constats_signature": [],
     }
     assert drive_simule.parametres("copy") == []
     assert list(evenements_audit(db)) == []

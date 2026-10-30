@@ -81,6 +81,19 @@ class TransactionHubSpotIn(BaseModel):
     hubspot_deal_id: IdentifiantTransaction
 
 
+class DocumentCarteIn(BaseModel):
+    """Action de la carte sur un document de l'étude : export PDF, signature (base commune).
+
+    La transaction accompagne le document : la carte d'une transaction n'agit que sur les
+    documents de **son** étude, et c'est le serveur qui le vérifie.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    hubspot_deal_id: IdentifiantTransaction
+    document_id: int = Field(ge=1)
+
+
 class FraicheurOut(BaseModel):
     """Fraîcheur du JSON d'étude (MET-08) — affichée par la carte (HUB-04)."""
 

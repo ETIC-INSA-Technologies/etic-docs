@@ -34,6 +34,7 @@ from app.models.document import INDEX_BROUILLON_GENERE
 from app.services import (
     audit,
     avenants,
+    documents,
     nommage,
     resolution_balises,
     statuts_document,
@@ -42,6 +43,7 @@ from app.services import (
 from app.services.generation.preparation import (
     Preparation,
     Regeneration,
+    conditions_meme_cible,
     manquante_condition,
     preparer,
     refus_zone_trop_petite,
@@ -121,6 +123,33 @@ def _refus_confirmation(regeneration: Regeneration) -> AppError:
         statut=regeneration.document.statut,
         avenant=None if avenant is None else avenant.model_dump(),
     )
+
+
+def _refuser_si_signature_en_cours(db: Session, preparation: Preparation) -> None:
+    """`409 signature_en_cours` si un document de la même cible — mêmes étude, type, intervenant,
+    livrable et document d'origine que la régénération (GEN-06) — attend ses signatures.
+
+    Un dossier ouvert ne finit pas toujours signé : refusé, expiré ou annulé, son document
+    revient en brouillon. Un brouillon généré entre-temps pour la même cible heurterait alors
+    `uq_documents_brouillon_genere` au retour ; la génération attend donc la fin du dossier.
+
+    Contrôlé avant la copie seulement : un dossier ne s'ouvre que sur un brouillon généré de la
+    cible, que la préparation aurait retenu pour le remplacer — s'il s'ouvre pendant la copie,
+    `_verrouiller_brouillon` refuse au référencement (`brouillon_modifie`).
+    """
+    parent = preparation.parent
+    document_id = documents.document_en_signature(
+        db,
+        *conditions_meme_cible(
+            etude_id=preparation.etude.id,
+            type_document_id=preparation.type_document.id,
+            hubspot_contact_id=preparation.hubspot_contact_id,
+            document_parent_id=None if parent is None else parent.id,
+            livrable_id=preparation.livrable_id,
+        ),
+    )
+    if document_id is not None:
+        raise documents.refus_signature_en_cours(document_id)
 
 
 def _refuser_avant_copie(preparation: Preparation, *, confirmation: bool) -> None:
@@ -649,6 +678,8 @@ async def generer(
     - `409 donnees_manquantes` — la liste de GEN-04, avec l'endroit où corriger chacune, y
       compris ce que les éléments des listes laissent manquer à la composition, rejouée à blanc
       sur le template (`preparation.composer_a_blanc`) ;
+    - `409 signature_en_cours` — un document de la même cible attend ses signatures
+      électroniques (`_refuser_si_signature_en_cours`) ;
     - `422` sur `confirmation` — régénération d'un document envoyé ou signé (GEN-06) ;
     - pour un avenant (§15.14) : `422` sur `document_parent_id`, `404` parent hors de l'étude,
       `409 document_parent_non_signe` (`services/avenants.py::verifier_parent`).
@@ -677,6 +708,7 @@ async def generer(
         docs_slides=docs_slides,
         request=request,
     )
+    await run_in_threadpool(_refuser_si_signature_en_cours, db, preparation)
     _refuser_avant_copie(preparation, confirmation=confirmation)
 
     regeneration = preparation.regeneration

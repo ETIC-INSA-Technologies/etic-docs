@@ -79,6 +79,8 @@ VARIABLES: Final[dict[str, str]] = {
     "GOOGLE_SHARED_DRIVE_ID": "drive-partage-de-la-suite-de-tests",
     "EXTERNAL_TIMEOUT_SECONDS": "2",
     "EXTERNAL_MAX_RETRIES": "0",
+    # Pas de balayage des dossiers de signature en tâche de fond : un test l'appelle lui-même.
+    "SIGNATURE_BALAYAGE_MINUTES": "0",
 }
 
 # Écrasement volontaire (et non `setdefault`) : l'environnement du poste de développement ne

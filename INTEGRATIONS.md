@@ -940,32 +940,176 @@ domaine, ce qui est sans commune mesure avec le besoin.
 
 ## 4. Signature électronique — LiveConsent
 
-**Lot 3** (cahier §3.4, §6.4 — hors périmètre Lot 2, contrainte d'extensibilité). Il n'existe
-**aucun code LiveConsent** dans ce dépôt, aucune variable d'environnement, aucun secret, aucun appel
-réseau, et il n'y en aura pas dans les Lots 1 et 2 (INT-06).
+**Lot 3** (cahier §3.4, §6.4), premier volet : l'envoi en signature. Le **client** est livré et
+testé sur l'API simulée (`respx`, d'après la documentation `https://liveconsent.readme.io/`) ; le
+service (`services/signature/`), les routes, le rappel et le balayage sont livrés et testés sur le
+fournisseur factice ; l'interface de la carte et de l'admin est en cours. Aucun appel au service
+réel n'a encore été fait : les constats sont au §7 (n° 23).
 
-Ce que le socle pose (INT-06) :
+### 4.1 Dispositif (INT-06)
 
 | Élément | Rôle |
 |---|---|
-| `backend/app/integrations/signature/base.py` | `FournisseurSignature` — Protocol **neutre**, indépendant du prestataire — et `StatutSignature` |
-| `backend/app/integrations/signature/factice.py` | Implémentation **factice et testée**, qui prouve que l'abstraction tient |
+| `integrations/signature/base.py` | `FournisseurSignature` — Protocol **neutre** : `envoyer`, `retrouver`, `statut`, `annuler`, `relancer`, `telecharger_signe` —, `StatutSignature`, `StatutSignataire`, `ROLES_SIGNATAIRE`, `SignataireSignature` (rôle métier, ordre, emplacements), `SuiviSignataire` (rôle `None` si le fournisseur n'en rend pas un connu), `DossierSignature.expire_le` (échéance de la demande) |
+| `integrations/signature/liveconsent.py` | `FournisseurSignatureLiveConsent` — seul module qui parle à LiveConsent |
+| `integrations/signature/factice.py` | Double **sans réseau**, celui du développement et des tests |
+| `integrations/signature/__init__.py` | `fournisseur_signature()` : choisit l'un ou l'autre selon `SIGNATURE_FOURNISSEUR` |
 | `services/statuts_document.py` | Machine à états `brouillon` → `envoye` → `signe` (DATA-03), valeurs stockées en ASCII sans accent |
 
-**Pourquoi cette prudence** : les capacités de l'API LiveConsent ne sont pas validées à ce stade
-(risque 14.6). Le choix du prestataire, voire le modèle d'intégration, peut être remis en cause au
-Lot 3. Une abstraction neutre rend ce changement local ; un couplage prématuré le rendrait
-structurel.
+Le domaine ne connaît que l'interface neutre : changer de prestataire reste l'affaire d'une
+classe (risque 14.6). Configuration : `SIGNATURE_FOURNISSEUR` (`liveconsent` ; `aucun`, défaut
+hors dev, désactive l'envoi ; le double `factice`, défaut en dev, est refusé ailleurs au
+démarrage), `LIVECONSENT_API_BASE`, `LIVECONSENT_USERNAME`,
+`LIVECONSENT_DEVELOPER_KEY`, `LIVECONSENT_SECRET_KEY` (`EXPLOITATION.md` §1, `.env.example`).
 
-Quand le Lot 3 commencera, ce document accueillera la section LiveConsent : endpoints, scopes,
-webhooks de retour de statut, et la façon dont un statut externe met à jour `documents.statut`
-(automatisation des statuts, DATA-03). Aux Lots 1 et 2, le statut change à la main, depuis l'admin.
+### 4.2 Authentification
 
-**Date de signature** (cahier §15.16) : `documents.signe_le` existe déjà, mais **présumée** — date
-du passage à `signe` ou de l'import déjà signé (`services/statuts_document.py::signe_le`,
-`DATABASE.md` §4.5) —, et c'est elle qu'impriment les avenants (`avenant.date_origine`). Le Lot 3
-l'écrira depuis `DossierSignature.horodatage` à la place de cette présomption, dans le même
-`UPDATE` que le statut. Les documents signés avant restent datés par présomption.
+`POST {LIVECONSENT_API_BASE}/account/auth/api-secret-key`, corps `{username, developer_key,
+secret_key}` → `{authorization_token, expires_at}` (ISO 8601). Chaque appel porte ensuite deux
+**en-têtes**, `developer_key` et `authorization_token`.
+
+- Le jeton vaut **1 heure**. Il est gardé en mémoire du processus (jamais en base), partagé par les
+  instances, sous un verrou asyncio : des appels simultanés ne déclenchent qu'une authentification.
+- Renouvelé **4 minutes** avant `expires_at` : LiveConsent rend le **même** jeton tant qu'il lui
+  reste plus de 5 minutes, et recommande de se réauthentifier environ 4 minutes avant l'échéance.
+- Un `401` sur un appel jette le jeton et rejoue l'appel **une** fois avec un jeton neuf — sûr même
+  pour une création, un `401` n'ayant rien consommé.
+- Un `403` à l'authentification est un refus d'adresse IP pour la clé : code `acces_refuse`,
+  message qui dit de faire autoriser l'IP du VPS par le support LiveConsent.
+
+### 4.3 Opérations
+
+| Opération | Appel LiveConsent | Rejeu |
+|---|---|---|
+| `envoyer` | `POST /createrequest` — `request` : `request_name`, `signatures_order=true`, `unique_submit_id` (référence du dossier côté ETIC Docs), `request_callback_url` (HTTPS, 240 caractères au plus), `request_custom` (id du document) ; `documents` : un PDF en `base64` ; `recipients` : `firstname`, `lastname`, `email`, `phone` s'il est connu, `code_delivery=email`, `recipient_unique_id` = **rôle métier** (`president`, `signataire`, `intervenant` — jamais l'e-mail), `order` ; `signatures` : une par emplacement, `signature_page_number`, `coordinates_type=pdf`, `signature_position` `"x,y"` en points arrondis → `201 {request_id}` | **jamais** : une création est facturée |
+| `retrouver` | `GET /request/status`, en-têtes `request_id` = référence du dossier et `request_id_type=unique_submit_id` → `request_id`, puis `statut()` ; `404` → absente (`None`) ; toute autre défaillance lève — l'absence n'est jamais présumée | oui (lectures) |
+| `statut` | `GET /request/status` et `GET /request/recipientsstatus`, lancés ensemble, identifiant en en-tête `request_id` | oui (lectures) |
+| `annuler` | `POST /request/abandon` `{request_id, send_notification: true}` — le motif reste chez ETIC Docs. Succès HTTP = abandon fait ; l'état rendu est relu par `statut()` (la réponse n'est pas tenue de porter `request_status`), ou vaut `annule` si la relecture échoue | jamais |
+| `relancer` | `POST /request/addextratime` `{request_id, send_notification: true}` : prolonge la demande et renotifie les signataires. Succès HTTP = prolongation faite ; `expire_date`, si la réponse le porte, devient `expire_le` ; état relu par `statut()` | jamais : chaque appel renvoie un e-mail |
+| `telecharger_signe` | `GET /request/documents`, en-têtes `request_id`, `download_type=base64` → `archive_content` (zip en base64) : le **seul** PDF de l'archive est extrait par blocs, 50 Mo au plus | oui |
+| `telecharger_certificat` (hors Protocol) | `GET /request/certificates`, mêmes en-têtes, `language=fr` → certificat de preuve, extrait de même | oui |
+
+Délai des appels qui transportent un PDF (création, archives) : 30 s ; les autres gardent
+`EXTERNAL_TIMEOUT_SECONDS`. Tous sont bornés par le budget de rejeu des appels interactifs.
+
+### 4.4 Correspondance des statuts
+
+| `request_status` | Libellé LiveConsent | `StatutSignature` |
+|---|---|---|
+| 2 | `REQUEST_DRAFT` | `brouillon` |
+| 3 | `REQUEST_ACCEPTED` (tout est signé) | `signe` |
+| 4 | `REQUEST_LIVE` (signatures attendues) | `envoye` |
+| 5 | `REQUEST_CANCELED` (annulée par ETIC) | `annule` |
+| 6 | `REQUEST_REJECTED` (refusée par un destinataire) | `refuse` |
+| 7 | `REQUEST_EXPIRED` | `expire` |
+
+| `recipient_status` | Libellé LiveConsent | `StatutSignataire` |
+|---|---|---|
+| 1 | `RECIPIENT_TREATED` (pas encore sollicité : son tour n'est pas venu) | `en_attente` |
+| 2 | `RECIPIENT_SENT` | `envoye` |
+| 3 | `RECIPIENT_OPENED` | `ouvert` |
+| 4 | `RECIPIENT_SIGNED` | `signe` |
+| 5 | `RECIPIENT_REJECTED` | `refuse` |
+
+`request_status_date` devient `DossierSignature.horodatage` (pour `3`, la date de la dernière
+signature). Un statut inconnu est une `IntegrationError` `invalid_response`, jamais un statut
+deviné. Le suivi par signataire (`SuiviSignataire`) garde l'ordre, le rôle, le statut et la date,
+**jamais l'e-mail** que LiveConsent renvoie (MET-18) ; l'ordre est le rang dans la réponse, qui ne
+porte pas de champ `order` (§7 n° 23). Le rôle est le `recipient_unique_id` s'il est l'un des
+rôles métier, sinon `None` : le service le rattache alors, par l'ordre, au rôle enregistré à
+l'envoi (`services/signature/suivi.normaliser`), ou écarte le signataire du suivi — jamais un
+rôle inventé en base.
+
+### 4.5 Rappel (callback) et sa sécurité
+
+LiveConsent appelle `request_callback_url` en **GET** à chaque événement, avec `requestId`,
+`status`, `recipientEmail`, `eventDate`… en query string, et attend la réponse exacte `OK`. Sans
+elle, il réessaie après 5, 15, 30, 60 puis 90 minutes, puis abandonne ce rappel **et les suivants**
+de la demande. Le rappel **n'est ni signé ni authentifié** (seule une restriction par IP est
+proposée). D'où deux règles :
+
+- **Jeton dans l'URL** : chaque dossier a sa propre adresse de rappel,
+  `{ADMIN_BASE_URL}/api/v1/signature/retour/{jeton}` — l'API est servie sous le domaine de l'admin
+  (`EXPLOITATION.md` §1, routage `/api`) —, avec un jeton aléatoire (`secrets.token_urlsafe(32)`,
+  43 caractères) dont seule l'**empreinte SHA-256** est stockée
+  (`dossiers_signature.jeton_retour_empreinte`). Un jeton inconnu est ignoré.
+- **Relecture du statut** : le contenu du rappel n'est jamais cru. Il ne sert que de signal : le
+  service relit l'état par `statut()` (`GET /request/status`), qui seul fait foi. Un rappel forgé
+  avec un jeton valide ne peut donc que déclencher une relecture.
+
+La route (`api/v1/signature.py`) répond `OK` en `text/plain` **tout de suite et quel que soit le
+jeton**, puis traite en tâche de fond (`BackgroundTasks` → `services/signature/suivi.py::
+traiter_rappel` → `appliquer_statut`) : un rappel n'attend ni le prestataire ni le Drive, et la
+réponse ne dit pas si un jeton existe. Débit limité (`core/limitation_debit.py::REGLES_DEBIT`) :
+30 par minute et par IP ; 120 au total, mais **pour les jetons connus seuls** — un jeton inconnu
+est décompté à part, 5 par minute et par IP, et ne consomme rien du global : une rafale de
+jetons au hasard, même depuis plusieurs IP, ne fait pas refuser les vrais rappels.
+
+**Balayage de secours** (`suivi.boucle_balayage`) : une tâche asyncio lancée par
+`main.py::lifespan` relit toutes les `SIGNATURE_BALAYAGE_MINUTES` (60 par défaut) chaque dossier
+ouvert du fournisseur câblé, par le même `appliquer_statut`. Elle rattrape un rappel perdu ou
+abandonné par LiveConsent, et un dépôt Drive en panne (le dossier reste ouvert jusqu'au dépôt
+réussi). Annulée à l'arrêt ; absente quand la signature est désactivée (`aucun`) et dans la suite
+de tests (`0`). Le service tourne en un seul processus (Dockerfile) : une seule boucle. Un rappel
+et le balayage simultanés ne closent le dossier qu'une fois — clôture par `UPDATE` conditionnel
+sur `statut = 'envoye'` ; le perdant met à la corbeille les fichiers qu'il a déposés.
+
+**Envoi au sort incertain** (`services/signature/envoi.py`) : la création échoue sans refus net
+(délai dépassé, erreur réseau, `5xx`) — la demande a pu être créée, et facturée. Le service la
+cherche par sa référence (`retrouver`, l'`id` du dossier passé en `unique_submit_id`) : trouvée,
+l'envoi se termine normalement ; absente, le dossier est supprimé ; recherche en échec, le
+dossier reste ouvert sans identifiant externe, et l'utilisateur lit un `502` qui lui dit de ne
+pas renvoyer. Un refus net (`4xx`, dont `credits_insuffisants`) supprime le dossier sans
+recherche. **Envoi interrompu** : un dossier ouvert resté sans identifiant au-delà de 10 minutes
+(arrêt du service pendant l'envoi, recherche en échec, compensation ratée) est repris par le
+balayage, par la même recherche — trouvé, il est rattaché (document `envoye`, audit système
+`document.signature_envoi` marqué `repris`) puis suivi ; absent, il est clos `annule`, motif
+« Envoi interrompu », document au brouillon, audit système. L'annulation d'un tel dossier fait
+de même, plutôt qu'un `409` sans fin. **Prestataire changé** (`SIGNATURE_FOURNISSEUR` modifié
+avec des dossiers ouverts) : la relance d'un dossier de l'ancien prestataire est refusée
+(`409 fournisseur_change`) ; son annulation le clôt localement, sans appel, et rend le document
+au brouillon — la demande reste à vérifier chez l'ancien prestataire.
+
+**Issue appliquée** (`appliquer_statut`) : dossier encore ouvert → suivi par signataire mis à
+jour s'il a changé ; `signe` → PDF signé (`telecharger_signe`) et certificat (`telecharger_certificat`,
+propre à LiveConsent : aucun échec, au téléchargement ou au dépôt, n'empêche la clôture — il est
+journalisé), téléchargés ensemble puis déposés
+ensemble dans le dossier Drive du document sous
+`<nom> - signé.pdf` et `<nom> - certificat.pdf`, puis document `envoye → signe` daté de la
+dernière signature (§4.7), audit `document.signature_signe` (acteur système) ; `refuse`,
+`expire`, `annule` → document `envoye → brouillon`, `motif_fin` rédigé, audit
+`document.signature_echec`.
+
+### 4.6 Erreurs, journalisation
+
+Toute défaillance est une `IntegrationError(service="signature")` (`SERVICE_SIGNATURE`),
+traduite au bord en `502` (NFR-06), sauf deux que le service d'envoi traduit en `409` métier :
+`credits_insuffisants` (`details.raison`, message du client) et `statut_incompatible` sur une
+annulation ou une relance (`409 signature_terminee`, après application de l'issue relue). Une
+création au sort incertain n'est rendue en erreur qu'après la recherche par référence (§4.5).
+Codes propres à la signature :
+
+| Code | Cause |
+|---|---|
+| `credits_insuffisants` | `412` à la création : crédits épuisés — message explicite, rien n'est créé |
+| `statut_incompatible` | `412` à l'abandon ou à la prolongation : la demande n'est plus en cours (le fournisseur factice rend le même code) |
+| `acces_refuse` | `403` à l'authentification : IP non autorisée pour la clé |
+| `configuration_absente` | identifiants `LIVECONSENT_*` absents (dev), aucun appel |
+| `invalid_request` | demande refusée avant tout appel : aucun signataire, rôle en double, document non PDF, rappel non HTTPS ou trop long |
+| `invalid_response` | réponse hors contrat : statut inconnu, archive illisible, zéro ou plusieurs PDF, PDF trop volumineux |
+
+**Jamais journalisés** : corps de requête ou de réponse, PDF, e-mails, jeton, clés. Les journaux ne
+portent que méthode, chemin, statut et code (`appeler_json`) ; l'identifiant de la demande voyage
+en en-tête, pas dans le chemin.
+
+### 4.7 Date de signature
+
+Cahier §15.16 : `documents.signe_le` est aujourd'hui **présumée** — date du passage à `signe` ou
+de l'import déjà signé (`services/statuts_document.py::signe_le`, `DATABASE.md` §4.5) —, et c'est
+elle qu'impriment les avenants (`avenant.date_origine`). Un document signé par LiveConsent la
+reçoit de `DossierSignature.horodatage` (date de la dernière signature) à la place de cette
+présomption, dans le même `UPDATE` que le statut. Les documents signés avant restent datés par
+présomption.
 
 ---
 
@@ -1171,6 +1315,7 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 20 | Génération composée d'un Google Slides (GEN-10 à GEN-15) — constats que le faux service ne fait pas : (a) `duplicateObject.objectIds` impose l'identifiant des **éléments** d'une diapositive dupliquée (tableau, cadres, cartes), pas seulement le sien, et celui des **enfants** d'un groupe dupliqué (carte « option ») ; (b) la hauteur rendue d'une ligne de tableau suit la `minRowHeight` posée, et le tableau reste dans sa zone ; (c) le style (police, gras, couleur) du texte inséré dans une ligne produite par `insertTableRows` ; (d) la marge interne d'une zone de texte (0,1 pouce par côté supposé) et l'estimation des lignes, sur une description réelle ; (e) une taille de police héritée du thème absente de `textRun.style` ; (f) les notes lues comme le texte de la seule forme `speakerNotesObjectId` (un `deleteText` décalé sinon) ; (g) **grille** : le texte inséré après la première accolade d'une balise de carte en prend le style ; une translation `RELATIVE` déplace un groupe avec ses enfants ; les cartes se lisent dans l'ordre attendu (rangées de haut en bas, chacune de gauche à droite) ; (h) **échéancier** : largeur minimale d'une colonne (32 pt supposés : un `400` sinon) ; les colonnes insérées par `insertTableColumns` prennent le style de la colonne de référence, cellules vides ; une ligne d'échéancier garde la hauteur de la ligne modèle (un libellé qui passe à la ligne décalerait les jalons des lignes suivantes) ; `updatePageElementsZOrder` passe les jalons devant le tableau ; le libellé « S3–S4 » et la date tiennent dans une colonne de 32 pt à la taille de l'en-tête ; (i) **pagination** : `replaceAllText` remplace `{{#page Budget}}` et `{{#continued}}` (accolades et `#` compris) comme une balise ordinaire ; (j) **ligne conditionnelle** (GEN-14, 2026-10-20) : `deleteText` à `cellLocation` et `FIXED_RANGE` retire la seule marque `{{#if …}}` en tête de la première cellule, indices UTF-16 du texte de la cellule ; un `deleteTableRow` posé sur le modèle d'une diapositive répétée avant son `duplicateObject` vaut pour les copies | Première PC et première CE composées sur le Drive (recette du Lot 2) | §3.1, `services/rendus/executeur_slides.py` |
 | 21 | Conditions par élément d'une diapositive répétée (GEN-14, cahier §15.28) — constats que le faux service ne fait pas : (a) les indices de texte d'une forme, lus sur le modèle (`texte_conditionnel.indice_api`), valent sur la forme d'une copie née de `duplicateObject` dans le même lot ; (b) les `deleteText` `FIXED_RANGE` des blocs `{{#if …}}…{{/if}}`, émis de la fin vers le début avant les `replaceAllText` de la page, ne touchent jamais le dernier retour à la ligne de la forme et peuvent retirer celui d'un paragraphe vidé ; (c) `deleteObject` d'un groupe et `deleteTableRow` sur une copie, aux identifiants imposés, après la duplication — les lignes conditionnelles d'une diapositive répétée sont désormais réglées copie par copie, et non plus sur le modèle (point 20) | Première PC ou CE dont la diapositive de phase porte la phrase de recette, composée sur le Drive (recette du Lot 2) | §3.1, `services/rendus/executeur_slides.py`, `services/rendus/texte_conditionnel.py` |
 | 22 | Délais et copie incertaine des appels Google (audit des intégrations du 2026-10-21) — constats que le faux service ne fait pas : (a) **durées réelles** d'une copie, d'un lot de composition de 70 à 105 requêtes et de l'export PDF d'une CE de 40 diapositives, à comparer aux défauts de 20, 20 et 40 s (`GOOGLE_TIMEOUT_*_SECONDS`) — un appel qui en approche la moitié demande de relever le défaut ; (b) `files.copy` garde les `appProperties` passées dans son corps ; (c) une recherche `appProperties has { key='eticdocs_copie' and value='…' }`, `corpora=drive`, voit une copie créée quelques secondes plus tôt (sinon, la copie incertaine n'est trouvée qu'à la deuxième ou troisième recherche, ou pas du tout, et l'avertissement `copie peut-être orpheline` le dit) | Recette du Lot 2 (cahier §13.4, NFR-10) — (a) pendant les générations d'une CE et d'une PC composées, et leur export ; (b) et (c) par une copie dont on lit les `appProperties` puis qu'on recherche | §3.3, `integrations/drive.py` |
+| 23 | **LiveConsent** (Lot 3) — à obtenir ou constater, le client n'ayant parlé qu'à l'API simulée : (a) le tarif associatif de 1 € l'envoi vaut-il pour une demande créée par l'API, l'API est-elle comprise dans l'abonnement, et une demande à deux destinataires compte-t-elle pour un envoi ; (b) un compte de test (URL de base, clé développeur) pour la recette sans envoi payant ; (c) origine et unité de `coordinates_type=pdf` (bas-gauche, en points ?), point que désigne `signature_position` (coin ou centre de la signature) et taille par défaut ; (d) `phone`, marqué obligatoire, peut-il être omis avec `code_delivery=email` (le client ne l'envoie que s'il est connu) ; (e) `recipients_status` rendu dans l'ordre de création (l'ordre du suivi en dépend) ; (f) forme de `archive_checksum` (non vérifiée) et nombre de PDF de l'archive des certificats (un seul attendu) ; (g) adresses IP d'où partent les rappels, et autorisation de l'IP du VPS pour la clé (`403` sinon) ; (h) limite de créations par heure ; (i) recherche par référence (`retrouver`) : `request_id_type=unique_submit_id` passé en **en-tête** comme `request_id` (et non en query string), la réponse porte bien `request_id`, une référence inconnue rend `404` (tout autre code est traité comme une recherche en échec, le dossier restant ouvert pour le balayage) ; (j) corps des réponses de `/request/abandon` et `/request/addextratime` (le client n'en exige rien, et lit `expire_date` s'il y est) | Avant la recette du Lot 3 — (a) à (d), (g) auprès du support LiveConsent ; (e), (f), (h) sur le compte de test | §4, `integrations/signature/liveconsent.py` |
 
 ---
 
@@ -1213,3 +1358,5 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-21 | §2.4 : annuaire v1.1.0 — coordonnées du président lues en un appel, `GET /directory/officers?seats=president` ; `GET /directory/members/{id}` (et `AnnuaireClient.membre()`) n'est plus appelé |
 | 2026-10-27 | §6 : SDK `anthropic` 2.x (`>=2.3,<3`) — version d'API `2026-10-21`, clé en `Authorization: Bearer` ; types employés par l'analyse et le catalogue inchangés |
 | 2026-10-27 | §6.2, §6.3 : modèle par défaut `claude-sonnet-5-5` (au lieu de `claude-opus-5`), d'après un banc de latence ; durée de l'appel (`duree_ms`) dans `ia.analyse` et `ia.analyse.echec`, lignes `phasage.depot` et `phasage.analyse.terminee` (NFR-10) ; après un dépôt, le document n'est plus relu sur le Drive. Effort réglable (`ia.effort`, `low` par défaut), durée de l'analyse servie à l'écran (`duree_analyse_s`) |
+| 2026-10-29 | §4 : contrat LiveConsent du Lot 3 — authentification par clé secrète et jeton d'une heure, opérations (création, statuts, abandon, prolongation, archives), correspondance des statuts, rappel et sa sécurité (jeton dans l'URL, relecture du statut), codes d'erreur ; §7 n° 23 : points à confirmer avec LiveConsent |
+| 2026-10-29 | §4 (relecture de code) : `retrouver` par `unique_submit_id` pour un envoi incertain et la reprise des envois interrompus ; abandon et prolongation sans exiger `request_status`, état relu ; échéance neutre `expire_le` ; rôle d'un signataire jamais inventé ; certificat toléré quelle que soit l'erreur ; prestataire changé ; global du rappel réservé aux jetons connus ; §7 n° 23 (i), (j) |

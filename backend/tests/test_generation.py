@@ -30,6 +30,7 @@ from app.services import audit, types_document
 from tests import VARIABLES
 from tests.aides import (
     appels,
+    dossier_signature,
     erreur,
     evenements_audit,
     lectures_associations_contacts,
@@ -1608,6 +1609,44 @@ def test_gen06_ce_signee_apercu_et_refus_demandent_confirmation_et_avenant_puis_
     assert evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)[-1].details["choix"] == (
         "nouveau"
     ), "après confirmation : journalisé comme un nouveau document"
+
+
+def test_gen06_une_cible_en_cours_de_signature_ne_se_regenere_pas(
+    client,
+    entetes_manage,
+    etude,
+    type_ce,
+    type_rm,
+    drive_simule,
+    docs_slides_simule,
+    db: Session,
+    fixer_retribution,
+):
+    """Un document en signature électronique peut revenir en brouillon (refus, expiration,
+    annulation) : la génération de sa cible attend la fin du dossier, même confirmée — refus
+    avant toute copie. Une autre cible, ou un dossier clos, ne bloquent rien."""
+    fixer_retribution(55)
+    ce = _generer(client, entetes_manage, etude, type_ce).json()
+    _passer_a(client, entetes_manage, ce["id"], "envoye")
+    ouvert = dossier_signature(db.get(Document, ce["id"]))
+    db.add(ouvert)
+    db.commit()
+    drive_simule.appels.clear()
+
+    reponse = _generer(client, entetes_manage, etude, type_ce, confirmation=True)
+
+    details = _erreur(reponse, 409)["details"]
+    assert details == {"raison": "signature_en_cours", "document_id": ce["id"]}
+    assert drive_simule.parametres("copy") == [], "refus avant toute copie"
+    # Une autre cible de la même étude se génère.
+    rm = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
+    assert rm.status_code == 201, rm.text
+
+    # Le dossier clos, la cible se régénère (après confirmation : le document est envoyé).
+    ouvert.statut, ouvert.termine_le = "annule", ouvert.envoye_le
+    db.commit()
+    nouveau = _generer(client, entetes_manage, etude, type_ce, confirmation=True)
+    assert nouveau.status_code == 201, nouveau.text
 
 
 def test_gen06_un_document_seulement_envoye_ne_suggere_pas_d_avenant(

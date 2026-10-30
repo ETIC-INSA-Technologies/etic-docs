@@ -234,13 +234,20 @@ async def lire_balises_template(
     `constats` : ce qui manque ou est mal formé dans les marqueurs de rendu du template (GEN-09)
     — ligne modèle ambiguë, bloc non fermé, condition ou liste inconnue, zone ou légende
     absente. Rien n'est refusé : la génération, elle, refusera ce template tant qu'ils
-    restent."""
+    restent.
+
+    `constats_signature` : les directives de signature (`{{#signature president}}`,
+    `{{#signature recipient}}`) qui manquent au template d'un type signable (SIG-03). Non
+    bloquants : la génération passe, l'envoi en signature sera refusé."""
     type_document = await run_in_threadpool(types_document.obtenir, db, type_document_id)
-    cles, constats = await types_document.controler_template(
+    cles, constats, signatures = await types_document.controler_template(
         type_document, type_contrat=type_contrat
     )
     par_cle = await run_in_threadpool(balises.identifiants_par_cle, db, cles)
     return BalisesTemplateOut(
         cles=[CleTemplateOut(cle=cle, balise_id=par_cle.get(cle)) for cle in cles],
         constats=[ConstatTemplateOut(code=c.code.value, message=c.message) for c in constats],
+        constats_signature=[
+            ConstatTemplateOut(code=c.code.value, message=c.message) for c in signatures
+        ],
     )

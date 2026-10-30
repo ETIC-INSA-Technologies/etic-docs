@@ -68,6 +68,20 @@ def test_met04_les_seize_natures_du_cahier() -> None:
     assert not {"FA", "FI", "FS", "AV"} & set(natures.NATURES)
 
 
+def test_signature_toutes_les_natures_contractuelles_et_intervenant_pas_la_pc() -> None:
+    """Décision de Lino du 2026-10-29 : les familles contractuel et intervenant s'envoient en
+    signature électronique, la PC non, un type libre jamais."""
+    signables = [code for code in natures.CODES_NATURE if natures.nature_signable(code)]
+
+    assert signables == [code for code in natures.CODES_NATURE if code != "PC"]
+    assert {natures.NATURES[code].famille for code in signables} == {
+        "contractuel",
+        "intervenant",
+    }
+    assert not natures.nature_signable(None)
+    assert not natures.nature_signable("FA")
+
+
 def test_met04_une_nature_est_coherente_avec_ses_liens() -> None:
     """Un avenant complète une nature qui reçoit des avenants, de même cible ; il n'en reçoit
     pas lui-même. Les familles sont celles du référentiel."""

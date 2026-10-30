@@ -32,6 +32,10 @@ PROD_VALIDE: dict[str, str] = {
     "GOOGLE_SHARED_DRIVE_ID": "DRIVE-ETIC",
     "ADMIN_BASE_URL": "https://docs.etic-insa.com",
     "CORS_ORIGINS": "https://docs.etic-insa.com",
+    "SIGNATURE_FOURNISSEUR": "liveconsent",
+    "LIVECONSENT_USERNAME": "signature@etic-insa.com",
+    "LIVECONSENT_DEVELOPER_KEY": "cle-developpeur-reelle",
+    "LIVECONSENT_SECRET_KEY": "cle-secrete-reelle",
 }
 
 
@@ -94,6 +98,27 @@ def test_nfr02_une_configuration_de_production_complete_demarre(
         ),
         pytest.param(
             {"ENCRYPTION_KEY": "ab" * 16}, "ENCRYPTION_KEY", id="cle_chiffrement_trop_courte"
+        ),
+        pytest.param(
+            {"SIGNATURE_FOURNISSEUR": "factice"},
+            "SIGNATURE_FOURNISSEUR",
+            id="signature_factice_hors_dev",
+        ),
+        pytest.param(
+            {"LIVECONSENT_SECRET_KEY": ""}, "LIVECONSENT_SECRET_KEY", id="signature_sans_secret"
+        ),
+        pytest.param(
+            {"LIVECONSENT_DEVELOPER_KEY": "CHANGEME_LIVECONSENT_DEVELOPER_KEY"},
+            "LIVECONSENT_DEVELOPER_KEY",
+            id="signature_cle_placeholder",
+        ),
+        pytest.param(
+            {"LIVECONSENT_USERNAME": ""}, "LIVECONSENT_USERNAME", id="signature_sans_compte"
+        ),
+        pytest.param(
+            {"LIVECONSENT_API_BASE": "http://api.liveconsent.com/LCSWS"},
+            "LIVECONSENT_API_BASE",
+            id="signature_en_clair",
         ),
     ],
 )
@@ -256,3 +281,55 @@ def test_nfr02_cle_de_chiffrement_d_exemple_refusee_en_developpement(
         check_startup_configuration(get_settings())
 
     assert "ENCRYPTION_KEY n'est pas de l'hexadecimal" in str(capture.value)
+
+
+def test_signature_factice_sans_identifiants_admise_en_developpement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """En `dev`, le double de signature suffit, sans aucun identifiant du prestataire."""
+    _appliquer(
+        monkeypatch,
+        APP_ENV="dev",
+        AUTH_MODE="mock",
+        CORS_ORIGINS="http://localhost:5173",
+        SIGNATURE_FOURNISSEUR="factice",
+        LIVECONSENT_USERNAME="",
+        LIVECONSENT_DEVELOPER_KEY="",
+        LIVECONSENT_SECRET_KEY="",
+    )
+
+    check_startup_configuration(get_settings())
+
+
+@pytest.mark.parametrize("valeur", [None, "aucun"], ids=["absente", "aucun"])
+def test_signature_non_configuree_demarre_sans_envoi(
+    monkeypatch: pytest.MonkeyPatch, valeur: str | None
+) -> None:
+    """Hors dev, sans fournisseur ni identifiants, la production démarre : l'envoi en signature
+    est seulement désactivé — un push sur `main` ne doit pas attendre les variables LiveConsent."""
+    _appliquer(
+        monkeypatch,
+        LIVECONSENT_USERNAME="",
+        LIVECONSENT_DEVELOPER_KEY="",
+        LIVECONSENT_SECRET_KEY="",
+    )
+    if valeur is None:
+        monkeypatch.delenv("SIGNATURE_FOURNISSEUR")
+    else:
+        monkeypatch.setenv("SIGNATURE_FOURNISSEUR", valeur)
+    get_settings.cache_clear()
+
+    check_startup_configuration(get_settings())
+    assert get_settings().signature_disponible is False
+
+
+def test_signature_aucun_identifiant_dans_le_message_de_refus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Le refus nomme la variable du prestataire, il ne cite pas la valeur des autres."""
+    _appliquer(monkeypatch, LIVECONSENT_SECRET_KEY="")
+
+    with pytest.raises(RuntimeError) as capture:
+        check_startup_configuration(get_settings())
+
+    assert "cle-developpeur-reelle" not in str(capture.value)

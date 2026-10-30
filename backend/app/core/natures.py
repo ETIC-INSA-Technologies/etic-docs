@@ -137,7 +137,12 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         demande_acompte=True,
         corrections=_PHASES_ET_LIVRABLES,
     ),
-    DefinitionNature("NDA", "Accord de confidentialité", FAMILLE_CONTRACTUEL, _SIGNATAIRE),
+    DefinitionNature(
+        "NDA",
+        "Accord de confidentialité",
+        FAMILLE_CONTRACTUEL,
+        _SIGNATAIRE,
+    ),
     DefinitionNature(
         "CE",
         "Convention d'étude",
@@ -148,7 +153,11 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         corrections=_PHASES_ET_LIVRABLES,
     ),
     DefinitionNature(
-        "CC", "Convention cadre", FAMILLE_CONTRACTUEL, _SIGNATAIRE, accepte_avenants=True
+        "CC",
+        "Convention cadre",
+        FAMILLE_CONTRACTUEL,
+        _SIGNATAIRE,
+        accepte_avenants=True,
     ),
     DefinitionNature(
         "BC",
@@ -309,3 +318,17 @@ def porte_numero_intervenant(nature: str | None) -> bool:
     Ses avenants le lisent sur lui."""
     definie = definition(nature)
     return definie is not None and definie.numero_intervenant
+
+
+#: Familles dont toute nature s'envoie en signature électronique (Lot 3, décision de Lino du
+#: 2026-10-29) : contractuel et intervenant — pas la PC, de la famille commerciale.
+_FAMILLES_SIGNABLES: Final[frozenset[str]] = frozenset({FAMILLE_CONTRACTUEL, FAMILLE_INTERVENANT})
+
+
+def nature_signable(nature: str | None) -> bool:
+    """Vrai si un document de cette nature s'envoie en signature électronique (Lot 3) : sa
+    famille — figée par la nature — est contractuelle ou intervenant. Un type libre (`nature`
+    nulle) ne s'envoie jamais — sa famille, choisie librement, ne suffit pas à dire qu'il engage
+    qui que ce soit."""
+    definie = definition(nature)
+    return definie is not None and definie.famille in _FAMILLES_SIGNABLES

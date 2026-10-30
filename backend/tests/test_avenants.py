@@ -459,8 +459,9 @@ def test_l_explorateur_sert_rang_et_types_d_avenant_en_requetes_constantes(
     assert [t["code"] for t in par_id[ce.id]["types_avenant_possibles"]] == ["CEAV"]
     assert par_id[av1.id]["types_avenant_acceptes"] == []
     # Comptage, page, types d'avenant et leurs templates par contrat, avenants des lignes,
-    # documents d'origine et leurs avenants : jamais par ligne.
-    assert len(requetes) == 7, requetes
+    # documents d'origine et leurs avenants, derniers dossiers de signature (SIG-09) : jamais
+    # par ligne.
+    assert len(requetes) == 8, requetes
 
 
 def test_un_type_d_avenant_sans_template_s_importe_mais_ne_se_genere_pas(

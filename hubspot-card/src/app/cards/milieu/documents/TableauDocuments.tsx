@@ -1,21 +1,25 @@
 /**
  * Documents de la carte d'étude (HUB-01, HUB-02, HUB-10, §15.14) : un `Table` à une colonne par
  * information — Type, Document, Statut, PDF — et, en bout de ligne, un menu « … » qui porte les
- * actions secondaires (réexporter, faire un avenant). Les avenants sont rangés sous leur origine.
+ * actions secondaires (réexporter, faire un avenant, envoyer en signature, relancer ou annuler
+ * l'envoi). Les avenants sont rangés sous leur origine. Sous le statut, le suivi de la signature
+ * électronique (SIG-09).
  *
  * Les mêmes cellules servent aux documents d'un intervenant, en lignes compactes dans la colonne
  * Documents de son tableau (`DocumentsCompacts`) ; le statut, le lien Drive et celui du PDF sont
  * ceux de l'aperçu de la barre latérale (`components/CellulesDocument.tsx`, `LienPdf.tsx`).
  *
  * Ce qu'un document propose, le serveur le décide : seul un document `genere` s'exporte (GEN-05),
- * un avenant ne se propose que parmi `types_avenant_possibles`. La carte n'y ajoute que les
- * drapeaux de l'étude (`useEtude()`) : `ecritureOuverte` pour l'export, `generationOuverte` pour
- * l'avenant. Une action fermée n'est pas rendue.
+ * un avenant ne se propose que parmi `types_avenant_possibles`, une action de signature que
+ * parmi `signature.actions`. La carte n'y ajoute que les drapeaux de l'étude (`useEtude()`) :
+ * `ecritureOuverte` pour l'export et la signature, `generationOuverte` pour l'avenant. Une action
+ * fermée n'est pas rendue.
  */
 
 import {
   Dropdown,
   Flex,
+  Link,
   LoadingButton,
   LoadingSpinner,
   Table,
@@ -40,7 +44,9 @@ import {
 } from '../../components/CellulesDocument.tsx';
 import { LienPdf } from '../../components/LienPdf.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
+import { formaterDate } from '../../format.ts';
 import { useFenetreGeneration } from '../generation/FenetreUnique.tsx';
+import { FenetreSignature, LIBELLES_SIGNATURE } from './FenetreSignature.tsx';
 
 interface ProprietesDocument {
   /* Même nom que dans les listes de documents ; aucun accès au DOM n'est en jeu. */
@@ -76,8 +82,52 @@ export function CellulePdf({ document }: ProprietesDocument) {
 }
 
 /**
+ * Le statut du document et, sous lui, le suivi de sa signature électronique (SIG-09) : où en est
+ * chaque signataire (« Président : signé · Signataire : en attente »), le motif d'un retour en
+ * brouillon (refus, expiration, annulation) et le lien du PDF signé.
+ */
+export function StatutEtSignature({ document }: ProprietesDocument) {
+  const signature = document.signature;
+  const signataires = [...(signature?.signataires ?? [])].sort(
+    (a, b) => a.ordre - b.ordre,
+  );
+  const suivi = signataires
+    .map((signataire) => {
+      const date =
+        signataire.statut === 'signe' && signataire.horodatage !== null
+          ? ` le ${formaterDate(signataire.horodatage)}`
+          : '';
+      return `${signataire.role_libelle} : ${signataire.statut_libelle}${date}`;
+    })
+    .join(' · ');
+  // « Refusé : <motif> » — le statut de l'envoi précède son motif, rédigé par le serveur.
+  const motif = signature?.motif_fin
+    ? [signature.statut_libelle, signature.motif_fin]
+        .filter((partie) => partie !== null && partie !== '')
+        .join(' : ')
+    : null;
+  if (suivi === '' && motif === null && !signature?.lien_pdf_signe) {
+    return <StatutDocument document={document} />;
+  }
+  return (
+    <Flex direction="column" gap="flush">
+      <StatutDocument document={document} />
+      {suivi !== '' ? <Text variant="microcopy">{suivi}</Text> : null}
+      {motif !== null ? <Text variant="microcopy">{motif}</Text> : null}
+      {signature?.lien_pdf_signe ? (
+        <Link href={{ url: signature.lien_pdf_signe, external: true }}>
+          PDF signé
+        </Link>
+      ) : null}
+    </Flex>
+  );
+}
+
+/**
  * Menu « … » d'un document : réexporter un PDF déjà produit, faire l'un des avenants que le
- * serveur dit possibles (`types_avenant_possibles`). Rien quand aucune entrée n'est proposée.
+ * serveur dit possibles (`types_avenant_possibles`), envoyer en signature, relancer ou annuler un
+ * envoi — les seules actions que le serveur sert (`signature.actions`), écriture ouverte. Rien
+ * quand aucune entrée n'est proposée.
  */
 export function MenuDocument({ document }: ProprietesDocument) {
   const { ecritureOuverte, generationOuverte, exportPdfEnCours, exporterPdf } =
@@ -90,8 +140,10 @@ export function MenuDocument({ document }: ProprietesDocument) {
     ecritureOuverte &&
     exportPdfEnCours === null;
   const avenants = generationOuverte ? document.types_avenant_possibles : [];
+  // Dans l'ordre du serveur (envoyer ; relancer, annuler), qui ne dépend que de l'état.
+  const signature = ecritureOuverte ? (document.signature?.actions ?? []) : [];
 
-  if (!reexport && avenants.length === 0) {
+  if (!reexport && avenants.length === 0 && signature.length === 0) {
     return null;
   }
   return (
@@ -126,6 +178,15 @@ export function MenuDocument({ document }: ProprietesDocument) {
         >
           {/* Le libellé, pas « avenant » : un bon de commande rectificatif n'en est pas un. */}
           {`Faire un ${type.libelle.toLocaleLowerCase('fr-FR')}`}
+        </Dropdown.ButtonItem>
+      ))}
+      {signature.map((action) => (
+        <Dropdown.ButtonItem
+          key={action}
+          testId={`signature-${action}-${document.id}`}
+          overlay={<FenetreSignature action={action} document={document} />}
+        >
+          {LIBELLES_SIGNATURE[action].entree}
         </Dropdown.ButtonItem>
       ))}
     </Dropdown>
@@ -184,7 +245,7 @@ export function TableauDocuments({
               />
             </TableCell>
             <TableCell width="min">
-              <StatutDocument document={ligne.document} />
+              <StatutEtSignature document={ligne.document} />
             </TableCell>
             <TableCell width="min">
               <CellulePdf document={ligne.document} />
@@ -226,7 +287,7 @@ export function DocumentsCompacts({
             document={ligne.document}
             texte={ligne.document.nom_fichier}
           />
-          <StatutDocument document={ligne.document} />
+          <StatutEtSignature document={ligne.document} />
           <CellulePdf document={ligne.document} />
           <MenuDocument document={ligne.document} />
         </Flex>

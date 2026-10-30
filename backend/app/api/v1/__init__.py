@@ -29,6 +29,7 @@ from app.api.v1 import (
     incoherences,
     parametres,
     phasage,
+    signature,
     types_document,
 )
 from app.schemas.common import REPONSES_ERREUR
@@ -49,5 +50,6 @@ api_v1.include_router(parametres.router)
 api_v1.include_router(correspondance_hubspot.router)
 api_v1.include_router(audit.router)
 api_v1.include_router(carte.router)
+api_v1.include_router(signature.router)
 
 __all__ = ["api_v1"]

@@ -14,6 +14,7 @@ Elles vérifient ce que `_verifier` seul ne couvre pas : la lecture de l'IP dans
 
 from __future__ import annotations
 
+import secrets
 import time
 
 import pytest
@@ -23,6 +24,8 @@ from app.core import limitation_debit
 from app.core.constants import PERMISSION_READ
 from app.core.errors import CODE_RATE_LIMITED
 from app.core.limitation_debit import REGLES_DEBIT, RegleDebit, regle_du_chemin
+from app.services.signature import suivi
+from tests.aides import dossier_signature
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 
 # (chemin, méthode, statut attendu sous le plafond)
@@ -170,7 +173,7 @@ def test_carte_le_global_des_requetes_signees_rend_le_429_du_limiteur(
     monkeypatch.setitem(
         REGLES_DEBIT,
         "/api/v1/carte/",
-        RegleDebit(par_ip=60, par_chemin=2, global_apres_signature=True),
+        RegleDebit(par_ip=60, par_chemin=2, global_apres_verification=True),
     )
     for _ in range(2):
         reponse = requete_carte(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id="DEAL-0421")
@@ -201,3 +204,55 @@ def test_depot_de_phasage_quelques_ip_ne_bloquent_pas_les_depots_legitimes() -> 
 
     assert limitation_debit._verifier(chemin, "192.0.2.1") is None
     assert limitation_debit._verifier(chemin, "10.0.0.0") is not None
+
+
+# --- Rappel de signature : le global ne compte que les jetons connus ------------------------
+
+CHEMIN_RETOUR = "/api/v1/signature/retour"
+
+
+def test_rappel_une_rafale_de_jetons_au_hasard_n_empeche_pas_un_vrai_rappel(
+    application, db, make_document
+) -> None:
+    """Des jetons au hasard, depuis assez d'IP pour dépasser le global, n'en consomment rien :
+    le rappel d'un jeton connu, depuis l'IP du prestataire, est servi `OK`. Chaque IP, elle,
+    bute sur le plafond serré des jetons inconnus."""
+    _, regle = regle_du_chemin(f"{CHEMIN_RETOUR}/x")
+    assert regle.par_ip_echec is not None
+    jeton = secrets.token_urlsafe(32)
+    db.add(dossier_signature(make_document(), jeton_retour_empreinte=suivi.empreinte(jeton)))
+    db.commit()
+
+    nb_ip = -(-regle.par_chemin // regle.par_ip) + 1
+    for numero in range(nb_ip):
+        with TestClient(application, client=(f"203.0.113.{numero + 1}", 4444)) as rafale:
+            statuts = [
+                rafale.get(f"{CHEMIN_RETOUR}/{secrets.token_urlsafe(32)}").status_code
+                for _ in range(regle.par_ip)
+            ]
+        assert statuts == [200] * regle.par_ip_echec + [429] * (regle.par_ip - regle.par_ip_echec)
+
+    with TestClient(application, client=("198.51.100.20", 4444)) as prestataire:
+        reponse = prestataire.get(f"{CHEMIN_RETOUR}/{jeton}")
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.text == "OK"
+
+
+def test_rappel_le_global_compte_les_jetons_connus(
+    application, db, make_document, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un jeton connu rejoué en rafale bute, lui, sur le global, décompté par la route."""
+    monkeypatch.setitem(
+        REGLES_DEBIT,
+        f"{CHEMIN_RETOUR}/",
+        RegleDebit(par_ip=30, par_chemin=2, global_apres_verification=True, par_ip_echec=1),
+    )
+    jeton = secrets.token_urlsafe(32)
+    db.add(dossier_signature(make_document(), jeton_retour_empreinte=suivi.empreinte(jeton)))
+    db.commit()
+
+    with TestClient(application, client=("198.51.100.20", 4444)) as prestataire:
+        statuts = [prestataire.get(f"{CHEMIN_RETOUR}/{jeton}").status_code for _ in range(3)]
+
+    assert statuts == [200, 200, 429]

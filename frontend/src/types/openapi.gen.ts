@@ -381,6 +381,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/documents/signature": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Envoie un document en signature (SIG-04)
+         * @description Resynchronise l'étude (MET-10), exporte le PDF à jour, crée la demande chez le prestataire
+         *     et passe le document à `envoye` ; rend le contexte, suivi des signataires compris.
+         *
+         *     Refus identiques à ceux de l'admin (`POST /documents/{id}/signature`).
+         */
+        post: operations["envoyer_en_signature_api_v1_carte_documents_signature_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/documents/signature/annulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Annule l'envoi en signature en cours (SIG-08)
+         * @description La demande est abandonnée chez le prestataire, le document revient en `brouillon`.
+         *     Refus identiques à ceux de l'admin.
+         */
+        post: operations["annuler_signature_api_v1_carte_documents_signature_annulation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/documents/signature/apercu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signataires d'un envoi en signature, avant confirmation (SIG-02, SIG-04)
+         * @description Le président d'ETIC puis la contrepartie, nom et e-mail lus à l'instant, ou ce qui
+         *     empêche l'envoi pour chacun (`refus`) : ce que la confirmation affiche. Rien n'est écrit.
+         *
+         *     `eticdocs.write` requis, comme l'envoi. Refus : ceux de l'aperçu de l'admin
+         *     (`GET /documents/{id}/signature/apercu`), et `404` pour un document d'une autre étude.
+         */
+        post: operations["apercu_signature_api_v1_carte_documents_signature_apercu_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/documents/signature/relance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relance les signataires d'un envoi (SIG-08)
+         * @description Nouvelle notification aux signataires, validité prolongée. Refus identiques à ceux de
+         *     l'admin.
+         */
+        post: operations["relancer_signature_api_v1_carte_documents_signature_relance_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/etudes": {
         parameters: {
             query?: never;
@@ -1010,6 +1099,98 @@ export interface paths {
          *     Pas de resynchronisation (MET-10) : un export ne lit ni n'écrit le JSON d'étude.
          */
         post: operations["exporter_pdf_api_v1_documents__document_id__pdf_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{document_id}/signature": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Envoie un document en signature (SIG-04)
+         * @description Resynchronise l'étude (MET-10), exporte le PDF à jour, y place les signatures, crée la
+         *     demande chez le prestataire et passe le document à `envoye` — ou ne change rien.
+         *
+         *     Refus : ceux de l'aperçu ; ceux de la resynchronisation ; `409 signataire_manquant`
+         *     (`details.refus`) ; ceux de l'export PDF ; `409 emplacement_signature_absent` ;
+         *     `409 credits_insuffisants` ; `502` si un service est indisponible.
+         */
+        post: operations["envoyer_en_signature_api_v1_documents__document_id__signature_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{document_id}/signature/annulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Annule l'envoi en signature en cours (SIG-08)
+         * @description La demande est abandonnée chez le prestataire, le document revient en `brouillon`.
+         *
+         *     Refus : `409 signature_desactivee` ; `404` ; `409 aucun_envoi_en_cours` ;
+         *     `409 signature_terminee` (le prestataire l'a déjà close : son issue est appliquée) ; `502`.
+         */
+        post: operations["annuler_signature_api_v1_documents__document_id__signature_annulation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{document_id}/signature/apercu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Signataires d'un envoi en signature, avant confirmation (SIG-02, SIG-04)
+         * @description Le président d'ETIC, puis la contrepartie, avec nom et e-mail lus à l'instant (jamais
+         *     persistés, MET-18), ou ce qui empêche l'envoi pour chacun (`refus`). Rien n'est écrit.
+         *
+         *     Refus : `409 signature_desactivee` ; `404` ; `409 document_non_signable` (nature, origine,
+         *     statut) ; `409 signature_en_cours` ; `502` si HubSpot ou l'annuaire est indisponible.
+         */
+        get: operations["apercu_signature_api_v1_documents__document_id__signature_apercu_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{document_id}/signature/relance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relance les signataires d'un envoi (SIG-08)
+         * @description Nouvelle notification aux signataires, validité prolongée. Refus : ceux de l'annulation.
+         */
+        post: operations["relancer_signature_api_v1_documents__document_id__signature_relance_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1780,6 +1961,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/signature/retour/{jeton}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Rappel du prestataire de signature (SIG-05)
+         * @description `OK`, puis relecture du dossier chez le prestataire en tâche de fond.
+         */
+        get: operations["retour_api_v1_signature_retour__jeton__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/types-document": {
         parameters: {
             query?: never;
@@ -1946,6 +2147,10 @@ export interface paths {
          *     — ligne modèle ambiguë, bloc non fermé, condition ou liste inconnue, zone ou légende
          *     absente. Rien n'est refusé : la génération, elle, refusera ce template tant qu'ils
          *     restent.
+         *
+         *     `constats_signature` : les directives de signature (`{{#signature president}}`,
+         *     `{{#signature recipient}}`) qui manquent au template d'un type signable (SIG-03). Non
+         *     bloquants : la génération passe, l'envoi en signature sera refusé.
          */
         get: operations["lire_balises_template_api_v1_types_document__type_document_id__balises_template_get"];
         put?: never;
@@ -2268,6 +2473,21 @@ export interface components {
             json_etude: components["schemas"]["EtudeJsonV4"];
         };
         /**
+         * ApercuSignatureOut
+         * @description Aperçu d'un envoi en signature : les signataires, dans l'ordre (SIG-02).
+         *
+         *     `envoyable` : aucun signataire n'est refusé. L'emplacement des signatures (SIG-03) n'est
+         *     contrôlé qu'à l'envoi, sur le PDF exporté à ce moment-là.
+         */
+        ApercuSignatureOut: {
+            /** Document Id */
+            document_id: number;
+            /** Envoyable */
+            envoyable: boolean;
+            /** Signataires */
+            signataires: components["schemas"]["SignatairePrevuOut"][];
+        };
+        /**
          * AvenantsTypeIn
          * @description Place d'un type parmi les avenants, réglée en une fois (§5.3, §15.14, §15.15).
          *
@@ -2406,6 +2626,11 @@ export interface components {
              * @default []
              */
             constats: components["schemas"]["ConstatTemplateOut"][];
+            /**
+             * Constats Signature
+             * @default []
+             */
+            constats_signature: components["schemas"]["ConstatTemplateOut"][];
         };
         /**
          * BalisesTypeIn
@@ -2991,6 +3216,7 @@ export interface components {
             origine: "importe" | "genere";
             /** Rang Avenant */
             rang_avenant: number | null;
+            signature: components["schemas"]["SignatureDocumentOut"] | null;
             /**
              * Statut
              * @enum {string}
@@ -3078,6 +3304,7 @@ export interface components {
             pdf_drive_file_id: string | null;
             /** Rang Avenant */
             rang_avenant: number | null;
+            signature: components["schemas"]["SignatureDocumentOut"] | null;
             /**
              * Statut
              * @enum {string}
@@ -3156,6 +3383,7 @@ export interface components {
             pdf_drive_file_id?: string | null;
             /** Rang Avenant */
             rang_avenant?: number | null;
+            signature?: components["schemas"]["SignatureDocumentOut"] | null;
             /**
              * Statut
              * @enum {string}
@@ -3803,10 +4031,7 @@ export interface components {
         };
         /**
          * ExportPdfCarteIn
-         * @description Export PDF demandé depuis la carte (HUB-10).
-         *
-         *     La transaction accompagne le document : la carte d'une transaction n'agit que sur les
-         *     documents de **son** étude, et c'est le serveur qui le vérifie.
+         * @description Export PDF demandé depuis la carte (HUB-10) ; appartenance contrôlée (`DocumentCarteIn`).
          */
         ExportPdfCarteIn: {
             /** Document Id */
@@ -4985,6 +5210,74 @@ export interface components {
             valeur: number;
         };
         /**
+         * SignatairePrevuOut
+         * @description Un signataire tel que l'envoi le retiendrait, pour la confirmation (SIG-04).
+         *
+         *     Nom et e-mail sont lus à l'instant (annuaire ETIC Members, HubSpot) et ne sont servis qu'ici,
+         *     jamais persistés (MET-18). `refus` dit ce qui empêche l'envoi pour ce signataire, et quoi
+         *     corriger ; nul s'il est prêt.
+         */
+        SignatairePrevuOut: {
+            /** Email */
+            email: string | null;
+            /** Nom */
+            nom: string | null;
+            /** Ordre */
+            ordre: number;
+            /** Refus */
+            refus: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "president" | "signataire" | "intervenant";
+            /**
+             * Role Libelle
+             * @description Rôle tel qu'il s'affiche.
+             */
+            readonly role_libelle: string;
+        };
+        /**
+         * SignatureCarteIn
+         * @description Action de signature demandée depuis la carte : aperçu, envoi, annulation ou relance ;
+         *     contrôle d'appartenance de `DocumentCarteIn`.
+         */
+        SignatureCarteIn: {
+            /** Document Id */
+            document_id: number;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+        };
+        /**
+         * SignatureDocumentOut
+         * @description Signature électronique d'un document, prête à afficher (SIG-09) : le **dernier** envoi
+         *     et les actions possibles.
+         *
+         *     `statut` est nul tant que le document n'a jamais été envoyé ; `signataires` est alors vide.
+         *     `actions` ne dépend que de l'état — nature et origine du document, son statut, un envoi
+         *     ouvert, et la signature activée sur ce déploiement —, dans l'ordre `envoyer` ; `relancer`,
+         *     `annuler`. Les droits sont ceux de l'écran (`eticdocs.write` sur la carte, `manage` dans
+         *     l'admin) : il ne propose que ce qu'il y lit s'il peut écrire, et le serveur revérifie à
+         *     l'action.
+         */
+        SignatureDocumentOut: {
+            /** Actions */
+            actions: ("envoyer" | "annuler" | "relancer")[];
+            /** Lien Pdf Signe */
+            lien_pdf_signe: string | null;
+            /** Motif Fin */
+            motif_fin: string | null;
+            /** Signataires */
+            signataires: components["schemas"]["SuiviSignataireOut"][];
+            /** Statut */
+            statut: ("brouillon" | "envoye" | "signe" | "refuse" | "expire" | "annule") | null;
+            /**
+             * Statut Libelle
+             * @description Statut du dernier envoi tel qu'il s'affiche ; nul sans envoi.
+             */
+            readonly statut_libelle: string | null;
+        };
+        /**
          * SimulationEditionJsonOut
          * @description Ce que produirait l'enregistrement d'une édition, sans rien écrire (MET-17, ADM-05).
          */
@@ -5048,6 +5341,36 @@ export interface components {
             provenances: components["schemas"]["ProvenanceOut"][];
             /** Sources */
             sources: components["schemas"]["SourceBaliseOut"][];
+        };
+        /**
+         * SuiviSignataireOut
+         * @description Un signataire d'un envoi, dans l'ordre de signature (SIG-09) — sans coordonnées.
+         */
+        SuiviSignataireOut: {
+            /** Horodatage */
+            horodatage: string | null;
+            /** Ordre */
+            ordre: number;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "president" | "signataire" | "intervenant";
+            /**
+             * Role Libelle
+             * @description Rôle tel qu'il s'affiche : « Président », « Signataire », « Intervenant.e ».
+             */
+            readonly role_libelle: string;
+            /**
+             * Statut
+             * @enum {string}
+             */
+            statut: "en_attente" | "envoye" | "ouvert" | "signe" | "refuse";
+            /**
+             * Statut Libelle
+             * @description Statut tel qu'il s'affiche, en minuscules : « Président : signé ».
+             */
+            readonly statut_libelle: string;
         };
         /**
          * SyncMeta
@@ -6820,6 +7143,354 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ExportPdfCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    envoyer_en_signature_api_v1_carte_documents_signature_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignatureCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    annuler_signature_api_v1_carte_documents_signature_annulation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignatureCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    apercu_signature_api_v1_carte_documents_signature_apercu_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignatureCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuSignatureOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    relancer_signature_api_v1_carte_documents_signature_relance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignatureCarteIn"];
             };
         };
         responses: {
@@ -9089,6 +9760,350 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Document généré à exporter. */
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentGestionOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    envoyer_en_signature_api_v1_documents__document_id__signature_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document à envoyer en signature. */
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentGestionOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    annuler_signature_api_v1_documents__document_id__signature_annulation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document à envoyer en signature. */
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentGestionOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    apercu_signature_api_v1_documents__document_id__signature_apercu_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document à envoyer en signature. */
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuSignatureOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    relancer_signature_api_v1_documents__document_id__signature_relance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document à envoyer en signature. */
                 document_id: number;
             };
             cookie?: never;
@@ -11974,6 +12989,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    retour_api_v1_signature_retour__jeton__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jeton: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

@@ -1,6 +1,7 @@
 /**
  * Écritures de la carte portées par le contexte : création d'étude (§5.1.1), resynchronisation
- * (HUB-04), correction d'incohérence (§5.1.1) et export PDF (HUB-10).
+ * (HUB-04), correction d'incohérence (§5.1.1), export PDF (HUB-10) et actions de signature
+ * électronique (SIG-04, SIG-08).
  *
  * Chacune rend le contexte complet, que ce hook remet à la lecture (`appliquerContexte` de
  * `useContexteCarte`) : il ne tient lui-même que l'état de ses boutons et leurs échecs.
@@ -10,13 +11,18 @@ import { useCallback, useMemo, useState } from 'react';
 
 import {
   ErreurApi,
+  agirSignature,
   corriger,
   creerEtude,
   exporterPdf,
   normaliserErreur,
   resynchroniser,
 } from '../api/client.ts';
-import type { ContexteCarte } from '../api/types.ts';
+import {
+  CODE_CONFLICT,
+  type ActionSignature,
+  type ContexteCarte,
+} from '../api/types.ts';
 import type { EtatContexteCarte } from './useContexteCarte.ts';
 
 /** Ce que les écritures demandent à la lecture du contexte (`useContexteCarte`). */
@@ -52,6 +58,15 @@ export interface EtatEcrituresCarte {
   lancerResynchronisation: () => void;
   /** HUB-10 — exporte un document généré en PDF (GEN-05) ; le contexte rendu porte le lien. */
   lancerExportPdf: (documentId: number) => void;
+  /**
+   * SIG-04, SIG-08 — envoie, annule ou relance la signature d'un document. Résout `null` au
+   * succès (le contexte rendu, suivi compris, est appliqué), l'erreur sur un refus : la fenêtre
+   * de confirmation, qui tient son propre état, l'affiche et ne se referme qu'au succès.
+   */
+  lancerSignature: (
+    action: ActionSignature,
+    documentId: number,
+  ) => Promise<ErreurApi | null>;
   lancerCreation: () => void;
   lancerCorrection: () => void;
   /**
@@ -174,6 +189,36 @@ export function useEcrituresCarte(
     [hubspotDealId, appliquerContexte],
   );
 
+  /**
+   * SIG-04, SIG-08 — envoi en signature, annulation ou relance, chacun confirmé par sa fenêtre.
+   * La réponse est le contexte relu après écriture : statut du document et suivi des signataires.
+   *
+   * Un refus (`409` : signataire manquant, emplacement de signature absent, crédits épuisés,
+   * envoi déjà clos…) porte un message rédigé par le serveur ; il reste dans la fenêtre, qui ne
+   * se referme pas. Un refus `409` dit un état qui a changé (envoi clos par le prestataire, dont
+   * l'issue vient d'être appliquée) : le contexte est relu sans masquer la carte.
+   */
+  const lancerSignature = useCallback(
+    async (
+      action: ActionSignature,
+      documentId: number,
+    ): Promise<ErreurApi | null> => {
+      try {
+        appliquerContexte(
+          await agirSignature(action, hubspotDealId, documentId),
+        );
+        return null;
+      } catch (cause) {
+        const erreur = normaliserErreur(cause);
+        if (erreur.code === CODE_CONFLICT) {
+          rafraichirContexte();
+        }
+        return erreur;
+      }
+    },
+    [hubspotDealId, appliquerContexte, rafraichirContexte],
+  );
+
   return useMemo(
     () => ({
       resynchronisationEnCours,
@@ -186,6 +231,7 @@ export function useEcrituresCarte(
       erreurExportPdf,
       lancerResynchronisation,
       lancerExportPdf,
+      lancerSignature,
       lancerCreation,
       lancerCorrection,
       recharger,
@@ -201,6 +247,7 @@ export function useEcrituresCarte(
       erreurExportPdf,
       lancerResynchronisation,
       lancerExportPdf,
+      lancerSignature,
       lancerCreation,
       lancerCorrection,
       recharger,

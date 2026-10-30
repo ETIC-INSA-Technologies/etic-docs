@@ -2,14 +2,17 @@
 
 Ce qui disparaît : la ligne `etudes` et tout ce que la base lui rattache en cascade — JSON
 d'étude, analyses de phasage, incohérences, jetons de dépôt — ainsi que les **références** de
-ses documents. Ce qui reste : la transaction HubSpot et le journal d'audit, qui n'a pas de clé
-étrangère vers l'étude. Le dossier Drive de l'étude est mis à la **corbeille** si
-l'administrateur le demande (`corbeille_drive`), et laissé en place sinon.
+ses documents, et leurs dossiers de signature en cascade. Ce qui reste : la transaction HubSpot
+et le journal d'audit, qui n'a pas de clé étrangère vers l'étude. Le dossier Drive de l'étude est
+mis à la **corbeille** si l'administrateur le demande (`corbeille_drive`), et laissé en place
+sinon.
 
-Deux refus, sur le modèle de la suppression d'ETIC Members, tous deux **avant** le Drive :
+Trois refus, sur le modèle de la suppression d'ETIC Members, tous **avant** le Drive :
 
 - une convention cadre qui encadre encore des bons de commande n'est **jamais** supprimée
   (`409`, sans option de forçage) : la cascade emporterait d'autres études ;
+- une étude dont un document est en cours de signature électronique non plus
+  (`409 signature_en_cours`, SIG-10) : l'envoi s'annule d'abord ;
 - une étude qui référence des documents demande une **confirmation** : la première demande
   répond `422` sur le paramètre `confirmation` (type `confirmation_requise`, comme toute
   confirmation du projet) avec le nombre de documents, la même demande rejouée avec
@@ -32,7 +35,7 @@ from app.auth.deps import Principal
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse, conflict
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.models import Document, Etude
-from app.services import audit
+from app.services import audit, documents
 from app.services.etudes import obtenir
 
 
@@ -83,6 +86,17 @@ def _verifier(db: Session, etude_id: int, confirmation: bool) -> tuple[Etude, in
             bons_de_commande=bons_de_commande,
         )
 
+    # Un envoi en signature ouvert vit chez le prestataire : supprimer l'étude laisserait la
+    # demande partir aux signataires sans plus personne pour la suivre. Il s'annule d'abord.
+    en_signature = documents.document_en_signature(db, Document.etude_id == etude.id)
+    if en_signature is not None:
+        raise conflict(
+            "Un document de cette étude est en cours de signature électronique : annulez l'envoi "
+            "avant de supprimer l'étude.",
+            raison=documents.RAISON_SIGNATURE_EN_COURS,
+            document_id=en_signature,
+        )
+
     nb_documents = (
         db.scalar(select(func.count()).select_from(Document).where(Document.etude_id == etude.id))
         or 0
@@ -129,7 +143,8 @@ def _supprimer(
     )
     # `ON DELETE RESTRICT` sur `documents.etude_id` : leurs lignes partent explicitement, après
     # la confirmation ; le reste suit la cascade de la base. Un seul `DELETE`, avenants compris :
-    # `document_parent_id` est en `NO ACTION` (§15.14), vérifié à la fin de l'instruction.
+    # `document_parent_id` est en `NO ACTION` (§15.14), vérifié à la fin de l'instruction. Les
+    # dossiers de signature suivent leurs documents (`ON DELETE CASCADE`).
     db.execute(sa.delete(Document).where(Document.etude_id == etude.id))
     db.delete(etude)
     db.commit()

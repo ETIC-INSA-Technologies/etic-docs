@@ -47,6 +47,7 @@ erDiagram
     TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_AVENANTS : "avenant de / complété par"
     TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_TEMPLATES : "template selon le contrat"
     DOCUMENTS ||--o{ DOCUMENTS : "complété par (avenant)"
+    DOCUMENTS ||--o{ DOSSIERS_SIGNATURE : "envoyé en signature"
 
     ETUDES {
         bigint id PK
@@ -160,6 +161,16 @@ erDiagram
         bigint etude_id FK
         text membre_id
         timestamptz expire_at
+    }
+    DOSSIERS_SIGNATURE {
+        bigint id PK
+        bigint document_id FK
+        text fournisseur
+        text dossier_externe_id
+        text statut "brouillon … annule"
+        jsonb suivi "ordre, rôle, statut, date"
+        text jeton_retour_empreinte UK
+        text envoye_par
     }
 ```
 
@@ -276,7 +287,7 @@ Référence d'un fichier stocké sur le Drive partagé (§8.1, §8.2, INT-03/INT
 
 **Invariant applicatif de `livrable_id`** (MET-20) : renseigné exactement pour les documents dont le type a le **livrable pour cible** (§4.3 : le PVFR), nul pour tous les autres, et — à l'import comme à la génération — avec un livrable présent dans le JSON d'étude. Tenu par `services/documents.py::verifier_livrable`, pour la même raison que celui de `hubspot_contact_id` ; refus `422` sur `livrable_id` (`livrable_obligatoire`, `livrable_non_attendu`, `livrable_inconnu`, `livrable_disparu`). Un livrable qui **quitte** ensuite le JSON (nouvelle application du phasage, correction, édition) laisse le document **orphelin** : la colonne n'est pas effacée, le document est signalé (`livrable_pvfr_orphelin`, §4.9) et seule sa régénération est refusée (`livrable_disparu`). Le signalement se lève quand le livrable réapparaît — une écriture du JSON peut reprendre un identifiant que cite un document (`services/etudes_json.py::identifiants_cites`), et n'en attribue jamais un neuf qui en soit un —, ou quand l'admin rattache le document à un autre livrable (`PATCH /documents/{id}/livrable`, journalisé `document.livrable`). La régénération d'un PVFR (GEN-06) cherche le document de même type **et de même livrable**.
 
-**Date de signature présumée** (§15.16). ETIC Docs ne voit pas la signature d'un document : il apprend qu'elle a eu lieu. `signe_le` porte donc, aux Lots 1 et 2, la date **du jour (UTC) où le document passe à `signe`** (`PATCH /documents/{id}/statut`) ou **est importé déjà signé** (ADM-02), posée par `services/statuts_document.py::signe_le` — pas la date écrite sur le document, qui peut la précéder de plusieurs jours. Aucun écran ne la saisit ni ne la corrige, et l'interface ne signale pas qu'elle est présumée. **Elle peut donc être fausse** dans un avenant généré, qui doit être relu. Le fournisseur de signature du Lot 3 la remplacera par la date réelle (`DossierSignature.horodatage`, `INTEGRATIONS.md` §4).
+**Date de signature présumée** (§15.16). ETIC Docs ne voit pas la signature d'un document : il apprend qu'elle a eu lieu. `signe_le` porte donc, aux Lots 1 et 2, la date **du jour (UTC) où le document passe à `signe`** (`PATCH /documents/{id}/statut`) ou **est importé déjà signé** (ADM-02), posée par `services/statuts_document.py::signe_le` — pas la date écrite sur le document, qui peut la précéder de plusieurs jours. Aucun écran ne la saisit ni ne la corrige, et l'interface ne signale pas qu'elle est présumée. **Elle peut donc être fausse** dans un avenant généré, qui doit être relu. Un document envoyé en **signature électronique** (Lot 3, §4.20) reçoit au contraire la date réelle : celle de l'horodatage du fournisseur (`DossierSignature.horodatage`, `INTEGRATIONS.md` §4), en date civile à Paris (`statuts_document.signe_le(statut, horodatage)`).
 
 **Invariant applicatif de `document_parent_id`** (§15.14) : renseigné exactement pour les documents dont le type est un **type d'avenant** (lié dans `types_document_avenants`, §4.17), nul pour tous les autres ; le parent est de la **même étude**, d'un type **lié** au type de l'avenant, au statut **`signe`** au moment du rattachement, et n'est pas lui-même un avenant. Un avenant qui a l'intervenant pour cible (RMAV, RMRU) reprend le `hubspot_contact_id` de son parent. Tenu par `services/avenants.py::verifier_parent`, **à l'écriture** — import et génération, avant tout dépôt sur le Drive —, pour la même raison que l'invariant ci-dessus : il franchit la table. **Non rétroactif** : un document référencé avant que son type ne devienne un type d'avenant (§4.17) reste sans parent, rien ne permettant de deviner quel document il complétait. Les avenants d'un même parent se numérotent dans l'ordre de création (`created_at`, `id`) : AV1, AV2…, rang porté par le nom du fichier généré et servi avec chaque document (`rang_avenant`, `services/avenants.py::champs_sortie`). Le rang décidé avant la copie est revérifié au référencement, sous le verrou de ligne du parent : une génération concurrente qui l'a pris entre-temps fait refuser la seconde (`409 avenant_concurrent`, copie mise à la corbeille). **Une seule rupture engagée par document d'origine** (§15.29) : une rupture (CERU, BCRU, RMRU) n'est envoyée ou signée — par `PATCH /documents/{id}/statut` ou à l'import — que si son parent n'en a pas d'autre envoyée ou signée (`409 rupture_deja_engagee`) ; deux brouillons de rupture peuvent coexister (un importé, un généré), un seul s'engage. Invariant **applicatif**, contrôlé sous le verrou de ligne du parent en relisant ses avenants (`services/avenants.py::refuser_seconde_rupture`) : la sorte « rupture » se lit sur `types_document.nature`, qu'un index partiel sur `documents` ne peut pas exprimer. La famille d'un type libre ne change pas non plus en changeant sa cible tant que le type a des liens d'avenant (`409 famille_type_lie`), puisque cela romprait la règle des liens.
 
@@ -304,7 +315,7 @@ Journal d'audit des actions sensibles (NFR-04). **Append-only** : jamais de `UPD
 | `horodatage` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `acteur_type` | `text` | `NOT NULL`, `CHECK (acteur_type IN ('membre','systeme'))` | |
 | `acteur_id` | `text` | `NULL` | `membre_id` de l'acteur ; `NULL` pour une action système |
-| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable (`services/audit.py::ACTIONS_CONNUES`, liste ouverte) : `document.import`, `document.statut`, `document.generation`, `document.export_pdf`, `document.livrable`, `retribution.confirmation`, `acompte.confirmation` (GEN-18 : `type_code`, `actif`, `pourcentage`), `type_client.confirmation` (GEN-14 : `type_code`, `type_client`), `json.edition`, `json.resynchronisation`, `json.correction` (GEN-17 : `type_code`, `listes`, `incoherences` créées, compteurs), `type.modification`, `type.suppression`, `balise.creation`, `balise.modification`, `balise.suppression`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `etude.suppression`, `incoherence.detection`, `incoherence.levee`, `phasage.depot`, `phasage.analyse`, `phasage.contexte`, `phasage.reverification`, `phasage.repartition`, `phasage.correction` (PHA-06 corrigeable : `listes`, compteurs — le résultat conservé de l'analyse est corrigé), `phasage.application`, `phasage.abandon` |
+| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable (`services/audit.py::ACTIONS_CONNUES`, liste ouverte) : `document.import`, `document.statut`, `document.generation`, `document.export_pdf`, `document.livrable`, `retribution.confirmation`, `acompte.confirmation` (GEN-18 : `type_code`, `actif`, `pourcentage`), `type_client.confirmation` (GEN-14 : `type_code`, `type_client`), `json.edition`, `json.resynchronisation`, `json.correction` (GEN-17 : `type_code`, `listes`, `incoherences` créées, compteurs), `type.modification`, `type.suppression`, `balise.creation`, `balise.modification`, `balise.suppression`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `etude.suppression`, `incoherence.detection`, `incoherence.levee`, `phasage.depot`, `phasage.analyse`, `phasage.contexte`, `phasage.reverification`, `phasage.repartition`, `phasage.correction` (PHA-06 corrigeable : `listes`, compteurs — le résultat conservé de l'analyse est corrigé), `phasage.application`, `phasage.abandon`, `document.signature_envoi`, `document.signature_annulation`, `document.signature_relance` (Lot 3, SIG-10 : `dossier_id`, `fournisseur`, rôles des signataires — jamais leurs noms ni e-mails), `document.signature_signe` et `document.signature_echec` (acteur `systeme` : `statut`, `motif_fin`, `signe_le`, fichiers déposés) |
 | `cible_type` | `text` | `NOT NULL` | Type d'entité visée (`etude`, `document`, `type_document`, `balise`, `liaison_compte`, …) |
 | `cible_id` | `text` | `NOT NULL` | Identifiant de la cible, stocké en `text` |
 | `details` | `jsonb` | `NULL` | Contexte complémentaire (avant/après, paramètres) |
@@ -518,6 +529,33 @@ Template **propre à un type de contrat d'étude** (CE, CC ou BC, cahier §5.1.1
 
 Clé primaire composite `(type_document_id, type_contrat)` : un template par type et par contrat ; pas de ligne, pas de template propre. `CASCADE` : un type supprimé emporte ses lignes, les fichiers restent sur le Drive. Écrit par `PATCH /api/v1/types-document/{id}` (`templates_contrat`, `null` retire), journalisé en `type.modification` comme le template du type (`details.champs_modifies` : `templates_contrat.BC`, sans identifiant Drive). La page du type confronte les balises à chacun de ses templates (`GET …/balises-template?type_contrat=BC`).
 
+### 4.20 `dossiers_signature`
+
+Envoi d'un document en **signature électronique** (Lot 3, cahier §3.4 ; décisions de Lino du 2026-10-29), du dépôt de la demande chez le fournisseur à sa fin (`0038`). Une ligne par demande : un document refusé, revenu en brouillon puis renvoyé, en compte plusieurs.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | Identifiant transmis au fournisseur pour rendre la création idempotente |
+| `document_id` | `bigint` | `NOT NULL`, FK → `documents(id)` `ON DELETE CASCADE`, indexé | Le document envoyé. Un dossier clos part avec lui, y compris dans le `DELETE` unique de la suppression d'une étude (`services/suppression_etude.py`) ; une étude dont un document a un dossier **ouvert** ne se supprime pas (`409 signature_en_cours`) |
+| `fournisseur` | `text` | `NOT NULL` | Fournisseur qui porte la demande (`liveconsent`, `factice` en développement) |
+| `dossier_externe_id` | `text` | `NULL`, `CHECK (dossier_externe_id IS NULL OR dossier_externe_id <> '')`, `UNIQUE (fournisseur, dossier_externe_id)` | Identifiant de la demande chez le fournisseur ; `NULL` tant qu'il n'a pas répondu. Le rappel et le balayage retrouvent le dossier par lui. Un dossier ouvert encore `NULL` au-delà de `DELAI_REPRISE_ENVOI` (10 min après `envoye_le`) est un **envoi interrompu** : le balayage ou l'annulation le cherchent chez le fournisseur par leur référence (`id` du dossier) — trouvé, l'identifiant est posé ; absent, le dossier est clos `annule` |
+| `statut` | `text` | `NOT NULL`, `CHECK (statut IN ('brouillon','envoye','signe','refuse','expire','annule'))` | Statut chez le fournisseur — les valeurs de `integrations/signature/base.py::StatutSignature`, lues par le modèle, recopiées par la migration. `envoye` : dossier **ouvert** ; `signe`, `refuse`, `expire`, `annule` : clos |
+| `suivi` | `jsonb` | `NOT NULL` | Suivi par signataire, dans l'ordre d'envoi (le président d'ETIC, puis la contrepartie) : `[{"ordre", "role", "statut", "horodatage"}]`, `role` parmi `president`, `signataire`, `intervenant` (`ROLES_SIGNATAIRE` ; un signataire que le fournisseur rend sans rôle connu prend celui de son ordre, ou n'est pas enregistré). **Aucune donnée de contact** (MET-18) |
+| `jeton_retour_empreinte` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) du jeton porté par l'adresse de rappel donnée au fournisseur — jamais le jeton lui-même, comme `jetons_depot.nonce_hash` |
+| `envoye_par` | `text` | `NOT NULL` | Membre qui a envoyé le document (`membre_id` d'ETIC Members, jamais un nom — NFR-05) |
+| `envoye_le` | `timestamptz` | `NOT NULL` | Instant de l'envoi au fournisseur |
+| `termine_le` | `timestamptz` | `NULL`, `CHECK ((statut IN ('signe','refuse','expire','annule')) = (termine_le IS NOT NULL))` (`ck_dossiers_signature_termine_le`) | Instant où ETIC Docs a constaté la fin du dossier ; renseigné exactement pour un dossier clos |
+| `motif_fin` | `text` | `NULL` | Motif d'un refus, d'une expiration ou d'une annulation, rédigé pour l'utilisateur, affiché et journalisé |
+| `pdf_signe_drive_file_id` | `text` | `NULL` | PDF signé, déposé sur le Drive à côté du document (INT-04) |
+| `certificat_drive_file_id` | `text` | `NULL` | Certificat de preuve du fournisseur, déposé à côté |
+| `created_at` / `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+
+**Un dossier ouvert par document**, tenu par la base : l'index unique **partiel** `uq_dossiers_signature_ouvert` sur `document_id`, restreint à `statut = 'envoye'`. Deux envois simultanés du même document se départagent dessus ; les dossiers clos s'accumulent, pour l'historique des envois. Le dossier est créé directement `envoye`, avant l'appel au fournisseur : c'est ce qui lui fait jouer ce rôle.
+
+**Garde-fous applicatifs** (`services/documents.py::document_en_signature`) : tant qu'un dossier est ouvert, le statut du document ne change pas à la main (`PATCH /documents/{id}/statut`, `409 signature_en_cours`) — il suit la machine à états de la signature (§6) —, et aucun document de **la même cible** (mêmes étude, type, intervenant, livrable et document d'origine, GEN-06) ne se génère (`409 signature_en_cours`, avant la copie) : un dossier refusé ramène son document en brouillon, qui heurterait sinon `uq_documents_brouillon_genere` (§4.5).
+
+**Minimisation (NFR-05, MET-18)** : ni nom, ni e-mail, ni téléphone de signataire. Les coordonnées du président et de la contrepartie sont lues au moment de l'envoi (annuaire ETIC Members, HubSpot) et transmises au fournisseur seulement ; le suivi ne garde que l'ordre et le rôle métier de chacun.
+
 ---
 
 ## 5. Index
@@ -570,6 +608,10 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `jetons_depot` | `uq_jetons_depot_nonce_hash` | unique B-tree | Réclamation du lien de dépôt — usage unique (AUTH-09) |
 | `jetons_depot` | `ix_jetons_depot_etude_id` | B-tree | Liens d'une étude ; purge à la suppression d'une étude |
 | `jetons_depot` | `ix_jetons_depot_expire_at` | B-tree | Purge des liens échus |
+| `dossiers_signature` | `uq_dossiers_signature_ouvert` | unique B-tree **partiel** (`WHERE statut = 'envoye'`) | Un seul dossier de signature **ouvert** par document — c'est cette contrainte qui tranche entre deux envois simultanés (§4.20) |
+| `dossiers_signature` | `ix_dossiers_signature_document_id` | B-tree | Dossiers d'un document, ouverts comme clos ; garde-fous du statut et de la génération |
+| `dossiers_signature` | `uq_dossiers_signature_jeton_retour_empreinte` | unique B-tree | Rappel du fournisseur : le dossier retrouvé par l'empreinte de son jeton |
+| `dossiers_signature` | `uq_dossiers_signature_fournisseur_dossier_externe_id` | unique B-tree composite | Un identifiant du fournisseur ne désigne qu'un dossier |
 
 Les dates du JSON d'étude sont stockées au format ISO 8601 (`AAAA-MM-JJ`) : l'ordre lexicographique des expressions indexées coïncide avec l'ordre chronologique, ce qui rend les filtres par plage efficaces sans colonne dédiée.
 
@@ -582,12 +624,14 @@ Les dates du JSON d'étude sont stockées au format ISO 8601 (`AAAA-MM-JJ`) : l'
 Valeurs autorisées par le `CHECK` de `documents.statut` : `brouillon`, `envoye`, `signe` (DATA-03, INT-06).
 
 ```
-brouillon ──► envoye ──► signe
+brouillon ──► envoye ──► signe              voie manuelle (TRANSITIONS)
+brouillon ──► envoye ──► signe | brouillon  voie de la signature électronique (TRANSITIONS_SIGNATURE)
 ```
 
-- Les **transitions** sont contrôlées par la machine à états **applicative** : toute transition non listée est rejetée (DATA-03). La base garantit le domaine de valeurs ; l'application garantit les transitions.
+- Les **transitions** sont contrôlées par la machine à états **applicative** (`services/statuts_document.py`) : toute transition non listée est rejetée (DATA-03). La base garantit le domaine de valeurs ; l'application garantit les transitions.
+- **Deux voies, deux tables.** À la main (`PATCH /documents/{id}/statut`, `verifier_transition`) : `brouillon → envoye → signe`, sans retour arrière. Par la signature électronique (Lot 3) : l'envoi fait passer le brouillon à `envoye` ; le document envoyé passe à `signe` quand le fournisseur le dit, ou revient en `brouillon` sur un refus, une expiration ou une annulation (§4.20) — retour réservé à cette voie. Les deux voies écrivent par la même fonction (`appliquer(…, voie=)`), mise à jour conditionnelle sur le statut lu. Tant qu'un dossier de signature est ouvert, la voie manuelle est fermée au document (`409 signature_en_cours`, aucune transition proposée).
 - Tout changement de statut est journalisé dans `evenements_audit` (`action = document.statut`, NFR-04).
-- Le passage à `signe` pose la **date de signature présumée** `documents.signe_le` (§4.5, cahier §15.16), que le `CHECK` `ck_documents_signe_le` lie au statut.
+- Le passage à `signe` pose `documents.signe_le` (§4.5), que le `CHECK` `ck_documents_signe_le` lie au statut : la **date réelle** du fournisseur de signature, date civile à Paris de son horodatage, par la voie automatique ; la **date présumée** du jour (cahier §15.16) par la voie manuelle et à l'import.
 - **Extension** : l'ajout d'une valeur (DATA-03 : statuts extensibles) se fait par migration du `CHECK` et mise à jour de la machine à états, sans refonte. La décision §15.3 du cahier n'en ajoute pas : le statut d'un document importé est choisi parmi les valeurs existantes.
 
 ## 7. Données d'initialisation (seed)
@@ -653,6 +697,7 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 | *(aucune)* | `empreintes_requetes_carte` | Anti-rejeu des actions de la carte (NFR-09) | Une empreinte de signature et une échéance : **rien de personnel**, aucune identité HubSpot, aucun chemin ni corps de requête. Mentionnée ici pour que la revue soit exhaustive (§4.12) |
 | Texte libre rédigé par un membre | `analyses_phasage.contextes[].texte` | Contexte complémentaire soumis au fournisseur d'IA, au dépôt (PHA-01) ou pour lever un manque (PHA-05) | Saisi par un membre, conservé pour expliquer pourquoi un résultat a changé d'un appel à l'autre (PHA-07). **Jamais recopié dans le journal d'audit**, qui n'en porte que la longueur : le journal est lisible par tout `manage` et conservé sans limite. Peut contenir un nom de personne si son auteur en écrit un |
 | `membre_id` | `analyses_phasage.membre_id`, `analyses_phasage.contextes[].membre_id`, `jetons_depot.membre_id` | Attribuer un dépôt, un contexte et un lien de dépôt à leur auteur (AUTH-09, PHA-07) | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members. `jetons_depot` est **transitoire** : quinze minutes au plus (§4.15) |
+| `membre_id` | `dossiers_signature.envoye_par` | Attribuer un envoi en signature électronique à son auteur (Lot 3) | Identifiant technique seul. Les coordonnées des **signataires** (président d'ETIC, contrepartie) ne sont **pas** persistées : lues à l'envoi, transmises au fournisseur, le suivi n'en garde que l'ordre et le rôle (§4.20, MET-18) |
 | Noms de fichiers | `analyses_phasage.nom_fichier` (nom du PDF déposé) | Dire quel fichier une analyse a analysé ; renseigner le bloc `phasage` du JSON à l'application | Mêmes réserves que `documents.nom_fichier` ci-dessous ; conservée avec l'analyse, sans limite de durée |
 | Noms de fichiers | `documents.nom_fichier` **et ses copies** dans `evenements_audit.details` des entrées `document.import`, `document.generation` et `document.export_pdf` | Identification des documents ; preuve de ce qui a été importé ou généré | Peut contenir des noms de personnes selon les conventions de nommage — **pour un import seulement** : un document **généré** est nommé `<identifiant> - <code> - <libellé du type>` par le serveur (`services/generation.py::nom_fichier_genere`), sans aucune donnée de personne, **y compris pour un document intervenant** — c'est le dossier `…/Intervenants/<Prénom Nom>` qui désigne la personne (INT-03), et lui seul. La copie d'audit est **conservée à vie** (§9) : voir l'étape 6 de la procédure |
 | Nom de transaction | `etudes.titre` ; `incoherences.details`, `evenements_audit.details` des entrées `incoherence.*` | Libellé de l'étude ; dire quoi corriger dans HubSpot | Donnée commerciale (borné à 120 caractères dans les incohérences), pas personnelle — sauf si le nom de la transaction contient un nom de personne. `etudes.titre` suit HubSpot à chaque resynchronisation ; la copie d'audit, non |
@@ -710,7 +755,7 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées et appliqu�
 | §15.14, §15.15 — avenants, balises centralisées | `types_document_avenants`, `documents.document_parent_id`, `balises` à clé unique, `types_document_balises`, `types_document.accepte_avenants` (§4.3 à §4.5, §4.17, §4.18) |
 | §15.16 — date de signature | `documents.signe_le` (§4.5) |
 
-**Lot 3** (hors périmètre Lot 2 — contrainte d'extensibilité, cahier §3.4 et §6.4) : suivi des demandes de signature derrière l'abstraction « fournisseur de signature » (INT-06) et automatisation des statuts (DATA-03), qui remplacera aussi la date de signature présumée de `documents.signe_le` (§4.5) par celle du fournisseur. Ces évolutions s'ajouteront par migrations, sans remise en cause des tables existantes.
+**Lot 3** (cahier §3.4 et §6.4) : suivi des demandes de signature derrière l'abstraction « fournisseur de signature » (INT-06) et automatisation des statuts (DATA-03), qui remplace aussi la date de signature présumée de `documents.signe_le` (§4.5) par celle du fournisseur. Premier volet, l'envoi en signature électronique (décisions de Lino du 2026-10-29) : table `dossiers_signature` (§4.20, `0038`) et voie automatique de la machine à états (§6), sans remise en cause des tables existantes.
 
 ---
 
@@ -874,7 +919,21 @@ du job 5 (semis v3, remise à zéro jouée sur données) et ses listes de colonn
 supprimés par l'historique. Les entrées ci-dessus, et les numéros `0001` à `0026` cités dans ce
 document, décrivent cet historique ; le code de ces migrations est dans `git log`.
 
-**2026-10-27 — `0037` (tête), durée de l'analyse.** Deux colonnes nullables sur
+**2026-10-29 — sans migration, envoi interrompu.** `dossiers_signature.dossier_externe_id` resté
+`NULL` au-delà de 10 minutes sur un dossier ouvert désigne un envoi interrompu, que le balayage
+ou l'annulation cherchent chez le fournisseur par l'`id` du dossier (§4.20) ; les rôles de
+`suivi` sont ceux de `ROLES_SIGNATAIRE` seuls (`president`, `signataire`, `intervenant`).
+
+**2026-10-29 — `0038` (tête), dossiers de signature.** Lot 3, envoi en signature électronique
+(décisions de Lino du 2026-10-29) : table `dossiers_signature` (§4.20) — FK `CASCADE` vers
+`documents`, `CHECK` des six statuts de `StatutSignature` recopiés, `CHECK` liant `termine_le`
+aux statuts clos, empreinte du jeton de rappel unique, `UNIQUE (fournisseur,
+dossier_externe_id)`, index unique partiel `uq_dossiers_signature_ouvert` (un dossier ouvert par
+document, §5). Machine à états (§6) : voie automatique `envoye → signe | brouillon`, réservée à la
+signature ; `signe_le` réel, en date de Paris. Table neuve, aucune reprise. `downgrade` : la
+table part, avec l'historique des envois ; les documents gardent leur statut.
+
+**2026-10-27 — `0037`, durée de l'analyse.** Deux colonnes nullables sur
 `analyses_phasage` (§4.14) : `analyse_lancee_le` et `analyse_terminee_le`, dont l'écart est la
 durée servie à l'admin et à la carte (`duree_analyse_s`, NFR-10). Les lignes existantes restent
 nulles : aucune durée n'est reconstituée pour une analyse passée. `downgrade` : les deux colonnes

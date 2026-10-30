@@ -366,6 +366,11 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "phasage.correction": "Correction d'une analyse avant application",
         "phasage.application": "Application d'une analyse",
         "phasage.abandon": "Abandon d'une analyse",
+        "document.signature_envoi": "Envoi en signature électronique",
+        "document.signature_annulation": "Annulation d'un envoi en signature",
+        "document.signature_relance": "Relance des signataires",
+        "document.signature_signe": "Document signé électroniquement",
+        "document.signature_echec": "Signature refusée, expirée ou annulée",
     }
 )
 
@@ -377,6 +382,41 @@ SERVICES_EXTERNES: Final[Mapping[str, str]] = MappingProxyType(
         "drive": "Google Drive",
         "annuaire": "ETIC Members",
         "etic_members": "ETIC Members",
+        "signature": "Le service de signature électronique",
+    }
+)
+
+#: Statut d'un dossier de signature électronique (Lot 3,
+#: `integrations/signature/base.py::StatutSignature`), dans l'ordre de l'énumération.
+STATUTS_SIGNATURE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "brouillon": "Brouillon",
+        "envoye": "En attente des signatures",
+        "signe": "Signé",
+        "refuse": "Refusé",
+        "expire": "Expiré",
+        "annule": "Annulé",
+    }
+)
+
+#: Où en est un signataire d'un dossier (`StatutSignataire`).
+STATUTS_SIGNATAIRE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "en_attente": "en attente",
+        "envoye": "invité à signer",
+        "ouvert": "a ouvert la demande",
+        "signe": "signé",
+        "refuse": "refusé",
+    }
+)
+
+#: Rôle d'un signataire dans un envoi en signature (`services/signature/envoi.py`) : le président
+#: d'ETIC signe d'abord, puis la contrepartie.
+ROLES_SIGNATAIRE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "president": "Président",
+        "signataire": "Signataire",
+        "intervenant": "Intervenant.e",
     }
 )
 

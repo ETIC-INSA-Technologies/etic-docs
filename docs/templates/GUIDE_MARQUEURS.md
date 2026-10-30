@@ -390,6 +390,36 @@ intervenant qui reçoit un RM, généré ou importé, est le n° 1. Il ne bouge 
 un RM est régénéré, ni quand un intervenant est ajouté ou retiré. Il manque tant que
 l'intervenant n'a pas de RM, et ne s'emploie que sur un document intervenant (RM, RMAV, RMRU).
 
+### 1.8 Emplacements de signature
+
+Un document envoyé en **signature électronique** dit où chaque signataire signe par une
+directive posée dans son template, à l'endroit exact de la signature :
+
+| Directive | Signataire |
+|---|---|
+| `{{#signature president}}` | le président d'ETIC, qui signe le premier |
+| `{{#signature recipient}}` | la contrepartie : le contact « Signataire » du client, ou l'intervenant d'un RM |
+
+- **Où la poser** : dans le texte du document — un paragraphe du corps ou une cellule de
+  tableau en Docs, une forme ou une cellule de tableau en Slides —, à l'endroit où la signature
+  doit apparaître. Seule dans son paragraphe ou sa cellule, elle est placée exactement ; précédée
+  de texte sur la même ligne (« Pour ETIC : {{#signature president}} »), sa position est estimée.
+- **En texte blanc** : la directive reste dans le document généré et dans son PDF, où elle sert
+  de repère ; écrite en blanc, elle ne se voit pas. Ce n'est pas une balise : rien ne la
+  remplace, et la génération ne la signale jamais comme une balise restée en clair.
+- **Une seule fois chacune**, dans le document généré : ni dans un en-tête ou un pied de page
+  (répétés sur chaque page), ni dans les notes du présentateur ou le texte alternatif d'une
+  forme (absents du PDF), ni sur une diapositive répétée — le contrôle du template signale ces
+  places (« directive mal placée »). Ni non plus dans la ligne modèle d'un tableau à lignes
+  répétées, que le contrôle ne voit pas : la directive serait copiée sur chaque ligne. Dans un
+  bloc conditionnel, elle part avec le bloc retiré.
+- **Syntaxe anglaise seule** : `president` et `recipient`, sans accent ni majuscule ; tout autre
+  mot (« président », « client ») est signalé au contrôle.
+
+Un type de document signable dont le template ne porte pas les deux directives reçoit un
+**avertissement** au contrôle du template : la génération n'est pas refusée, mais l'envoi en
+signature le sera tant que la directive manque au PDF, comme quand elle y figure deux fois.
+
 ---
 
 ## 2. Google Docs
@@ -662,3 +692,5 @@ Dans le texte d'une diapositive (le sommaire, un pied de page), ces balises sont
    la place des jalons de l'échéancier, les numéros du sommaire, et relire les diapositives
    qu'un avertissement nomme.
 3. Tester chaque condition dans les deux sens (gardé, retiré).
+4. Pour un type signable : vérifier que les deux directives de signature (§1.8) sont en blanc,
+   une fois chacune, et ne disparaissent avec aucun bloc retiré.

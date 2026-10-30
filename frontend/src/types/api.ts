@@ -104,6 +104,12 @@ export type DocumentStatutEcriture = S["DocumentStatutIn"];
 export type LivrableDesigne = S["LivrableDesigneOut"];
 export type DocumentLivrableEcriture = S["DocumentLivrableIn"];
 export type ParamsDocuments = Query<"lister_documents_api_v1_documents_get">;
+/** Signature électronique d'un document (SIG-09) : dernier envoi, suivi et actions possibles. */
+export type SignatureDocument = S["SignatureDocumentOut"];
+/** Action de signature qu'un écran propose, si et seulement si le serveur la sert. */
+export type ActionSignature = SignatureDocument["actions"][number];
+/** Signataires d'un envoi, avant confirmation (SIG-02, SIG-04). */
+export type ApercuSignature = S["ApercuSignatureOut"];
 export type TriDocuments = NonNullable<ParamsDocuments["tri"]>;
 /** Type d'avenant générable sur un document signé : la seule source de « + → Faire un
  *  avenant » (§15.14). */

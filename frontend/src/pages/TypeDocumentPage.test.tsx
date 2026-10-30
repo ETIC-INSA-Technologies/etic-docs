@@ -106,7 +106,7 @@ type Ecriture = { url: string; methode: string; corps: Record<string, unknown> }
 function routes({
   types = [CE, AV, RM],
   referentiel = [NUMERO, CLIENT, ADRESSE_INTERVENANT, RANG],
-  template = { cles: [], constats: [] },
+  template = { cles: [], constats: [], constats_signature: [] },
   avenants = () => reponseJson(CE),
   ecritures,
 }: {
@@ -460,7 +460,11 @@ describe("onglet Balises", () => {
       MEMBRE_MANAGE,
       routes({
         ecritures,
-        template: { cles: [{ cle: "client_nom", balise_id: 2 }], constats: [] },
+        template: {
+          cles: [{ cle: "client_nom", balise_id: 2 }],
+          constats: [],
+          constats_signature: [],
+        },
       }),
     );
     rendre();
@@ -488,6 +492,7 @@ describe("onglet Balises", () => {
         template: {
           cles: [{ cle: "numero", balise_id: 1 }],
           constats: [{ code: "bloc_non_ferme", message }],
+          constats_signature: [],
         },
       }),
     );
@@ -499,6 +504,29 @@ describe("onglet Balises", () => {
     expect(await screen.findByText(message)).toBeDefined();
     expect(screen.getByText("Dans le template, à corriger (1)")).toBeDefined();
     expect(screen.queryByText(/concordent/)).toBeNull();
+  });
+
+  it("compare au template : signale à part une directive de signature manquante (SIG-03)", async () => {
+    const message = "Le template ne porte pas la directive « {{#signature president}} ».";
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({
+        template: {
+          cles: [{ cle: "numero", balise_id: 1 }],
+          constats: [],
+          constats_signature: [{ code: "signature_absente", message }],
+        },
+      }),
+    );
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
+
+    expect(await screen.findByText(message)).toBeDefined();
+    expect(screen.getByText("Signature électronique, à compléter (1)")).toBeDefined();
+    // Non bloquant : les balises, elles, concordent toujours.
+    expect(screen.getByText(/concordent/)).toBeDefined();
   });
 
   it("compare au template : ajoute ce qu'il écrit, propose de créer l'inconnu", async () => {
@@ -514,6 +542,7 @@ describe("onglet Balises", () => {
             { cle: "date_debut", balise_id: null },
           ],
           constats: [],
+          constats_signature: [],
         },
       }),
     );
@@ -568,7 +597,10 @@ describe("onglet Balises", () => {
   it("nomme les balises qu'aucun des templates n'écrit, et les retire", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(MEMBRE_MANAGE, [
-      ["/balises-template", () => reponseJson({ cles: [], constats: [] })],
+      [
+        "/balises-template",
+        () => reponseJson({ cles: [], constats: [], constats_signature: [] }),
+      ],
       ...routes({
         ecritures,
         types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM],
@@ -608,7 +640,7 @@ describe("onglet Balises", () => {
   });
 
   it("n'annonce aucune balise sans emploi avec un seul template", async () => {
-    simulerApi(MEMBRE_MANAGE, routes({ template: { cles: [], constats: [] } }));
+    simulerApi(MEMBRE_MANAGE, routes({ template: { cles: [], constats: [], constats_signature: [] } }));
     rendre();
 
     fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));

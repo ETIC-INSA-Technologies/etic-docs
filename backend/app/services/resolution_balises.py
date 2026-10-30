@@ -111,7 +111,6 @@ from decimal import Decimal
 from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Final, Protocol
-from zoneinfo import ZoneInfo
 
 from app.core import libelles, references
 from app.core.constants import (
@@ -147,7 +146,7 @@ from app.core.constants import (
     PROVENANCE_SIGNATAIRE,
     PROVENANCE_TRANSACTION,
 )
-from app.core.horloge import en_utc
+from app.core.horloge import date_a_paris
 from app.core.libelles import libelle
 from app.core.taux import en_pourcent
 from app.core.typographie import (
@@ -160,7 +159,7 @@ from app.core.typographie import (
     pourcentage_francais,
 )
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
-from app.schemas.contexte import ContexteEtude, ContexteIntervenant, Officier
+from app.schemas.contexte import ContactHubSpot, ContexteEtude, ContexteIntervenant, Officier
 from app.schemas.etude_json import ElementClient, EtudeJsonV4, Livrable, Phase
 from app.services import roles_hubspot, type_client
 from app.services.acompte import MontantsAcompte, MontantsEtude, montants_etude
@@ -768,7 +767,7 @@ class _Collection:
     element: str | None = None
 
 
-def _sans_vide(*morceaux: Any) -> str | None:
+def sans_vide(*morceaux: Any) -> str | None:
     """Assemble des morceaux non vides séparés d'une espace, ou `None` s'il n'en reste rien."""
     textes = [str(morceau).strip() for morceau in morceaux if morceau is not None]
     assemble = " ".join(texte for texte in textes if texte)
@@ -792,21 +791,27 @@ def _contact(vue: _Vue, role: str) -> Any:
     """
     if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
         return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
+    trouve = contact_unique(vue.contexte.contacts, role)
+    return _Absence(ORIGINE_DONNEE_HUBSPOT, trouve) if isinstance(trouve, str) else trouve
+
+
+def contact_unique(contacts: Iterable[ContactHubSpot], role: str) -> ContactHubSpot | str:
+    """**La** règle « un contact et un seul » d'un rôle métier sur la transaction : le contact, ou
+    le message qui dit quoi corriger dans HubSpot — partagée par la génération (`_contact`) et
+    l'envoi en signature (`services/signature/envoi.py`), qui l'adresse au même contact."""
     # Le libellé que HubSpot affiche (« Signataire »), pas le mot de l'interface : c'est lui
     # que l'utilisateur cherche dans la liste des associations.
     role_libelle = roles_hubspot.libelle_hubspot(role)
-    trouves = [contact for contact in vue.contexte.contacts if contact.role_metier == role]
+    trouves = [contact for contact in contacts if contact.role_metier == role]
     if not trouves:
-        return _Absence(
-            ORIGINE_DONNEE_HUBSPOT,
+        return (
             f"Aucun contact associé à la transaction ne porte le libellé "
-            f"« {role_libelle} » : associez-le dans HubSpot.",
+            f"« {role_libelle} » : associez-le dans HubSpot."
         )
     if len(trouves) > 1:
-        return _Absence(
-            ORIGINE_DONNEE_HUBSPOT,
+        return (
             f"Plusieurs contacts associés à la transaction portent le libellé "
-            f"« {role_libelle} » : n'en gardez qu'un dans HubSpot.",
+            f"« {role_libelle} » : n'en gardez qu'un dans HubSpot."
         )
     return trouves[0]
 
@@ -824,7 +829,7 @@ def _nom_complet_contact(role: str) -> Callable[[_Vue], Any]:
         contact = _contact(vue, role)
         if isinstance(contact, _Absence):
             return contact
-        return _sans_vide(contact.proprietes.get("firstname"), contact.proprietes.get("lastname"))
+        return sans_vide(contact.proprietes.get("firstname"), contact.proprietes.get("lastname"))
 
     return extraire
 
@@ -862,7 +867,7 @@ _CHAMPS_MEMBRE: Final[Mapping[str, tuple[str, Callable[[MembreEtic], str | None]
             "nom": ("Nom", lambda m: m.nom, "Le nom"),
             "nom_complet": (
                 "Prénom et nom",
-                lambda m: m.nom_affiche or _sans_vide(m.prenom, m.nom),
+                lambda m: m.nom_affiche or sans_vide(m.prenom, m.nom),
                 "Le nom",
             ),
             "poste": ("Intitulé du poste", lambda m: m.poste, "Le poste"),
@@ -1312,19 +1317,6 @@ def _montant_etude(lecture: Callable[[MontantsEtude], float]) -> Callable[[_Vue]
     return extraire
 
 
-#: Le fuseau des dates civiles d'un document : celui d'ETIC, heure d'été comprise. La base des
-#: fuseaux est celle du système (paquet Debian `tzdata`, requis dans l'image `python:3.12-slim`).
-_PARIS: Final[ZoneInfo] = ZoneInfo("Europe/Paris")
-
-
-def date_a_paris(instant: datetime) -> date:
-    """La date civile à Paris d'un instant, heure d'été comprise (`Europe/Paris`).
-
-    Un instant naïf est de l'UTC, comme tout horodatage de l'application (`core/horloge.py`).
-    """
-    return en_utc(instant).astimezone(_PARIS).date()
-
-
 def _duree_etude_semaines(vue: _Vue) -> int | None:
     """Durée de l'étude en semaines, calculée comme l'échéancier (`echeancier.duree_etude`) :
     fin de la dernière phase non optionnelle, recette comprise, depuis la signature. Les durées
@@ -1623,7 +1615,7 @@ CHAMPS: Final[dict[str, _Champ]] = {
     "intervenant.nom_complet": _Champ(
         "Intervenant — prénom et nom",
         ORIGINE_DONNEE_HUBSPOT,
-        _intervenant(lambda personne: _sans_vide(personne.prenom, personne.nom)),
+        _intervenant(lambda personne: sans_vide(personne.prenom, personne.nom)),
     ),
     "intervenant.email": _Champ(
         "Intervenant — e-mail",
@@ -2045,7 +2037,7 @@ def _identite(propriete: str) -> Callable[[_IntervenantEtude], Any]:
 
 def _nom_complet_intervenant(personne: _IntervenantEtude) -> str | None:
     proprietes = personne.proprietes or {}
-    return _sans_vide(proprietes.get("firstname"), proprietes.get("lastname"))
+    return sans_vide(proprietes.get("firstname"), proprietes.get("lastname"))
 
 
 def _champs_intervenant_etude() -> dict[str, _Champ]:
@@ -2504,7 +2496,7 @@ def _genre_civilite_contact(proprietes: Mapping[str, Any], designation: str) -> 
     genre = _GENRE_PAR_CIVILITE_CONTACT.get(texte.rstrip(".").strip().lower())
     if genre is not None:
         return genre
-    nom = _sans_vide(proprietes.get("firstname"), proprietes.get("lastname"))
+    nom = sans_vide(proprietes.get("firstname"), proprietes.get("lastname"))
     qui = f"{designation}, {nom}," if nom else designation
     propriete = libelle(libelles.PROPRIETES_HUBSPOT, PROPRIETE_CIVILITE_CONTACT)
     etat = f"vaut « {texte} », ni Monsieur ni Madame" if texte else "n'est pas renseignée"

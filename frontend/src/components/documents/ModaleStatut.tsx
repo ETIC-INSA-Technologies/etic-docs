@@ -1,13 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { invaliderDocuments, useChangerStatutDocument } from "../../hooks/useDocuments";
-import { libelleEtude } from "../../lib/etudes";
 import { libelleStatut, tonStatut } from "../../lib/libelles";
 import type { Document, StatutDocument } from "../../types/api";
 import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { ErrorState } from "../ErrorState";
 import { Modal } from "../Modal";
-import { CelluleIntervenant } from "./CelluleIntervenant";
+import { EnTeteDocument } from "./EnTeteDocument";
 
 /** Changement de statut en attente de confirmation : le document tel qu'il était affiché. */
 export interface DemandeStatut {
@@ -78,21 +77,7 @@ export function ModaleStatut({
       }
     >
       <div className="grid gap-3">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-          <dt className="text-muted">Fichier</dt>
-          <dd className="min-w-0 break-words font-medium">{document.nom_fichier}</dd>
-          <dt className="text-muted">Étude</dt>
-          <dd>{libelleEtude(document.etude_numero, document.etude_id)}</dd>
-          {/* Un document intervenant atteste l'état d'une mission : dire de qui il s'agit
-              avant de confirmer évite de faire passer à « Signé » le RM d'un autre. */}
-          {document.hubspot_contact_id && (
-            <>
-              <dt className="text-muted">Intervenant</dt>
-              <dd>
-                <CelluleIntervenant hubspotContactId={document.hubspot_contact_id} />
-              </dd>
-            </>
-          )}
+        <EnTeteDocument document={document}>
           <dt className="text-muted">Statut</dt>
           <dd className="flex items-center gap-2">
             <Badge ton={tonStatut(document.statut)}>{document.statut_libelle}</Badge>
@@ -102,7 +87,7 @@ export function ModaleStatut({
             <span className="sr-only">vers</span>
             <Badge ton={tonStatut(vers)}>{libelleStatut(vers)}</Badge>
           </dd>
-        </dl>
+        </EnTeteDocument>
 
         {vers === "signe" && (
           <p className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2 text-ink">

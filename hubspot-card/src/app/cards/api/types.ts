@@ -329,6 +329,71 @@ export interface AvertissementGeneration {
 export type StatutDocument = 'brouillon' | 'envoye' | 'signe';
 
 /**
+ * Action de signature qu'un document propose (`SignatureDocumentOut.actions`, SIG-04, SIG-08).
+ * Le serveur tient compte de tout (droits, nature, statut, envoi ouvert, signature activee) : la
+ * carte n'affiche que ce qu'elle y lit.
+ */
+export type ActionSignature = 'envoyer' | 'annuler' | 'relancer';
+
+/** Statut d'un envoi en signature (`StatutDossierSignature`). */
+export type StatutSignature =
+  'brouillon' | 'envoye' | 'signe' | 'refuse' | 'expire' | 'annule';
+
+/** Ou en est un signataire (`StatutSignataireSignature`). */
+export type StatutSignataire =
+  'en_attente' | 'envoye' | 'ouvert' | 'signe' | 'refuse';
+
+/** Le president d'ETIC, puis la contrepartie : contact « Signataire » ou intervenant. */
+export type RoleSignataire = 'president' | 'signataire' | 'intervenant';
+
+/** Un signataire d'un envoi, dans l'ordre de signature (`SuiviSignataireOut`, SIG-09). */
+export interface SuiviSignataire {
+  ordre: number;
+  role: RoleSignataire;
+  /** « President », « Signataire », « Intervenant.e ». */
+  role_libelle: string;
+  statut: StatutSignataire;
+  /** En minuscules, pour « President : signe ». */
+  statut_libelle: string;
+  /** Dernier changement de statut de ce signataire, quand le prestataire le donne. */
+  horodatage: string | null;
+}
+
+/** Signature electronique d'un document (`SignatureDocumentOut`, SIG-09). */
+export interface SignatureDocument {
+  /** `null` tant que le document n'a jamais ete envoye ; `signataires` est alors vide. */
+  statut: StatutSignature | null;
+  statut_libelle: string | null;
+  signataires: SuiviSignataire[];
+  /** Motif d'un refus, d'une expiration ou d'une annulation, redige pour l'utilisateur (SIG-07). */
+  motif_fin: string | null;
+  /** Lien d'ouverture du PDF signe depose sur le Drive (SIG-06). */
+  lien_pdf_signe: string | null;
+  actions: ActionSignature[];
+}
+
+/**
+ * Un signataire tel que l'envoi le retiendrait (`SignatairePrevuOut`, SIG-04) : nom et e-mail lus
+ * a l'instant, jamais persistes (MET-18). `refus` dit ce qui empeche l'envoi, et quoi corriger.
+ */
+export interface SignatairePrevu {
+  ordre: number;
+  role: RoleSignataire;
+  role_libelle: string;
+  nom: string | null;
+  email: string | null;
+  refus: string | null;
+}
+
+/** Apercu d'un envoi en signature (`ApercuSignatureOut`, SIG-02) : ce que la confirmation montre. */
+export interface ApercuSignature {
+  document_id: number;
+  signataires: SignatairePrevu[];
+  /** Aucun signataire refuse : l'envoi peut partir. */
+  envoyable: boolean;
+}
+
+/**
  * Ce qui a fait entrer le fichier dans ETIC Docs (GEN-03, ADM-02). Seul un document `genere`
  * s'exporte en PDF (GEN-05) : c'est ce champ qui decide de l'action « Exporter en PDF » (HUB-10).
  */
@@ -376,6 +441,11 @@ export interface DocumentCarte {
    * generation se demande avec `type_document_id` = `id` et `document_parent_id` = ce document.
    */
   types_avenant_possibles: TypeAvenant[];
+  /**
+   * Signature electronique (SIG-09) : le dernier envoi, son suivi et les actions que le serveur
+   * propose. `null` pour un document qui ne s'envoie pas en signature et n'a jamais ete envoye.
+   */
+  signature: SignatureDocument | null;
 }
 
 /** Un type d'avenant qu'un document signe peut recevoir (`TypeAvenantOut`, §15.14). */

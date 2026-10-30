@@ -520,11 +520,12 @@ async def test_gen05_l_export_pdf_est_cree_dans_le_meme_dossier(client_drive, dr
         "Convention 0421", parents=(dossier,), texte="Étude 0421"
     )
 
-    pdf = await client_drive.exporter_pdf(file_id=document, nom="Convention 0421.pdf")
+    pdf, contenu = await client_drive.exporter_pdf(file_id=document, nom="Convention 0421.pdf")
 
     assert pdf.nom == "Convention 0421.pdf"
     assert drive_simule.fichiers[-1]["parents"] == [dossier]
     assert drive_simule.contenus[pdf.id] == b"%PDF-1.7 " + "Étude 0421".encode()
+    assert contenu == drive_simule.contenus[pdf.id]
 
 
 async def test_gen05_l_export_reflete_les_balises_deja_remplacees(
@@ -541,7 +542,7 @@ async def test_gen05_l_export_reflete_les_balises_deja_remplacees(
         file_id=copie.id, mime_type=MIME_DOCUMENT, remplacements={"{{numero_etude}}": "0421"}
     )
 
-    pdf = await client_drive.exporter_pdf(file_id=copie.id, nom="Convention 0421.pdf")
+    pdf, _contenu = await client_drive.exporter_pdf(file_id=copie.id, nom="Convention 0421.pdf")
 
     assert drive_simule.contenus[pdf.id] == b"%PDF-1.7 " + "Étude 0421".encode()
     assert pdf.parents == copie.parents

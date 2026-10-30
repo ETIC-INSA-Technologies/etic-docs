@@ -125,6 +125,7 @@ export function EtudeMilieu({
     lancerExportPdf,
     exportPdfEnCours,
     erreurExportPdf,
+    lancerSignature,
   } = carte;
 
   const [onglet, setOnglet] = useState<Onglet>('documents');
@@ -237,6 +238,7 @@ export function EtudeMilieu({
       erreurExport: erreurExportPdf
         ? { onglet: ongletExport, erreur: erreurExportPdf }
         : null,
+      agirSignature: lancerSignature,
       // HUB-05 — servi aux seuls comptes `manage` (AUTH-08), `null` pour les autres.
       lienAdmin: contexte.lien_admin,
     }),
@@ -254,6 +256,7 @@ export function EtudeMilieu({
       exportPdfEnCours,
       erreurExportPdf,
       ongletExport,
+      lancerSignature,
       contexte.lien_admin,
     ],
   );

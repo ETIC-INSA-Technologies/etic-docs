@@ -1,5 +1,8 @@
-/** Explorateur de documents (ADM-01), import (ADM-02) et statut (DATA-03). */
+/** Explorateur de documents (ADM-01), import (ADM-02), statut (DATA-03) et signature
+ *  électronique (SIG-04, SIG-08). */
 import type {
+  ActionSignature,
+  ApercuSignature,
   Document,
   DocumentLivrableEcriture,
   DocumentStatutEcriture,
@@ -34,6 +37,27 @@ export function changerStatutDocument(id: number, statut: StatutDocument) {
 export function rattacherLivrable(id: number, livrableId: string) {
   const corps: DocumentLivrableEcriture = { livrable_id: livrableId };
   return api.patch<Document>(`/api/v1/documents/${id}/livrable`, corps);
+}
+
+/** SIG-02, SIG-04 — signataires que l'envoi retiendrait, ou ce qui manque pour chacun. Rien
+ *  n'est écrit ; nom et e-mail ne sont servis que pour cette confirmation (MET-18). */
+export function apercevoirSignature(id: number, signal?: AbortSignal) {
+  return api.get<ApercuSignature>(`/api/v1/documents/${id}/signature/apercu`, { signal });
+}
+
+const CHEMINS_SIGNATURE: Record<ActionSignature, string> = {
+  envoyer: "signature",
+  annuler: "signature/annulation",
+  relancer: "signature/relance",
+};
+
+/**
+ * SIG-04, SIG-08 — envoie le document en signature, annule l'envoi en cours ou relance ses
+ * signataires ; rend le document à jour, suivi compris. Les refus reviennent en `409` avec
+ * `details.raison` et un message rédigé pour l'utilisateur.
+ */
+export function agirSignature(id: number, action: ActionSignature) {
+  return api.post<Document>(`/api/v1/documents/${id}/${CHEMINS_SIGNATURE[action]}`);
 }
 
 /**

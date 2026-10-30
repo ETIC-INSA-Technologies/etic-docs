@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Final
 
 from sqlalchemy import update
@@ -29,6 +30,14 @@ RAISON_DOCUMENT_ABSENT_DU_DRIVE: Final[str] = "document_absent_du_drive"
 RAISON_PDF_CONCURRENT: Final[str] = "pdf_concurrent"
 
 
+@dataclass(frozen=True, slots=True)
+class PdfExporte:
+    """Un export réussi : le document, son PDF rattaché, et les octets de ce PDF."""
+
+    document: Document
+    contenu: bytes
+
+
 def nom_fichier_pdf(document: Document) -> str:
     """Nom du PDF exporté : celui du document, suivi de `.pdf` (GEN-05).
 
@@ -45,8 +54,9 @@ async def exporter_pdf(
     principal: Principal,
     drive: DriveClient | None = None,
     request: Any = None,
-) -> Document:
-    """Exporte un document généré en PDF, **à côté de lui**, et le rattache à lui (GEN-05).
+) -> PdfExporte:
+    """Exporte un document généré en PDF, **à côté de lui**, et le rattache à lui (GEN-05) ; rend
+    le document et les octets du PDF (l'envoi en signature y cherche ses emplacements).
 
     « À la demande » : rien n'est exporté à la génération, et un document peut être exporté
     plusieurs fois — après une correction manuelle du Google Docs, par exemple.
@@ -73,7 +83,9 @@ async def exporter_pdf(
     client = drive or client_drive_partage()
 
     try:
-        fichier = await client.exporter_pdf(file_id=drive_file_id, nom=nom_fichier_pdf(document))
+        fichier, contenu = await client.exporter_pdf(
+            file_id=drive_file_id, nom=nom_fichier_pdf(document)
+        )
     except ValueError as exc:
         # Le fichier a été supprimé du Drive depuis son référencement, mis à sa corbeille ou
         # sorti du Drive partagé. Ce n'est pas une panne du Drive, qui répond très bien : c'est
@@ -116,7 +128,7 @@ async def exporter_pdf(
         await mettre_a_la_corbeille(
             client, file_id=ancien_pdf, etude_id=etude_id, raison="PDF remplacé"
         )
-    return document
+    return PdfExporte(document, contenu)
 
 
 def _document_exportable(db: Session, document_id: int) -> Document:

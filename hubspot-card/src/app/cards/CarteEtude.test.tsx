@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  Dropdown,
   ErrorState,
   Heading,
   Link,
@@ -17,6 +18,8 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  agirSignature,
+  apercevoirSignature,
   chargerContexte,
   chargerPhasage,
   confirmerRetribution,
@@ -32,6 +35,7 @@ import {
   ACTION_APERCU,
   ACTION_PHASAGE,
   CODE_ACCOUNT_LINK_REQUIRED,
+  CODE_CONFLICT,
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
   CODE_FORBIDDEN,
   ETAT_ANALYSE_EN_COURS,
@@ -39,11 +43,14 @@ import {
   type ActionMet10,
   type AnalysePhasage,
   type ApercuGeneration,
+  type ApercuSignature,
   type ContexteCarte,
+  type DocumentCarte,
   type DonneeManquante,
   type FenetreRetribution,
   type FraisEtude,
   type IntervenantCarte,
+  type SignatureDocument,
   type TypeGenerable,
 } from './api/types.ts';
 import { CarteEtude } from './CarteEtude.tsx';
@@ -75,6 +82,8 @@ vi.mock('./api/client.ts', async (importOriginal) => ({
   lireFrais: vi.fn(),
   fixerFrais: vi.fn(),
   exporterPdf: vi.fn(),
+  apercevoirSignature: vi.fn(),
+  agirSignature: vi.fn(),
 }));
 
 const RM: TypeGenerable = {
@@ -827,5 +836,265 @@ describe('erreurs dans l’onglet de l’action', () => {
       onglet(rendu, 'tresorerie').find(Alert, TITRE_INDISPONIBLE),
     );
     expect(exporterPdf).toHaveBeenCalledWith(transactionDe(rendu), 8);
+  });
+});
+
+describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
+  /** La CE générée de l'étude, avec la signature que le test lui donne. */
+  function ceSignable(signature: SignatureDocument | null) {
+    return documentCarte({ id: 7, origine: 'genere', signature });
+  }
+
+  function signature(
+    surcharges: Partial<SignatureDocument> = {},
+  ): SignatureDocument {
+    return {
+      statut: null,
+      statut_libelle: null,
+      signataires: [],
+      motif_fin: null,
+      lien_pdf_signe: null,
+      actions: ['envoyer'],
+      ...surcharges,
+    };
+  }
+
+  const APERCU_PRET: ApercuSignature = {
+    document_id: 7,
+    envoyable: true,
+    // Dans le désordre : la fenêtre les range par `ordre`.
+    signataires: [
+      {
+        ordre: 2,
+        role: 'signataire',
+        role_libelle: 'Signataire',
+        nom: 'Claire Client',
+        email: 'claire@client.example',
+        refus: null,
+      },
+      {
+        ordre: 1,
+        role: 'president',
+        role_libelle: 'Président',
+        nom: 'Paul Président',
+        email: 'president@etic.example',
+        refus: null,
+      },
+    ],
+  };
+
+  async function rendreAvec(document: DocumentCarte, surcharges = {}) {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        documents: documentsDe({ contractuels: [document] }),
+        ...surcharges,
+      }),
+    );
+    return rendreEtude();
+  }
+
+  const entree = (rendu: RenduCarte, action: string) =>
+    rendu.maybeFindByTestId(Dropdown.ButtonItem, `signature-${action}-7`);
+  const fenetre = (rendu: RenduCarte, action: string) =>
+    rendu.find(Modal, { id: `etic-docs-signature-${action}-7` });
+
+  it('ne propose que les actions servies par le serveur', async () => {
+    const rendu = await rendreAvec(
+      ceSignable(signature({ actions: ['annuler', 'relancer'] })),
+    );
+
+    expect(entree(rendu, 'envoyer')).toBeNull();
+    expect(entree(rendu, 'relancer')?.text).toBe('Relancer les signataires');
+    expect(entree(rendu, 'annuler')?.text).toBe('Annuler l’envoi');
+  });
+
+  it('ne propose rien quand l’écriture est fermée', async () => {
+    const rendu = await rendreAvec(ceSignable(signature()), {
+      permissions: [],
+    });
+
+    expect(entree(rendu, 'envoyer')).toBeNull();
+  });
+
+  it('confirme l’envoi avec les signataires dans l’ordre, puis envoie', async () => {
+    vi.mocked(apercevoirSignature).mockResolvedValue(APERCU_PRET);
+    const envoye = ceSignable(
+      signature({
+        statut: 'envoye',
+        statut_libelle: 'En attente des signatures',
+        actions: ['relancer', 'annuler'],
+      }),
+    );
+    vi.mocked(agirSignature).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({ contractuels: [envoye] }) }),
+    );
+
+    const rendu = await rendreAvec(ceSignable(signature()));
+    expect(entree(rendu, 'envoyer')?.text).toBe('Envoyer en signature');
+    fenetre(rendu, 'envoyer').trigger('onOpen');
+
+    await rendu.waitFor(() =>
+      fenetre(rendu, 'envoyer').find(Text, avecTexte('2. Signataire')),
+    );
+    expect(apercevoirSignature).toHaveBeenCalledWith(transactionDe(rendu), 7);
+    const lignes = fenetre(rendu, 'envoyer')
+      .findAll(Text)
+      .map((noeud) => noeud.text);
+    expect(lignes).toContain('Paul Président · president@etic.example');
+    expect(lignes.indexOf('1. Président')).toBeLessThan(
+      lignes.indexOf('2. Signataire'),
+    );
+
+    fenetre(rendu, 'envoyer')
+      .find(LoadingButton, avecTexte('Envoyer'))
+      .trigger('onClick');
+
+    await vi.waitFor(() =>
+      expect(rendu.mocks.actions.closeOverlay.calls).toContainEqual([
+        'etic-docs-signature-envoyer-7',
+      ]),
+    );
+    expect(agirSignature).toHaveBeenCalledWith(
+      'envoyer',
+      transactionDe(rendu),
+      7,
+    );
+    await rendu.waitFor(() => expect(entree(rendu, 'relancer')).not.toBeNull());
+  });
+
+  it('montre le refus d’un signataire sans proposer l’envoi', async () => {
+    vi.mocked(apercevoirSignature).mockResolvedValue({
+      ...APERCU_PRET,
+      envoyable: false,
+      signataires: [
+        APERCU_PRET.signataires[1],
+        {
+          ordre: 2,
+          role: 'signataire',
+          role_libelle: 'Signataire',
+          nom: null,
+          email: null,
+          refus: 'Aucun contact « Signataire » n’est associé à la transaction.',
+        },
+      ],
+    });
+
+    const rendu = await rendreAvec(ceSignable(signature()));
+    fenetre(rendu, 'envoyer').trigger('onOpen');
+
+    await rendu.waitFor(() =>
+      fenetre(rendu, 'envoyer').find(
+        Text,
+        avecTexte(
+          'Aucun contact « Signataire » n’est associé à la transaction.',
+        ),
+      ),
+    );
+    expect(
+      fenetre(rendu, 'envoyer').maybeFind(LoadingButton, avecTexte('Envoyer')),
+    ).toBeNull();
+  });
+
+  it('garde la fenêtre ouverte sur le refus du serveur, son message affiché', async () => {
+    vi.mocked(apercevoirSignature).mockResolvedValue(APERCU_PRET);
+    vi.mocked(agirSignature).mockRejectedValue(
+      erreurApi(CODE_CONFLICT, {
+        statut: 409,
+        message: 'Le template ne porte pas l’emplacement des signatures.',
+        details: { raison: 'emplacement_signature_absent' },
+      }),
+    );
+
+    const rendu = await rendreAvec(ceSignable(signature()));
+    fenetre(rendu, 'envoyer').trigger('onOpen');
+    await rendu.waitFor(() =>
+      fenetre(rendu, 'envoyer').find(LoadingButton, avecTexte('Envoyer')),
+    );
+    fenetre(rendu, 'envoyer')
+      .find(LoadingButton, avecTexte('Envoyer'))
+      .trigger('onClick');
+
+    await rendu.waitFor(() =>
+      expect(fenetre(rendu, 'envoyer').find(Alert).text ?? '').toContain(
+        'Le template ne porte pas l’emplacement des signatures.',
+      ),
+    );
+    expect(rendu.mocks.actions.closeOverlay.calls).not.toContainEqual([
+      'etic-docs-signature-envoyer-7',
+    ]);
+  });
+
+  it('confirme l’annulation avant de l’envoyer', async () => {
+    vi.mocked(agirSignature).mockResolvedValue(
+      contexteCarte({
+        documents: documentsDe({ contractuels: [ceSignable(signature())] }),
+      }),
+    );
+    const rendu = await rendreAvec(
+      ceSignable(signature({ statut: 'envoye', actions: ['annuler'] })),
+    );
+
+    fenetre(rendu, 'annuler').trigger('onOpen');
+    await rendu.waitFor(() =>
+      fenetre(rendu, 'annuler').find(
+        LoadingButton,
+        avecTexte('Annuler l’envoi'),
+      ),
+    );
+    expect(agirSignature).not.toHaveBeenCalled();
+    fenetre(rendu, 'annuler')
+      .find(LoadingButton, avecTexte('Annuler l’envoi'))
+      .trigger('onClick');
+
+    await vi.waitFor(() =>
+      expect(agirSignature).toHaveBeenCalledWith(
+        'annuler',
+        transactionDe(rendu),
+        7,
+      ),
+    );
+    expect(agirSignature).toHaveBeenCalledTimes(1);
+  });
+
+  it('affiche le suivi sous le statut, le motif et le PDF signé', async () => {
+    const rendu = await rendreAvec(
+      ceSignable(
+        signature({
+          statut: 'refuse',
+          statut_libelle: 'Refusé',
+          motif_fin: 'Claire Client a refusé de signer.',
+          lien_pdf_signe: 'https://drive.example/3732_CE_signe.pdf',
+          actions: ['envoyer'],
+          signataires: [
+            {
+              ordre: 2,
+              role: 'signataire',
+              role_libelle: 'Signataire',
+              statut: 'refuse',
+              statut_libelle: 'refusé',
+              horodatage: null,
+            },
+            {
+              ordre: 1,
+              role: 'president',
+              role_libelle: 'Président',
+              statut: 'signe',
+              statut_libelle: 'signé',
+              horodatage: '2026-10-12T09:00:00Z',
+            },
+          ],
+        }),
+      ),
+    );
+
+    rendu.find(
+      Text,
+      avecTexte('Président : signé le 12/10/2026 · Signataire : refusé'),
+    );
+    rendu.find(Text, avecTexte('Refusé : Claire Client a refusé de signer.'));
+    expect(rendu.find(Link, avecTexte('PDF signé')).props.href).toEqual({
+      url: 'https://drive.example/3732_CE_signe.pdf',
+      external: true,
+    });
   });
 });

@@ -13,15 +13,19 @@ from app.integrations.docs_slides_structure import lire_document, lire_presentat
 from app.services.rendus.conditions import Condition, NatureCondition
 from app.services.rendus.marqueurs import (
     CodeConstat,
+    CodeConstatSignature,
     ConditionInvalideError,
     Constat,
     analyser_document,
     analyser_presentation,
+    constats_signature,
+    est_signature,
     lire_condition,
     message_ancienne_syntaxe,
     porte_des_marqueurs,
+    roles_signature,
 )
-from app.services.resolution_balises import analyser_balise_element
+from app.services.resolution_balises import analyser_balise_element, formes_du_texte
 from tests.faux_docs_slides_structure import (
     diapositive,
     document,
@@ -935,3 +939,137 @@ def test_un_echeancier_a_l_ancienne_syntaxe_nomme_ses_titres_et_sa_directive():
         )
     )
     assert analyse.echeanciers == ()
+
+
+# --- Directives de signature ---------------------------------------------------------------
+
+SIGNATURES = ("#signature president", "#signature recipient")
+
+
+def test_sig_les_directives_de_signature_d_un_docs_sont_relevees_et_laissees_en_place():
+    """Dans le corps comme dans une cellule, à côté d'un bloc : relevées, retirées des balises
+    ordinaires, et sans rendu ni constat — la copie les garde telles quelles."""
+    analyse = analyser_document(
+        lire_document(
+            document(
+                paragraphe("Convention {{numero}}"),
+                paragraphe("{{#if livrables not empty}}"),
+                paragraphe("Pour ETIC : {{#signature president}}"),
+                paragraphe("{{/if}}"),
+                tableau_docs([["Le client", "{{ #signature recipient }}"]]),
+            )
+        )
+    )
+
+    assert analyse.constats == ()
+    assert roles_signature(analyse.cles_composition) == {"president", "recipient"}
+    assert set(SIGNATURES) <= analyse.cles_composition
+    assert "numero" not in analyse.cles_composition
+    # Le bloc ne voit pas la directive qu'il contient : ni constat, ni unité de plus.
+    (bloc,) = analyse.blocs
+    assert bloc.condition.cible == "livrables"
+    assert analyse.tableaux == ()
+
+
+def test_sig_un_docs_aux_seules_directives_de_signature_n_a_aucun_rendu():
+    """Un template sans autre marqueur s'analyse (une directive annonce des marqueurs) : ses
+    directives sortent des balises ordinaires, et il suit le chemin sans rendu."""
+    texte = "Contrat {{numero}}\n{{#signature president}}\n{{#signature recipient}}"
+    assert porte_des_marqueurs(formes_du_texte(texte))
+    assert roles_signature(formes_du_texte(texte)) == {"president", "recipient"}
+
+    analyse = analyser_document(
+        lire_document(
+            document(
+                paragraphe("Contrat {{numero}}"),
+                paragraphe("{{#signature president}}"),
+                paragraphe("{{#signature recipient}}"),
+            )
+        )
+    )
+
+    assert (analyse.constats, analyse.porte_des_rendus) == ((), False)
+    assert analyse.cles_composition == frozenset(SIGNATURES)
+
+
+@pytest.mark.parametrize("argument", ["président", "client", "destinataire", ""])
+def test_sig_une_directive_de_signature_a_l_argument_inconnu_est_un_constat(argument):
+    cle = f"#signature {argument}".strip()
+    analyse = analyser_document(lire_document(document(paragraphe(f"{{{{{cle}}}}}"))))
+
+    assert _codes(analyse) == [CodeConstat.DIRECTIVE_INCONNUE]
+    assert "« {{#signature president}} » ou « {{#signature recipient}} »" in (
+        analyse.constats[0].message
+    )
+    assert cle in analyse.cles_composition
+
+
+def test_sig_une_directive_de_signature_dans_un_en_tete_est_mal_placee():
+    analyse = analyser_document(
+        lire_document(document(paragraphe("Texte"), entete="{{#signature president}}"))
+    )
+
+    assert _codes(analyse) == [CodeConstat.DIRECTIVE_MAL_PLACEE]
+    assert "répétée sur chaque page" in analyse.constats[0].message
+
+
+def test_sig_les_directives_de_signature_d_un_slides_se_lisent_dans_les_formes_et_tableaux():
+    analyse = analyser_presentation(
+        lire_presentation(
+            presentation(
+                diapositive(
+                    "signatures",
+                    forme("etic", "Pour ETIC {{#signature president}}"),
+                    tableau("client", [["Le client"], ["{{#signature recipient}}"]]),
+                )
+            )
+        )
+    )
+
+    assert analyse.constats == ()
+    assert roles_signature(analyse.cles_composition) == {"president", "recipient"}
+    assert set(SIGNATURES) <= analyse.cles_composition
+    assert (analyse.paginations, analyse.porte_des_rendus) == ((), False)
+
+
+@pytest.mark.parametrize(
+    ("elements", "notes", "attendu"),
+    [
+        ((), "{{#signature president}}", "notes du présentateur"),
+        ((forme("f", "", titre="{{#signature president}}"),), "", "texte alternatif"),
+        (
+            (forme("t", "{{phase.titre}} {{#signature president}}"),),
+            "{{#repeat phases}}",
+            "diapositive répétée sur les phases",
+        ),
+    ],
+)
+def test_sig_une_directive_de_signature_hors_du_pdf_ou_repetee_est_mal_placee(
+    elements, notes, attendu
+):
+    analyse = analyser_presentation(
+        lire_presentation(presentation(diapositive("d", *elements, notes=notes)))
+    )
+
+    assert _codes(analyse) == [CodeConstat.DIRECTIVE_MAL_PLACEE]
+    assert attendu in analyse.constats[0].message
+
+
+def test_sig_le_constat_d_un_type_signable_sans_directive_ne_vaut_que_pour_lui():
+    assert est_signature("#signature president")
+    assert est_signature("#signature autre")
+    assert not est_signature("#signatures president")
+    assert not est_signature("#signature-president")
+    assert not est_signature("signature")
+    # Une directive voisine n'est pas une signature : elle reste au contrôle ordinaire.
+    analyse = analyser_document(lire_document(document(paragraphe("{{#signature-president}}"))))
+    assert _codes(analyse) == [CodeConstat.DIRECTIVE_INCONNUE]
+    assert constats_signature({"president", "recipient"}, signable=True) == ()
+    assert constats_signature(set(), signable=False) == ()
+    (constat,) = constats_signature({"president"}, signable=True)
+    assert constat.code is CodeConstatSignature.SIGNATURE_ABSENTE
+    assert "« {{#signature recipient}} »" in constat.message
+    assert [c.code for c in constats_signature((), signable=True)] == [
+        CodeConstatSignature.SIGNATURE_ABSENTE
+    ] * 2
+    assert "signature_absente" not in {code.value for code in CodeConstat}

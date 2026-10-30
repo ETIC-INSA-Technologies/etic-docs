@@ -216,6 +216,34 @@ def test_gen09_une_condition_inconnue_refuse_avant_toute_copie(
     assert db.query(Document).count() == 0
 
 
+@pytest.mark.parametrize("avec_rendus", [False, True])
+def test_sig_les_directives_de_signature_restent_dans_le_document_genere(
+    client, entetes_manage, etude, type_pvf, elements, docs_slides_simule, avec_rendus
+):
+    """Les directives de signature ne sont ni des balises à remplacer ni des rendus : la
+    génération aboutit — aucun `balise_non_remplacee` —, et la copie les garde, ancres du PDF
+    envoyé en signature. Sans autre marqueur comme à côté d'un bloc et d'un tableau."""
+    elements({"livrables": _livrables(1)})
+    signatures = [
+        paragraphe("Pour ETIC : {{#signature president}}"),
+        tableau_docs([["Le client", "{{#signature recipient}}"]]),
+    ]
+    debut = _corps(_template_pvf()) if avec_rendus else [paragraphe("PVF {{numero}}")]
+
+    reponse = _generer(client, entetes_manage, etude, type_pvf(document(*debut, *signatures)))
+
+    assert reponse.status_code == 201, reponse.text
+    texte = docs_slides_simule.texte(reponse.json()["drive_file_id"])
+    assert "Pour ETIC : {{#signature president}}" in texte
+    assert "{{#signature recipient}}" in texte
+    assert "0421" in texte
+
+
+def _corps(structure: dict) -> list[dict]:
+    """Les éléments du corps d'un document fabriqué, sans le saut de section initial."""
+    return structure["tabs"][0]["documentTab"]["body"]["content"][1:]
+
+
 def _ecrire_livrables(client, entetes, etude, livrables: list[dict[str, str]]) -> None:
     """Écrit les livrables de l'étude par la route d'édition du JSON (MET-17), comme l'admin :
     la génération les relit après sa resynchronisation, qui garde les blocs du phasage."""

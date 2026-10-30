@@ -217,6 +217,10 @@ class BalisesTemplateOut(BaseModel):
     #: Marqueurs de rendu mal formés ou incomplets ; vide pour un template sans rendu. Un
     #: template qui en porte s'associe, mais sa génération est refusée tant qu'ils restent.
     constats: list[ConstatTemplateOut] = []
+    #: Directives de signature manquantes au template d'un type signable (SIG-03, code
+    #: `signature_absente`) ; vide pour un type non signable. **Non bloquants** : la génération
+    #: passe, seul l'envoi en signature est refusé.
+    constats_signature: list[ConstatTemplateOut] = []
 
 
 class BalisesTypeIn(BaseModel):

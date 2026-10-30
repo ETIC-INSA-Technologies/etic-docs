@@ -744,8 +744,9 @@ class DriveClient(ClientGoogle):
                 return
         logger.warning("copie peut-être orpheline : introuvable après un échec", extra=journal)
 
-    async def exporter_pdf(self, *, file_id: str, nom: str) -> FichierDrive:
-        """Exporte un document en PDF **à côté de lui**, dans le même dossier (GEN-05).
+    async def exporter_pdf(self, *, file_id: str, nom: str) -> tuple[FichierDrive, bytes]:
+        """Exporte un document en PDF **à côté de lui**, dans le même dossier (GEN-05) ; rend le
+        fichier déposé et ses octets — l'envoi en signature les relit sans retélécharger.
 
         Drive n'écrit pas un export dans le Drive : `files.export` rend des octets, qu'on
         reverse aussitôt en fichier. D'où deux appels, et un contenu **en mémoire** — contrairement
@@ -785,13 +786,13 @@ class DriveClient(ClientGoogle):
                 .execute(num_retries=0)
             )
 
-        contenu = await self._appeler(_exporter, http_error, "exporter un document en PDF")
-        return await self.televerser(
-            dossier_id=dossier_id,
-            nom=nom,
-            flux=io.BytesIO(bytes(contenu or b"")),
-            mime_type=MIME_PDF,
+        contenu = bytes(
+            await self._appeler(_exporter, http_error, "exporter un document en PDF") or b""
         )
+        fichier = await self.televerser(
+            dossier_id=dossier_id, nom=nom, flux=io.BytesIO(contenu), mime_type=MIME_PDF
+        )
+        return fichier, contenu
 
     async def supprimer(self, file_id: str) -> bool:
         """Met un fichier à la corbeille du Drive partagé. Rend `False` s'il n'y était plus.

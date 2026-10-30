@@ -18,6 +18,7 @@ from app.models.base import (
     check_in,
 )
 from app.models.document import Document
+from app.models.dossier_signature import INDEX_DOSSIER_OUVERT, DossierSignature
 from app.models.empreinte_requete_carte import EmpreinteRequeteCarte
 from app.models.etude import Etude
 from app.models.etude_json import EtudeJson
@@ -35,6 +36,7 @@ from app.models.type_document_template import TypeDocumentTemplate
 
 __all__ = [
     "INDEX_ANALYSE_OUVERTE",
+    "INDEX_DOSSIER_OUVERT",
     "METHODES_LIAISON",
     "NAMING_CONVENTION",
     "AnalysePhasage",
@@ -42,6 +44,7 @@ __all__ = [
     "Base",
     "CreatedAtMixin",
     "Document",
+    "DossierSignature",
     "EmpreinteRequeteCarte",
     "Etude",
     "EtudeJson",

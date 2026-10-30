@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Final
 
-from sqlalchemy import Select, select, update
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session, contains_eager, joinedload, object_session, selectinload
 from starlette.concurrency import run_in_threadpool
 
@@ -32,7 +32,7 @@ from app.auth.deps import Principal
 from app.core import natures
 from app.core.constants import ORIGINE_DOCUMENT_IMPORTE
 from app.core.db import conflit_si_doublon
-from app.core.errors import champ_refuse, conflict, invalid_request, not_found
+from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
 from app.integrations.drive import (
     DriveClient,
     FichierDrive,
@@ -41,7 +41,8 @@ from app.integrations.drive import (
 )
 from app.integrations.drive import lien_fichier as drive_lien_fichier
 from app.integrations.hubspot import HubSpotClient
-from app.models import Document, Etude, EtudeJson, TypeDocument
+from app.models import Document, DossierSignature, Etude, EtudeJson, TypeDocument
+from app.models.dossier_signature import STATUT_DOSSIER_OUVERT
 from app.schemas.document import DocumentGestionOut, LivrableDesigneOut
 from app.schemas.etude_json import EtudeJsonV4, Intervenant
 from app.services import (
@@ -55,6 +56,7 @@ from app.services import (
     types_document,
 )
 from app.services.resolution_balises import ContexteLivrable, livrables_numerotes
+from app.services.signature import sortie as sortie_signature
 from app.services.tri import motif_recherche, ordonner, paginer
 
 logger = logging.getLogger(__name__)
@@ -63,6 +65,10 @@ _LONGUEUR_MAX_NOM_FICHIER: Final[int] = 255
 
 #: `details.raison` du rattachement à un livrable qui a déjà un document du même type (MET-20).
 RAISON_LIVRABLE_DEJA_DOCUMENTE: Final[str] = "livrable_deja_documente"
+
+#: `details.raison` d'un changement de statut, ou d'une génération de même cible, refusés tant
+#: qu'un dossier de signature électronique est ouvert sur le document (Lot 3).
+RAISON_SIGNATURE_EN_COURS: Final[str] = "signature_en_cours"
 
 _SIGNATURE_PDF: Final[tuple[bytes, ...]] = (b"%PDF-",)
 #: OOXML (docx/xlsx/pptx) et OpenDocument (odt/ods/odp) sont des archives ZIP.
@@ -169,11 +175,15 @@ def documents_gestion_out(db: Session, lignes: Sequence[Document]) -> list[Docum
     """Une page de documents telle que la sert l'admin : les livrables désignés sont lus en une
     fois (`livrables_des_etudes`)."""
     livrables = livrables_des_etudes(db, (ligne.etude_id for ligne in lignes if ligne.livrable_id))
-    return [document_gestion_out(ligne, livrables=livrables) for ligne in lignes]
+    dossiers = sortie_signature.derniers_dossiers(db, (ligne.id for ligne in lignes))
+    return [document_gestion_out(ligne, livrables=livrables, dossiers=dossiers) for ligne in lignes]
 
 
 def document_gestion_out(
-    document: Document, *, livrables: LivrablesLus | None = None
+    document: Document,
+    *,
+    livrables: LivrablesLus | None = None,
+    dossiers: Mapping[int, DossierSignature] | None = None,
 ) -> DocumentGestionOut:
     """Un document tel que le sert l'admin — une seule validation par ligne.
 
@@ -185,11 +195,17 @@ def document_gestion_out(
 
     `livrables` : les livrables déjà lus pour une page (`documents_gestion_out`) ; à défaut,
     celui d'un document de livrable est lu dans le JSON de son étude, par la session qui porte
-    le document.
+    le document. De même `dossiers`, le dernier dossier de signature de chaque document de la
+    page (SIG-09) : pendant un envoi, aucune transition manuelle n'est proposée (SIG-10).
     """
+    session = object_session(document)
     if livrables is None and document.livrable_id is not None:
-        session = object_session(document)
         livrables = {} if session is None else livrables_des_etudes(session, [document.etude_id])
+    if dossiers is None:
+        dossiers = (
+            {} if session is None else sortie_signature.derniers_dossiers(session, [document.id])
+        )
+    dossier = dossiers.get(document.id)
     return DocumentGestionOut(
         id=document.id,
         etude_id=document.etude_id,
@@ -208,7 +224,12 @@ def document_gestion_out(
         type_code=document.type_document.code,
         type_code_affiche=document.type_document.code_affiche,
         etude_numero=document.etude.numero,
-        transitions_possibles=list(statuts_document.transitions_possibles(document.statut)),
+        transitions_possibles=list(
+            statuts_document.transitions_possibles(
+                document.statut, en_signature=sortie_signature.en_signature(dossier)
+            )
+        ),
+        signature=sortie_signature.signature_out(document, dossier),
         **avenants.champs_sortie(document),
     )
 
@@ -430,6 +451,12 @@ def changer_statut(
     du document d'origine (`avenants.refuser_seconde_rupture`) : deux brouillons de rupture
     peuvent coexister (un importé, un généré), un seul s'engage.
 
+    Un document **en cours de signature électronique** (dossier ouvert) ne change pas de statut à
+    la main — `409 signature_en_cours` : c'est le prestataire qui dira s'il est signé, et le
+    retour en brouillon passe par l'annulation de l'envoi. Un dossier ne s'ouvre que sur un
+    brouillon, qu'il fait passer à `envoye` : s'il s'ouvre après ce contrôle, la mise à jour
+    conditionnelle ci-dessous ne trouve plus le statut lu, et refuse.
+
     **Concurrence** : l'écriture est une mise à jour **conditionnelle**
     (`UPDATE … WHERE id = :id AND statut = :lu`), pas une affectation. Deux `brouillon → envoye`
     simultanés lisent tous deux `brouillon` ; sous PostgreSQL (`READ COMMITTED`), le second
@@ -442,6 +469,8 @@ def changer_statut(
     document = obtenir(db, document_id)
     ancien = document.statut
 
+    if document_en_signature(db, Document.id == document_id) is not None:
+        raise refus_signature_en_cours(document_id)
     nouveau = statuts_document.verifier_transition(depuis=ancien, vers=statut)
     if document.document_parent_id is not None:
         # Toute transition engage le document (`envoye`, `signe`) : une rupture ne l'est que si
@@ -452,12 +481,13 @@ def changer_statut(
             type_document=document.type_document,
             sauf=document.id,
         )
-    resultat = db.execute(
-        update(Document)
-        .where(Document.id == document_id, Document.statut == ancien)
-        .values(statut=nouveau, signe_le=statuts_document.signe_le(nouveau))
-    )
-    if resultat.rowcount != 1:  # type: ignore[attr-defined]
+    if not statuts_document.appliquer(
+        db,
+        document_id=document_id,
+        depuis=ancien,
+        vers=nouveau,
+        voie=statuts_document.VOIE_MANUELLE,
+    ):
         # Perdu la course : le statut a changé depuis la lecture. Refus sur le statut réel.
         db.refresh(document)
         logger.info(
@@ -485,6 +515,30 @@ def changer_statut(
         request=request,
     )
     return document
+
+
+def document_en_signature(db: Session, *conditions: Any) -> int | None:
+    """Identifiant d'un document, parmi ceux que `conditions` désignent (sur `Document`), qui a
+    un dossier de signature électronique **ouvert** ; `None` s'il n'y en a pas.
+
+    Partagé par le changement de statut (le document lui-même) et par la génération (les
+    documents de même cible, GEN-06)."""
+    return db.scalar(
+        select(DossierSignature.document_id)
+        .join(Document, Document.id == DossierSignature.document_id)
+        .where(DossierSignature.statut == STATUT_DOSSIER_OUVERT, *conditions)
+        .limit(1)
+    )
+
+
+def refus_signature_en_cours(document_id: int) -> AppError:
+    """`409 signature_en_cours` : le document attend ses signatures chez le prestataire."""
+    return conflict(
+        "Ce document est en cours de signature électronique : annulez l'envoi, ou attendez que "
+        "les signataires aient répondu.",
+        raison=RAISON_SIGNATURE_EN_COURS,
+        document_id=document_id,
+    )
 
 
 def rattacher_livrable(

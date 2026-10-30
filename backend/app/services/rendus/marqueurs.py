@@ -19,6 +19,13 @@ rend une description typée, **sans appel ni état** :
   **conditions par élément**, qui interrogent l'élément du modèle (`phase.livrables count 1`)
   et se décident pour chacun (`_Lecture.lire_si`, `_Lecture.lire_blocs`, §15.28).
 
+Les **directives de signature** (`{{#signature president}}`, `{{#signature recipient}}`) se
+posent en texte blanc là où la signature électronique doit s'apposer. Ni rendu ni balise du
+référentiel : reconnues, et **laissées en place** dans la copie, où elles servent d'ancre dans le
+PDF exporté (`services/signature/emplacements.py`). Le reste de l'analyse ne les voit pas
+(`_MOTIF_MARQUEUR`) ; `_Lecture.relever_signatures` n'en fait que les constats (signataire
+inconnu, lieu interdit), et le seul relevé des signataires présents est `roles_signature`.
+
 Chaque analyse porte ses **constats** : ce qui manque ou est mal formé (bloc non fermé, condition
 ou liste inconnue, ligne modèle ambiguë, zone absente…). Un template qui en porte est refusé à la
 génération, avant toute copie ; un template **sans aucun marqueur** n'a ni rendu ni constat, et
@@ -181,9 +188,11 @@ class CodeConstat(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Constat:
-    """Ce qui manque ou est mal formé dans un template, dit pour qui le prépare."""
+    """Ce qui manque ou est mal formé dans un template, dit pour qui le prépare. Le code est
+    celui d'une analyse (`CodeConstat`), ou d'un constat de signature (`CodeConstatSignature`,
+    défini plus bas)."""
 
-    code: CodeConstat
+    code: CodeConstat | CodeConstatSignature
     message: str
 
 
@@ -362,8 +371,107 @@ def message_ancienne_syntaxe(cle: str) -> str | None:
     )
 
 
+# --------------------------------------------------------------------------------------
+# Directives de signature
+# --------------------------------------------------------------------------------------
+
+#: Nom des directives qui marquent l'emplacement d'une signature électronique.
+DIRECTIVE_SIGNATURE: Final = "signature"
+
+#: Signataires qu'une directive de signature désigne, dans l'ordre de la signature : le
+#: président d'ETIC, puis la contrepartie (client ou intervenant). Syntaxe anglaise seule
+#: (cahier §15.30).
+ROLES_SIGNATURE: Final[tuple[str, ...]] = ("president", "recipient")
+
+_OUVRANTE: Final[str] = r"\{\{"
+assert resolution_balises.MOTIF_BALISE.pattern.startswith(_OUVRANTE)
+
+#: `resolution_balises.MOTIF_BALISE`, sauf les directives de signature : le motif de tout le
+#: relevé des marqueurs, pour que ni les rendus, ni les blocs, ni les balises ordinaires ne les
+#: voient. Elles restent dans le texte, comme du texte (`_Lecture.relever_signatures`). Le
+#: refus d'anticipation, inséré après l'ouvrante, écarte exactement les clés d'`est_signature` :
+#: `#signature`, suivi d'un blanc ou de la fin de la balise.
+#:
+#: Un motif, et non une directive de plus dans la grammaire (`DIRECTIVES_SLIDES`,
+#: `BALISES_PAGINATION`) : la directive de signature n'est ni un rendu ni une balise, et vaut
+#: partout — Docs, Slides, texte, notes, cellules, lignes modèles. Déclarée connue, chacun des
+#: relevés qui parcourent les marqueurs devrait l'écarter à son tour ; masquée ici, aucun ne la
+#: voit. Le motif est dérivé de `MOTIF_BALISE` : les deux ne peuvent pas diverger.
+_MOTIF_MARQUEUR: Final[re.Pattern[str]] = re.compile(
+    _OUVRANTE
+    + rf"(?![^\S\n]*#{re.escape(DIRECTIVE_SIGNATURE)}(?:[^\S\n]|\}}))"
+    + resolution_balises.MOTIF_BALISE.pattern[len(_OUVRANTE) :]
+)
+
+
+def forme_directive(role: str) -> str:
+    """`{{#signature president}}` : la directive d'un signataire, telle qu'on l'écrit."""
+    return f"{{{{#{DIRECTIVE_SIGNATURE} {role}}}}}"
+
+
+def est_signature(cle: str) -> bool:
+    """`#signature president` : une directive de signature, argument connu ou non."""
+    directive = lire_directive(cle)
+    return directive is not None and directive.nom == DIRECTIVE_SIGNATURE
+
+
+def roles_signature(cles: Iterable[str]) -> frozenset[str]:
+    """Signataires (`ROLES_SIGNATURE`) dont les clés relevées d'un template portent la directive
+    — `resolution_balises.formes_du_texte(texte)`, avant tout filtrage : un template sans autre
+    marqueur n'est pas analysé, et ses directives de signature s'y lisent quand même. Le seul
+    relevé des signataires ; l'analyse, elle, ne fait que constater une directive mal placée ou
+    au signataire inconnu (`_Lecture.relever_signatures`)."""
+    return frozenset(
+        directive.parametre
+        for cle in cles
+        if (directive := lire_directive(cle)) is not None
+        and directive.nom == DIRECTIVE_SIGNATURE
+        and directive.parametre in ROLES_SIGNATURE
+    )
+
+
+class CodeConstatSignature(StrEnum):
+    """Codes des constats de signature (`constats_signature`) : hors de `CodeConstat`, car ils ne
+    sortent jamais d'une analyse et ne refusent pas la génération."""
+
+    #: Template d'un type signable sans l'une des directives de signature.
+    SIGNATURE_ABSENTE = "signature_absente"
+
+
+def constats_signature(roles: Iterable[str], *, signable: bool) -> tuple[Constat, ...]:
+    """Les directives de signature qui manquent au template d'un type signable : un constat
+    `SIGNATURE_ABSENTE` par signataire, **qui ne refuse pas la génération** — l'envoi en
+    signature, lui, refusera un PDF sans emplacement. Rien pour un type non signable.
+
+    `roles` : `roles_signature` des clés du template."""
+    if not signable:
+        return ()
+    presents = frozenset(roles)
+    return tuple(
+        Constat(
+            CodeConstatSignature.SIGNATURE_ABSENTE,
+            f"Le template ne porte pas « {forme_directive(role)} » : ce type "
+            "s'envoie en signature électronique, et la signature s'appose à l'endroit de cette "
+            "directive, écrite une fois, en texte blanc. La génération n'est pas refusée, "
+            "l'envoi en signature le sera.",
+        )
+        for role in ROLES_SIGNATURE
+        if role not in presents
+    )
+
+
+def _signatures_du_texte(texte: str) -> list[str]:
+    """Les clés des directives de signature d'un texte, dans l'ordre."""
+    return [
+        trouve.group(1)
+        for trouve in resolution_balises.MOTIF_BALISE.finditer(texte)
+        if est_signature(trouve.group(1))
+    ]
+
+
 def _cles(texte: str) -> list[str]:
-    return [trouve.group(1) for trouve in resolution_balises.MOTIF_BALISE.finditer(texte)]
+    """Les clés d'un texte, directives de signature exceptées (`_MOTIF_MARQUEUR`)."""
+    return [trouve.group(1) for trouve in _MOTIF_MARQUEUR.finditer(texte)]
 
 
 def _element_de(condition: Condition, designee: str | None) -> str | None:
@@ -605,7 +713,7 @@ class _Lecture:
         blocs: list[BlocTexte] = []
         autres: list[tuple[re.Match[str], frozenset[str]]] = []
         pile: list[tuple[str, Condition | None, str | None, tuple[int, int]]] = []
-        for trouve in resolution_balises.MOTIF_BALISE.finditer(texte):
+        for trouve in _MOTIF_MARQUEUR.finditer(texte):
             directive = lire_directive(trouve.group(1))
             if self.ancienne_syntaxe(trouve.group(1), lieu):
                 continue
@@ -655,6 +763,29 @@ class _Lecture:
         self.directives.add(cle)
         self.constater(CodeConstat.DIRECTIVE_INCONNUE, f"{lieu}{message}")
         return True
+
+    def relever_signatures(self, texte: str, lieu: str, mal_placee: str | None = None) -> None:
+        """Les directives de signature d'un texte : retirées du relevé ordinaire. Un argument
+        inconnu est un constat ; `mal_placee`, la raison pour laquelle ce lieu ne peut pas en
+        porter (absent du PDF, ou répété), aussi. Les signataires présents se lisent par
+        `roles_signature`."""
+        for cle in _signatures_du_texte(texte):
+            self.directives.add(cle)
+            directive = lire_directive(cle)
+            assert directive is not None
+            if directive.parametre not in ROLES_SIGNATURE:
+                attendues = " ou ".join(f"« {forme_directive(role)} »" for role in ROLES_SIGNATURE)
+                self.constater(
+                    CodeConstat.DIRECTIVE_INCONNUE,
+                    f"{lieu} : « {{{{{cle}}}}} » ne désigne aucun signataire : écrivez "
+                    f"{attendues}.",
+                )
+            elif mal_placee is not None:
+                self.constater(
+                    CodeConstat.DIRECTIVE_MAL_PLACEE,
+                    f"{lieu} : « {{{{{cle}}}}} » est {mal_placee} : une directive de signature "
+                    "s'écrit une fois, dans le texte du document, là où la signature s'appose.",
+                )
 
     def portees(self) -> dict[str, tuple[frozenset[str], ...]]:
         """Les occurrences des seules balises posées dans une unité conditionnelle au moins."""
@@ -708,7 +839,7 @@ def _relever_hors_corps(
 def _si_en_tete(texte: str) -> tuple[re.Match[str], Directive] | None:
     """La balise `{{#if …}}` qui ouvre un texte, espaces de tête permis : la marque d'une ligne
     conditionnelle, en tête de sa première cellule (GEN-14)."""
-    trouve = resolution_balises.MOTIF_BALISE.search(texte)
+    trouve = _MOTIF_MARQUEUR.search(texte)
     if trouve is None or texte[: trouve.start()].strip():
         return None
     directive = lire_directive(trouve.group(1))
@@ -1043,6 +1174,14 @@ def analyser_document(structure: StructureDocument, *, cible: str = CIBLE_ETUDE)
     for onglet in structure.onglets:
         for segment in (*onglet.entetes.values(), *onglet.pieds.values()):
             _relever_hors_corps(lecture, segment, "dans un en-tête ou un pied de page")
+            for paragraphe in _paragraphes(segment):
+                lecture.relever_signatures(
+                    paragraphe.texte,
+                    "En-tête ou pied de page",
+                    "répétée sur chaque page par l'en-tête ou le pied de page",
+                )
+        for paragraphe in _paragraphes(onglet.corps):
+            lecture.relever_signatures(paragraphe.texte, "Corps du document")
         pile: list[_Ouvert] = []
         for rang, element in enumerate(onglet.corps):
             if element.tableau is not None:
@@ -1100,7 +1239,7 @@ def _lire_paragraphe(
     anciennes = [cle for cle in directives if lecture.ancienne_syntaxe(cle)]
     if anciennes:
         return
-    seul = resolution_balises.MOTIF_BALISE.fullmatch(_texte_paragraphe(element).strip())
+    seul = _MOTIF_MARQUEUR.fullmatch(_texte_paragraphe(element).strip())
     if seul is None:
         lecture.constater(
             CodeConstat.DIRECTIVE_MAL_PLACEE,
@@ -1642,6 +1781,7 @@ def _lire_diapositive(
         )
     repetee = _liste_repetee(lecture, lues, lieu, "repeat")
     grille = _liste_repetee(lecture, lues, lieu, "grid")
+    _relever_signatures_slides(lecture, diapositive, elements, lieu, repetee)
     elements_conditions = _lire_conditions_slides(lecture, lues, conditions, repetee, lieu)
     conditionnels = {
         e.object_id
@@ -1792,6 +1932,35 @@ def _lire_diapositive(
                     element=elements_conditions.get(rang),
                 )
             )
+
+
+def _relever_signatures_slides(
+    lecture: _Lecture,
+    diapositive: Diapositive,
+    elements: Sequence[ElementPage],
+    lieu: str,
+    repetee: str | None,
+) -> None:
+    """Les directives de signature d'une diapositive : dans le texte de ses formes et de ses
+    tableaux ; une diapositive répétée les reproduirait, les notes et le texte alternatif
+    n'arrivent pas au PDF."""
+    repetition = None if repetee is None else f"sur une diapositive répétée sur les {repetee}"
+    for element in elements:
+        textes = [element.texte.texte] if element.texte is not None else []
+        if element.tableau is not None:
+            textes += [
+                cellule.texte.texte
+                for ligne in element.tableau.lignes
+                for cellule in ligne.cellules
+            ]
+        for texte in textes:
+            lecture.relever_signatures(texte, lieu, repetition)
+        lecture.relever_signatures(
+            element.titre, lieu, "dans le texte alternatif d'une forme, absent du PDF"
+        )
+    lecture.relever_signatures(
+        diapositive.notes, lieu, "dans les notes du présentateur, absentes du PDF"
+    )
 
 
 def _lire_conditions_slides(
@@ -2101,10 +2270,7 @@ def _relever_slides(
                     )
                 releve.blocs[(element.object_id, rang, colonne)] = tuple(blocs)
             else:
-                trouvees = [
-                    (trouve, frozenset())
-                    for trouve in resolution_balises.MOTIF_BALISE.finditer(texte)
-                ]
+                trouvees = [(trouve, frozenset()) for trouve in _MOTIF_MARQUEUR.finditer(texte)]
             if marque is not None and colonne == 0:
                 # La marque d'une ligne conditionnelle, en tête de sa première cellule.
                 trouvees = trouvees[1:]
@@ -2255,7 +2421,7 @@ def _directives_notes(diapositive: Diapositive) -> list[DirectiveNotes]:
     if not diapositive.notes_object_id:
         return []
     intervalles: list[tuple[int, int]] = []
-    for trouve in resolution_balises.MOTIF_BALISE.finditer(notes):
+    for trouve in _MOTIF_MARQUEUR.finditer(notes):
         if not est_directive(trouve.group(1)):
             continue
         debut, fin = trouve.span()

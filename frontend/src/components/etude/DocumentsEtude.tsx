@@ -6,6 +6,7 @@ import { COLONNE_STATUT, COLONNE_TYPE } from "../documents/colonnesDocument";
 import { LigneDocument } from "../documents/LigneDocument";
 import { MenuAvenant } from "../documents/MenuAvenant";
 import { ModaleLivrable } from "../documents/ModaleLivrable";
+import { ModaleSignature, type DemandeSignature } from "../documents/ModaleSignature";
 import { ModaleStatut, type DemandeStatut } from "../documents/ModaleStatut";
 import { EtatRequete } from "../EtatRequete";
 import { Table, Th } from "../Table";
@@ -30,6 +31,7 @@ export function DocumentsEtude({
   const documents = useDocumentsEtude(actif ? Number(etudeId) : null);
   const [demandeStatut, setDemandeStatut] = useState<DemandeStatut | null>(null);
   const [aRattacher, setARattacher] = useState<Document | null>(null);
+  const [demandeSignature, setDemandeSignature] = useState<DemandeSignature | null>(null);
   const lignes = useMemo(
     () => ordonnerAvecAvenants(documents.data?.items ?? []),
     [documents.data],
@@ -65,6 +67,7 @@ export function DocumentsEtude({
                 rang={rang}
                 onChangerStatut={(vers) => setDemandeStatut({ document, vers })}
                 onRattacherLivrable={() => setARattacher(document)}
+                onSignature={(action) => setDemandeSignature({ document, action })}
                 actions={
                   <MenuAvenant
                     document={document}
@@ -83,6 +86,14 @@ export function DocumentsEtude({
           demande={demandeStatut}
           onFermer={() => setDemandeStatut(null)}
           onApplique={() => setDemandeStatut(null)}
+        />
+      )}
+
+      {demandeSignature && (
+        <ModaleSignature
+          key={`${demandeSignature.document.id}-${demandeSignature.action}`}
+          demande={demandeSignature}
+          onFermer={() => setDemandeSignature(null)}
         />
       )}
 

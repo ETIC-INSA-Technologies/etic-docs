@@ -16,6 +16,8 @@ import importlib.util
 import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -26,7 +28,7 @@ from sqlalchemy.orm import Session
 
 import app as paquet_application
 from app.core.db import engine
-from app.models import Balise, Base, EvenementAudit
+from app.models import Balise, Base, Document, DossierSignature, EvenementAudit
 
 #: Racine du code applicatif — cible des vérifications « par recherche dans le code ».
 RACINE_APP: Path = Path(paquet_application.__file__).resolve().parent
@@ -313,3 +315,27 @@ def erreur(reponse: Any) -> dict[str, Any]:
     charge = reponse.json()
     assert "error" in charge, f"réponse sans enveloppe d'erreur : {charge!r}"
     return charge["error"]
+
+
+_JETONS_RETOUR = count(1)
+#: Instant d'envoi, et de fin d'un dossier clos, des dossiers de `dossier_signature`.
+INSTANT_SIGNATURE = datetime(2026, 10, 29, 10, 0, tzinfo=UTC)
+
+
+def dossier_signature(
+    document: Document, *, statut: str = "envoye", **champs: Any
+) -> DossierSignature:
+    """Un dossier de signature du document, **non ajouté** à la session : ouvert par défaut, un
+    dossier clos reçoit sa date de fin (`ck_dossiers_signature_termine_le`)."""
+    valeurs: dict[str, Any] = {
+        "document_id": document.id,
+        "fournisseur": "factice",
+        "dossier_externe_id": None,
+        "statut": statut,
+        "suivi": [{"ordre": 1, "role": "president", "statut": "envoye", "horodatage": None}],
+        "jeton_retour_empreinte": f"empreinte-{next(_JETONS_RETOUR)}",
+        "envoye_par": "membre-gestionnaire",
+        "envoye_le": INSTANT_SIGNATURE,
+        "termine_le": None if statut in {"envoye", "brouillon"} else INSTANT_SIGNATURE,
+    }
+    return DossierSignature(**(valeurs | champs))

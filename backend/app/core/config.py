@@ -23,6 +23,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 Environnement = Literal["dev", "staging", "prod"]
 ModeAuth = Literal["etic_members", "mock"]
 NiveauLog = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+FournisseurSignatureConfigure = Literal["aucun", "factice", "liveconsent"]
 
 # URL de base de donnees de developpement : volontairement **sans identifiants** (authentification
 # locale peer/trust). Elle sert de commodite en dev et figure dans la liste des marqueurs de
@@ -146,6 +147,22 @@ class Settings(BaseSettings):
     # du Drive partage. Sert aujourd'hui a confiner les ecritures dans « ETIC Docs TEMPORARY ».
     GOOGLE_DRIVE_ROOT_FOLDER_ID: str = ""
 
+    # --- Signature electronique (Lot 3, INTEGRATIONS.md §4) -------------------------------
+    # `aucun` : envoi en signature desactive (defaut hors dev : un deploiement sans identifiants
+    # demarre, sans proposer l'action) ; `factice` : double en memoire, sans reseau, admis en dev
+    # seulement (defaut en dev) ; `liveconsent` exige ses trois identifiants
+    # (`check_startup_configuration`). Valeur retenue : `fournisseur_signature`.
+    SIGNATURE_FOURNISSEUR: FournisseurSignatureConfigure | None = None
+    LIVECONSENT_API_BASE: str = "https://api.liveconsent.com/LCSWS"
+    # Adresse e-mail du compte LiveConsent qui porte l'abonnement (pas un secret).
+    LIVECONSENT_USERNAME: str = ""
+    # Cle developpeur fournie par le support LiveConsent, et cle secrete du compte.
+    LIVECONSENT_DEVELOPER_KEY: str = ""
+    LIVECONSENT_SECRET_KEY: str = ""
+    # Periode du balayage de secours des dossiers ouverts (SIG-05), en minutes ; 0 le desactive
+    # (la suite de tests). Sans objet quand la signature est desactivee.
+    SIGNATURE_BALAYAGE_MINUTES: int = Field(default=60, ge=0, le=1440)
+
     # --- Appels externes (NFR-07) ---------------------------------------------------------
     EXTERNAL_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)
     EXTERNAL_MAX_RETRIES: int = Field(default=2, ge=0, le=10)
@@ -171,12 +188,18 @@ class Settings(BaseSettings):
     def _sans_espaces(cls, valeur: Any) -> Any:
         return valeur.strip() if isinstance(valeur, str) else valeur
 
-    @field_validator("APP_ENV", "AUTH_MODE", mode="before")
+    @field_validator("APP_ENV", "AUTH_MODE", "SIGNATURE_FOURNISSEUR", mode="before")
     @classmethod
     def _normaliser_minuscules(cls, valeur: Any) -> Any:
         return valeur.strip().lower() if isinstance(valeur, str) else valeur
 
-    @field_validator("ADMIN_BASE_URL", "ETIC_MEMBERS_API", "HUBSPOT_API_BASE", mode="before")
+    @field_validator(
+        "ADMIN_BASE_URL",
+        "ETIC_MEMBERS_API",
+        "HUBSPOT_API_BASE",
+        "LIVECONSENT_API_BASE",
+        mode="before",
+    )
     @classmethod
     def _sans_slash_final(cls, valeur: Any) -> Any:
         """Normalise les bases d'URL : `f"{base}/chemin"` ne doit jamais produire `//chemin`."""
@@ -200,6 +223,18 @@ class Settings(BaseSettings):
     @property
     def est_dev(self) -> bool:
         return self.APP_ENV == "dev"
+
+    @property
+    def fournisseur_signature(self) -> FournisseurSignatureConfigure:
+        """`SIGNATURE_FOURNISSEUR`, ou son defaut : `factice` en dev, `aucun` ailleurs."""
+        if self.SIGNATURE_FOURNISSEUR is not None:
+            return self.SIGNATURE_FOURNISSEUR
+        return "factice" if self.est_dev else "aucun"
+
+    @property
+    def signature_disponible(self) -> bool:
+        """Vrai si l'envoi en signature est propose (un fournisseur est configure)."""
+        return self.fournisseur_signature != "aucun"
 
     @property
     def mode_mock_interdit(self) -> bool:
@@ -274,6 +309,15 @@ _SECRETS_REQUIS_HORS_DEV: Final[tuple[str, ...]] = (
     "GOOGLE_SHARED_DRIVE_ID",
 )
 
+# Identifiants du prestataire de signature, exiges hors dev quand `SIGNATURE_FOURNISSEUR` le
+# designe (c'est le seul choix admis hors dev). Le nom d'utilisateur n'est pas un secret, mais
+# sans lui l'authentification echoue a chaque envoi : il est exige comme eux.
+_IDENTIFIANTS_LIVECONSENT: Final[tuple[str, ...]] = (
+    "LIVECONSENT_USERNAME",
+    "LIVECONSENT_DEVELOPER_KEY",
+    "LIVECONSENT_SECRET_KEY",
+)
+
 # Comment obtenir une valeur, quand `.env.example` ne suffit pas a le dire.
 _INDICATIONS_SECRETS: Final[dict[str, str]] = {
     "ENCRYPTION_KEY": (
@@ -328,6 +372,8 @@ def check_startup_configuration(settings: Settings) -> None:
         requis.extend(_SECRETS_TOUJOURS_REQUIS)
     if not settings.est_dev:
         requis.extend(_SECRETS_REQUIS_HORS_DEV)
+        if settings.fournisseur_signature == "liveconsent":
+            requis.extend(_IDENTIFIANTS_LIVECONSENT)
 
     for nom in requis:
         valeur = str(getattr(settings, nom, "") or "")
@@ -422,6 +468,27 @@ def check_startup_configuration(settings: Settings) -> None:
             "d'ETIC (voir .env.example) — les requetes de la carte venant d'un autre portail "
             "sont refusees (AUTH-03)."
         )
+
+    # 9. Signature electronique (Lot 3) : le double `factice` ne signe rien — hors dev, il
+    # ferait passer pour envoye un document que personne n'a recu. `aucun` (defaut hors dev)
+    # demarre sans proposer l'envoi. Les identifiants du prestataire voyagent a chaque
+    # authentification : jamais en clair.
+    if not settings.est_dev:
+        if settings.fournisseur_signature == "factice":
+            problemes.append(
+                f"SIGNATURE_FOURNISSEUR=factice est interdit avec APP_ENV={settings.APP_ENV} : "
+                "le fournisseur factice n'envoie rien et est reserve au developpement. "
+                "Definir SIGNATURE_FOURNISSEUR=liveconsent, ou aucun pour desactiver l'envoi "
+                "en signature (EXPLOITATION.md §1)."
+            )
+        elif (
+            settings.fournisseur_signature == "liveconsent"
+            and not settings.LIVECONSENT_API_BASE.startswith("https://")
+        ):
+            problemes.append(
+                f"LIVECONSENT_API_BASE : {settings.LIVECONSENT_API_BASE!r} doit etre en HTTPS "
+                "hors dev — la cle secrete du prestataire ne transite jamais en clair."
+            )
 
     if problemes:
         details = "\n".join(f"  - {probleme}" for probleme in problemes)

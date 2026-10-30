@@ -10,6 +10,7 @@ import { COLONNE_STATUT, COLONNE_TYPE } from "../components/documents/colonnesDo
 import { FormulaireImport } from "../components/documents/ImportDocument";
 import { LigneDocument } from "../components/documents/LigneDocument";
 import { ModaleLivrable } from "../components/documents/ModaleLivrable";
+import { ModaleSignature, type DemandeSignature } from "../components/documents/ModaleSignature";
 import { ModaleStatut, type DemandeStatut } from "../components/documents/ModaleStatut";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
@@ -138,6 +139,7 @@ export function DocumentsPage() {
   const [demandeStatut, setDemandeStatut] = useState<DemandeStatut | null>(null);
   const [statutChange, setStatutChange] = useState<Document | null>(null);
   const [aRattacher, setARattacher] = useState<Document | null>(null);
+  const [demandeSignature, setDemandeSignature] = useState<DemandeSignature | null>(null);
 
   // Saisie de l'utilisateur, telle qu'elle vit dans l'URL : des chaînes.
   const saisie = {
@@ -411,6 +413,7 @@ export function DocumentsPage() {
                   colonnes={colonnesActives}
                   onChangerStatut={(vers) => demanderStatut(document, vers)}
                   onRattacherLivrable={() => setARattacher(document)}
+                  onSignature={(action) => setDemandeSignature({ document, action })}
                 />
               ))}
             </tbody>
@@ -445,6 +448,14 @@ export function DocumentsPage() {
             setDemandeStatut(null);
             setStatutChange(document);
           }}
+        />
+      )}
+
+      {demandeSignature && (
+        <ModaleSignature
+          key={`${demandeSignature.document.id}-${demandeSignature.action}`}
+          demande={demandeSignature}
+          onFermer={() => setDemandeSignature(null)}
         />
       )}
 

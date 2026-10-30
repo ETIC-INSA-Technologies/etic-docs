@@ -122,6 +122,15 @@ ACTION_PHASAGE_ABANDON: Final[str] = "phasage.abandon"
 #: le comportement du système : ne pas savoir qui l'a changé serait un angle mort.
 ACTION_PARAMETRE_MODIFICATION: Final[str] = "parametre.modification"
 
+#: Signature électronique d'un document (Lot 3, SIG-10) : envoi, annulation et relance par un
+#: membre ; issue constatée chez le prestataire, par l'acteur système (rappel ou balayage) —
+#: signé, ou refusé, expiré, annulé (`details.statut`, `details.motif_fin`).
+ACTION_DOCUMENT_SIGNATURE_ENVOI: Final[str] = "document.signature_envoi"
+ACTION_DOCUMENT_SIGNATURE_ANNULATION: Final[str] = "document.signature_annulation"
+ACTION_DOCUMENT_SIGNATURE_RELANCE: Final[str] = "document.signature_relance"
+ACTION_DOCUMENT_SIGNATURE_SIGNE: Final[str] = "document.signature_signe"
+ACTION_DOCUMENT_SIGNATURE_ECHEC: Final[str] = "document.signature_echec"
+
 ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_DOCUMENT_IMPORT,
     ACTION_DOCUMENT_STATUT,
@@ -156,6 +165,11 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_PHASAGE_CORRECTION,
     ACTION_PHASAGE_APPLICATION,
     ACTION_PHASAGE_ABANDON,
+    ACTION_DOCUMENT_SIGNATURE_ENVOI,
+    ACTION_DOCUMENT_SIGNATURE_ANNULATION,
+    ACTION_DOCUMENT_SIGNATURE_RELANCE,
+    ACTION_DOCUMENT_SIGNATURE_SIGNE,
+    ACTION_DOCUMENT_SIGNATURE_ECHEC,
 )
 
 #: Types de cible usuels (`DATABASE.md` §4.7). Liste ouverte, non contraignante.

@@ -142,7 +142,7 @@ def _officiers(brut: Officiers) -> OfficiersAnnuaire:
         ) from exc
 
 
-def _contacts(bruts: list[ContactAssocie]) -> list[ContactHubSpot]:
+def contacts_par_role(bruts: list[ContactAssocie]) -> list[ContactHubSpot]:
     """Contacts associés, **un par rôle métier résolu** (§5.2).
 
     Un contact portant deux libellés connus (client et payeur, cas courant) apparaît deux
@@ -254,7 +254,7 @@ async def agreger(
             dealname=proprietes.get("dealname"),
             proprietes=proprietes,
         )
-        contacts = _contacts(contacts_bruts)  # type: ignore[arg-type]
+        contacts = contacts_par_role(contacts_bruts)  # type: ignore[arg-type]
         entreprise = _entreprise(entreprise_brute)  # type: ignore[arg-type]
 
     officiers = OfficiersAnnuaire()
@@ -499,7 +499,7 @@ async def lire_contacts_etic(
     roles = roles - {resolution_balises.COORDONNEES_PRESIDENT}
     contacts, coordonnees = await ensemble(
         _lire_contacts_designes(contexte, roles, hubspot=hubspot, annuaire=client_annuaire),
-        _lire_coordonnees_president(client_annuaire) if president else _rien(),
+        lire_coordonnees_president(client_annuaire) if president else _rien(),
     )
     if coordonnees is None:
         return contacts
@@ -540,7 +540,7 @@ def lire_contexte_generation(
     )
 
 
-async def _lire_coordonnees_president(
+async def lire_coordonnees_president(
     annuaire: AnnuaireClient,
 ) -> resolution_balises.MembreEtic | str:
     """Le président en poste, avec ses coordonnées (`CHAMPS_CONTACT_ETIC`), ou le motif du manque

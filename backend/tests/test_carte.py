@@ -156,6 +156,8 @@ def test_hub01_hub02_documents_repartis_par_famille(
         "rang_avenant",
         "types_avenant_acceptes",
         "types_avenant_possibles",
+        # Lot 3 : la signature électronique — dernier envoi, suivi, actions (SIG-09).
+        "signature",
     }
     assert ligne["nom_fichier"]
     assert ligne["statut"] == "brouillon"

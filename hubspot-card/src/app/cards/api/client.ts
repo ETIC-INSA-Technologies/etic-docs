@@ -31,8 +31,10 @@ import {
   RAISON_ETUDE_INCOHERENTE,
   RAISON_NUMERO_INTERVENANT_CONCURRENT,
   TYPE_CONFIRMATION_REQUISE,
+  type ActionSignature,
   type AnalysePhasage,
   type ApercuGeneration,
+  type ApercuSignature,
   type CibleGeneration,
   type ContexteCarte,
   type CorrectionGeneration,
@@ -824,4 +826,82 @@ export function exporterPdf(
     timeout: TIMEOUT_GENERATION_MS,
     corps: { hubspot_deal_id: hubspotDealId, document_id: documentId },
   });
+}
+
+/**
+ * Signataires d'un envoi en signature, avant confirmation (SIG-02, SIG-04) : le president
+ * d'ETIC puis la contrepartie, nom et e-mail lus a l'instant, ou ce qui empeche l'envoi pour
+ * chacun (`refus`). Rien n'est ecrit ; `eticdocs.write` requis, comme l'envoi.
+ */
+export function apercevoirSignature(
+  hubspotDealId: string,
+  documentId: number,
+): Promise<ApercuSignature> {
+  return appeler<ApercuSignature>('/documents/signature/apercu', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId, document_id: documentId },
+  });
+}
+
+/**
+ * Envoie un document en signature (SIG-04) : le serveur resynchronise l'etude, exporte le PDF a
+ * jour, y place les signatures et cree la demande chez le prestataire. Timeout long : l'export
+ * PDF en fait partie.
+ */
+export function envoyerEnSignature(
+  hubspotDealId: string,
+  documentId: number,
+): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/documents/signature', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: { hubspot_deal_id: hubspotDealId, document_id: documentId },
+  });
+}
+
+/** Annule l'envoi en cours (SIG-08) : le document revient en brouillon. */
+export function annulerSignature(
+  hubspotDealId: string,
+  documentId: number,
+): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/documents/signature/annulation', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId, document_id: documentId },
+  });
+}
+
+/** Relance les signataires d'un envoi en cours (SIG-08). */
+export function relancerSignature(
+  hubspotDealId: string,
+  documentId: number,
+): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/documents/signature/relance', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId, document_id: documentId },
+  });
+}
+
+/**
+ * L'appel de chaque action de signature. Une fonction par route, au chemin litteral : c'est ce
+ * que lit `backend/tests/test_contrat_carte.py` pour confronter la carte a l'API.
+ */
+const APPELS_SIGNATURE: Record<
+  ActionSignature,
+  (hubspotDealId: string, documentId: number) => Promise<ContexteCarte>
+> = {
+  envoyer: envoyerEnSignature,
+  annuler: annulerSignature,
+  relancer: relancerSignature,
+};
+
+/**
+ * Envoie, annule ou relance la signature d'un document ; la reponse est le contexte complet,
+ * suivi des signataires compris.
+ */
+export function agirSignature(
+  action: ActionSignature,
+  hubspotDealId: string,
+  documentId: number,
+): Promise<ContexteCarte> {
+  return APPELS_SIGNATURE[action](hubspotDealId, documentId);
 }

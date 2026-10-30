@@ -174,6 +174,32 @@ def test_gen09_une_pc_se_compose_puis_se_remplit(
     assert len(template.diapositives) == 4
 
 
+def test_sig_les_directives_de_signature_restent_sur_leur_diapositive(
+    client, entetes_manage, etude, type_pc, elements, drive_simule
+):
+    """Comme en Docs : ni balise à remplacer, ni rendu — la génération aboutit et la copie garde
+    les directives, ancres du PDF envoyé en signature."""
+    structure = _template_pc()
+    structure["slides"].append(
+        diapositive(
+            "signatures",
+            forme("signature_etic", "Pour ETIC {{#signature president}}"),
+            tableau("signature_client", [["Le client {{numero}}"], ["{{#signature recipient}}"]]),
+        )
+    )
+    elements({"phases": _phases(1), "elements_client": []})
+
+    reponse = _generer(client, entetes_manage, etude, type_pc(presentation(*structure["slides"])))
+
+    assert reponse.status_code == 201, reponse.text
+    derniere = _composee(drive_simule, reponse.json()["drive_file_id"]).diapositives[-1]
+    assert _textes(derniere) == [
+        "Pour ETIC {{#signature president}}",
+        "Le client 0421",
+        "{{#signature recipient}}",
+    ]
+
+
 def test_gen10_quinze_phases_paginent_le_budget_total_sur_la_derniere(
     client, entetes_manage, etude, type_pc, elements, drive_simule
 ):

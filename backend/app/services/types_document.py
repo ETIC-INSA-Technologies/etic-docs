@@ -957,6 +957,9 @@ class TemplateExamine:
     #: Rendus du template (Docs ou Slides), `None` s'il n'en porte pas.
     rendus: AnalyseDocs | AnalysePresentation | None
     constats: tuple[Constat, ...]
+    #: Signataires dont le texte porte la directive de signature (`marqueurs.roles_signature`,
+    #: SIG-03) : relevés sur le texte entier, que le template ait ou non d'autres marqueurs.
+    signatures: frozenset[str] = frozenset()
 
 
 #: Durée de vie d'une analyse de template en cache (`examiner_template`). La version Drive est
@@ -1067,11 +1070,14 @@ def _examiner_lecture(fichier: FichierDrive, cible: str, lu: LectureEntiere) -> 
     """Balises ordinaires et marqueurs de rendu d'un template lu entier (`_lire_et_analyser`)."""
     mime_type = str(fichier.mime_type)
     formes = resolution_balises.formes_du_texte(lu.texte)
+    signatures = marqueurs.roles_signature(formes)
     if not (
         mime_type == MIME_PRESENTATION
         or (mime_type == MIME_DOCUMENT and marqueurs.porte_des_marqueurs(formes, cible=cible))
     ):
-        return TemplateExamine(fichier=fichier, formes=formes, rendus=None, constats=())
+        return TemplateExamine(
+            fichier=fichier, formes=formes, rendus=None, constats=(), signatures=signatures
+        )
     analyse = _analyser(lu.structure(), cible)
     ordinaires = {
         cle: valeur for cle, valeur in formes.items() if cle not in analyse.cles_composition
@@ -1083,6 +1089,7 @@ def _examiner_lecture(fichier: FichierDrive, cible: str, lu: LectureEntiere) -> 
         formes=ordinaires,
         rendus=analyse if analyse.porte_des_rendus else None,
         constats=analyse.constats,
+        signatures=signatures,
     )
 
 
@@ -1127,14 +1134,17 @@ async def controler_template(
     type_contrat: str | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
-) -> tuple[list[str], tuple[Constat, ...]]:
+) -> tuple[list[str], tuple[Constat, ...], tuple[Constat, ...]]:
     """Clés des balises ordinaires écrites dans le template du type — celui qu'une étude de
-    `type_contrat` retiendrait —, dans l'ordre du texte, et les **constats** de ses marqueurs.
+    `type_contrat` retiendrait —, dans l'ordre du texte, les **constats** de ses marqueurs, et
+    ceux de ses **directives de signature**.
 
     Ce que l'écran confronte aux balises du type pour proposer d'ajouter celles qui manquent,
     template par template : les balises du type valent pour tous (MET-04 amendée). Les
     constats nomment ce qui manque ou est mal formé dans les marqueurs de rendu (GEN-09) — un
     template sans rendu n'en a aucun, et rien n'est refusé ici : l'association reste libre.
+    Les constats de signature disent quelle directive manque au template d'un type signable
+    (SIG-03) ; eux ne refusent pas même la génération, seulement l'envoi en signature.
     """
     examine = await examiner_template(
         type_document,
@@ -1142,4 +1152,8 @@ async def controler_template(
         drive=drive,
         docs_slides=docs_slides,
     )
-    return list(examine.formes), examine.constats
+    cles = [cle for cle in examine.formes if not marqueurs.est_signature(cle)]
+    signatures = marqueurs.constats_signature(
+        examine.signatures, signable=natures.nature_signable(type_document.nature)
+    )
+    return cles, examine.constats, signatures

@@ -79,6 +79,7 @@ export function documentCarte(
     rang_avenant: null,
     types_avenant_acceptes: [],
     types_avenant_possibles: [],
+    signature: null,
     ...surcharges,
   };
 }
@@ -129,6 +130,7 @@ export function valeurEtude(
     exporterPdf: () => undefined,
     exportPdfEnCours: null,
     erreurExport: null,
+    agirSignature: () => Promise.resolve(null),
     lienAdmin: null,
     ...surcharges,
   };
