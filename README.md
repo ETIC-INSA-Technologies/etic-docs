@@ -25,7 +25,7 @@ technique par Claude) sont **livrés** ; le détail est dans `ARCHITECTURE.md` �
 | Document | Contenu |
 |---|---|
 | `ONBOARDING.md` | Premier poste : outils, dépendances, plugin Claude Code, première vérification |
-| `CAHIER_DES_CHARGES.md` | Le **quoi** et le **pourquoi** : exigences numérotées (`AUTH-…`, `MET-…`), décisions (§15) |
+| `CAHIER_DES_CHARGES.md` | Le **quoi** et le **pourquoi** : exigences numérotées, décisions (§15) |
 | `ARCHITECTURE.md` | Le **comment** : couches, conventions, routes, CI. Un symbole qui y figure se renomme avec lui |
 | `DATABASE.md` | Le schéma : tables, contraintes, index, ERD, rôles PostgreSQL, migrations |
 | `INTEGRATIONS.md` | Contrats externes : HubSpot, ETIC Members, Google Drive, Anthropic |
@@ -121,7 +121,7 @@ hs project install-deps && hs project dev
 ```
 
 - Vocabulaire métier en **français** (`etude`, `numero`), technique en anglais (`get_db`).
-- La carte n'utilise que les composants du SDK `@hubspot/ui-extensions` (CHA-02). En local, HubSpot
+- La carte n'utilise que les composants du SDK `@hubspot/ui-extensions`. En local, HubSpot
   ne signe pas les requêtes : injecter `CLIENT_SECRET` à `hs project dev`, jamais de « signature
   optionnelle » côté backend (`INTEGRATIONS.md` §1.3).
 - Pour voir l'admin avec des données fictives, sans PostgreSQL ni SSO : `scripts/demo-locale.sh`.
@@ -156,7 +156,7 @@ journal. Chaque étape reprend un job de la CI : **`✔` sur toutes les cibles i
 verte**, sauf un avis de sécurité publié entre ce passage et le push, et ce qui ne s'exerce que sur
 GitHub (résolution des actions, cache, concurrence). Le détail est dans l'en-tête du script.
 
-La CI (`.github/workflows/ci.yml`) a sept jobs ; tout échec rend le run rouge (DEP-02), mais ne
+La CI (`.github/workflows/ci.yml`) a sept jobs ; tout échec rend le run rouge, mais ne
 bloque pas encore le déploiement (`EXPLOITATION.md` §4, action 12). Les jobs 3 et 6 tournent aussi
 un matin sur deux sur `main` ; sur `main`, aucun run n'en annule un autre.
 
