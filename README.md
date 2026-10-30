@@ -182,6 +182,6 @@ faire dans les consoles tierces (§4). Un push sur `main` part en production.
 - Toute mutation sensible : contrôle de permission → transaction → `audit.enregistrer`.
 - Un document de référence se met à jour dans le même commit que ce qu'il décrit.
 - Les commentaires expliquent le *pourquoi*.
-- Rien n'est supposé (`CAHIER_DES_CHARGES.md` §1.1) : un point non livré porte un
+- Rien n'est supposé : un point non livré porte un
   `TODO(Lot <n> — <exigence>, §<section>)` et son endpoint répond `501`, jamais une valeur
   inventée.
