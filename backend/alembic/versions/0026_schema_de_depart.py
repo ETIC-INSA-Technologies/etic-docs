@@ -10,8 +10,8 @@ aucune donnée d'avant n'existe plus. Le schéma créé ici est celui que produi
 complète, **à l'identique** (colonnes dans le même ordre, mêmes noms de contraintes et d'index,
 mêmes droits) — vérifié en comparant les `pg_dump --schema-only` des deux chemins, à `0026` puis
 à la tête. La révision garde l'identifiant `0026` : une base déjà migrée n'y voit rien à jouer,
-et `0027` s'y raccroche sans changement. L'historique des décisions vit dans `DATABASE.md` §8 et
-dans `git log` avant ce commit.
+et `0027` s'y raccroche sans changement. L'historique des migrations fusionnées se lit par
+`git log -- backend/alembic/versions/` ; les règles de migration sont dans `DATABASE.md` §8.
 
 Trois écarts assumés avec les métadonnées SQLAlchemy (`ARCHITECTURE.md` §4) :
 

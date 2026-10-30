@@ -2,11 +2,10 @@
 
 Gestion documentaire des études d'ETIC : API FastAPI (`backend/`), admin React/Vite (`frontend/`),
 carte HubSpot (`hubspot-card/`). Le Lot 1 (socle) et le Lot 2 (documents d'étude et intervenants,
-leur génération, analyse du phasage technique par Claude, et la **génération composée** ajoutée le
-2026-10-19, cahier §5.7) sont **livrés** ; leurs
-recettes de bout en bout (cahier §13.2, §13.4) restent à jouer sur les services réels. Le Lot 3
-(cahier §3.4) n'est
-pas spécifié. Un point non livré porte un
+leur génération, y compris composée — cahier §5.7 —, analyse du phasage technique par Claude) sont
+**livrés**. Du Lot 3 (cahier §3.4), seul l'**envoi en signature électronique** (LiveConsent, cahier
+§6.4) est spécifié et livré ; trésorerie et automatisations ne le sont pas. Les recettes de bout en
+bout (cahier §13.2, §13.4, §13.5) restent à jouer sur les services réels. Un point non livré porte un
 marqueur `TODO(Lot <n> — …§<section>)` (Lot 2 : avec son exigence, `TODO(Lot 2 — <exigence>,
 §<section>)`) ; un endpoint non livré répond `501`.
 
@@ -18,16 +17,22 @@ section utile, jamais le fichier entier.
 | Tâche | Document, section |
 |---|---|
 | Exigence, périmètre, décision tranchée | `CAHIER_DES_CHARGES.md` (§3 lots, §13 recette, §15 décisions) |
-| Conventions backend, symboles, routes | `ARCHITECTURE.md` (§3 conventions, §7 routes, §11 tests) |
+| Conventions backend, modules, routes | `ARCHITECTURE.md` (§3 conventions, §7 routes, §11 tests) |
 | Tables, colonnes, migrations, seed | `DATABASE.md` (§4 tables, §8 migrations) ; `README.md` § « Migrations » |
-| HubSpot, Drive/Docs/Slides, Anthropic | `INTEGRATIONS.md` (§1, §3, §6 ; §7 points à confirmer) |
+| HubSpot, Drive/Docs/Slides, LiveConsent, Anthropic | `INTEGRATIONS.md` (§1, §3, §4, §6 ; §7 points à confirmer) |
 | Auth, SSO, droits ETIC Members | `docs/etic-members/AUTHENTICATION.md` §0 d'abord, puis le dépôt frère |
 | Carte HubSpot : contrat, diagnostic, scopes | `hubspot-card/README.md` |
 | Déploiement, variables, sauvegardes | `EXPLOITATION.md` (§1 déploiement, §3 sauvegarde, §4 hors dépôt) ; `.env.example` |
 | Audits passés (synthèse, rapports) | `.git/audit/<date>-<sujet>/SYNTHESE.md` (non versionné) |
 
-Un symbole listé dans `ARCHITECTURE.md`, une table de `DATABASE.md`, un contrat d'`INTEGRATIONS.md`
-qui change : le document se met à jour **dans le même commit** (`ARCHITECTURE.md` §13).
+**Écrire dans un document** (tous, sauf les décisions datées du cahier §15) : l'état présent, une
+seule fois. Ni date ni historique (git les tient), ni inventaire de symboles ou paraphrase du code
+(le code les tient), ni fait dont un autre document est propriétaire — on y renvoie par
+`FICHIER.md §x.y`, et une section renvoyée n'est ni renumérotée ni supprimée (`ARCHITECTURE.md` §13 ;
+`backend/tests/test_redaction_documents.py` le contrôle).
+
+Un module, une convention ou une route d'`ARCHITECTURE.md`, une table de `DATABASE.md`, un contrat
+d'`INTEGRATIONS.md` qui change : le document se met à jour **dans le même commit**.
 
 ## Dépôt frère : ETIC Members
 

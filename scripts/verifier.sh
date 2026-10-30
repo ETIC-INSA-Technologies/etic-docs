@@ -267,11 +267,14 @@ controles_projet() {
 # pytest en deux étapes, pour qu'une modification du front ou de la carte ne relance pas toute la
 # suite : seuls les tests `croise` lisent leurs sources — le miroir de la carte et
 # `app-hsmeta.json` (`test_contrat_carte.py`), les libellés de l'admin (`test_libelles.py`), les
-# marqueurs des deux (`test_stubs.py`). Hors de `backend/`, les autres ne lisent que le contrôle
-# des listes du job 5 (`test_migrations_postgres.py`). Un test qui lirait le front sans le
-# marqueur échapperait à l'empreinte ici, pas à la CI, qui joue toute la suite d'un coup.
+# marqueurs des deux (`test_stubs.py`), les documents et leurs renvois
+# (`test_redaction_documents.py`, dont `DOSSIERS_LUS` reste égal à cette liste). Hors de
+# `backend/`, les autres ne lisent que le contrôle des listes du job 5
+# (`test_migrations_postgres.py`). Un test qui lirait le front sans le marqueur échapperait à
+# l'empreinte ici, pas à la CI, qui joue toute la suite d'un coup.
 lus_par_pytest=(backend .github/scripts @venv)
-lus_par_croises=("${lus_par_pytest[@]}" frontend/src hubspot-card/src)
+lus_par_croises=("${lus_par_pytest[@]}" frontend/src hubspot-card/src '*.md' .github
+  docs/templates hubspot-card/README.md scripts)
 
 etapes_projet() {
   if veut backend; then

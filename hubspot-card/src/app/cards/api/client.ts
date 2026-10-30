@@ -200,7 +200,8 @@ const TIMEOUT_MS = 15_000;
  * `hubspot.fetch` interrompu ne dit pas au backend d'annuler : le document existerait sans que
  * l'utilisateur le sache. 90 s laissent la marge de NFR-10 sous le plafond de 120 s du SDK.
  *
- * Les trois routes concernees (simulation comprise, qui resynchronise aussi) le prennent.
+ * Le prennent les routes de la generation (simulation et saisies de sa fenetre comprises),
+ * l'export PDF et l'envoi en signature, qui exporte le PDF.
  */
 const TIMEOUT_GENERATION_MS = 90_000;
 

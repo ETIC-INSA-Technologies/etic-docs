@@ -55,7 +55,7 @@ Passer de la version N à N+1 :
    appliquer la conversion et réécrire `payload` **et** `schema_version`. Migration réversible
    (`downgrade` = conversion inverse) ou impossibilité documentée dans la migration
    (`DATABASE.md` §8).
-5. **Mettre à jour `DATABASE.md`** (§8 et historique) dans le même lot de modifications.
+5. **Mettre à jour `DATABASE.md`** (§4.2, §8) dans le même lot de modifications.
 6. **Le type de réponse de l'API** (`schemas/etude.py::EtudeJsonOut.payload`) désigne le
    modèle courant : le porter à N+1 régénère `openapi.gen.ts` et fait apparaître les
    changements comme des erreurs de compilation côté front (§8), pas comme des `undefined`

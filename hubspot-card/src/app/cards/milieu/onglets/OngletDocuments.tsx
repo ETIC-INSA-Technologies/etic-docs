@@ -80,9 +80,7 @@ export function OngletDocuments({
 
   return (
     <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
-      {/* Emplacement d'actions de l'onglet (§7.1).
-          TODO(Lot 3 — §7.4) : envoi en signature au contact de rôle « Signataire »
-          (`signataire_decideur`, INT-06, après synchronisation MET-10). */}
+      {/* Emplacement d'actions de l'onglet (§7.1). */}
       {typesEtude.length > 0 ? (
         <Flex direction="row" gap="small" wrap="wrap">
           <BoutonNouveauDocument
