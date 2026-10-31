@@ -20,7 +20,9 @@ export function CarteSynthese({ payload }: { payload: EtudeJsonPayload }) {
     <Card>
       <CardHeader titre="Synthèse" />
       <CardBody>
-        <dl className="max-w-prose space-y-4 text-pretty">
+        {/* Les retours à la ligne du texte sont gardés : les objectifs d'une CC en ont un par
+            objectif (GEN-20), et un phasage peut en écrire. */}
+        <dl className="max-w-prose space-y-4 text-pretty whitespace-pre-line">
           <Donnee libelle="Description">{payload.synthese?.description || "—"}</Donnee>
           <Donnee libelle="Objectifs de l'étude">{payload.synthese?.objectifs || "—"}</Donnee>
           <Donnee libelle="Limites de l'étude">{payload.synthese?.limites || "—"}</Donnee>
