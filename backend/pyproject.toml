@@ -48,8 +48,8 @@ dependencies = [
   "httpx2>=2.13,<3",
   # Lecture du PDF exporté : position des directives de signature, envoyée au prestataire de
   # signature électronique (`services/signature/emplacements.py`). Pur Python, sans dépendance.
-  # Au moins 6.21.2 : correctifs de sécurité (CVE corrigées de 6.21.0 à 6.21.2, pip-audit).
-  "pypdf>=6.21.2,<7",
+  # Au moins 6.21.4 : correctifs de sécurité (CVE corrigées de 6.21.0 à 6.21.4, pip-audit).
+  "pypdf>=6.21.4,<7",
 ]
 
 [project.optional-dependencies]
