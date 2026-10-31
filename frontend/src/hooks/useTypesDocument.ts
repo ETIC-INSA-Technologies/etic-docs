@@ -7,6 +7,7 @@ import {
   listerTemplatesDrive,
   listerTypesDocument,
   modifierTypeDocument,
+  obtenirDossierTemplates,
   remplacerBalisesType,
   supprimerTypeDocument,
 } from "../api/typesDocument";
@@ -17,6 +18,7 @@ import type {
   AvenantsTypeEcriture,
   Balise,
   BalisesTemplate,
+  DossierTemplates,
   ParamsTypesDocument,
   TemplateDrive,
   TypeContrat,
@@ -60,6 +62,17 @@ export function useTemplatesDrive() {
     queryKey: clesTypesDocument.templates(),
     queryFn: ({ signal }) => listerTemplatesDrive(signal),
     staleTime: 30_000,
+    retry: false,
+  });
+}
+
+/** Lien du dossier Templates du Drive. L'identifiant d'un dossier ne change pas : lu une fois
+ *  par session ; sans Google, l'écran se passe du lien plutôt que d'afficher une erreur. */
+export function useDossierTemplates() {
+  return useQuery<DossierTemplates, ApiError>({
+    queryKey: clesTypesDocument.dossierTemplates(),
+    queryFn: ({ signal }) => obtenirDossierTemplates(signal),
+    staleTime: Infinity,
     retry: false,
   });
 }

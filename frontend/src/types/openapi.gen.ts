@@ -2035,6 +2035,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/types-document/templates/dossier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dossier Drive des templates
+         * @description Lien d'ouverture de `ETIC Docs/Templates`, créé s'il n'existe pas (ADM-03, INT-03).
+         *
+         *     Drive indisponible → `502`.
+         */
+        get: operations["obtenir_dossier_templates_api_v1_types_document_templates_dossier_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/types-document/{type_document_id}": {
         parameters: {
             query?: never;
@@ -3491,6 +3513,19 @@ export interface components {
             origine_libelle: string;
             /** Source */
             source: string | null;
+        };
+        /**
+         * DossierTemplatesOut
+         * @description Dossier `ETIC Docs/Templates`, où les membres déposent et retouchent les templates.
+         */
+        DossierTemplatesOut: {
+            /** Drive File Id */
+            drive_file_id: string;
+            /**
+             * Lien Drive
+             * @description Lien d'ouverture du dossier, construit comme celui d'un template.
+             */
+            readonly lien_drive: string;
         };
         /**
          * EcartOut
@@ -5454,7 +5489,8 @@ export interface components {
          * @description Un template proposable pour un type de document (ADM-03, §8.3).
          *
          *     Ce que l'écran affiche pour choisir, et rien de plus : le nom tel qu'il est sur le Drive,
-         *     l'identifiant à enregistrer, et le format — Google Docs ou Google Slides. Aucune autre
+         *     l'identifiant à enregistrer, le format — Google Docs ou Google Slides — et le lien qui
+         *     l'ouvre, déduit de l'identifiant. Aucune autre
          *     métadonnée Drive ne sort d'ici (dossier parent, propriétaire, dates) : elle n'aiderait pas
          *     à choisir, et le moindre privilège vaut aussi pour ce qu'on expose (INT-05).
          *
@@ -5464,6 +5500,11 @@ export interface components {
         TemplateDriveOut: {
             /** Drive File Id */
             drive_file_id: string;
+            /**
+             * Lien Drive
+             * @description Lien d'ouverture du template, déduit de son identifiant : aucun appel Drive (INT-04).
+             */
+            readonly lien_drive: string;
             /** Mime Type */
             mime_type: string;
             /** Nom */
@@ -13267,6 +13308,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TemplateDriveOut"][];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    obtenir_dossier_templates_api_v1_types_document_templates_dossier_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DossierTemplatesOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

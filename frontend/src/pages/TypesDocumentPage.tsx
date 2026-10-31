@@ -15,6 +15,7 @@ import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { BadgeReference } from "../components/typesDocument/BadgeReference";
 import { CelluleTemplate } from "../components/typesDocument/CelluleTemplate";
+import { LienDossierTemplates } from "../components/typesDocument/LienDossierTemplates";
 import { ModaleCreationType } from "../components/typesDocument/ModaleCreationType";
 import { ModaleSuppressionType } from "../components/typesDocument/ModaleSuppressionType";
 import { useColonnes, type Colonne } from "../hooks/useColonnes";
@@ -165,9 +166,12 @@ export function TypesDocumentPage() {
       <PageHeader
         titre="Types de documents"
         actions={
-          <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
-            Nouveau type
-          </Button>
+          <>
+            <LienDossierTemplates className="h-10 px-2 text-sm font-medium" />
+            <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
+              Nouveau type
+            </Button>
+          </>
         }
       />
 

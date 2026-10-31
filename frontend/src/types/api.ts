@@ -237,6 +237,8 @@ export type BalisesTemplate = S["BalisesTemplateOut"];
 /** Un template proposable pour un type : ce qu'il faut pour l'afficher (nom, format) et
  *  l'enregistrer (identifiant Drive). Le Drive fait autorité sur la liste (ADM-03). */
 export type TemplateDrive = S["TemplateDriveOut"];
+/** Le dossier « ETIC Docs/Templates », à ouvrir dans le Drive. */
+export type DossierTemplates = S["DossierTemplatesOut"];
 export type ParamsTypesDocument = Query<"lister_types_api_v1_types_document_get">;
 
 /* -- Paramètres et audit -------------------------------------------------- */

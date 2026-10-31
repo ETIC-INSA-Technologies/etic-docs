@@ -31,6 +31,7 @@ from app.schemas.balise import (
 )
 from app.schemas.type_document import (
     AvenantsTypeIn,
+    DossierTemplatesOut,
     TemplateDriveOut,
     TypeContrat,
     TypeDocumentCreationIn,
@@ -71,6 +72,15 @@ async def lister_templates(principal: Gestion) -> list[TemplateDriveOut]:
         TemplateDriveOut(drive_file_id=fichier.id, nom=fichier.nom, mime_type=fichier.mime_type)
         for fichier in await types_document.lister_templates()
     ]
+
+
+@router.get("/templates/dossier", summary="Dossier Drive des templates")
+async def obtenir_dossier_templates(principal: Gestion) -> DossierTemplatesOut:
+    """Lien d'ouverture de `ETIC Docs/Templates`, créé s'il n'existe pas (ADM-03, INT-03).
+
+    Drive indisponible → `502`.
+    """
+    return DossierTemplatesOut(drive_file_id=await types_document.dossier_templates())
 
 
 @router.get("/{type_document_id}", summary="Détail d'un type de document")

@@ -44,22 +44,28 @@ const TEMPLATES: TemplateDrive[] = [
     nom: "Convention d'étude 2026",
     mime_type: "application/vnd.google-apps.document",
     type_libelle: "Google Docs",
+    lien_drive: "https://drive.google.com/open?id=DRIVE-DOC-CE",
   },
 ];
+
+const DOSSIER_TEMPLATES = "https://drive.google.com/open?id=DOSSIER-TEMPLATES";
 
 function routes(
   types: TypeDocument[] = [CE],
   {
     templates = () => reponseJson(TEMPLATES),
+    dossier = () => reponseJson({ lien_drive: DOSSIER_TEMPLATES }),
     ecritures,
   }: {
     templates?: () => Response;
+    dossier?: () => Response;
     /** URL, méthode et corps de chaque écriture reçue. */
     ecritures?: { url: string; methode: string; corps: Record<string, unknown> }[];
   } = {},
 ): [string, (url: string, init?: RequestInit) => Response][] {
   return [
-    // Avant `/types-document`, dont le fragment l'attraperait.
+    // Du plus précis au plus général : le premier fragment trouvé dans l'URL répond.
+    ["/types-document/templates/dossier", dossier],
     ["/types-document/templates", templates],
     [
       "/types-document",
@@ -130,6 +136,7 @@ describe("liste des types de documents", () => {
                 nom: "Bon de commande 2026",
                 mime_type: "application/vnd.google-apps.document",
                 type_libelle: "Google Docs",
+                lien_drive: "https://drive.google.com/open?id=DRIVE-DOC-BC",
               },
             ]),
         },
@@ -139,6 +146,51 @@ describe("liste des types de documents", () => {
 
     const badge = await screen.findByText("Rattaché");
     expect(badge.getAttribute("title")).toBe("Convention d'étude 2026 · BC : Bon de commande 2026");
+  });
+
+  it("ouvre le dossier des templates, et un template rattaché d'un clic sur son badge", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes(
+        [
+          { ...CE, template_drive_file_id: "DRIVE-DOC-CE" },
+          { ...RM, template_drive_file_id: "DRIVE-DOC-CE", templates_contrat: { BC: "DRIVE-DOC-BC" } },
+        ],
+        {
+          templates: () =>
+            reponseJson([
+              ...TEMPLATES,
+              { ...TEMPLATES[0], drive_file_id: "DRIVE-DOC-BC", nom: "Bon de commande 2026" },
+            ]),
+        },
+      ),
+    );
+    const { router } = rendrePage(<TypesDocumentPage />, "/types-document");
+
+    const dossier = await screen.findByRole("link", { name: "Dossier des templates" });
+    expect(dossier.getAttribute("href")).toBe(DOSSIER_TEMPLATES);
+    expect(dossier.getAttribute("target")).toBe("_blank");
+    const [unique, parContrat] = await screen.findAllByText("Rattaché");
+    const lien = unique.closest("a");
+    expect(lien?.getAttribute("href")).toBe("https://drive.google.com/open?id=DRIVE-DOC-CE");
+    // Un par contrat : la page du type les nomme chacun, le badge n'en choisit pas un.
+    expect(parContrat.closest("a")).toBeNull();
+
+    // Le lien ouvre le template, pas la page du type.
+    fireEvent.click(unique);
+    expect(router.state.location.pathname).toBe("/types-document");
+  });
+
+  it("se passe du lien du dossier quand le Drive ne répond pas", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes([CE], { dossier: () => reponseErreur("external_service_unavailable", 502) }),
+    );
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    expect(await screen.findByText("CE")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Dossier des templates" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("ne prétend pas un template introuvable quand le Drive ne répond pas", async () => {

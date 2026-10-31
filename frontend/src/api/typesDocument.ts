@@ -4,6 +4,7 @@ import type {
   Balise,
   BalisesTemplate,
   BalisesTypeEcriture,
+  DossierTemplates,
   ParamsTypesDocument,
   TemplateDrive,
   TypeContrat,
@@ -29,6 +30,12 @@ export function listerTypesDocument(params: ParamsTypesDocument = {}, signal?: A
  */
 export function listerTemplatesDrive(signal?: AbortSignal) {
   return api.get<TemplateDrive[]>("/api/v1/types-document/templates", { signal });
+}
+
+/** Lien du dossier « ETIC Docs/Templates », où déposer et retoucher les templates (502 sans
+ *  Google). */
+export function obtenirDossierTemplates(signal?: AbortSignal) {
+  return api.get<DossierTemplates>("/api/v1/types-document/templates/dossier", { signal });
 }
 
 /** Création d'un type ; un code déjà pris revient en 409 `conflict`. */

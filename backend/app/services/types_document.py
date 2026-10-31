@@ -246,8 +246,9 @@ async def lister_templates(*, drive: DriveClient | None = None) -> list[FichierD
 
     **Le Drive fait autorité** sur cette liste : les templates y sont déposés et retirés par
     les membres, sans qu'ETIC Docs en soit informé — la servir depuis PostgreSQL proposerait
-    des fichiers disparus et cacherait les nouveaux. C'est le seul endroit du référentiel qui
-    lit Drive en consultation ; l'association, elle, reste une donnée de la base (INT-04).
+    des fichiers disparus et cacherait les nouveaux. Avec `dossier_templates`, c'est le seul
+    endroit du référentiel qui lit Drive en consultation ; l'association, elle, reste une
+    donnée de la base (INT-04).
 
     Seuls les **Google Docs et Google Slides** sont rendus : ce sont les formats que la
     génération sait remplir (`MIMES_TEMPLATE_SUPPORTES`, GEN-03), et ceux que le cahier
@@ -260,6 +261,15 @@ async def lister_templates(*, drive: DriveClient | None = None) -> list[FichierD
     client = drive or client_drive_partage()
     dossier = await client.dossier_templates()
     return await client.lister(dossier_id=dossier, mime_types=sorted(MIMES_TEMPLATE_SUPPORTES))
+
+
+async def dossier_templates(*, drive: DriveClient | None = None) -> str:
+    """Identifiant de `ETIC Docs/Templates`, créé s'il n'existe pas (INT-03).
+
+    L'écran l'ouvre pour qu'un membre y dépose ou retouche un template : sans ce lien, il
+    devrait le chercher dans le Drive partagé. Drive indisponible : `502 service=drive`.
+    """
+    return await (drive or client_drive_partage()).dossier_templates()
 
 
 async def verifier_template(

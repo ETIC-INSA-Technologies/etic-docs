@@ -27,6 +27,7 @@ from pydantic_core import PydanticCustomError
 from app.core import libelles
 from app.core.constants import TYPES_CONTRAT
 from app.core.libelles import libelle
+from app.integrations.drive import lien_fichier
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude import TypeContrat
 
@@ -64,7 +65,8 @@ class TemplateDriveOut(BaseModel):
     """Un template proposable pour un type de document (ADM-03, §8.3).
 
     Ce que l'écran affiche pour choisir, et rien de plus : le nom tel qu'il est sur le Drive,
-    l'identifiant à enregistrer, et le format — Google Docs ou Google Slides. Aucune autre
+    l'identifiant à enregistrer, le format — Google Docs ou Google Slides — et le lien qui
+    l'ouvre, déduit de l'identifiant. Aucune autre
     métadonnée Drive ne sort d'ici (dossier parent, propriétaire, dates) : elle n'aiderait pas
     à choisir, et le moindre privilège vaut aussi pour ce qu'on expose (INT-05).
 
@@ -81,6 +83,24 @@ class TemplateDriveOut(BaseModel):
     def type_libelle(self) -> str:
         """Format tel qu'il s'affiche : « Google Docs », « Google Slides »."""
         return libelle(libelles.TYPES_TEMPLATE, self.mime_type)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def lien_drive(self) -> str:
+        """Lien d'ouverture du template, déduit de son identifiant : aucun appel Drive (INT-04)."""
+        return lien_fichier(self.drive_file_id)
+
+
+class DossierTemplatesOut(BaseModel):
+    """Dossier `ETIC Docs/Templates`, où les membres déposent et retouchent les templates."""
+
+    drive_file_id: str
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def lien_drive(self) -> str:
+        """Lien d'ouverture du dossier, construit comme celui d'un template."""
+        return lien_fichier(self.drive_file_id)
 
 
 class TypeDocumentOut(BaseModel):

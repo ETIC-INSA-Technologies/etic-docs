@@ -3,6 +3,7 @@ import { TYPES_CONTRAT, libelleTypeContrat } from "../../lib/libelles";
 import type { TypeContrat } from "../../types/api";
 import { ErrorState } from "../ErrorState";
 import { ChampTemplate } from "./ChampTemplate";
+import { LienDossierTemplates } from "./LienDossierTemplates";
 
 /**
  * Template d'un type : un seul pour tous les contrats, ou un par type de contrat de la
@@ -69,6 +70,9 @@ export function ChampsTemplates({
           onChanger={onTemplate}
         />
       )}
+
+      {/* Pour déposer un template qui manque à la liste. */}
+      <LienDossierTemplates className="justify-self-start text-sm" />
     </fieldset>
   );
 }

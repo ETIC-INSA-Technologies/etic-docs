@@ -12,6 +12,7 @@ export const clesTypesDocument = {
   balisesTemplate: (id: number, typeContrat: string | null = null) =>
     ["template-types-document", id, typeContrat] as const,
   templates: () => ["templates-drive"] as const,
+  dossierTemplates: () => ["templates-drive-dossier"] as const,
 };
 
 export const clesBalises = {

@@ -8,6 +8,7 @@ import {
   estTypeIntervenant,
   etatTemplate,
   parentsPossibles,
+  templateOuvrable,
   templatesAComparer,
   typesGenerables,
 } from "./typesDocument";
@@ -96,6 +97,7 @@ describe("état du template dans la liste", () => {
       nom: id,
       mime_type: "application/vnd.google-apps.document",
       type_libelle: "Google Docs",
+      lien_drive: `https://drive.google.com/open?id=${id}`,
     }));
   const sansTemplate = { template_drive_file_id: null };
 
@@ -124,5 +126,20 @@ describe("état du template dans la liste", () => {
     expect(etatTemplate(type({ id: 4, code: "FA", famille: "tresorerie" }), [])).toBe(
       "non_generable",
     );
+  });
+
+  it("n'ouvre depuis la liste qu'un template unique, présent dans le Drive", () => {
+    const propre = type({ id: 1, code: "T01" });
+    // Le même fichier repris pour un contrat reste un seul template.
+    const repris = type({ id: 2, code: "T02", templates_contrat: { BC: "T-TYPE" } });
+    const parContrat = type({ id: 3, code: "T03", ...sansTemplate, templates_contrat: { BC: "T-BC" } });
+    const deux = type({ id: 4, code: "T04", templates_contrat: { BC: "T-BC" } });
+
+    expect(templateOuvrable(propre, drive("T-TYPE"))?.drive_file_id).toBe("T-TYPE");
+    expect(templateOuvrable(repris, drive("T-TYPE"))?.drive_file_id).toBe("T-TYPE");
+    expect(templateOuvrable(parContrat, drive("T-BC"))?.drive_file_id).toBe("T-BC");
+    expect(templateOuvrable(deux, drive("T-TYPE", "T-BC"))).toBeUndefined();
+    expect(templateOuvrable(propre, drive())).toBeUndefined();
+    expect(templateOuvrable(propre, undefined)).toBeUndefined();
   });
 });

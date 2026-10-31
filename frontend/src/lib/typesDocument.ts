@@ -110,6 +110,17 @@ export function templateAssocie(
   return (templates ?? []).find((t) => t.drive_file_id === type.template_drive_file_id);
 }
 
+/** Le template qu'ouvre le badge d'un type : son seul fichier, s'il est dans le Drive. Plusieurs
+ *  fichiers (un par contrat) : aucun — la page du type les nomme chacun. */
+export function templateOuvrable(
+  type: TypeDocument,
+  templates: readonly TemplateDrive[] | undefined,
+): TemplateDrive | undefined {
+  const fichiers = templatesAComparer(type);
+  if (fichiers.length !== 1) return undefined;
+  return templates?.find((t) => t.drive_file_id === fichiers[0].fichier);
+}
+
 /**
  * État du template d'un type, tel que la liste et la page du type le montrent — un résumé de
  * l'état de **chacun** de ses templates (le sien, ceux de ses contrats) :

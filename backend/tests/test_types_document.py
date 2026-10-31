@@ -324,8 +324,37 @@ def test_adm03_les_templates_proposables_sont_les_docs_et_slides_du_dossier_temp
         "mime_type": MIME_DOCUMENT,
         # Le type MIME ne s'affiche jamais tel quel : l'écran a de quoi le nommer.
         "type_libelle": "Google Docs",
+        # De quoi ouvrir le template depuis l'écran, sans appel Drive de plus.
+        "lien_drive": f"https://drive.google.com/open?id={doc}",
     }
     assert corps[1]["type_libelle"] == "Google Slides"
+
+
+def test_adm03_le_dossier_des_templates_s_ouvre_depuis_l_ecran(
+    client, entetes_manage, drive_simule
+):
+    """Le lien du dossier `Templates`, créé au besoin : l'écran y envoie qui doit déposer un
+    template, plutôt que de le laisser le chercher dans le Drive partagé."""
+    reponse = client.get(f"{RACINE}/templates/dossier", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    dossier = drive_simule.dossier(RACINE_DRIVE, "Templates")
+    assert reponse.json() == {
+        "drive_file_id": dossier,
+        "lien_drive": f"https://drive.google.com/open?id={dossier}",
+    }
+
+
+def test_adm03_le_dossier_des_templates_repond_502_si_drive_ne_repond_pas(
+    client, entetes_manage, drive_simule
+):
+    """NFR-06 : pas de lien inventé quand Drive ne répond pas."""
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = client.get(f"{RACINE}/templates/dossier", headers=entetes_manage)
+
+    assert reponse.status_code == 502, reponse.text
+    assert erreur(reponse)["details"]["service"] == "drive"
 
 
 def test_adm03_la_liste_des_templates_cree_le_dossier_templates(
