@@ -93,6 +93,7 @@ from app.services.generation.export_pdf import (
     nom_fichier_pdf,
 )
 from app.services.generation.preparation import (
+    RAISON_CONTRAT_INCOMPATIBLE,
     RAISON_TYPE_NON_GENERABLE,
     Apercu,
     Preparation,
@@ -111,6 +112,7 @@ __all__ = [
     "RAISON_BALISE_NON_REMPLACEE",
     "RAISON_BROUILLON_CONCURRENT",
     "RAISON_BROUILLON_MODIFIE",
+    "RAISON_CONTRAT_INCOMPATIBLE",
     "RAISON_DOCUMENT_ABSENT_DU_DRIVE",
     "RAISON_DONNEES_MANQUANTES",
     "RAISON_EXPORT_IMPOSSIBLE",

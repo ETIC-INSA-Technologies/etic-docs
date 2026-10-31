@@ -610,6 +610,38 @@ def test_gen03_une_facture_ne_se_genere_jamais(
     assert code not in [t["code"] for t in contexte["types_generables"]]
 
 
+def test_une_cc_ne_se_genere_pas_sur_une_etude_ce(
+    client,
+    entetes_manage,
+    requete_carte,
+    liaison_carte,
+    entetes_write,
+    etude,
+    type_reference,
+    drive_simule,
+    db: Session,
+):
+    """La nature fixe le contrat : une CC dotée d'un template pour tous les contrats n'est ni
+    proposée à la carte d'une étude CE, ni générable sur elle."""
+    type_cc = type_reference(
+        "CC",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle CC", racine=RACINE_DRIVE, texte="{{numero}}"
+        ),
+    )
+    db.commit()
+
+    reponse = _generer(client, entetes_manage, etude, type_cc)
+
+    details = _erreur(reponse, 409)["details"]
+    assert (details["raison"], details["type_contrat"]) == ("contrat_incompatible", "CE")
+    assert drive_simule.parametres("copy") == []
+    contexte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
+    ).json()
+    assert "CC" not in [t["code"] for t in contexte["types_generables"]]
+
+
 def test_met10_un_refus_apres_la_resynchronisation_la_conserve(
     client, entetes_manage, etude, type_ce, drive_simule, db: Session
 ):

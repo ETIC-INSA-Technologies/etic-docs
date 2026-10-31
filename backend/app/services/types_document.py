@@ -200,19 +200,14 @@ def template_pour(
     return None
 
 
-def _a_un_template(type_document: TypeDocument | TypeDocumentOut, type_contrat: str | None) -> bool:
-    """Un template s'applique-t-il ? Sans type de contrat (référentiel, admin), n'importe
-    lequel des templates du type ; pour une étude, celui que `template_pour` retiendrait."""
-    if type_contrat is None and type_document.templates_contrat:
-        return True
-    return template_pour(type_document, type_contrat) is not None
-
-
 def est_proposable(
     type_document: TypeDocument | TypeDocumentOut, type_contrat: str | None = None
 ) -> bool:
-    """La génération accepterait-elle ce type ? Non archivé, générable, et doté d'un template
-    qui s'applique — pour une étude de `type_contrat` : le sien, ou celui du type.
+    """La génération accepterait-elle ce type ? Non archivé, générable, admis sous ce type de
+    contrat par sa nature — une CE, une CC, un BC et leurs avenants sous leur seul contrat
+    (`natures.contrats_admis`) — et doté d'un template qui s'applique : le sien pour ce
+    contrat, ou celui du type. Sans type de contrat (référentiel, admin) : pour l'un au moins
+    des contrats admis.
 
     **Le** prédicat « générable » : le menu de génération (`generation.types_generables`), les
     avenants proposés sur un document (`avenants.types_possibles`) et le champ `generable` servi
@@ -222,10 +217,14 @@ def est_proposable(
     qu'il écarte.
     Ne lit que des attributs du type : il s'applique au modèle comme à sa sortie.
     """
+    admis = natures.contrats_admis(type_document.nature)
+    if type_contrat is None:
+        return any(est_proposable(type_document, contrat) for contrat in admis)
     return (
         not type_document.archive
         and est_generable(famille=type_document.famille)
-        and _a_un_template(type_document, type_contrat)
+        and type_contrat in admis
+        and template_pour(type_document, type_contrat) is not None
     )
 
 

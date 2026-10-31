@@ -31,6 +31,7 @@ from app.core.constants import (
     FAMILLE_COMMERCIAL,
     FAMILLE_CONTRACTUEL,
     FAMILLE_INTERVENANT,
+    TYPES_CONTRAT,
 )
 
 # --- Cibles ------------------------------------------------------------------------------
@@ -311,6 +312,18 @@ def modification(nature: str | None) -> str | None:
     (`services/avenants.py::modifications_signees`)."""
     definie = definition(nature)
     return None if definie is None else definie.modification
+
+
+def contrats_admis(nature: str | None) -> tuple[str, ...]:
+    """Types de contrat d'étude (§5.1.1) sous lesquels un document de cette nature se génère
+    (§15.36) : une nature qui porte le code d'un contrat — CE, CC, BC — ne se génère que sous
+    lui, et ses avenants (`avenant_de`) avec elle ; toute autre, type libre compris, sous tous.
+    Lu par `types_document.est_proposable`."""
+    if (definie := definition(nature)) is not None:
+        origine = (definie.avenant_de or (definie.code,))[0]
+        if origine in TYPES_CONTRAT:
+            return (origine,)
+    return TYPES_CONTRAT
 
 
 def porte_numero_intervenant(nature: str | None) -> bool:

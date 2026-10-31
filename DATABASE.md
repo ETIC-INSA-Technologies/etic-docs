@@ -527,7 +527,7 @@ Clé primaire composite `(type_document_id, balise_id)`. `CASCADE` des deux côt
 
 ### 4.19 `types_document_templates`
 
-Template **propre à un type de contrat d'étude** (CE, CC ou BC) qu'un type, de référence ou libre, porte en plus du sien (cahier MET-04 amendée, ADM-03). À la génération, celui du type de contrat de l'étude (`etudes.type_contrat`) est retenu s'il existe, sinon celui du type (`types_document.template_drive_file_id`) ; le commercial n'a rien à choisir. Un type est proposé à la génération d'une étude si l'un ou l'autre s'applique.
+Template **propre à un type de contrat d'étude** (CE, CC ou BC) qu'un type, de référence ou libre, porte en plus du sien (cahier MET-04 amendée, ADM-03). À la génération, celui du type de contrat de l'étude (`etudes.type_contrat`) est retenu s'il existe, sinon celui du type (`types_document.template_drive_file_id`) ; le commercial n'a rien à choisir. Un type est proposé à la génération d'une étude si l'un ou l'autre s'applique, et si sa nature admet le type de contrat de l'étude : une CE, une CC, un BC et leurs avenants ne se génèrent que sous leur propre contrat (cahier §15.36, `core/natures.py::contrats_admis`).
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|

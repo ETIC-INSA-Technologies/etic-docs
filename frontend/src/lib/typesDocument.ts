@@ -42,7 +42,8 @@ export function estTypeAvenant(type: TypeDocument | null | undefined): boolean {
  * **générables** (non archivés, dotés d'un template, pas des factures — GEN-03), et qui ne
  * sont **pas des avenants** : un avenant ne se génère que depuis son document d'origine
  * (« + » sur le document). Pour une étude d'un type de contrat donné, seulement ceux que le
- * serveur dit générables pour ce contrat (`contrats_generables`) : un template s'y applique.
+ * serveur dit générables pour ce contrat (`contrats_generables`) : sa nature l'admet (une CC
+ * ne se génère que sur une CC…) et un template s'y applique.
  */
 export function typesGenerables(
   types: readonly TypeDocument[] | undefined,

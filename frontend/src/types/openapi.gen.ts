@@ -1456,7 +1456,8 @@ export interface paths {
          *     Refus, tous **avant** la copie, donc sans qu'aucun fichier n'ait été créé : `502` HubSpot
          *     indisponible et `409 etude_incoherente` (MET-10) ; `404` étude ou type introuvable ; `400`
          *     type archivé ; `409` (`details.raison` : `type_non_generable` pour une facture,
-         *     `template_absent`, `template_introuvable`,
+         *     `contrat_incompatible` pour une CE, une CC, un BC ou l'un de leurs avenants hors de son
+         *     type de contrat, `template_absent`, `template_introuvable`,
          *     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ; `422` sur
          *     `livrable_id` (MET-20 : `livrable_obligatoire`, `livrable_non_attendu`, `livrable_inconnu`,
          *     `livrable_disparu` — la régénération d'un document dont le livrable a quitté le JSON) ;
@@ -5906,10 +5907,11 @@ export interface components {
             code_affiche: string;
             /**
              * Contrats Generables
-             * @description Types de contrat d'étude pour lesquels la génération accepte ce type : ceux dont un
-             *     template s'applique — le sien pour ce contrat, ou celui du type
+             * @description Types de contrat d'étude pour lesquels la génération accepte ce type : ceux que sa
+             *     nature admet — son seul contrat pour une CE, une CC, un BC et leurs avenants (§15.36) —
+             *     et dont un template s'applique, le sien pour ce contrat ou celui du type
              *     (`types_document.est_proposable`). Ce que l'écran de génération filtre, sans recopier
-             *     la règle du template retenu.
+             *     la règle.
              */
             readonly contrats_generables: ("CE" | "CC" | "BC")[];
             /**

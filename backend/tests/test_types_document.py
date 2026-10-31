@@ -158,16 +158,59 @@ def test_met04_le_referentiel_dit_pour_quels_contrats_un_type_se_genere(
             TypeDocumentTemplate(type_contrat="BC", template_drive_file_id="T-BC")
         ],
     )
-    type_reference("CE", template_drive_file_id="T-CE")
+    type_reference("PC", template_drive_file_id="T-PC")
 
     reponse = client.get(RACINE, headers=entetes_manage)
 
     corps = {ligne["code"]: ligne for ligne in reponse.json()}
     assert corps["RM"]["contrats_generables"] == ["BC"]
     assert corps["RM"]["generable"] is True
-    assert corps["CE"]["contrats_generables"] == ["CE", "CC", "BC"]
+    assert corps["PC"]["contrats_generables"] == ["CE", "CC", "BC"]
     assert corps["PVF"]["contrats_generables"] == []
     assert corps["PVF"]["generable"] is False
+
+
+@pytest.mark.parametrize(
+    ("code", "contrat"),
+    [
+        ("CE", "CE"),
+        ("CEAV", "CE"),
+        ("CERU", "CE"),
+        ("CC", "CC"),
+        ("CCAV", "CC"),
+        ("BC", "BC"),
+        ("BCAV", "BC"),
+        ("BCRE", "BC"),
+        ("BCRU", "BC"),
+    ],
+)
+def test_une_ce_une_cc_un_bc_et_leurs_avenants_ne_se_generent_que_sous_leur_contrat(
+    client, entetes_manage, type_reference, code, contrat
+):
+    """La nature fixe le contrat : un template pour tous les contrats ne fait pas proposer une
+    CC sur une étude CE."""
+    type_reference(code, template_drive_file_id="T")
+
+    corps = {ligne["code"]: ligne for ligne in client.get(RACINE, headers=entetes_manage).json()}
+
+    assert corps[code]["contrats_generables"] == [contrat]
+
+
+def test_un_template_reserve_a_un_contrat_exclu_ne_rend_pas_le_type_generable(
+    client, entetes_manage, type_reference
+):
+    """Une CC dont le seul template est celui des CE ne se génère nulle part."""
+    type_reference(
+        "CC",
+        templates_par_contrat=[
+            TypeDocumentTemplate(type_contrat="CE", template_drive_file_id="T-CE")
+        ],
+    )
+
+    corps = {ligne["code"]: ligne for ligne in client.get(RACINE, headers=entetes_manage).json()}
+
+    assert corps["CC"]["contrats_generables"] == []
+    assert corps["CC"]["generable"] is False
 
 
 def test_adm03_un_type_inconnu_repond_404(client, entetes_manage):

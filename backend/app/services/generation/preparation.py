@@ -83,6 +83,9 @@ from app.services.resolution_balises import (
 #: `details.raison` d'une génération demandée pour un type qu'ETIC Docs ne génère jamais :
 #: une facture (famille trésorerie, §3.3).
 RAISON_TYPE_NON_GENERABLE: Final[str] = "type_non_generable"
+#: `details.raison` d'une génération demandée sous un type de contrat que la nature du type
+#: exclut : une CC, un BC ou leurs avenants sur une étude CE, etc. (`natures.contrats_admis`).
+RAISON_CONTRAT_INCOMPATIBLE: Final[str] = "contrat_incompatible"
 
 
 # --------------------------------------------------------------------------------------
@@ -202,8 +205,9 @@ class Apercu:
 
 def types_generables(db: Session, type_contrat: str) -> list[TypeGenerableOut]:
     """Types de documents que la génération accepte pour une étude de `type_contrat` : **non
-    archivés, générables et dotés d'un template qui s'applique** (GEN-03) — le leur pour ce type
-    de contrat, ou celui du type (MET-04 amendée) — et qui ne sont pas des types d'avenant.
+    archivés, générables, admis sous ce contrat par leur nature (§15.36) et dotés d'un template
+    qui s'applique** (GEN-03) — le leur pour ce type de contrat, ou celui du type (MET-04
+    amendée) — et qui ne sont pas des types d'avenant.
 
     Un type d'avenant (§15.14) ne se génère que depuis le document signé qu'il complète : il
     est proposé sur ce document (`types_avenant_possibles`), pas dans le menu général, où la
@@ -255,8 +259,9 @@ def nom_fichier_genere(
 
 
 def verifier_type(db: Session, type_document_id: int, type_contrat: str) -> TypeDocument:
-    """Type non archivé, générable (§3.3, §5.3) et **doté d'un template** pour une étude de
-    `type_contrat` (GEN-03, MET-04 amendée) — la règle de `types_document.est_proposable`, dont
+    """Type non archivé, générable (§3.3, §5.3), admis sous `type_contrat` par sa nature
+    (§15.36) et **doté d'un template** pour une étude de ce contrat (GEN-03, MET-04 amendée) —
+    la règle de `types_document.est_proposable`, dont
     chaque condition manquée a ici son refus. Partagé par la génération et par les fenêtres qui
     écrivent le JSON avant elle (`correction`, `acompte`)."""
     type_document = types_document.obtenir(db, type_document_id)
@@ -275,6 +280,16 @@ def verifier_type(db: Session, type_document_id: int, type_contrat: str) -> Type
             raison=RAISON_TYPE_NON_GENERABLE,
             type_document_id=type_document_id,
             code=type_document.code,
+        )
+    if type_contrat not in (admis := natures.contrats_admis(type_document.nature)):
+        # Refusé, le type n'admet que son propre contrat (`contrats_admis`).
+        raise conflict(
+            f"Le type « {type_document.code_affiche} » ne se génère que sur une étude "
+            f"{admis[0]}, pas sur une étude {type_contrat}.",
+            raison=RAISON_CONTRAT_INCOMPATIBLE,
+            type_document_id=type_document_id,
+            code=type_document.code,
+            type_contrat=type_contrat,
         )
     types_document.refuser_sans_template(type_document, type_contrat)
     return type_document

@@ -174,10 +174,11 @@ class TypeDocumentOut(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def contrats_generables(self) -> list[TypeContrat]:
-        """Types de contrat d'étude pour lesquels la génération accepte ce type : ceux dont un
-        template s'applique — le sien pour ce contrat, ou celui du type
+        """Types de contrat d'étude pour lesquels la génération accepte ce type : ceux que sa
+        nature admet — son seul contrat pour une CE, une CC, un BC et leurs avenants (§15.36) —
+        et dont un template s'applique, le sien pour ce contrat ou celui du type
         (`types_document.est_proposable`). Ce que l'écran de génération filtre, sans recopier
-        la règle du template retenu."""
+        la règle."""
         from app.services.types_document import est_proposable
 
         return [contrat for contrat in TYPES_CONTRAT if est_proposable(self, contrat)]
