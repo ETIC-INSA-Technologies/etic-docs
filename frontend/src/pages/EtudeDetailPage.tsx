@@ -35,7 +35,9 @@ export function EtudeDetailPage() {
   const resync = useResynchroniserEtude(id);
 
   return (
-    <>
+    // La hauteur de l'écran, moins le `p-6` de `<main>` (Layout) : l'onglet JSON s'étire
+    // dessous sans faire défiler la page. Pas sous `lg`, où la navigation passe au-dessus.
+    <div className="flex flex-col lg:min-h-[calc(100vh-3rem)]">
       <p className="mb-2 text-sm">
         <Link to="/etudes">← Toutes les études</Link>
       </p>
@@ -133,6 +135,7 @@ export function EtudeDetailPage() {
               // Monté même masqué : la retenue de navigation reste armée.
               {
                 libelle: "JSON d'étude",
+                remplit: true,
                 contenu: (
                   <EditeurJsonEtude
                     id={id}
@@ -145,7 +148,7 @@ export function EtudeDetailPage() {
           />
         )}
       </EtatRequete>
-    </>
+    </div>
   );
 }
 

@@ -196,7 +196,7 @@ export function EditeurJsonEtude({
   }, [enregistrement.isSuccess, enregistrement.variables, enregistrement.data, avantEnvoi]);
 
   return (
-    <Card>
+    <Card className="flex flex-1 flex-col">
       <CardHeader
         titre="Édition du JSON"
         actions={
@@ -229,12 +229,12 @@ export function EditeurJsonEtude({
           </div>
         }
       />
-      <CardBody className="space-y-3">
+      <CardBody className="flex flex-1 flex-col space-y-3">
         <Textarea
           value={texte}
-          // La hauteur de l'écran, moins l'en-tête de la carte : une fois la page défilée
-          // jusqu'à l'éditeur, il remplit la fenêtre.
-          className="h-[calc(100dvh-6rem)] min-h-80"
+          // L'espace laissé par la page (`remplit` de l'onglet) et les messages sous l'éditeur ;
+          // 20rem au moins, quitte à faire défiler la page quand le haut en prend trop.
+          className="min-h-80 flex-1"
           spellCheck={false}
           aria-label="JSON d'étude"
           onChange={(e) => setSaisie({ texte: e.target.value, versionLue })}

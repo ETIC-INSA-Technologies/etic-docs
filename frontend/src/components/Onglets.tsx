@@ -5,6 +5,8 @@ export interface Onglet {
   libelle: string;
   /** Une fonction reçoit `actif` : un panneau masqué peut ainsi différer ses lectures. */
   contenu: ReactNode | ((actif: boolean) => ReactNode);
+  /** Le panneau s'étire sur la hauteur restante — dans un parent en colonne flex. */
+  remplit?: boolean;
 }
 
 /**
@@ -65,6 +67,8 @@ export function Onglets({ onglets, libelle }: { onglets: Onglet[]; libelle: stri
           id={idPanneau(index)}
           aria-labelledby={idOnglet(index)}
           hidden={index !== actif}
+          // Actif seulement : un `display` en classe ne doit pas disputer le sien à `hidden`.
+          className={onglet.remplit && index === actif ? "flex flex-1 flex-col" : undefined}
         >
           {typeof onglet.contenu === "function"
             ? onglet.contenu(index === actif)
