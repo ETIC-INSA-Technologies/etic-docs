@@ -70,14 +70,29 @@ function ComparaisonUnTemplate({
     absentes.length === 0 &&
     constats.length === 0;
 
+  const enTete = titre !== null && <h3 className="text-sm font-semibold text-ink">{titre}</h3>;
+  if (lecture.isPending && !lecture.error) {
+    // Une ligne, la hauteur du verdict le plus courant (« concordent ») : le squelette de
+    // `EtatRequete` réservait la place de trois lignes de tableau, puis l'écran se repliait.
+    return (
+      <div className="grid gap-2">
+        {enTete}
+        <div
+          role="status"
+          aria-label="Lecture du template en cours"
+          className="h-5 w-72 max-w-full animate-pulse rounded bg-canvas"
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="grid gap-2">
-      {titre !== null && <h3 className="text-sm font-semibold text-ink">{titre}</h3>}
+      {enTete}
       <EtatRequete
-        chargement={lecture.isPending}
+        chargement={false}
         erreur={lecture.error}
         onReessayer={() => void lecture.refetch()}
-        lignesSquelette={3}
       >
         {constatsSignature.length > 0 && (
           <div className="mb-4">

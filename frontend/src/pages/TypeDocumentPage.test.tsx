@@ -770,6 +770,19 @@ describe("onglet Balises", () => {
     expect(lus).toBe(2);
   });
 
+  it("attend la première lecture sur une seule ligne, pas un squelette de tableau", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/balises-template", () => reponseJson({ cles: [{ cle: "numero", balise_id: 1 }] })],
+      ...routes(),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    expect(await screen.findByRole("status", { name: "Lecture du template en cours" })).toBeDefined();
+    expect(await screen.findByText(/concordent/)).toBeDefined();
+    expect(screen.queryByRole("status", { name: "Lecture du template en cours" })).toBeNull();
+  });
+
   it("compare un type qui n'a qu'un template de contrat", async () => {
     simulerApi(
       MEMBRE_MANAGE,
