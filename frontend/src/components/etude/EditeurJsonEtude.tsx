@@ -232,7 +232,9 @@ export function EditeurJsonEtude({
       <CardBody className="space-y-3">
         <Textarea
           value={texte}
-          rows={22}
+          // La hauteur de l'écran, moins l'en-tête de la carte : une fois la page défilée
+          // jusqu'à l'éditeur, il remplit la fenêtre.
+          className="h-[calc(100dvh-6rem)] min-h-80"
           spellCheck={false}
           aria-label="JSON d'étude"
           onChange={(e) => setSaisie({ texte: e.target.value, versionLue })}
