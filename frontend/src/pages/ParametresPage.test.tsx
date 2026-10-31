@@ -771,21 +771,23 @@ describe("effort du fournisseur d'IA, choisi dans une liste fermée (ADM-04)", (
 });
 
 describe("adresse de signature du président (SIG-02)", () => {
-  it("sans réglage, rien à enregistrer ; cochée, une adresse est exigée puis enregistrée", async () => {
+  it("sans réglage, rien à enregistrer ni à saisir ; cochée, une adresse est exigée puis enregistrée", async () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await screen.findByLabelText("Adresse de signature");
+    const caseFixe = await screen.findByRole("checkbox", { name: /adresse de signature fixe/ });
     const bouton = screen.getByRole("button", {
       name: "Enregistrer l'adresse de signature",
     }) as HTMLButtonElement;
     expect(bouton.disabled).toBe(true);
+    // Case décochée : le champ de l'adresse n'est pas proposé.
+    expect(screen.queryByLabelText("Adresse de signature")).toBeNull();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: /adresse de signature fixe/ }));
+    fireEvent.click(caseFixe);
     expect(screen.getByText(/Saisissez l'adresse à laquelle envoyer/)).toBeDefined();
     expect(bouton.disabled).toBe(true);
 
-    fireEvent.change(champ, { target: { value: " signature@etic-insa.com " } });
+    fireEvent.change(screen.getByLabelText("Adresse de signature"), { target: { value: " signature@etic-insa.com " } });
     fireEvent.click(bouton);
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
@@ -795,7 +797,7 @@ describe("adresse de signature du président (SIG-02)", () => {
     });
   });
 
-  it("décochée, garde l'adresse enregistrée", async () => {
+  it("décochée, masque le champ et garde la dernière adresse valable", async () => {
     const { ecritures } = simulerReglages([
       {
         cle: "signature.adresse_president",
@@ -809,11 +811,14 @@ describe("adresse de signature du président (SIG-02)", () => {
       name: /adresse de signature fixe/,
     })) as HTMLInputElement;
     expect(caseFixe.checked).toBe(true);
-    expect((screen.getByLabelText("Adresse de signature") as HTMLInputElement).value).toBe(
-      "signature@etic-insa.com",
-    );
+    const champ = screen.getByLabelText("Adresse de signature") as HTMLInputElement;
+    expect(champ.value).toBe("signature@etic-insa.com");
+    // Une saisie fautive, puis masquée en décochant, ne bloque pas l'enregistrement.
+    fireEvent.change(champ, { target: { value: "signature@" } });
 
     fireEvent.click(caseFixe);
+    expect(screen.queryByLabelText("Adresse de signature")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer l'adresse de signature" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));

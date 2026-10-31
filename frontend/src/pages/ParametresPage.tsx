@@ -660,8 +660,10 @@ function ReglageEffort({ parametre }: { parametre: Parametre | undefined }) {
 /**
  * Adresse de signature du président (`signature.adresse_president`) : cochée, la
  * demande de signature du président part à cette adresse, toujours la même, au
- * lieu de celle d'ETIC Members ; il signe toujours sous son nom. Décochée,
- * l'adresse saisie est gardée pour la prochaine fois.
+ * lieu de celle d'ETIC Members ; il signe toujours sous son nom. Le champ de
+ * l'adresse n'apparaît que case cochée. Décochée, l'adresse est gardée pour la
+ * prochaine fois — la dernière valable : une saisie fautive, masquée, ne bloque
+ * pas l'enregistrement.
  */
 function ReglageAdressePresident({ parametre }: { parametre: Parametre | undefined }) {
   const enregistrement = useEnregistrerParametre();
@@ -670,28 +672,44 @@ function ReglageAdressePresident({ parametre }: { parametre: Parametre | undefin
   const [texte, setTexte] = useState(enregistre?.email ?? "");
 
   const saisie = texte.trim();
-  const valeur: AdressePresident = { active, email: saisie === "" ? null : saisie };
-  const erreurLocale = erreurAdressePresident(active, saisie);
+  const email =
+    active || emailValide(saisie) ? saisie || null : (enregistre?.email ?? null);
+  const valeur: AdressePresident = { active, email };
+  const erreurLocale = active ? erreurAdressePresident(saisie) : null;
   // Sans réglage, la case décochée sans adresse est l'état en vigueur : rien à enregistrer.
   const enVigueur = parametre?.valeur ?? { active: false, email: null };
   const modifie = erreurLocale === null && formeCanonique(valeur) !== formeCanonique(enVigueur);
 
+  // L'indice suit la case : le champ visible dit où partiront les demandes une fois enregistré.
   const indice =
     parametre !== undefined && enregistre === null
       ? "La valeur enregistrée est inexploitable : les demandes partent à l'adresse d'ETIC Members."
-      : enregistre?.active
+      : active
         ? "Les demandes du président partent à cette adresse."
         : "Les demandes du président partent à son adresse dans ETIC Members.";
 
   return (
     <div className="grid gap-3">
-      <label className="flex items-center gap-2 text-sm text-ink">
-        <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
-        Envoyer les demandes du président à une adresse de signature fixe
-      </label>
-      <Field libelle="Adresse de signature" indice={indice}>
-        {(id) => (
-          <div className="flex items-center gap-2">
+      {/* Le bouton reste sur la ligne de la case : décocher s'enregistre aussi. */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+          Envoyer les demandes du président à une adresse de signature fixe
+        </label>
+        <Button
+          taille="sm"
+          variante="primaire"
+          aria-label="Enregistrer l'adresse de signature"
+          disabled={!modifie}
+          occupe={enregistrement.isPending}
+          onClick={() => enregistrement.mutate({ cle: CLE_SIGNATURE_ADRESSE_PRESIDENT, valeur })}
+        >
+          Enregistrer
+        </Button>
+      </div>
+      {active ? (
+        <Field libelle="Adresse de signature" indice={indice}>
+          {(id) => (
             <Input
               id={id}
               type="email"
@@ -699,36 +717,25 @@ function ReglageAdressePresident({ parametre }: { parametre: Parametre | undefin
               autoComplete="off"
               spellCheck={false}
               aria-invalid={erreurLocale !== null || undefined}
-              className="min-w-0 flex-1"
               onChange={(e) => setTexte(e.target.value)}
             />
-            <Button
-              taille="sm"
-              variante="primaire"
-              aria-label="Enregistrer l'adresse de signature"
-              disabled={!modifie}
-              occupe={enregistrement.isPending}
-              onClick={() =>
-                enregistrement.mutate({ cle: CLE_SIGNATURE_ADRESSE_PRESIDENT, valeur })
-              }
-            >
-              Enregistrer
-            </Button>
-          </div>
-        )}
-      </Field>
+          )}
+        </Field>
+      ) : (
+        <p className="text-sm text-muted">{indice}</p>
+      )}
       <MessageReglage erreurLocale={erreurLocale} erreurServeur={enregistrement.error} />
     </div>
   );
 }
 
-/** Ce que le serveur refuserait (`adresse_president_valide`) : une adresse mal formée, ou la
- *  case cochée sans adresse. */
-function erreurAdressePresident(active: boolean, saisie: string): string | null {
+/** Ce que le serveur refuserait, case cochée (`adresse_president_valide`) : une adresse
+ *  absente ou mal formée. */
+function erreurAdressePresident(saisie: string): string | null {
   if (saisie !== "" && !emailValide(saisie)) {
     return "Saisissez une adresse e-mail valide (ex. signature@etic-insa.com).";
   }
-  if (active && saisie === "") {
+  if (saisie === "") {
     return "Saisissez l'adresse à laquelle envoyer les demandes du président.";
   }
   return null;
