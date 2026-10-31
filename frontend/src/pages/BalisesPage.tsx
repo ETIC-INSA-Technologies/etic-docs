@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
-import { Card } from "../components/Card";
+import { Card, CardBody } from "../components/Card";
 import { ChampRecherche } from "../components/ChampRecherche";
 import { EmptyState } from "../components/EmptyState";
 import { EtatRequete } from "../components/EtatRequete";
@@ -10,6 +9,7 @@ import { MenuActions } from "../components/MenuActions";
 import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Table, Td, Th, Tr } from "../components/Table";
+import { Cle, SectionBalises } from "../components/balises/ListeBalises";
 import { ModaleBalise } from "../components/balises/ModaleBalise";
 import { ModaleSuppressionBalise } from "../components/balises/ModaleSuppressionBalise";
 import { ResumeSource } from "../components/balises/SourceBalise";
@@ -79,6 +79,11 @@ export function BalisesPage() {
         actionVide={creer}
         lignesSquelette={8}
       >
+        <EmployeesParAucunType
+          balises={toutes}
+          onSupprimer={(balise) => setOuverte({ mode: "suppression", balise })}
+        />
+
         <OutilsListe
           sansPagination
           total={visibles.length}
@@ -163,6 +168,38 @@ export function BalisesPage() {
   );
 }
 
+/**
+ * Les balises qu'aucun type n'emploie : elles ne remplissent aucun document. Nommées en tête de
+ * page, quels que soient les filtres, comme la comparaison au template nomme celles qu'aucun
+ * template n'écrit ; elles restent aussi dans la liste.
+ */
+function EmployeesParAucunType({
+  balises,
+  onSupprimer,
+}: {
+  balises: Balise[];
+  onSupprimer: (balise: Balise) => void;
+}) {
+  const inutilisees = balises.filter((balise) => balise.types_document_ids.length === 0);
+  if (inutilisees.length === 0) return null;
+  return (
+    <Card className="mb-4">
+      <CardBody>
+        <SectionBalises titre={`Employées par aucun type (${inutilisees.length})`}>
+          {inutilisees.map((balise) => (
+            <li key={balise.id} className="flex items-center justify-between gap-3 px-3 py-1.5">
+              <Cle cle={balise.cle} />
+              <Button taille="sm" variante="discret" onClick={() => onSupprimer(balise)}>
+                Supprimer
+              </Button>
+            </li>
+          ))}
+        </SectionBalises>
+      </CardBody>
+    </Card>
+  );
+}
+
 function LigneBalise({
   balise,
   codesTypes,
@@ -187,14 +224,10 @@ function LigneBalise({
       <Td className="whitespace-nowrap text-muted">{balise.format_libelle}</Td>
       <Td>
         {/* Par les identifiants, servis avec la balise : les codes attendent la liste des types,
-            et le badge ne doit pas paraître le temps qu'elle arrive. */}
+            et le tiret ne doit pas paraître le temps qu'elle arrive. */}
         {balise.types_document_ids.length === 0 ? (
-          <Badge
-            ton="warn"
-            title="Aucun type de document ne l'emploie : elle ne remplit aucun document."
-          >
-            Employée par aucun type
-          </Badge>
+          // Nommée en tête de page (`EmployeesParAucunType`).
+          <span className="text-muted">—</span>
         ) : (
           <span className="flex flex-wrap gap-1">
             {codesTypes.map((code) => (

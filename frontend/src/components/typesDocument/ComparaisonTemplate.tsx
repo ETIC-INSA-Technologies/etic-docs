@@ -7,19 +7,7 @@ import { Button } from "../Button";
 import { Card, CardBody, CardHeader } from "../Card";
 import { EtatRequete } from "../EtatRequete";
 import { IconeCroix } from "../Icones";
-
-function Cle({ cle }: { cle: string }) {
-  return <code className="font-mono text-sm text-ink">{`{{${cle}}}`}</code>;
-}
-
-function Section({ titre, children }: { titre: string; children: React.ReactNode }) {
-  return (
-    <section>
-      <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{titre}</h3>
-      <ul className="divide-y divide-line rounded-md border border-line">{children}</ul>
-    </section>
-  );
-}
+import { Cle, SectionBalises as Section } from "../balises/ListeBalises";
 
 /** Actions communes à chaque template confronté. */
 interface ActionsComparaison {

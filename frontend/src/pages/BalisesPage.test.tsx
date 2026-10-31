@@ -177,6 +177,11 @@ async function ouvrirCreation() {
   return modale;
 }
 
+/** La liste elle-même : une balise employée par aucun type est aussi nommée en tête de page. */
+async function dansLaListe() {
+  return within(await screen.findByRole("table"));
+}
+
 describe("liste des balises", () => {
   it("montre clé, donnée, format et types", async () => {
     simuler();
@@ -191,10 +196,17 @@ describe("liste des balises", () => {
       expect(within(ligne).getAllByText(/^(AV|CE)$/).map((e) => e.textContent)).toEqual(["AV", "CE"]),
     );
 
-    const autre = screen.getByText("{{prenom_client}}").closest("tr")!;
-    // Aucun type ne l'emploie : elle ne remplit rien, la liste le signale.
-    expect(within(autre).getByText("Employée par aucun type")).toBeDefined();
-    expect(within(ligne).queryByText("Employée par aucun type")).toBeNull();
+    const autre = (await dansLaListe()).getByText("{{prenom_client}}").closest("tr")!;
+    // Aucun type ne l'emploie : elle ne remplit rien. La liste la garde, sans code de type, et la
+    // nomme en tête de page, avec de quoi la supprimer.
+    expect(within(autre).getByText("—")).toBeDefined();
+    const bandeau = within(
+      screen.getByRole("heading", { name: "Employées par aucun type (1)" }).closest("section")!,
+    );
+    expect(bandeau.getByText("{{prenom_client}}")).toBeDefined();
+    expect(bandeau.queryByText("{{date_signature}}")).toBeNull();
+    fireEvent.click(bandeau.getByRole("button", { name: "Supprimer" }));
+    expect(await screen.findByRole("dialog")).toBeDefined();
     expect(within(autre).queryByText(/propriété HubSpot/)).toBeNull();
   });
 
@@ -202,7 +214,7 @@ describe("liste des balises", () => {
     const simulation = simuler();
     rendrePage(<BalisesPage />, "/balises");
 
-    const ligne = (await screen.findByText("{{prenom_client}}")).closest("tr")!;
+    const ligne = (await dansLaListe()).getByText("{{prenom_client}}").closest("tr")!;
     expect(await within(ligne).findByText("Prénom")).toBeDefined();
     // Seule la provenance d'une propriété du portail est lue — pas « transaction ».
     const lectures = simulation.appels.filter((appel) => appel.url.includes("proprietes-hubspot"));
@@ -218,7 +230,7 @@ describe("liste des balises", () => {
     // La recherche porte sur ce que la ligne affiche.
     fireEvent.change(screen.getByLabelText("Rechercher"), { target: { value: "prénom" } });
     await waitFor(() => expect(screen.queryByText("{{date_signature}}")).toBeNull());
-    expect(screen.getByText("{{prenom_client}}")).toBeDefined();
+    expect((await dansLaListe()).getByText("{{prenom_client}}")).toBeDefined();
   });
 
   it("garde le nom interne, sans alerte, quand HubSpot ne répond pas", async () => {
@@ -227,7 +239,7 @@ describe("liste des balises", () => {
     });
     rendrePage(<BalisesPage />, "/balises");
 
-    const ligne = (await screen.findByText("{{prenom_client}}")).closest("tr")!;
+    const ligne = (await dansLaListe()).getByText("{{prenom_client}}").closest("tr")!;
     await waitFor(() =>
       expect(simulation.appels.some((appel) => appel.url.includes("proprietes-hubspot"))).toBe(true),
     );
@@ -244,17 +256,17 @@ describe("liste des balises", () => {
     const recherche = screen.getByLabelText("Rechercher");
     fireEvent.change(recherche, { target: { value: "firstname" } });
     await waitFor(() => expect(screen.queryByText("{{date_signature}}")).toBeNull());
-    expect(screen.getByText("{{prenom_client}}")).toBeDefined();
+    expect((await dansLaListe()).getByText("{{prenom_client}}")).toBeDefined();
 
     fireEvent.change(recherche, { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("Provenance"), { target: { value: "transaction" } });
     expect(await screen.findByText("{{date_signature}}")).toBeDefined();
-    expect(screen.queryByText("{{prenom_client}}")).toBeNull();
+    expect((await dansLaListe()).queryByText("{{prenom_client}}")).toBeNull();
 
     fireEvent.change(recherche, { target: { value: "introuvable" } });
     expect(await screen.findByText("Aucune balise ne correspond")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Réinitialiser" }));
-    expect(await screen.findByText("{{prenom_client}}")).toBeDefined();
+    expect((await dansLaListe()).getByText("{{prenom_client}}")).toBeDefined();
   });
 
   it("propose de créer la première balise quand il n'y en a aucune", async () => {
