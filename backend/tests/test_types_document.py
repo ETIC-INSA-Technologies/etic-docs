@@ -24,8 +24,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import constants
+from app.core.errors import AppError
 from app.models import Balise, TypeDocument, TypeDocumentBalise, TypeDocumentTemplate
 from app.schemas.type_document import FamilleDocument, RoleMetier
+from app.services import types_document
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, rattacher_balise
 from tests.faux_docs_slides_structure import (
@@ -1065,6 +1067,151 @@ def test_adm03_google_indisponible_a_la_lecture_du_template_repond_502(
 
     assert reponse.status_code == 502, reponse.text
     assert erreur(reponse)["details"]["service"] == "drive"
+
+
+# --- Retrait d'une balise écrite dans un template ----------------------------------------
+
+
+def _type_a_deux_templates(db: Session, make_type_document, drive_simule) -> TypeDocument:
+    """Un type qui emploie `numero`, `numero_bc` et `titre` : `numero` écrit dans son template,
+    `numero` et `numero_bc` dans celui des études sous BC, `titre` dans aucun."""
+    type_document = make_type_document(code="RX")
+    type_document.template_drive_file_id = drive_simule.deposer_template(
+        "RM", racine=RACINE_DRIVE, texte="Étude {{numero}}."
+    )
+    db.add(
+        TypeDocumentTemplate(
+            type_document_id=type_document.id,
+            type_contrat="BC",
+            template_drive_file_id=drive_simule.deposer_template(
+                "RM BC", racine=RACINE_DRIVE, texte="{{numero}} sous {{ numero_bc }}"
+            ),
+        )
+    )
+    db.commit()
+    for cle in ("numero", "numero_bc", "titre"):
+        rattacher_balise(db, type_document, cle, "etude.numero")
+    db.commit()
+    return type_document
+
+
+def test_adm03_une_balise_ecrite_dans_un_template_ne_se_retire_pas_du_type(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    """Sa génération serait refusée (GEN-04) : le template la perd d'abord. Le refus nomme
+    chaque balise avec les templates qui l'écrivent, celui du type comme celui d'un contrat, et
+    rien n'est retiré — pas même la balise qu'aucun template n'écrit."""
+    type_document = _type_a_deux_templates(db, make_type_document, drive_simule)
+
+    reponse = _choisir(client, entetes_manage, type_document)
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "balises_ecrites_dans_template"
+    assert corps["details"]["balises"] == {
+        "numero": ["template du type", "template BC"],
+        "numero_bc": ["template BC"],
+    }
+    assert "{{numero_bc}} : template BC" in corps["message"]
+    assert not MOTIF_INTERDIT.search(corps["message"])
+    db.expire_all()
+    assert len(db.get(TypeDocument, type_document.id).balises) == 3
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm03_une_balise_qu_aucun_template_n_ecrit_se_retire(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    type_document = _type_a_deux_templates(db, make_type_document, drive_simule)
+    gardees = [b for b in type_document.balises if b.cle != "titre"]
+
+    reponse = _choisir(client, entetes_manage, type_document, *gardees)
+
+    assert reponse.status_code == 200, reponse.text
+    assert sorted(b["cle"] for b in reponse.json()) == ["numero", "numero_bc"]
+
+
+def test_adm03_ajouter_une_balise_ne_lit_aucun_template(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    """Seul un retrait demande le contrôle : Google muet n'empêche pas d'ajouter."""
+    type_document = _type_a_deux_templates(db, make_type_document, drive_simule)
+    ajoutee = _referentiel(db, ("signature", "dates.signature", "date"))["signature"]
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = _choisir(client, entetes_manage, type_document, *type_document.balises, ajoutee)
+
+    assert reponse.status_code == 200, reponse.text
+
+
+def test_adm03_google_indisponible_au_retrait_d_une_balise_repond_502_sans_rien_retirer(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    type_document = _type_a_deux_templates(db, make_type_document, drive_simule)
+    gardees = [b for b in type_document.balises if b.cle != "titre"]
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = _choisir(client, entetes_manage, type_document, *gardees)
+
+    assert reponse.status_code == 502, reponse.text
+    assert erreur(reponse)["details"]["service"] == "drive"
+    db.expire_all()
+    assert len(db.get(TypeDocument, type_document.id).balises) == 3
+
+
+def test_adm03_une_demande_invalide_est_refusee_avant_toute_lecture_des_templates(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    """`422` sur `balise_ids`, et non `502` : Google muet n'y change rien."""
+    type_document = _type_a_deux_templates(db, make_type_document, drive_simule)
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balise_ids": [999999]},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+
+
+def test_adm03_un_retrait_non_controle_est_refuse(
+    make_type_document, drive_simule, db: Session, principal_manage
+):
+    """Une balise ajoutée au type par un autre membre pendant le contrôle n'a pas été
+    cherchée dans les templates : son retrait est refusé, la sélection reste."""
+    type_document = _type_a_deux_templates(db, make_type_document, drive_simule)
+    gardees = [b.id for b in type_document.balises if b.cle != "titre"]
+
+    with pytest.raises(AppError) as refus:
+        types_document.remplacer_balises(
+            db,
+            type_document_id=type_document.id,
+            balise_ids=gardees,
+            principal=principal_manage,
+            retraits_controles=set(),
+        )
+
+    assert refus.value.details["raison"] == "selection_changee"
+    assert not MOTIF_INTERDIT.search(refus.value.message)
+
+
+def test_adm03_un_template_disparu_ne_retient_aucune_balise(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    """Un template à la corbeille ne se génère plus : ce qu'il écrit ne compte pas."""
+    type_document = make_type_document(code="CX")
+    type_document.template_drive_file_id = drive_simule.deposer_template(
+        "Ancien", racine=RACINE_DRIVE, texte="{{numero}}", corbeille=True
+    )
+    db.commit()
+    rattacher_balise(db, type_document, "numero", "etude.numero")
+    db.commit()
+
+    reponse = _choisir(client, entetes_manage, type_document)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() == []
 
 
 # --- Droits (AUTH-02) -------------------------------------------------------------------

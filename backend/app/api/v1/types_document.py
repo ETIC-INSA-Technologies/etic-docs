@@ -7,9 +7,10 @@ tant qu'un document l'utilise — ses documents continuent de désigner leur typ
 démarrage, dont la famille ne change pas non plus. Ses balises se définissent dans leur
 propre référentiel (`/balises`) ; le type choisit seulement celles qu'il emploie (§15.15).
 
-Quatre routes attendent Google, qui fait autorité sur les templates (ADM-03) : la liste des
-templates proposables, la création et la modification (vérification du template associé), et
-la lecture des balises écrites dans le template. Elles restent `async`, et leurs accès base sont
+Cinq routes attendent Google, qui fait autorité sur les templates (ADM-03) : la liste des
+templates proposables, la création et la modification (vérification du template associé), la
+lecture des balises écrites dans le template, et le choix des balises (qui refuse d'en retirer
+une qu'un template écrit). Elles restent `async`, et leurs accès base sont
 faits hors de la boucle d'événements. Les autres routes sont `def`.
 """
 
@@ -194,7 +195,7 @@ def lister_balises(db: SessionDb, principal: Gestion, type_document_id: IdType) 
 
 
 @router.put("/{type_document_id}/balises", summary="Choisit les balises qu'un type emploie")
-def remplacer_balises(
+async def remplacer_balises(
     db: SessionDb,
     principal: Gestion,
     request: Request,
@@ -204,15 +205,20 @@ def remplacer_balises(
     """Remplacement intégral de la sélection, journalisé (`type.modification`,
     `details.operation = "balises"`). Refus `422` sur `balise_ids` : balise inconnue, balise
     d'intervenant sur un type qui n'a pas l'intervenant pour cible, ou balise d'avenant
-    (`avenant.*`) sur un type qui n'est pas un avenant."""
-    lignes = types_document.remplacer_balises(
+    (`avenant.*`) sur un type qui n'est pas un avenant.
+
+    Une balise retirée encore écrite dans un template du type est refusée : `409
+    balises_ecrites_dans_template`, `details.balises` (clé → templates qui l'écrivent). Ce
+    contrôle lit les templates, seulement quand la sélection perd une balise ; Google
+    indisponible : `502 service=drive`, rien n'est retiré."""
+    lignes = await types_document.choisir_balises(
         db,
         type_document_id=type_document_id,
         balise_ids=donnees.balise_ids,
         principal=principal,
         request=request,
     )
-    return [BaliseOut.model_validate(ligne) for ligne in lignes]
+    return await run_in_threadpool(lambda: [BaliseOut.model_validate(ligne) for ligne in lignes])
 
 
 @router.get(

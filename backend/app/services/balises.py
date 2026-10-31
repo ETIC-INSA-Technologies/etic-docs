@@ -22,7 +22,8 @@ copié sur le Drive :
 
 Toute écriture est journalisée (`balise.creation`, `balise.modification`, `balise.suppression`,
 NFR-04). Supprimer une balise la **retire** des types qui l'employaient : l'écran le dit avant
-de confirmer, et l'entrée d'audit nomme ces types.
+de confirmer, et l'entrée d'audit nomme ces types. C'est refusé tant qu'un de leurs templates
+l'écrit, comme son retrait d'un type (`types_document.choisir_balises`).
 """
 
 from __future__ import annotations
@@ -48,8 +49,10 @@ from app.core.constants import (
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, not_found
 from app.integrations.base import IntegrationError
+from app.integrations.docs_slides import DocsSlidesClient
+from app.integrations.drive import DriveClient
 from app.integrations.hubspot import HubSpotClient
-from app.models import Balise
+from app.models import Balise, TypeDocument, TypeDocumentBalise
 from app.schemas.balise import (
     BaliseIn,
     ProprieteHubSpotOut,
@@ -76,6 +79,8 @@ RAISON_EMPLOYEE_HORS_AVENANT: Final[str] = "balise_employee_hors_avenant"
 #: Même refus quand la balise passerait au livrable désigné (MET-20) alors que des types qui
 #: n'ont pas le livrable pour cible l'emploient.
 RAISON_EMPLOYEE_HORS_LIVRABLE: Final[str] = "balise_employee_hors_livrable"
+#: `details.raison` du refus de supprimer une balise qu'un template d'un type qui l'emploie écrit.
+RAISON_ECRITE_DANS_TEMPLATE: Final[str] = "balise_ecrite_dans_template"
 
 #: Une clé telle qu'un template peut l'écrire et que le relevé la retrouve
 #: (`resolution_balises.MOTIF_BALISE`) : ni accolade, ni saut de ligne, ni espace en bord.
@@ -421,14 +426,85 @@ def _appliquer(
     return balise
 
 
-def supprimer(db: Session, *, balise_id: int, principal: Principal, request: Any = None) -> None:
+async def supprimer(
+    db: Session,
+    *,
+    balise_id: int,
+    principal: Principal,
+    request: Any = None,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+) -> None:
     """Supprime une balise et la retire des types qui l'employaient (`balise.suppression`).
 
-    Pas de refus : l'écran nomme les types concernés avant de confirmer, et l'entrée d'audit
-    les garde. Un template qui porte encore la clé fera refuser la génération en la nommant
-    (GEN-04), jamais produire un document à trous.
+    Refusée (`409 balise_ecrite_dans_template`, `details.types` : code → templates) tant qu'un
+    template d'un type qui l'emploie l'écrit : la retirer de ce type le serait aussi
+    (`types_document.choisir_balises`), et la génération de ce template serait refusée
+    (GEN-04). Les templates ne sont lus que si des types l'emploient ; Google indisponible :
+    `502`, rien n'est supprimé. Pour le reste, l'écran nomme les types concernés avant de
+    confirmer, et l'entrée d'audit les garde.
     """
+    balise, employeurs = await run_in_threadpool(_balise_et_employeurs, db, balise_id)
+    lus = await ensemble(
+        *(
+            types_document.templates_ecrivant(
+                employeur, [balise.cle], drive=drive, docs_slides=docs_slides
+            )
+            for employeur in employeurs
+        )
+    )
+    ecrivant = {
+        employeur.code: ecrites[balise.cle]
+        for employeur, ecrites in zip(employeurs, lus, strict=True)
+        if ecrites
+    }
+    if ecrivant:
+        raise conflict(
+            f"La balise {resolution_balises.marqueur(balise.cle)} est encore écrite dans des "
+            f"templates ({types_document.nommer_templates(ecrivant)}) : retirez-la d'abord de "
+            "ces templates.",
+            raison=RAISON_ECRITE_DANS_TEMPLATE,
+            balise_id=balise.id,
+            types=ecrivant,
+        )
+    await run_in_threadpool(
+        _supprimer,
+        db,
+        balise,
+        controles={employeur.id for employeur in employeurs},
+        principal=principal,
+        request=request,
+    )
+
+
+def _balise_et_employeurs(db: Session, balise_id: int) -> tuple[Balise, list[TypeDocument]]:
+    """La balise, et les types qui l'emploient, chargés avec leurs templates par contrat (lus
+    ensuite hors de l'exécuteur : rien ne doit y rester paresseux)."""
     balise = obtenir(db, balise_id)
+    employeurs = db.scalars(
+        select(TypeDocument)
+        .join(TypeDocumentBalise, TypeDocumentBalise.type_document_id == TypeDocument.id)
+        .where(TypeDocumentBalise.balise_id == balise_id)
+        .order_by(TypeDocument.code)
+        .options(selectinload(TypeDocument.templates_par_contrat))
+        .execution_options(populate_existing=True)
+    ).all()
+    return balise, list(employeurs)
+
+
+def _supprimer(
+    db: Session, balise: Balise, *, controles: set[int], principal: Principal, request: Any
+) -> None:
+    """La suppression, une fois les templates des types `controles` lus : un type qui s'est mis
+    à l'employer entre-temps, non contrôlé, la fait refuser (`409 selection_changee`)."""
+    db.refresh(balise, attribute_names=["types_document"])
+    if {employeur.id for employeur in balise.types_document} - controles:
+        raise conflict(
+            "Des types se sont mis à employer cette balise entre-temps : rechargez la page, puis "
+            "recommencez.",
+            raison=types_document.RAISON_SELECTION_CHANGEE,
+            balise_id=balise.id,
+        )
     audit.enregistrer_membre(
         db,
         principal,

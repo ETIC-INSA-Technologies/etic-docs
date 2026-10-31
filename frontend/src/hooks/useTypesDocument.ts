@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import {
   configurerAvenants,
@@ -12,6 +18,7 @@ import {
   supprimerTypeDocument,
 } from "../api/typesDocument";
 import { invaliderCles } from "../lib/queryClient";
+import { templatesAComparer } from "../lib/typesDocument";
 import { clesBalises, clesTypesDocument } from "./cles";
 import { invaliderDocuments } from "./useDocuments";
 import type {
@@ -36,19 +43,50 @@ export function useTypesDocument(params: ParamsTypesDocument = {}) {
 }
 
 /**
- * Balises écrites dans le template d'un type : un appel Google, fait quand l'écran de
- * comparaison s'ouvre. Pas de reprise : 409 (pas de template) et 502 (Google) se disent tels
- * quels. Aucune écriture ne l'invalide — le texte du template ne change pas avec le type.
- * `typeContrat` : le template retenu pour une étude sous ce contrat (le sien, sinon celui du
- * type) ; absent, celui du type.
+ * Fraîcheur d'une lecture de template : l'onglet Balises les lit à son ouverture, et la
+ * comparaison ouverte juste après reprend cette lecture ; rouverte plus tard, elle relit le
+ * Drive, où le template a pu changer.
  */
-export function useBalisesTemplate(id: number, typeContrat: TypeContrat | null = null) {
-  return useQuery<BalisesTemplate, ApiError>({
+const FRAICHEUR_TEMPLATE_MS = 30_000;
+
+/**
+ * Balises écrites dans le template d'un type : un appel Google, fait à l'ouverture de l'onglet
+ * Balises et de l'écran de comparaison. Pas de reprise : 409 (pas de template) et 502 (Google)
+ * se disent tels quels. Aucune écriture ne l'invalide — le texte du template ne change pas avec
+ * le type. `typeContrat` : le template retenu pour une étude sous ce contrat (le sien, sinon
+ * celui du type) ; absent, celui du type. Options partagées par les deux hooks : mêmes clés,
+ * même lecture.
+ */
+function optionsBalisesTemplate(id: number, typeContrat: TypeContrat | null) {
+  return queryOptions<BalisesTemplate, ApiError>({
     queryKey: clesTypesDocument.balisesTemplate(id, typeContrat),
     queryFn: ({ signal }) => lireBalisesTemplate(id, typeContrat, signal),
     retry: false,
-    staleTime: 0,
+    staleTime: FRAICHEUR_TEMPLATE_MS,
   });
+}
+
+export function useBalisesTemplate(id: number, typeContrat: TypeContrat | null = null) {
+  return useQuery(optionsBalisesTemplate(id, typeContrat));
+}
+
+/**
+ * Clés écrites dans l'un au moins des templates du type (le sien, ceux de ses contrats) : un
+ * appel Google par fichier, sous les mêmes clés que `useBalisesTemplate` — une seule lecture
+ * pour l'onglet et la comparaison. `undefined` tant qu'on ne sait pas : sans template, lecture
+ * en cours ou en erreur (un template disparu compris) ; l'écran n'invente alors rien.
+ */
+export function useClesEcritesTemplates(type: TypeDocument): Set<string> | undefined {
+  const templates = templatesAComparer(type);
+  const lectures = useQueries({
+    queries: templates.map((template) =>
+      optionsBalisesTemplate(type.id, template.duType ? null : template.contrats[0]),
+    ),
+  });
+  if (templates.length === 0 || lectures.some((lecture) => lecture.data === undefined)) {
+    return undefined;
+  }
+  return new Set(lectures.flatMap((lecture) => lecture.data?.cles ?? []).map((cle) => cle.cle));
 }
 
 /**
@@ -150,6 +188,12 @@ export function useRemplacerBalisesType(id: number) {
             : types,
       );
       invalider();
+    },
+    // Refusée parce qu'un template l'écrit : ce que l'écran en croyait est périmé, il relit.
+    onError: (erreur) => {
+      if (erreur.details?.raison === "balises_ecrites_dans_template") {
+        void queryClient.invalidateQueries({ queryKey: clesTypesDocument.balisesTemplates(id) });
+      }
     },
   });
 }

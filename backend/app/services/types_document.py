@@ -46,8 +46,9 @@ Les invariants qui tiennent le module :
 Les balises se définissent **une fois**, dans leur référentiel (`services/balises.py`, §15.15) :
 un type choisit seulement celles que ses documents remplissent (`remplacer_balises`), et ce
 module refuse celles qui ne pourraient pas l'être (une balise d'intervenant sur un type qui n'a
-pas l'intervenant pour cible). Il ne les résout pas : c'est le rôle de
-`services/resolution_balises.py`. Les balises d'un type valent pour tous ses templates.
+pas l'intervenant pour cible), ou dont le retrait priverait un de ses templates
+(`choisir_balises`). Il ne les résout pas : c'est le rôle de `services/resolution_balises.py`.
+Les balises d'un type valent pour tous ses templates.
 
 Création et modification attendent Drive : leur écriture en base, synchrone, passe par
 `run_in_threadpool` pour ne pas bloquer la boucle d'événements.
@@ -55,7 +56,7 @@ Création et modification attendent Drive : leur écriture en base, synchrone, p
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
@@ -65,7 +66,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core import natures
-from app.core.constants import FAMILLE_TRESORERIE
+from app.core.asynchrone import ensemble
+from app.core.constants import FAMILLE_TRESORERIE, TYPES_CONTRAT
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
 from app.integrations.base import CacheCourt
@@ -133,6 +135,10 @@ RAISON_TEMPLATE_INTROUVABLE: Final[str] = "template_introuvable"
 RAISON_TEMPLATE_NON_REMPLISSABLE: Final[str] = "template_non_remplissable"
 #: Les marqueurs de rendu du template ne se lisent pas (GEN-09) : refus avant toute copie.
 RAISON_TEMPLATE_MAL_FORME: Final[str] = "template_mal_forme"
+#: `details.raison` du refus de retirer d'un type une balise qu'un de ses templates écrit.
+RAISON_BALISES_ECRITES: Final[str] = "balises_ecrites_dans_template"
+#: Les balises du type ont changé pendant ce contrôle : un retrait non contrôlé est refusé.
+RAISON_SELECTION_CHANGEE: Final[str] = "selection_changee"
 
 
 def _normaliser_code(code: str) -> str:
@@ -812,8 +818,14 @@ def remplacer_balises(
     balise_ids: Sequence[int],
     principal: Principal,
     request: Any = None,
+    retraits_controles: Collection[str] | None = None,
 ) -> Sequence[Balise]:
     """Remplace intégralement les balises qu'un type emploie (ADM-03, §15.15).
+
+    **Sans** le contrôle des templates, qui demande Google : la route passe par
+    `choisir_balises`, qui le fait d'abord et passe ici les clés contrôlées
+    (`retraits_controles`). Un retrait de plus — une balise ajoutée au type entre-temps par un
+    autre membre — est refusé (`409 selection_changee`) plutôt que fait sans contrôle.
 
     Les balises se **définissent** dans leur référentiel (`services/balises.py`) ; un type ne
     fait que choisir celles que ses documents remplissent. Remplacement plutôt qu'ajout et
@@ -826,6 +838,33 @@ def remplacer_balises(
     pas un avenant — elles n'y seraient jamais remplies.
     """
     type_document = obtenir(db, type_document_id)
+    balises = _balises_demandees(db, type_document, balise_ids)
+    avant = {balise.cle for balise in type_document.balises}
+    apres = {balise.cle for balise in balises}
+    if retraits_controles is not None and (avant - apres) - set(retraits_controles):
+        raise conflict(
+            "Les balises de ce type ont changé entre-temps : rechargez la page, puis recommencez.",
+            raison=RAISON_SELECTION_CHANGEE,
+            type_document_id=type_document.id,
+        )
+    type_document.balises = balises
+    db.flush()
+    journaliser(
+        db,
+        principal,
+        type_document=type_document,
+        operation=OPERATION_BALISES,
+        request=request,
+        ajoutees=sorted(apres - avant),
+        retirees=sorted(avant - apres),
+    )
+    return balises
+
+
+def _balises_demandees(
+    db: Session, type_document: TypeDocument, balise_ids: Sequence[int]
+) -> list[Balise]:
+    """Les balises de `balise_ids`, ou le `422` sur `balise_ids` de `remplacer_balises`."""
     demandees = list(dict.fromkeys(balise_ids))
     # Types chargés d'avance : la réponse les sert avec chaque balise.
     trouvees = {
@@ -842,21 +881,69 @@ def remplacer_balises(
         )
     balises = list(trouvees.values())
     refuser_inemployables(type_document, balises)
-
-    avant = {balise.cle for balise in type_document.balises}
-    apres = {balise.cle for balise in balises}
-    type_document.balises = balises
-    db.flush()
-    journaliser(
-        db,
-        principal,
-        type_document=type_document,
-        operation=OPERATION_BALISES,
-        request=request,
-        ajoutees=sorted(apres - avant),
-        retirees=sorted(avant - apres),
-    )
     return balises
+
+
+async def choisir_balises(
+    db: Session,
+    *,
+    type_document_id: int,
+    balise_ids: Sequence[int],
+    principal: Principal,
+    request: Any = None,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+) -> Sequence[Balise]:
+    """`remplacer_balises`, après avoir vérifié qu'aucune balise retirée n'est écrite dans un
+    template du type : `409 balises_ecrites_dans_template` sinon, qui les nomme avec leurs
+    templates (`details.balises`, clé → templates).
+
+    Retirée, une telle balise ferait refuser la génération de ce template (GEN-04) : c'est au
+    template de la perdre d'abord. Les templates ne sont lus que si la sélection perd une
+    balise — un ajout ne coûte aucun appel à Google —, et Google indisponible refuse le retrait
+    (`502`) plutôt que de le laisser passer sans contrôle.
+    """
+    type_document, retirees = await run_in_threadpool(
+        _balises_retirees, db, type_document_id, balise_ids
+    )
+    if ecrites := await templates_ecrivant(
+        type_document, retirees, drive=drive, docs_slides=docs_slides
+    ):
+        raise conflict(
+            "Ces balises sont écrites dans un template du type : retirez-les d'abord du "
+            "template, puis du type ("
+            + nommer_templates({resolution_balises.marqueur(c): t for c, t in ecrites.items()})
+            + ").",
+            raison=RAISON_BALISES_ECRITES,
+            type_document_id=type_document.id,
+            balises=ecrites,
+        )
+    return await run_in_threadpool(
+        remplacer_balises,
+        db,
+        type_document_id=type_document_id,
+        balise_ids=balise_ids,
+        principal=principal,
+        request=request,
+        retraits_controles=retirees,
+    )
+
+
+def _balises_retirees(
+    db: Session, type_document_id: int, balise_ids: Sequence[int]
+) -> tuple[TypeDocument, list[str]]:
+    """Le type, et les clés des balises qu'il emploie et que `balise_ids` ne garde pas. Les
+    refus `422` de `remplacer_balises` passent d'abord : une demande invalide ne lit rien."""
+    type_document = obtenir(db, type_document_id)
+    _balises_demandees(db, type_document, balise_ids)
+    gardees = set(balise_ids)
+    return type_document, [b.cle for b in type_document.balises if b.id not in gardees]
+
+
+def nommer_templates(templates: dict[str, list[str]]) -> str:
+    """« {{a}} : template du type ; {{b}} : template CE » — ce qu'un refus nomme, par balise
+    ou par type (`balises.supprimer`)."""
+    return " ; ".join(f"{objet} : {', '.join(noms)}" for objet, noms in templates.items())
 
 
 def refuser_inemployables(type_document: TypeDocument, balises: Sequence[Balise]) -> None:
@@ -1167,3 +1254,72 @@ async def controler_template(
         examine.signatures, signable=natures.nature_signable(type_document.nature)
     )
     return cles, examine.constats, signatures
+
+
+def _templates_du_type(type_document: TypeDocument) -> dict[str | None, str]:
+    """Chaque template du type, une fois par fichier (`template_pour`) : le type de contrat qui
+    le désigne à `examiner_template` (`None` : celui du type) → son nom dans un refus. Même
+    regroupement et même ordre que l'écran (`templatesAComparer`)."""
+    par_fichier: dict[str, tuple[str | None, list[str]]] = {}
+    for type_contrat in (None, *TYPES_CONTRAT):
+        if (retenu := template_pour(type_document, type_contrat)) is None:
+            continue
+        _, contrats = par_fichier.setdefault(retenu.file_id, (retenu.type_contrat, []))
+        if retenu.type_contrat is not None:
+            contrats.append(retenu.type_contrat)
+    return {
+        designe: "template du type" if designe is None else f"template {', '.join(contrats)}"
+        for designe, contrats in par_fichier.values()
+    }
+
+
+async def templates_ecrivant(
+    type_document: TypeDocument,
+    cles: Iterable[str],
+    *,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+) -> dict[str, list[str]]:
+    """Celles de `cles` qu'écrit un template du type (le sien, ceux de ses contrats), chacune
+    avec les templates qui l'écrivent — ce que leur retrait du type priverait.
+
+    Les templates sont lus ensemble, par l'examen de la génération et son cache. Un template
+    disparu du Drive, à la corbeille, ou ni Docs ni Slides ne se génère plus : il ne retient
+    rien. Google indisponible : `IntegrationError`, donc `502 service=drive` (NFR-06).
+    """
+    cherchees = set(cles)
+    if not cherchees:
+        return {}
+    templates = _templates_du_type(type_document)
+    examens = await ensemble(
+        *(
+            _examen_utilisable(type_document, type_contrat, drive, docs_slides)
+            for type_contrat in templates
+        )
+    )
+    ecrivant: dict[str, list[str]] = {}
+    for nom, examine in zip(templates.values(), examens, strict=True):
+        for cle in examine.formes if examine is not None else ():
+            if cle in cherchees:
+                ecrivant.setdefault(cle, []).append(nom)
+    return ecrivant
+
+
+async def _examen_utilisable(
+    type_document: TypeDocument,
+    type_contrat: str | None,
+    drive: DriveClient | None,
+    docs_slides: DocsSlidesClient | None,
+) -> TemplateExamine | None:
+    """`examiner_template`, ou `None` pour un template que la génération ne peut plus lire."""
+    try:
+        return await examiner_template(
+            type_document, type_contrat=type_contrat, drive=drive, docs_slides=docs_slides
+        )
+    except AppError as erreur:
+        if erreur.details.get("raison") in (
+            RAISON_TEMPLATE_INTROUVABLE,
+            RAISON_TEMPLATE_NON_REMPLISSABLE,
+        ):
+            return None
+        raise

@@ -458,6 +458,39 @@ describe("onglet Balises", () => {
     expect(ecritures[0]).toMatchObject({ methode: "PUT", corps: { balise_ids: [] } });
   });
 
+  it("trie par clé, signale celles qu'aucun template n'écrit, et garde celles qu'il écrit", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({
+        ecritures,
+        types: [{ ...CE, balises_ids: [1, 2] }, AV, RM],
+        template: { cles: [{ cle: "numero", balise_id: 1 }], constats: [], constats_signature: [] },
+      }),
+    );
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (2)" }));
+    const retirerNumero = await screen.findByRole("button", {
+      name: "Retirer {{numero}} de ce type",
+    });
+    await waitFor(() => expect(retirerNumero.hasAttribute("disabled")).toBe(true));
+    expect(retirerNumero.getAttribute("title")).toMatch(/retirez-la d'abord du template/);
+    expect(retirerNumero.getAttribute("aria-describedby")).toBe("balise-ecrite-1");
+
+    const lignes = screen.getAllByRole("row").slice(1);
+    expect(lignes.map((ligne) => ligne.textContent?.match(/\{\{(\w+)\}\}/)?.[1])).toEqual([
+      "client_nom",
+      "numero",
+    ]);
+    expect(within(lignes[0]).getByText("Dans aucun template")).toBeDefined();
+    expect(within(lignes[1]).queryByText("Dans aucun template")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retirer {{client_nom}} de ce type" }));
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toMatchObject({ methode: "PUT", corps: { balise_ids: [1] } });
+  });
+
   it("ajoute des balises du référentiel, sans celles que le type ne remplirait pas", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(MEMBRE_MANAGE, routes({ ecritures }));

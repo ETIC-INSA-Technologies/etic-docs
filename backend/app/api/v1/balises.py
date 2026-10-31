@@ -4,8 +4,9 @@ Consultation et écriture réservées à un `manage`, comme toute l'admin (AUTH-
 définit ici une fois, puis se rattache aux types qui l'emploient
 (`PUT /types-document/{id}/balises`).
 
-Création, modification et liste des propriétés du portail attendent HubSpot : elles restent
-`async`, et leurs accès base passent par l'exécuteur. Les autres routes sont `def`.
+Création, modification et liste des propriétés du portail attendent HubSpot, la suppression
+Google (elle lit les templates qui pourraient encore l'écrire) : elles restent `async`, et
+leurs accès base passent par l'exécuteur. Les autres routes sont `def`.
 """
 
 from __future__ import annotations
@@ -89,9 +90,10 @@ async def modifier_balise(
 @router.delete(
     "/{balise_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Supprime une balise"
 )
-def supprimer_balise(
+async def supprimer_balise(
     db: SessionDb, principal: Gestion, request: Request, balise_id: IdBalise
 ) -> None:
     """Supprime la balise et la retire des types qui l'employaient (`balise.suppression`, qui
-    les nomme)."""
-    balises.supprimer(db, balise_id=balise_id, principal=principal, request=request)
+    les nomme). Refus `409` (`balise_ecrite_dans_template`, `details.types` : code → templates)
+    tant qu'un template d'un de ces types l'écrit ; Google indisponible : `502 service=drive`."""
+    await balises.supprimer(db, balise_id=balise_id, principal=principal, request=request)

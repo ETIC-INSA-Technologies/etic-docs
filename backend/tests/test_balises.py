@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core import constants
 from app.models import Balise, TypeDocument, TypeDocumentBalise
 from app.services import audit
+from tests import VARIABLES
 from tests.aides import appels, erreur, evenements_audit, rattacher_balise
 from tests.test_messages_utilisateur import MOTIF_INTERDIT
 
@@ -479,6 +480,34 @@ def test_adm03_supprimer_une_balise_la_retire_des_types_et_le_journal_les_nomme(
         "source": "etude.numero",
         "types_retires": ["CE", "CEAV"],
     }
+
+
+def test_adm03_une_balise_ecrite_dans_un_template_d_un_type_qui_l_emploie_ne_se_supprime_pas(
+    client, entetes_manage, type_reference, drive_simule, docs_slides_simule, db: Session
+):
+    """La supprimer la retirerait du type : même refus que ce retrait. Le refus nomme le type et
+    ses templates ; un type qui l'emploie sans l'écrire ne compte pas."""
+    ce = type_reference(
+        "CE",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle CE", racine=VARIABLES["GOOGLE_SHARED_DRIVE_ID"], texte="Étude {{numero}}"
+        ),
+    )
+    pc = type_reference("PC")
+    balise = rattacher_balise(db, ce, "numero", "etude.numero")
+    rattacher_balise(db, pc, "numero", "etude.numero")
+    db.commit()
+
+    reponse = client.delete(f"{RACINE}/{balise.id}", headers=entetes_manage)
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "balise_ecrite_dans_template"
+    assert corps["details"]["types"] == {"CE": ["template du type"]}
+    assert not MOTIF_INTERDIT.search(corps["message"])
+    db.expire_all()
+    assert db.get(Balise, balise.id) is not None
+    assert evenements_audit(db, action=audit.ACTION_BALISE_SUPPRESSION) == []
 
 
 def test_adm03_supprimer_une_balise_inconnue_repond_404(client, entetes_manage, db: Session):

@@ -10,7 +10,9 @@ export const clesTypesDocument = {
   // Hors du préfixe : écrire un type ne change pas le texte de son template, et l'invalider
   // relirait Google à chaque ajout de balise.
   balisesTemplate: (id: number, typeContrat: string | null = null) =>
-    ["template-types-document", id, typeContrat] as const,
+    [...clesTypesDocument.balisesTemplates(id), typeContrat] as const,
+  /** Préfixe des lectures de tous les templates d'un type. */
+  balisesTemplates: (id: number) => ["template-types-document", id] as const,
   templates: () => ["templates-drive"] as const,
   dossierTemplates: () => ["templates-drive-dossier"] as const,
 };

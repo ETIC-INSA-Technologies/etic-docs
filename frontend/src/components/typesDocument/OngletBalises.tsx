@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { useBalises } from "../../hooks/useBalises";
 import { useLibelleDonnee } from "../../hooks/useLibellesBalises";
-import { useRemplacerBalisesType } from "../../hooks/useTypesDocument";
+import { useClesEcritesTemplates, useRemplacerBalisesType } from "../../hooks/useTypesDocument";
 import { filtrerBalises } from "../../lib/balises";
 import { templatesAComparer } from "../../lib/typesDocument";
 import type { TypeDocument } from "../../types/api";
 import { ModaleBalise } from "../balises/ModaleBalise";
 import { ResumeSource } from "../balises/SourceBalise";
+import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { Card } from "../Card";
 import { EtatRequete } from "../EtatRequete";
@@ -22,7 +23,9 @@ import { ModaleAjoutBalises } from "./ModaleAjoutBalises";
  * ici, on choisit seulement celles que les documents du type remplissent — par lots
  * (« Ajouter des balises »), ou d'après le template lui-même (« Comparer au template »), qui
  * dit ce qu'il écrit et que le type n'emploie pas encore. La liste peut être longue : elle se
- * filtre, et chaque ligne n'a qu'une commande, la retirer.
+ * filtre, triée par clé, et chaque ligne n'a qu'une commande, la retirer — refusée tant qu'un
+ * template du type l'écrit. Les templates sont lus à l'ouverture de l'onglet : une balise
+ * qu'aucun n'écrit est signalée.
  *
  * La sélection se lit sur le type (`balises_ids`), les définitions dans le référentiel, déjà
  * chargé pour l'ajout. Chaque ajout ou retrait est enregistré aussitôt.
@@ -42,7 +45,12 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
     return (referentiel.data ?? []).filter((balise) => ids.has(balise.id));
   }, [referentiel.data, employees]);
   const libelleDonnee = useLibelleDonnee(balisesType);
-  const lignes = filtrerBalises(balisesType, { recherche, provenance: null }, libelleDonnee);
+  const lignes = filtrerBalises(balisesType, { recherche, provenance: null }, libelleDonnee).sort(
+    (a, b) => a.cle.localeCompare(b.cle, "fr-FR"),
+  );
+  // Une balise écrite dans un template ne se retire pas (le serveur le refuse) ; une balise
+  // qu'aucun ne l'écrit est signalée. `undefined` : on ne sait pas encore, rien n'est dit.
+  const ecrites = useClesEcritesTemplates(type);
   // Les balises du type valent pour tous ses templates : le sien et ceux de ses contrats.
   const sansTemplate = templatesAComparer(type).length === 0;
 
@@ -128,27 +136,53 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
               </tr>
             </thead>
             <tbody>
-              {lignes.map((balise) => (
-                <Tr key={balise.id}>
-                  <Td className="font-mono text-ink">{`{{${balise.cle}}}`}</Td>
-                  <Td>
-                    <ResumeSource balise={balise} />
-                  </Td>
-                  <Td className="text-muted">{balise.format_libelle}</Td>
-                  <Td className="text-right">
-                    <Button
-                      taille="sm"
-                      variante="discret"
-                      aria-label={`Retirer {{${balise.cle}}} de ce type`}
-                      title="Retirer de ce type"
-                      disabled={remplacement.isPending}
-                      onClick={() => retirer([balise.id])}
-                    >
-                      <IconeCroix />
-                    </Button>
-                  </Td>
-                </Tr>
-              ))}
+              {lignes.map((balise) => {
+                // `undefined` : on ne sait pas encore.
+                const ecrite = ecrites?.has(balise.cle);
+                return (
+                  <Tr key={balise.id}>
+                    <Td>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-ink">{`{{${balise.cle}}}`}</span>
+                        {ecrite === false && (
+                          <Badge
+                            ton="warn"
+                            title="Aucun template du type ne l'écrit : elle ne sert à rien ici."
+                          >
+                            Dans aucun template
+                          </Badge>
+                        )}
+                      </span>
+                    </Td>
+                    <Td>
+                      <ResumeSource balise={balise} />
+                    </Td>
+                    <Td className="text-muted">{balise.format_libelle}</Td>
+                    <Td className="text-right">
+                      <Button
+                        taille="sm"
+                        variante="discret"
+                        aria-label={`Retirer {{${balise.cle}}} de ce type`}
+                        aria-describedby={ecrite ? `balise-ecrite-${balise.id}` : undefined}
+                        title={
+                          ecrite
+                            ? "Écrite dans un template du type : retirez-la d'abord du template"
+                            : "Retirer de ce type"
+                        }
+                        disabled={remplacement.isPending || ecrite === true}
+                        onClick={() => retirer([balise.id])}
+                      >
+                        <IconeCroix />
+                      </Button>
+                      {ecrite && (
+                        <span id={`balise-ecrite-${balise.id}`} className="sr-only">
+                          Écrite dans un template du type : retirez-la d'abord du template.
+                        </span>
+                      )}
+                    </Td>
+                  </Tr>
+                );
+              })}
             </tbody>
           </Table>
         </EtatRequete>

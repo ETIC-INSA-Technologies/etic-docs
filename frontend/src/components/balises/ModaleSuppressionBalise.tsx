@@ -3,8 +3,9 @@ import type { Balise } from "../../types/api";
 import { ModaleConfirmation } from "../ModaleConfirmation";
 
 /**
- * Confirmation de la suppression d'une balise. Le serveur la retire des types qui l'emploient
- * sans refuser : l'écran les nomme avant, c'est le seul moment où le membre peut s'arrêter.
+ * Confirmation de la suppression d'une balise. Le serveur la retire des types qui l'emploient,
+ * sauf si l'un de leurs templates l'écrit encore : il refuse alors en nommant ces templates, et
+ * l'erreur s'affiche ici. L'écran nomme les types avant : le membre peut s'arrêter.
  */
 export function ModaleSuppressionBalise({
   balise,

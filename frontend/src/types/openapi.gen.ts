@@ -272,7 +272,8 @@ export interface paths {
         /**
          * Supprime une balise
          * @description Supprime la balise et la retire des types qui l'employaient (`balise.suppression`, qui
-         *     les nomme).
+         *     les nomme). Refus `409` (`balise_ecrite_dans_template`, `details.types` : code → templates)
+         *     tant qu'un template d'un de ces types l'écrit ; Google indisponible : `502 service=drive`.
          */
         delete: operations["supprimer_balise_api_v1_balises__balise_id__delete"];
         options?: never;
@@ -2192,6 +2193,11 @@ export interface paths {
          *     `details.operation = "balises"`). Refus `422` sur `balise_ids` : balise inconnue, balise
          *     d'intervenant sur un type qui n'a pas l'intervenant pour cible, ou balise d'avenant
          *     (`avenant.*`) sur un type qui n'est pas un avenant.
+         *
+         *     Une balise retirée encore écrite dans un template du type est refusée : `409
+         *     balises_ecrites_dans_template`, `details.balises` (clé → templates qui l'écrivent). Ce
+         *     contrôle lit les templates, seulement quand la sélection perd une balise ; Google
+         *     indisponible : `502 service=drive`, rien n'est retiré.
          */
         put: operations["remplacer_balises_api_v1_types_document__type_document_id__balises_put"];
         post?: never;

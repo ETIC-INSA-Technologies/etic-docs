@@ -1,7 +1,4 @@
-import { useQueries } from "@tanstack/react-query";
-import { lireBalisesTemplate } from "../../api/typesDocument";
-import { clesTypesDocument } from "../../hooks/cles";
-import { useBalisesTemplate } from "../../hooks/useTypesDocument";
+import { useBalisesTemplate, useClesEcritesTemplates } from "../../hooks/useTypesDocument";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../../lib/libelles";
 import { templatesAComparer, type TemplateAComparer } from "../../lib/typesDocument";
 import type { Balise, TypeContrat, TypeDocument } from "../../types/api";
@@ -180,31 +177,15 @@ function ComparaisonUnTemplate({
  * tant qu'une lecture est en cours ou en erreur, on ne sait pas, et rien ne s'affiche.
  */
 function EmployeesParAucun({
-  typeId,
-  templates,
+  type,
   balisesType,
   occupe,
   onRetirer,
 }: Pick<ActionsComparaison, "balisesType" | "occupe" | "onRetirer"> & {
-  typeId: number;
-  templates: TemplateAComparer[];
+  type: TypeDocument;
 }) {
-  const lectures = useQueries({
-    queries: templates.map((template) => {
-      const typeContrat = template.duType ? null : template.contrats[0];
-      return {
-        queryKey: clesTypesDocument.balisesTemplate(typeId, typeContrat),
-        queryFn: ({ signal }: { signal: AbortSignal }) =>
-          lireBalisesTemplate(typeId, typeContrat, signal),
-        retry: false,
-        staleTime: 0,
-      };
-    }),
-  });
-  if (lectures.some((lecture) => lecture.data === undefined)) return null;
-  const ecrites = new Set(
-    lectures.flatMap((lecture) => lecture.data?.cles ?? []).map((cle) => cle.cle),
-  );
+  const ecrites = useClesEcritesTemplates(type);
+  if (ecrites === undefined) return null;
   const inutilisees = balisesType.filter((balise) => !ecrites.has(balise.cle));
   if (inutilisees.length === 0) return null;
   return (
@@ -271,8 +252,7 @@ export function ComparaisonTemplate({
         <div className="grid gap-6">
           {plusieurs && (
             <EmployeesParAucun
-              typeId={type.id}
-              templates={templates}
+              type={type}
               balisesType={actions.balisesType}
               occupe={actions.occupe}
               onRetirer={actions.onRetirer}
