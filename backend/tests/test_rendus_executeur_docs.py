@@ -10,7 +10,11 @@ from __future__ import annotations
 import pytest
 
 from app.integrations.docs_slides import DocsSlidesClient
-from app.integrations.docs_slides_structure import SorteElementDocs, StructureDocument
+from app.integrations.docs_slides_structure import (
+    SorteElementDocs,
+    StructureDocument,
+    lire_document,
+)
 from app.integrations.drive import MIME_DOCUMENT
 from app.services.rendus.conditions import DonneeConditionManquanteError
 from app.services.rendus.elements import ElementManquantError
@@ -219,6 +223,112 @@ async def test_gen14_un_bloc_dont_la_condition_est_fausse_disparait(client, driv
         "Fait à Villeurbanne.",
         "Signatures",
     ]
+
+
+def _pvfr_avenant() -> dict:
+    """Une phrase qui ne cite l'avenant que s'il est signé, une clause d'entreprise qui est tout
+    son paragraphe, et un bloc du texte dans un bloc du corps."""
+    return document(
+        paragraphe(
+            "🎯 Convention {{reference}}{{#if avenant_signe is Oui}}, modifiée par l'avenant "
+            "{{avenant}}{{/if}} et relative à {{titre}}."
+        ),
+        paragraphe("{{#if type_client is Entreprise}}Clause réservée aux entreprises.{{/if}}"),
+        paragraphe("{{#if type_client is Entreprise}}"),
+        paragraphe("Société{{#if avenant_signe is Oui}} engagée par avenant{{/if}}."),
+        paragraphe("{{/if}}"),
+        paragraphe("Fin{{#if avenant_signe is Oui}}{{/if}}"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("donnees", "attendu"),
+    [
+        (
+            {"avenant_signe": "Oui", "type_client": "Entreprise"},
+            [
+                "🎯 Convention {{reference}}, modifiée par l'avenant {{avenant}} et relative à "
+                "{{titre}}.",
+                "Clause réservée aux entreprises.",
+                "Société engagée par avenant.",
+                "Fin",
+            ],
+        ),
+        (
+            {"avenant_signe": "Non", "type_client": "Particulier"},
+            ["🎯 Convention {{reference}} et relative à {{titre}}.", "Fin"],
+        ),
+    ],
+)
+async def test_gen14_un_bloc_du_texte_d_un_paragraphe_part_ou_perd_ses_marques(
+    client, drive_simule, donnees, attendu
+):
+    """Gardé, un bloc du texte perd ses marques ; retiré, il part entier, et un paragraphe qu'il
+    vide part avec lui. Un bloc du corps retiré emporte les paragraphes qu'il encadre. Les
+    indices de l'API comptent en UTF-16 : l'émoji en tête en vaut deux."""
+    _, compose = await _composer(client, drive_simule, _pvfr_avenant(), FauxElements({}), donnees)
+
+    assert _textes_corps(compose) == attendu
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "attendu"),
+    [
+        ("Non", "Oui", "AByC"),
+        ("Oui", "Non", "AxBC"),
+        ("Non", "Non", "ABC"),
+        ("Oui", "Oui", "AxByC"),
+    ],
+)
+async def test_gen14_les_blocs_d_un_meme_paragraphe_se_decident_chacun(
+    client, drive_simule, a, b, attendu
+):
+    """Plusieurs blocs dans un paragraphe, gardés et retirés mêlés : chaque coupe, émise de la
+    fin vers le début, ne décale pas les suivantes."""
+    structure = document(
+        paragraphe("A{{#if a is Oui}}x{{/if}}B{{#if b is Oui}}y{{/if}}C"), paragraphe("Fin")
+    )
+
+    _, compose = await _composer(
+        client, drive_simule, structure, FauxElements({}), {"a": a, "b": b}
+    )
+
+    assert _textes_corps(compose) == [attendu, "Fin"]
+
+
+async def test_gen14_un_paragraphe_vide_devant_un_tableau_garde_son_retour_a_la_ligne(
+    client, drive_simule
+):
+    """Docs refuse de supprimer le retour à la ligne qui précède un tableau : le paragraphe
+    vidé par son bloc perd son texte et reste vide, comme un paragraphe de balise."""
+    _, compose = await _composer(
+        client,
+        drive_simule,
+        _pvf(paragraphe("{{#if type_client is Entreprise}}Clause.{{/if}}")),
+        FauxElements({"livrables": _livrables(1)}),
+        {"type_client": "Particulier"},
+    )
+
+    assert _textes_corps(compose) == [
+        "Procès-verbal de fin d'étude {{numero}}",
+        "",
+        "[tableau]",
+        "Fait à Villeurbanne.",
+    ]
+
+
+@pytest.mark.parametrize(("avenant_signe", "retraits"), [("Oui", False), ("Non", True)])
+async def test_gen14_seul_un_bloc_du_texte_retire_fait_relire_la_copie(
+    client, drive_simule, avenant_signe: str, retraits: bool
+):
+    structure = document(
+        paragraphe("Convention{{#if avenant_signe is Oui}} modifiée{{/if}}."), paragraphe("Fin")
+    )
+    analyse = analyser_document(lire_document(structure))
+
+    composition = requetes_docs(analyse, FauxElements({}), {"avenant_signe": avenant_signe})
+
+    assert composition.retraits is retraits
 
 
 @pytest.mark.parametrize(

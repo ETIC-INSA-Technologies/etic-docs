@@ -484,8 +484,31 @@ Le présent procès-verbal est signé par le représentant légal de l'entrepris
   placée juste avant un tableau, ou en toute fin de document, perd son texte mais laisse un
   paragraphe vide. Pour l'éviter, laisser un paragraphe de texte entre la balise et le tableau ;
 - pas de balise de bloc dans un tableau (sauf la ligne conditionnelle, §2.3, et les blocs du
-  texte d'une ligne modèle, §2.1), un en-tête ou un pied de page, ni au milieu d'une phrase du
-  corps : la génération ne retire pas une partie d'un paragraphe du corps.
+  texte d'une ligne modèle, §2.1), un en-tête ou un pied de page.
+
+**Bloc dans un paragraphe.** Un bloc peut aussi entourer **une partie d'un paragraphe** — une
+incise, une phrase —, ses deux balises dans ce même paragraphe. Deux paragraphes qui ne
+diffèrent que de quelques mots s'écrivent ainsi une seule fois :
+
+```
+Le Client valide le livrable conformément à la convention d'étude {{etude.reference}}, signée le {{dates.signature}}{{#if etude.avenant_signe is Oui}}, modifiée par l'avenant {{etude.dernier_avenant.reference}}{{/if}} et relative à l'étude "{{etude.titre}}".
+```
+
+- gardé, le bloc perd ses deux balises ; retiré, il part entier, de `{{#if` à `/if}}` : les
+  espaces et la ponctuation qui ne valent que pour lui s'écrivent **dans** le bloc (ici la
+  virgule et l'espace qui précèdent « modifiée ») ;
+- un paragraphe que ses blocs retirés vident disparaît : `{{#if …}}Une clause.{{/if}}` écrit
+  dans un seul paragraphe vaut le bloc de trois paragraphes. Comme pour une balise de bloc, un
+  tel paragraphe placé juste avant un tableau, ou en toute fin de document, laisse un
+  paragraphe vide (ci-dessus, « paragraphe vide résiduel ») ;
+- plusieurs blocs, et des blocs imbriqués, se posent dans le même paragraphe ; un bloc dans un
+  paragraphe se pose aussi dans un bloc de paragraphes ;
+- une balise posée dans un bloc retiré n'est pas exigée (§1.3) ;
+- les deux balises restent dans le même paragraphe : un bloc qui s'étend sur plusieurs
+  paragraphes s'écrit avec ses balises seules dans leur paragraphe, comme ci-dessus. Une
+  balise de bloc qui partage un paragraphe sans y être fermée est refusée au contrôle ;
+- une condition par élément (`phase.livrables count 1`) ne s'y pose pas : le corps n'est le
+  modèle d'aucune liste (§1.3).
 
 ### 2.3 Ligne de tableau conditionnelle
 

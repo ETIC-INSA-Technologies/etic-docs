@@ -16,6 +16,7 @@ from app.services.rendus.marqueurs import (
     CodeConstatSignature,
     ConditionInvalideError,
     Constat,
+    ParagrapheMarque,
     analyser_document,
     analyser_presentation,
     constats_signature,
@@ -324,8 +325,12 @@ def test_gen14_un_bloc_imbrique_n_encadre_que_ses_propres_tableaux():
         (["Texte", "{{/if}}"], CodeConstat.FERMETURE_SANS_OUVERTURE),
         (["{{#if livrables plein}}", "{{/if}}"], CodeConstat.CONDITION_INCONNUE),
         (["{{#if bidules empty}}", "{{/if}}"], CodeConstat.LISTE_INCONNUE),
+        # Une balise de bloc qui partage son paragraphe sans s'y apparier.
         (["Avant {{#if livrables empty}}", "{{/if}}"], CodeConstat.DIRECTIVE_MAL_PLACEE),
+        (["{{#if livrables empty}}", "{{/if}} Après"], CodeConstat.DIRECTIVE_MAL_PLACEE),
+        (["{{/if}}{{#if livrables empty}}a"], CodeConstat.DIRECTIVE_MAL_PLACEE),
         (["{{#repeat phases}}"], CodeConstat.DIRECTIVE_INCONNUE),
+        (["{{#if livrables empty}}a{{/if}} {{#repeat phases}}"], CodeConstat.DIRECTIVE_INCONNUE),
     ],
 )
 def test_gen09_un_bloc_mal_forme_est_nomme(paragraphes, code):
@@ -333,6 +338,58 @@ def test_gen09_un_bloc_mal_forme_est_nomme(paragraphes, code):
         lire_document(document(*(paragraphe(p) for p in paragraphes), paragraphe("Fin")))
     )
     assert code in _codes(analyse)
+
+
+def test_gen14_un_paragraphe_porte_des_blocs_dans_son_texte():
+    """Les deux marques d'un bloc dans le même paragraphe : un bloc du texte, comme dans une
+    cellule de ligne modèle. Ses balises sont relevées avec lui et avec le bloc du corps qui
+    l'entoure."""
+    texte = (
+        "Convention {{reference}}{{#if avenant_signe is Oui}}, modifiée par l'avenant "
+        "{{avenant}}{{/if}} et relative à {{titre}}."
+    )
+    structure = lire_document(
+        document(
+            paragraphe("{{#if type_client is Entreprise}}"),
+            paragraphe(texte),
+            paragraphe("{{/if}}"),
+            paragraphe("Fin"),
+        )
+    )
+    (porteur,) = [e for e in structure.onglets[0].corps if e.texte == f"{texte}\n"]
+
+    analyse = analyser_document(structure)
+
+    assert analyse.constats == ()
+    (exterieur,) = analyse.blocs
+    (lu,) = analyse.paragraphes
+    (bloc,) = lu.blocs
+    assert lu.paragraphe == ParagrapheMarque(porteur.debut, porteur.fin, protege=False)
+    assert lu.texte == texte
+    assert bloc.condition == Condition(NatureCondition.VALEUR_EGALE, "avenant_signe", "Oui")
+    assert bloc.element is None
+    assert texte[bloc.ouverture[0] : bloc.ouverture[1]] == "{{#if avenant_signe is Oui}}"
+    assert texte[bloc.fermeture[0] : bloc.fermeture[1]] == "{{/if}}"
+    assert analyse.porte_des_rendus
+    assert analyse.cles_conditions == ("type_client", "avenant_signe")
+    assert {"#if avenant_signe is Oui", "/if"} <= analyse.cles_composition
+    assert analyse.portees == {
+        "reference": (frozenset({exterieur.nom}),),
+        "avenant": (frozenset({exterieur.nom, bloc.nom}),),
+        "titre": (frozenset({exterieur.nom}),),
+        # La donnée de la condition du bloc du texte, dans le bloc du corps qui l'entoure.
+        "avenant_signe": (frozenset({exterieur.nom}),),
+    }
+    parents = {c.nom: c.parents for c in analyse.conditionnels()}
+    assert parents == {exterieur.nom: frozenset(), bloc.nom: frozenset({exterieur.nom})}
+
+
+def test_gen14_un_bloc_du_texte_d_un_paragraphe_ne_lit_pas_l_element_d_un_modele():
+    analyse = analyser_document(
+        lire_document(document(paragraphe("Recette{{#if phase.livrables count 1}} unique{{/if}}.")))
+    )
+
+    assert _codes(analyse) == [CodeConstat.DIRECTIVE_MAL_PLACEE]
 
 
 TABLEAU_COORDONNEES = [

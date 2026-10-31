@@ -38,6 +38,11 @@ première cellule. Retirée : `deleteTableRow`. Les lignes d'un tableau se trait
 à la première : une ligne retirée ne décale ni le début du tableau ni les lignes qui la
 précèdent. Un tableau à lignes répétées n'en porte pas (constat du template).
 
+**Paragraphe à blocs** (GEN-14, §15.34). Ses blocs `{{#if …}}…{{/if}}` partent entiers ou
+perdent leurs marques, de la fin du paragraphe vers son début (`texte_conditionnel`) ; un
+paragraphe qu'ils vident part entier, comme un paragraphe de balise — son texte seul s'il est
+protégé.
+
 **Blocs de la ligne modèle** (GEN-14, §15.28). Une cellule de la ligne modèle peut porter des
 blocs `{{#if …}}…{{/if}}`, décidés pour chaque élément : le texte de chaque ligne est celui de
 la cellule modèle, blocs retirés coupés et marques ôtées (`cellules_de_l_element`), avant ses
@@ -60,11 +65,23 @@ from app.integrations.docs_slides_requetes import (
     supprimer_ligne_tableau_docs,
 )
 from app.integrations.drive import MIME_DOCUMENT
+from app.services.rendus.commun import longueur_utf16
 from app.services.rendus.conditions import DecisionBlocs, decider_analyse
 from app.services.rendus.elements import ElementManquantError, FournisseurElements
-from app.services.rendus.marqueurs import AnalyseDocs, BlocDocs, ParagrapheMarque, TableauRepete
+from app.services.rendus.marqueurs import (
+    AnalyseDocs,
+    BlocDocs,
+    ParagrapheABlocs,
+    ParagrapheMarque,
+    TableauRepete,
+)
 from app.services.rendus.tableau import planifier_tableau_docs
-from app.services.rendus.texte_conditionnel import BlocTexte, texte_retenu
+from app.services.rendus.texte_conditionnel import (
+    BlocTexte,
+    couper,
+    intervalles_retires,
+    texte_retenu,
+)
 from app.services.resolution_balises import MOTIF_BALISE, analyser_balise_element
 
 
@@ -92,6 +109,25 @@ def _supprimer_bloc(bloc: BlocDocs) -> Requete:
     fermeture = bloc.fermeture
     fin = fermeture.fin - 1 if fermeture.protege else fermeture.fin
     return supprimer_intervalle_docs(bloc.ouverture.debut, fin, onglet=_onglet(bloc.onglet))
+
+
+def _requetes_paragraphe(
+    conditionnel: ParagrapheABlocs, retires: frozenset[str]
+) -> tuple[Requete, ...]:
+    """Les blocs d'un paragraphe, de la fin vers le début ; le paragraphe entier s'ils le
+    vident, comme un paragraphe de balise."""
+    texte, marque = conditionnel.texte, conditionnel.paragraphe
+    intervalles = intervalles_retires(texte, conditionnel.blocs, retires)
+    if not couper(texte, intervalles).strip():
+        return (_supprimer_marque(marque, conditionnel.onglet),)
+    return tuple(
+        supprimer_intervalle_docs(
+            marque.debut + longueur_utf16(texte[:debut]),
+            marque.debut + longueur_utf16(texte[:fin]),
+            onglet=_onglet(conditionnel.onglet),
+        )
+        for debut, fin in reversed(intervalles)
+    )
 
 
 def texte_cellule(modele: str, liste: str, index: int, fournisseur: FournisseurElements) -> str:
@@ -225,6 +261,16 @@ def requetes_docs(
         # première, et une ligne retirée ne décale ni le tableau ni les lignes qui la précèdent.
         operations.append(_Operation(ligne.onglet, ligne.debut, (requete,)))
     blocs_retires = False
+    # Un paragraphe du corps n'est dans aucun modèle : ses blocs se décident pour tout le
+    # document.
+    supprimes_noms = frozenset(decision.supprimes)
+    for conditionnel in analyse.paragraphes:
+        debut = conditionnel.paragraphe.debut
+        if retire(conditionnel.onglet, debut):
+            continue
+        requetes = _requetes_paragraphe(conditionnel, supprimes_noms)
+        operations.append(_Operation(conditionnel.onglet, debut, requetes))
+        blocs_retires = blocs_retires or any(b.nom in supprimes_noms for b in conditionnel.blocs)
     for tableau in analyse.tableaux:
         if retire(tableau.onglet, tableau.debut):
             continue

@@ -7,7 +7,8 @@ rend une description typée, **sans appel ni état** :
 - **Docs** (`analyser_document`) — les **tableaux à lignes répétées**, reconnus à leur **ligne
   modèle** (la ligne qui porte des balises d'élément, `{{livrable.nom}}`), et les **blocs
   conditionnels**, encadrés de `{{#if <condition>}}` et `{{/if}}`, chacun seul dans son
-  paragraphe du corps ;
+  paragraphe du corps, ou tous deux dans le texte d'un même paragraphe (`ParagrapheABlocs`,
+  autour de quelques mots ou d'une phrase) ;
 - **Slides** (`analyser_presentation`) — les **directives** écrites dans les notes du présentateur
   (`{{#repeat phases}}`, `{{#if …}}`, `{{#section Budget}}`…) ou dans le titre du texte
   alternatif d'un groupe (`{{#if …}}`), les lignes modèles des tableaux et leur zone, les
@@ -541,6 +542,21 @@ class BlocDocs:
 
 
 @dataclass(frozen=True, slots=True)
+class ParagrapheABlocs:
+    """Paragraphe du corps qui porte des blocs `{{#if …}}…{{/if}}` dans son texte (GEN-14) :
+    gardé, un bloc perd ses marques ; retiré, il part entier. Un paragraphe qu'ils vident part
+    comme un paragraphe de balise : avec son retour à la ligne, sauf s'il est protégé
+    (`ParagrapheMarque.protege`) — un paragraphe vide reste alors."""
+
+    onglet: str
+    paragraphe: ParagrapheMarque
+    #: Texte du paragraphe sans son retour à la ligne final ; les blocs y sont repérés en
+    #: caractères (`texte_conditionnel`).
+    texte: str
+    blocs: tuple[BlocTexte, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class LigneDocs:
     """Ligne conditionnelle d'un tableau du corps (GEN-14) : `{{#if …}}` en tête de sa première
     cellule. Gardée, elle perd sa balise `[debut, fin[` ; retirée, elle part entière."""
@@ -606,15 +622,17 @@ class AnalyseDocs:
     portees: Mapping[str, tuple[frozenset[str], ...]] = field(default_factory=dict)
     #: Unité conditionnelle → les unités qui la contiennent, à tous les niveaux.
     parents: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    paragraphes: tuple[ParagrapheABlocs, ...] = ()
 
     @property
     def porte_des_rendus(self) -> bool:
-        return bool(self.tableaux or self.blocs or self.lignes)
+        return bool(self.tableaux or self.blocs or self.lignes or self.paragraphes)
 
     def conditionnels(self) -> list[BlocConditionnel]:
-        """Blocs, lignes conditionnels puis blocs des lignes modèles, tels que
-        `conditions.decider` les reçoit."""
+        """Blocs, lignes conditionnels, blocs des lignes modèles puis blocs des paragraphes,
+        tels que `conditions.decider` les reçoit."""
         blocs_texte = [b for t in self.tableaux for cellule in t.blocs for b in cellule]
+        blocs_texte += [b for p in self.paragraphes for b in p.blocs]
         return _conditions_lues(self.blocs, (*self.lignes, *blocs_texte), self.parents)
 
     @property
@@ -749,7 +767,8 @@ class _Lecture:
             self.constater(
                 CodeConstat.BLOC_NON_FERME,
                 f"{lieu}un bloc « {{{{#if …}}}} » n'est pas fermé dans son texte : ajoutez "
-                "« {{/if}} » à la fin du bloc, dans la même cellule ou la même forme.",
+                "« {{/if}} » à la fin du bloc, dans le même paragraphe, la même cellule ou la "
+                "même forme.",
             )
         return blocs, autres
 
@@ -1154,7 +1173,8 @@ def analyser_document(structure: StructureDocument, *, cible: str = CIBLE_ETUDE)
     """Rendus et constats d'un Google Docs (GEN-09, GEN-10, GEN-14).
 
     Parcourt le corps de chaque onglet au premier niveau : un paragraphe qui ne porte qu'une
-    balise de bloc ouvre ou ferme un bloc, un tableau dont une ligne porte des balises d'élément
+    balise de bloc ouvre ou ferme un bloc, un paragraphe dont le texte porte des blocs entiers
+    est un paragraphe à blocs, un tableau dont une ligne porte des balises d'élément
     est un tableau à lignes répétées. En-têtes, pieds de page et tableaux imbriqués ne portent
     aucun rendu : une directive y est un constat, une balise d'élément y est ordinaire.
 
@@ -1171,6 +1191,7 @@ def analyser_document(structure: StructureDocument, *, cible: str = CIBLE_ETUDE)
     tableaux: list[TableauRepete] = []
     blocs: list[BlocDocs] = []
     lignes: list[LigneDocs] = []
+    paragraphes: list[ParagrapheABlocs] = []
     for onglet in structure.onglets:
         for segment in (*onglet.entetes.values(), *onglet.pieds.values()):
             _relever_hors_corps(lecture, segment, "dans un en-tête ou un pied de page")
@@ -1196,7 +1217,11 @@ def analyser_document(structure: StructureDocument, *, cible: str = CIBLE_ETUDE)
                 continue
             if element.sorte is not SorteElementDocs.PARAGRAPHE:
                 continue
-            _lire_paragraphe(lecture, onglet.corps, rang, pile, blocs, onglet.onglet_id)
+            paragraphe = _lire_paragraphe(
+                lecture, onglet.corps, rang, pile, blocs, onglet.onglet_id
+            )
+            if paragraphe is not None:
+                paragraphes.append(paragraphe)
         if pile:
             lecture.constater(
                 CodeConstat.BLOC_NON_FERME,
@@ -1213,6 +1238,7 @@ def analyser_document(structure: StructureDocument, *, cible: str = CIBLE_ETUDE)
         lignes=tuple(lignes),
         portees=lecture.portees(),
         parents=dict(lecture.parents),
+        paragraphes=tuple(paragraphes),
     )
 
 
@@ -1223,33 +1249,27 @@ def _lire_paragraphe(
     pile: list[_Ouvert],
     blocs: list[BlocDocs],
     onglet: str,
-) -> None:
-    """Un paragraphe du corps : balise de bloc seule, ou texte à balises ordinaires."""
+) -> ParagrapheABlocs | None:
+    """Un paragraphe du corps : balise de bloc seule, texte à blocs `{{#if …}}…{{/if}}`
+    (rendu s'il en porte), ou texte à balises ordinaires."""
     element = corps[rang]
+    texte = _texte_paragraphe(element)
     cles = _cles(element.texte)
     directives = [cle for cle in cles if est_directive(cle)]
     dans = _dans_la_pile(pile)
+    lecture.directives.update(directives)
+    # Chaque balise de l'ancienne syntaxe a son constat ; aucune n'est lue plus loin.
+    anciennes = [cle for cle in directives if lecture.ancienne_syntaxe(cle)]
+    marque = ParagrapheMarque(element.debut, element.fin, _protege(corps, rang))
+    if directives and not anciennes and _MOTIF_MARQUEUR.fullmatch(texte.strip()) is None:
+        return _paragraphe_a_blocs(lecture, marque, texte, directives, dans, onglet)
     for cle in cles:
         if not est_directive(cle):
             lecture.ordinaire(cle, dans)
-    lecture.directives.update(directives)
-    if not directives:
-        return
-    # Chaque balise de l'ancienne syntaxe a son constat ; aucune n'est lue plus loin.
-    anciennes = [cle for cle in directives if lecture.ancienne_syntaxe(cle)]
-    if anciennes:
-        return
-    seul = _MOTIF_MARQUEUR.fullmatch(_texte_paragraphe(element).strip())
-    if seul is None:
-        lecture.constater(
-            CodeConstat.DIRECTIVE_MAL_PLACEE,
-            f"La balise « {{{{{directives[0]}}}}} » partage son paragraphe avec du texte : une "
-            "balise de bloc s'écrit seule dans son paragraphe.",
-        )
-        return
+    if not directives or anciennes:
+        return None
     directive = lire_directive(directives[0])
     assert directive is not None
-    marque = ParagrapheMarque(element.debut, element.fin, _protege(corps, rang))
     if directive.nom == "if":
         # Le constat d'une condition illisible ne nomme pas de lieu, celui de `lire_si` si.
         condition = lecture.condition(directive.parametre)
@@ -1258,7 +1278,7 @@ def _lire_paragraphe(
             lecture.lire_si(condition, lieu="Un bloc : ")
             lecture.enregistrer_unite(nom, condition, None, _dans_la_pile(pile))
         pile.append(_Ouvert(nom, condition, marque))
-        return
+        return None
     if directive.nom == "/if":
         if not pile:
             lecture.constater(
@@ -1266,7 +1286,7 @@ def _lire_paragraphe(
                 "Une balise « {{/if}} » ne ferme aucun bloc : retirez-la, ou ajoutez le "
                 "« {{#if …}} » qui l'ouvre.",
             )
-            return
+            return None
         ouvert = pile.pop()
         if ouvert.condition is not None:
             blocs.append(
@@ -1279,10 +1299,67 @@ def _lire_paragraphe(
                     listes_encadrees=frozenset(ouvert.listes),
                 )
             )
-        return
+        return None
+    _directive_inconnue_docs(lecture, directives[0])
+    return None
+
+
+def _equilibree(directives: Sequence[str]) -> bool:
+    """Chaque `{{/if}}` ferme un `{{#if …}}` qui le précède, et chaque `{{#if …}}` est fermé."""
+    profondeur = 0
+    for cle in directives:
+        directive = lire_directive(cle)
+        if directive is not None and directive.nom in ("if", "/if"):
+            profondeur += 1 if directive.nom == "if" else -1
+            if profondeur < 0:
+                return False
+    return profondeur == 0
+
+
+def _paragraphe_a_blocs(
+    lecture: _Lecture,
+    paragraphe: ParagrapheMarque,
+    texte: str,
+    directives: Sequence[str],
+    dans: frozenset[str],
+    onglet: str,
+) -> ParagrapheABlocs | None:
+    """Un paragraphe du corps dont les balises de bloc partagent le texte : ses blocs
+    `{{#if …}}…{{/if}}`, ouverts et fermés dans le paragraphe (`_Lecture.lire_blocs`), et ses
+    balises ordinaires, relevées avec les blocs qui les contiennent et ceux du corps (`dans`).
+
+    Une balise qui ne s'y apparie pas est le plus souvent celle d'un bloc de paragraphes collée
+    à du texte : le constat dit les deux écritures, et le paragraphe n'est pas lu plus loin."""
+    if not _equilibree(directives):
+        for cle in _cles(texte):
+            if not est_directive(cle):
+                lecture.ordinaire(cle, dans)
+        lecture.constater(
+            CodeConstat.DIRECTIVE_MAL_PLACEE,
+            f"Un paragraphe : « {texte.strip()[:60]} » porte une balise de bloc qui ne s'y "
+            "apparie pas. Un bloc de plusieurs paragraphes s'écrit avec « {{#if …}} » et "
+            "« {{/if}} » chacun seul dans son paragraphe ; un bloc dans une phrase, avec ses "
+            "deux balises dans le même paragraphe.",
+        )
+        return None
+    lus, autres = lecture.lire_blocs(texte, None, "Un paragraphe : ")
+    for bloc in lus:
+        lecture.enregistrer_unite(bloc.nom, bloc.condition, None, dans | bloc.parents)
+    for trouve, unites in autres:
+        cle = trouve.group(1)
+        if est_directive(cle):
+            _directive_inconnue_docs(lecture, cle)
+        else:
+            lecture.ordinaire(cle, dans | unites)
+    if not lus:
+        return None
+    return ParagrapheABlocs(onglet, paragraphe, texte, tuple(lus))
+
+
+def _directive_inconnue_docs(lecture: _Lecture, cle: str) -> None:
     lecture.constater(
         CodeConstat.DIRECTIVE_INCONNUE,
-        f"La balise « {{{{{directives[0]}}}}} » n'est pas une balise de bloc d'un Google Docs : "
+        f"La balise « {{{{{cle}}}}} » n'est pas une balise de bloc d'un Google Docs : "
         "« {{#if <condition>}} » et « {{/if}} » seulement.",
     )
 
