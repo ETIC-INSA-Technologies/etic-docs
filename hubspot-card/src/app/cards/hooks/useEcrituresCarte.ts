@@ -62,10 +62,12 @@ export interface EtatEcrituresCarte {
    * SIG-04, SIG-08 — envoie, annule ou relance la signature d'un document. Résout `null` au
    * succès (le contexte rendu, suivi compris, est appliqué), l'erreur sur un refus : la fenêtre
    * de confirmation, qui tient son propre état, l'affiche et ne se referme qu'au succès.
+   * `auSucces` est appelée **avant** d'appliquer ce contexte (cf. `ValeurEtude.agirSignature`).
    */
   lancerSignature: (
     action: ActionSignature,
     documentId: number,
+    auSucces: () => void,
   ) => Promise<ErreurApi | null>;
   lancerCreation: () => void;
   lancerCorrection: () => void;
@@ -202,11 +204,12 @@ export function useEcrituresCarte(
     async (
       action: ActionSignature,
       documentId: number,
+      auSucces: () => void,
     ): Promise<ErreurApi | null> => {
       try {
-        appliquerContexte(
-          await agirSignature(action, hubspotDealId, documentId),
-        );
+        const contexte = await agirSignature(action, hubspotDealId, documentId);
+        auSucces();
+        appliquerContexte(contexte);
         return null;
       } catch (cause) {
         const erreur = normaliserErreur(cause);

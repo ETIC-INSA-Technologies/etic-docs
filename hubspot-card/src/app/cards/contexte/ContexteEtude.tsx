@@ -45,11 +45,17 @@ export interface ValeurEtude extends Omit<DrapeauxEcriture, 'peutEcrire'> {
   erreurExport: { onglet: Onglet; erreur: ErreurApi } | null;
   /**
    * SIG-04, SIG-08 — envoie, annule ou relance la signature d'un document, depuis sa fenêtre
-   * de confirmation ; `null` au succès, qui la referme, l'erreur sinon, qu'elle affiche.
+   * de confirmation ; `null` au succès, l'erreur sinon, qu'elle affiche.
+   *
+   * Au succès, `auSucces` referme la fenêtre **avant** que le nouveau contexte soit appliqué :
+   * l'état du document change l'entrée du menu qui porte la fenêtre (« Envoyer » devient
+   * « Relancer », « Annuler »), et une `Modal` démontée encore ouverte laisse le voile de
+   * l'hôte sur toute la fiche.
    */
   agirSignature: (
     action: ActionSignature,
     documentId: number,
+    auSucces: () => void,
   ) => Promise<ErreurApi | null>;
   /** HUB-05 — lien de l'étude dans l'admin, servi aux seuls comptes `manage` ; `null` sinon. */
   lienAdmin: string | null;

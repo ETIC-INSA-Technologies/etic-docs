@@ -945,6 +945,12 @@ describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
       lignes.indexOf('2. Signataire'),
     );
 
+    // La fenêtre se referme tant que son entrée existe : démontée ouverte, elle laisserait le
+    // voile de l'hôte sur la fiche.
+    let entreeALaFermeture: boolean | null = null;
+    rendu.mocks.actions.closeOverlay.willCall(() => {
+      entreeALaFermeture = entree(rendu, 'envoyer') !== null;
+    });
     fenetre(rendu, 'envoyer')
       .find(LoadingButton, avecTexte('Envoyer'))
       .trigger('onClick');
@@ -954,6 +960,7 @@ describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
         'etic-docs-signature-envoyer-7',
       ]),
     );
+    expect(entreeALaFermeture).toBe(true);
     expect(agirSignature).toHaveBeenCalledWith(
       'envoyer',
       transactionDe(rendu),

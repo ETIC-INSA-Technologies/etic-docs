@@ -198,11 +198,12 @@ export function FenetreSignature({
             onClick={async () => {
               setEnCours(true);
               setErreur(null);
-              const refus = await agirSignature(action, document.id);
-              setEnCours(false);
-              if (refus === null) {
+              // Au succès, la fenêtre se referme avant que son entrée de menu ne disparaisse.
+              const refus = await agirSignature(action, document.id, () => {
                 closeOverlay(id);
-              } else {
+              });
+              setEnCours(false);
+              if (refus !== null) {
                 setErreur(refus);
               }
             }}
