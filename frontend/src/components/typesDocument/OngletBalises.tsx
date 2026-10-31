@@ -1,13 +1,12 @@
 import { useMemo, useState } from "react";
 import { useBalises } from "../../hooks/useBalises";
 import { useLibelleDonnee } from "../../hooks/useLibellesBalises";
-import { useClesEcritesTemplates, useRemplacerBalisesType } from "../../hooks/useTypesDocument";
+import { useLecturesTemplates, useRemplacerBalisesType } from "../../hooks/useTypesDocument";
 import { filtrerBalises } from "../../lib/balises";
 import { templatesAComparer } from "../../lib/typesDocument";
 import type { TypeDocument } from "../../types/api";
 import { ModaleBalise } from "../balises/ModaleBalise";
 import { ResumeSource } from "../balises/SourceBalise";
-import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { Card } from "../Card";
 import { EtatRequete } from "../EtatRequete";
@@ -24,8 +23,8 @@ import { ModaleAjoutBalises } from "./ModaleAjoutBalises";
  * (« Ajouter des balises »), ou d'après le template lui-même (« Comparer au template »), qui
  * dit ce qu'il écrit et que le type n'emploie pas encore. La liste peut être longue : elle se
  * filtre, triée par clé, et chaque ligne n'a qu'une commande, la retirer — refusée tant qu'un
- * template du type l'écrit. Les templates sont lus à l'ouverture de l'onglet : une balise
- * qu'aucun n'écrit est signalée.
+ * template du type l'écrit. La comparaison s'ouvre avec l'onglet, et ses lectures servent aussi
+ * à ce refus ; « Comparer au template » relit les templates, ouverte ou non.
  *
  * La sélection se lit sur le type (`balises_ids`), les définitions dans le référentiel, déjà
  * chargé pour l'ajout. Chaque ajout ou retrait est enregistré aussitôt.
@@ -35,7 +34,11 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
   const remplacement = useRemplacerBalisesType(type.id);
   const [recherche, setRecherche] = useState("");
   const [ajoutOuvert, setAjoutOuvert] = useState(false);
-  const [comparaisonOuverte, setComparaisonOuverte] = useState(false);
+  // Les balises du type valent pour tous ses templates : le sien et ceux de ses contrats.
+  const sansTemplate = templatesAComparer(type).length === 0;
+  // Ouverte d'office, une fois, à l'ouverture de l'onglet : c'est elle qui dit ce que le
+  // template écrit et que le type n'emploie pas, et l'inverse. Fermée, elle le reste.
+  const [comparaisonOuverte, setComparaisonOuverte] = useState(!sansTemplate);
   // `undefined` : pas de création en cours ; une chaîne : la clé proposée (vide : aucune).
   const [creation, setCreation] = useState<string | undefined>(undefined);
 
@@ -48,11 +51,9 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
   const lignes = filtrerBalises(balisesType, { recherche, provenance: null }, libelleDonnee).sort(
     (a, b) => a.cle.localeCompare(b.cle, "fr-FR"),
   );
-  // Une balise écrite dans un template ne se retire pas (le serveur le refuse) ; une balise
-  // qu'aucun ne l'écrit est signalée. `undefined` : on ne sait pas encore, rien n'est dit.
-  const ecrites = useClesEcritesTemplates(type);
-  // Les balises du type valent pour tous ses templates : le sien et ceux de ses contrats.
-  const sansTemplate = templatesAComparer(type).length === 0;
+  // Une balise écrite dans un template ne se retire pas (le serveur le refuse) ; celles
+  // qu'aucun n'écrit, la comparaison les nomme.
+  const lectures = useLecturesTemplates(type);
 
   function remplacer(ids: number[], apres?: () => void) {
     remplacement.mutate(ids, { onSuccess: apres });
@@ -82,7 +83,12 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
             variante="secondaire"
             disabled={sansTemplate}
             title={sansTemplate ? "Associez d'abord un template au type" : undefined}
-            onClick={() => setComparaisonOuverte(true)}
+            onClick={() => {
+              // Déjà ouverte, ou fermée puis rouverte : la comparaison relit toujours le Drive,
+              // où le template vient peut-être d'être corrigé.
+              setComparaisonOuverte(true);
+              lectures.relire();
+            }}
           >
             Comparer au template
           </Button>
@@ -101,6 +107,7 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
       {comparaisonOuverte && (
         <ComparaisonTemplate
           type={type}
+          lectures={lectures}
           balisesType={balisesType}
           occupe={remplacement.isPending}
           onAjouter={(ids) => ajouter(ids)}
@@ -137,23 +144,10 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
             </thead>
             <tbody>
               {lignes.map((balise) => {
-                // `undefined` : on ne sait pas encore.
-                const ecrite = ecrites?.has(balise.cle);
+                const ecrite = lectures.ecrites?.has(balise.cle) === true;
                 return (
                   <Tr key={balise.id}>
-                    <Td>
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-ink">{`{{${balise.cle}}}`}</span>
-                        {ecrite === false && (
-                          <Badge
-                            ton="warn"
-                            title="Aucun template du type ne l'écrit : elle ne sert à rien ici."
-                          >
-                            Dans aucun template
-                          </Badge>
-                        )}
-                      </span>
-                    </Td>
+                    <Td className="font-mono text-ink">{`{{${balise.cle}}}`}</Td>
                     <Td>
                       <ResumeSource balise={balise} />
                     </Td>
@@ -169,7 +163,7 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
                             ? "Écrite dans un template du type : retirez-la d'abord du template"
                             : "Retirer de ce type"
                         }
-                        disabled={remplacement.isPending || ecrite === true}
+                        disabled={remplacement.isPending || ecrite}
                         onClick={() => retirer([balise.id])}
                       >
                         <IconeCroix />

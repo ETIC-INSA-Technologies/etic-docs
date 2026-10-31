@@ -1,4 +1,5 @@
-import { useBalisesTemplate, useClesEcritesTemplates } from "../../hooks/useTypesDocument";
+import { useBalisesTemplate, type LecturesTemplates } from "../../hooks/useTypesDocument";
+import { formaterHeure } from "../../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../../lib/libelles";
 import { templatesAComparer, type TemplateAComparer } from "../../lib/typesDocument";
 import type { Balise, TypeContrat, TypeDocument } from "../../types/api";
@@ -177,14 +178,13 @@ function ComparaisonUnTemplate({
  * tant qu'une lecture est en cours ou en erreur, on ne sait pas, et rien ne s'affiche.
  */
 function EmployeesParAucun({
-  type,
+  ecrites,
   balisesType,
   occupe,
   onRetirer,
 }: Pick<ActionsComparaison, "balisesType" | "occupe" | "onRetirer"> & {
-  type: TypeDocument;
+  ecrites: Set<string> | undefined;
 }) {
-  const ecrites = useClesEcritesTemplates(type);
   if (ecrites === undefined) return null;
   const inutilisees = balisesType.filter((balise) => !ecrites.has(balise.cle));
   if (inutilisees.length === 0) return null;
@@ -225,14 +225,18 @@ function titreTemplate(type: TypeDocument, { fichier, duType, contrats }: Templa
  * Les templates du type confrontés à ses balises, chacun à son tour : le template du type, et
  * celui de chaque type de contrat qui en a un — un fichier repris pour plusieurs n'est lu
  * qu'une fois. Les balises du type valent pour tous ses templates. Le texte des notes d'une
- * présentation n'est pas lu : une balise qui n'y figure que là paraît absente.
+ * présentation n'est pas lu : une balise qui n'y figure que là paraît absente. L'en-tête dit
+ * la lecture en cours, puis l'heure de la dernière : chaque relecture se voit.
  */
 export function ComparaisonTemplate({
   type,
+  lectures,
   onFermer,
   ...actions
 }: ActionsComparaison & {
   type: TypeDocument;
+  /** Les lectures des templates, partagées avec l'onglet (`useLecturesTemplates`). */
+  lectures: LecturesTemplates;
   onFermer: () => void;
 }) {
   const templates = templatesAComparer(type);
@@ -242,17 +246,27 @@ export function ComparaisonTemplate({
     <Card className="mb-4">
       <CardHeader
         titre={plusieurs ? "Comparaison avec les templates" : "Comparaison avec le template"}
+        // Une relecture au résultat identique se voit quand même : l'heure change.
+        description={
+          <span role="status">
+            {lectures.enLecture
+              ? `Lecture ${plusieurs ? "des templates" : "du template"}…`
+              : lectures.luA !== null && `Relu à ${formaterHeure(lectures.luA)}`}
+          </span>
+        }
         actions={
           <Button taille="sm" variante="discret" onClick={onFermer} aria-label="Fermer">
             <IconeCroix />
           </Button>
         }
       />
-      <CardBody>
-        <div className="grid gap-6">
+      <CardBody
+        className={lectures.enLecture ? "opacity-60 transition-opacity" : "transition-opacity"}
+      >
+        <div className="grid gap-6" aria-busy={lectures.enLecture || undefined}>
           {plusieurs && (
             <EmployeesParAucun
-              type={type}
+              ecrites={lectures.ecrites}
               balisesType={actions.balisesType}
               occupe={actions.occupe}
               onRetirer={actions.onRetirer}

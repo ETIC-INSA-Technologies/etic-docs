@@ -70,23 +70,41 @@ export function useBalisesTemplate(id: number, typeContrat: TypeContrat | null =
   return useQuery(optionsBalisesTemplate(id, typeContrat));
 }
 
+/** Ce que les lectures des templates d'un type disent ensemble (`useLecturesTemplates`). */
+export interface LecturesTemplates {
+  /** Clés écrites dans l'un au moins des templates ; `undefined` tant qu'on ne sait pas. */
+  ecrites: Set<string> | undefined;
+  /** Une lecture est en cours — la première, ou une relecture demandée. */
+  enLecture: boolean;
+  /** Instant de la dernière lecture achevée (ms), `null` avant la première. */
+  luA: number | null;
+  /** Relit chaque template, même lu à l'instant. */
+  relire: () => void;
+}
+
 /**
- * Clés écrites dans l'un au moins des templates du type (le sien, ceux de ses contrats) : un
- * appel Google par fichier, sous les mêmes clés que `useBalisesTemplate` — une seule lecture
- * pour l'onglet et la comparaison. `undefined` tant qu'on ne sait pas : sans template, lecture
- * en cours ou en erreur (un template disparu compris) ; l'écran n'invente alors rien.
+ * Les templates du type (le sien, ceux de ses contrats), lus un appel Google par fichier, sous
+ * les mêmes clés que `useBalisesTemplate` — une seule lecture pour l'onglet et la comparaison.
+ * `ecrites` reste `undefined` sans template, ou tant qu'une lecture est en cours ou en erreur
+ * (un template disparu compris) : l'écran n'invente alors rien.
  */
-export function useClesEcritesTemplates(type: TypeDocument): Set<string> | undefined {
+export function useLecturesTemplates(type: TypeDocument): LecturesTemplates {
   const templates = templatesAComparer(type);
   const lectures = useQueries({
     queries: templates.map((template) =>
       optionsBalisesTemplate(type.id, template.duType ? null : template.contrats[0]),
     ),
   });
-  if (templates.length === 0 || lectures.some((lecture) => lecture.data === undefined)) {
-    return undefined;
-  }
-  return new Set(lectures.flatMap((lecture) => lecture.data?.cles ?? []).map((cle) => cle.cle));
+  const connues = templates.length > 0 && lectures.every((lecture) => lecture.data !== undefined);
+  const instants = lectures.map((lecture) => lecture.dataUpdatedAt).filter((t) => t > 0);
+  return {
+    ecrites: connues
+      ? new Set(lectures.flatMap((lecture) => lecture.data?.cles ?? []).map((cle) => cle.cle))
+      : undefined,
+    enLecture: lectures.some((lecture) => lecture.isFetching),
+    luA: instants.length > 0 ? Math.max(...instants) : null,
+    relire: () => lectures.forEach((lecture) => void lecture.refetch()),
+  };
 }
 
 /**

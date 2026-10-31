@@ -451,14 +451,14 @@ describe("onglet Balises", () => {
     rendre();
 
     fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    expect(await screen.findByText("{{numero}}")).toBeDefined();
+    expect(within(await screen.findByRole("table")).getByText("{{numero}}")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Retirer {{numero}} de ce type" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0]).toMatchObject({ methode: "PUT", corps: { balise_ids: [] } });
   });
 
-  it("trie par clé, signale celles qu'aucun template n'écrit, et garde celles qu'il écrit", async () => {
+  it("trie par clé, garde celles qu'un template écrit, et la comparaison ouverte nomme les autres", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(
       MEMBRE_MANAGE,
@@ -483,8 +483,11 @@ describe("onglet Balises", () => {
       "client_nom",
       "numero",
     ]);
-    expect(within(lignes[0]).getByText("Dans aucun template")).toBeDefined();
-    expect(within(lignes[1]).queryByText("Dans aucun template")).toBeNull();
+    // Ouverte d'office : c'est elle, et non la liste, qui nomme la balise sans emploi.
+    const absentes = (await screen.findByText("Employées, absentes du template (1)")).closest(
+      "section",
+    )!;
+    expect(within(absentes).getByText("{{client_nom}}")).toBeDefined();
 
     fireEvent.click(screen.getByRole("button", { name: "Retirer {{client_nom}} de ce type" }));
     await waitFor(() => expect(ecritures).toHaveLength(1));
@@ -646,7 +649,7 @@ describe("onglet Balises", () => {
     ).toBeDefined();
     expect(screen.getByRole("heading", { name: "Template pour : Bon de commande" })).toBeDefined();
     expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
-    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getAllByText(/concordent/)).toHaveLength(1);
     // {{numero}} sert au template du type : la retirer depuis le bloc BC l'ôterait aux deux.
     expect(screen.queryByRole("button", { name: "Retirer" })).toBeNull();
     expect(lus.some((url) => url.includes("type_contrat=BC"))).toBe(true);
@@ -729,8 +732,8 @@ describe("onglet Balises", () => {
     ]);
     rendre();
 
+    // Ouverte d'office : l'onglet et la comparaison partagent les mêmes lectures.
     fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
 
     expect(
       await screen.findByRole("heading", { name: "Template pour : Convention d'étude" }),
@@ -738,8 +741,33 @@ describe("onglet Balises", () => {
     expect(
       screen.getByRole("heading", { name: "Template pour : Convention cadre, Bon de commande" }),
     ).toBeDefined();
-    await screen.findAllByRole("status");
+    expect(await screen.findByText(/^Relu à /)).toBeDefined();
     expect(lus).toHaveLength(2);
+  });
+
+  it("relit les templates à chaque « Comparer au template », et le montre", async () => {
+    let lus = 0;
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/balises-template",
+        () => {
+          lus += 1;
+          return reponseJson({ cles: [{ cle: "numero", balise_id: 1 }] });
+        },
+      ],
+      ...routes(),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    expect(await screen.findByText(/^Relu à /)).toBeDefined();
+    expect(lus).toBe(1);
+
+    // Déjà ouverte, résultat identique : la relecture a lieu, et l'en-tête le dit.
+    fireEvent.click(screen.getByRole("button", { name: "Comparer au template" }));
+    expect(await screen.findByText("Lecture du template…")).toBeDefined();
+    expect(await screen.findByText(/^Relu à /)).toBeDefined();
+    expect(lus).toBe(2);
   });
 
   it("compare un type qui n'a qu'un template de contrat", async () => {

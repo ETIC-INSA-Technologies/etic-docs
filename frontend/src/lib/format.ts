@@ -6,12 +6,18 @@ const DATE_HEURE = new Intl.DateTimeFormat("fr-FR", {
   timeStyle: "short",
 });
 const DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
+const HEURE = new Intl.DateTimeFormat("fr-FR", { timeStyle: "medium" });
 const EURO = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
 
 export function formaterDateHeure(valeur: string | null | undefined): string {
   if (!valeur) return "—";
   const date = new Date(valeur);
   return Number.isNaN(date.getTime()) ? valeur : DATE_HEURE.format(date);
+}
+
+/** Heure locale à la seconde, d'un instant en millisecondes (`Date.now()`, `dataUpdatedAt`). */
+export function formaterHeure(instant: number): string {
+  return HEURE.format(instant);
 }
 
 export function formaterDate(valeur: string | null | undefined): string {
