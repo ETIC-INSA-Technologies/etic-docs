@@ -668,6 +668,73 @@ def test_adm04_un_effort_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) 
     assert parametres.effort_ia(db) == parametres.EFFORT_IA_DEFAUT
 
 
+_CLE_ADRESSE_PRESIDENT = parametres.CLE_SIGNATURE_ADRESSE_PRESIDENT
+
+
+@pytest.mark.parametrize(
+    ("valeur", "attendu"),
+    [
+        ({"active": True, "email": "signature@etic.test"}, "signature@etic.test"),
+        # Décochée, l'adresse est gardée mais l'annuaire fait foi ; sans adresse aussi.
+        ({"active": False, "email": "signature@etic.test"}, None),
+        ({"active": False, "email": None}, None),
+    ],
+)
+def test_sig02_l_adresse_de_signature_du_president_se_regle(
+    client, entetes_manage, db: Session, valeur, attendu
+) -> None:
+    assert parametres.adresse_signature_president(db) is None
+
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_ADRESSE_PRESIDENT}",
+        json={"valeur": valeur},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    assert parametres.adresse_signature_president(db) == attendu
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    [
+        {"active": True, "email": None},
+        {"active": True, "email": ""},
+        {"active": True, "email": "signature"},
+        {"active": True, "email": " signature@etic.test"},
+        {"active": True, "email": "signature@.etic.test"},
+        {"active": True, "email": "signature@etic..test"},
+        {"active": True, "email": "a,b@etic.test"},
+        {"active": True, "email": "<x>@etic.test"},
+        {"active": "oui", "email": "signature@etic.test"},
+        {"active": True},
+        {"active": True, "email": "signature@etic.test", "autre": 1},
+        "signature@etic.test",
+        True,
+    ],
+)
+def test_sig02_une_adresse_de_signature_inexploitable_est_refusee(
+    client, entetes_manage, valeur
+) -> None:
+    """Cochée sans adresse valide, chaque envoi échouerait chez le prestataire."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_ADRESSE_PRESIDENT}",
+        json={"valeur": valeur},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+
+
+def test_sig02_une_adresse_de_signature_ecrite_hors_api_est_ignoree(db: Session) -> None:
+    db.add(Parametre(cle=_CLE_ADRESSE_PRESIDENT, valeur={"active": True, "email": None}))
+    db.flush()
+
+    assert parametres.adresse_signature_president(db) is None
+
+
 def test_adm04_les_modeles_proposes_sont_lus_avec_la_cle_enregistree(
     client, entetes_manage, monkeypatch: pytest.MonkeyPatch
 ) -> None:

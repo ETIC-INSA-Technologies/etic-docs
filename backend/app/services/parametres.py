@@ -131,6 +131,20 @@ EFFORTS_IA: Final[tuple[str, ...]] = ("low", "medium", "high")
 #: équivalente à celle d'Opus 5 en `medium`, deux fois plus vite (`INTEGRATIONS.md` §6.2).
 EFFORT_IA_DEFAUT: Final[str] = "low"
 
+#: Adresse de signature du président (ADM-04, SIG-02) : `{"active": bool, "email": str | None}`.
+#: Cochée, la demande de signature du président part à cette adresse, toujours la même, au lieu
+#: de celle que l'annuaire ETIC Members lui donne ; il reste le signataire, sous son nom. Décochée,
+#: l'adresse est gardée pour la prochaine fois. Lue par `adresse_signature_president`.
+CLE_SIGNATURE_ADRESSE_PRESIDENT: Final[str] = "signature.adresse_president"
+
+#: Forme d'une adresse e-mail, en ASCII : partie locale en lettres, chiffres et `._%+-`, puis un
+#: domaine d'au moins deux segments non vides. Le prestataire de signature fait foi ; ce contrôle
+#: écarte la faute de frappe qui ferait échouer chaque envoi.
+_MOTIF_EMAIL: Final[re.Pattern[str]] = re.compile(
+    r"\A[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\Z"
+)
+_LONGUEUR_MAX_EMAIL: Final[int] = 254
+
 #: Contexte HKDF des secrets d'intégration : **distinct** de celui des jetons de session
 #: (`auth/session.py`), pour que la même clé d'infrastructure donne deux clés de chiffrement.
 _CONTEXTE_SECRETS: Final[bytes] = b"eticdocs/parametres/secrets/v1"
@@ -336,6 +350,39 @@ def _valider_effort_ia(cle: str, valeur: Any) -> None:
         )
 
 
+def email_valide(valeur: Any) -> bool:
+    """Adresse e-mail plausible (`_MOTIF_EMAIL`), sans espace de bord."""
+    return (
+        isinstance(valeur, str)
+        and len(valeur) <= _LONGUEUR_MAX_EMAIL
+        and bool(_MOTIF_EMAIL.match(valeur))
+    )
+
+
+def adresse_president_valide(valeur: Any) -> bool:
+    """`{"active": bool, "email": str | None}`, rien d'autre ; une adresse valide si elle est
+    donnée, et obligatoire quand la case est cochée."""
+    if not isinstance(valeur, dict) or set(valeur) != {"active", "email"}:
+        return False
+    active, email = valeur["active"], valeur["email"]
+    if not isinstance(active, bool):
+        return False
+    if email is None:
+        return not active
+    return email_valide(email)
+
+
+def _valider_adresse_president(cle: str, valeur: Any) -> None:
+    if not adresse_president_valide(valeur):
+        raise champ_refuse(
+            "valeur",
+            "L'adresse de signature du président est une adresse e-mail valide "
+            "(ex. signature@etic-insa.com), obligatoire quand elle est activée.",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
+        )
+
+
 #: Clés consommées par le code, avec la validation de leur valeur. Toute autre clé reste libre
 #: (ADM-04 : « extensible au fil du développement »).
 _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
@@ -349,6 +396,7 @@ _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
     CLE_IA_CLE_API: _valider_cle_api,
     CLE_IA_MODELE: _valider_modele_ia,
     CLE_IA_EFFORT: _valider_effort_ia,
+    CLE_SIGNATURE_ADRESSE_PRESIDENT: _valider_adresse_president,
 }
 
 
@@ -562,6 +610,22 @@ def effort_ia(db: Session) -> str:
         )
         return EFFORT_IA_DEFAUT
     return str(reglage)
+
+
+def adresse_signature_president(db: Session) -> str | None:
+    """Adresse fixe à laquelle part la demande de signature du président (SIG-02), ou `None` :
+    case décochée ou réglage absent, c'est celle de l'annuaire. Une valeur non admise, écrite hors
+    API, est ignorée et journalisée."""
+    reglage = valeur(db, CLE_SIGNATURE_ADRESSE_PRESIDENT)
+    if reglage is None:
+        return None
+    if not adresse_president_valide(reglage):
+        logger.warning(
+            "adresse de signature du président inexploitable, ignorée",
+            extra={"cle": CLE_SIGNATURE_ADRESSE_PRESIDENT},
+        )
+        return None
+    return reglage["email"] if reglage["active"] else None
 
 
 def modeles_ia_disponibles(db: Session) -> list[ModeleDisponible]:

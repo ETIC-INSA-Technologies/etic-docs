@@ -55,8 +55,10 @@ export const CLE_POURCENTAGE_ACOMPTE = "pourcentage.acompte_defaut";
 export const CLE_DUREE_RECETTE_INTERMEDIAIRE = "duree_recette_intermediaire_semaines";
 export const CLE_DUREE_RECETTE_FINALE = "duree_recette_finale_semaines";
 export const CLE_DELAI_VALIDITE_PROPOSITION = "delai_validite_proposition_jours";
+export const CLE_SIGNATURE_ADRESSE_PRESIDENT = "signature.adresse_president";
 
 export const CLES_REGLAGES: readonly string[] = [
+  CLE_SIGNATURE_ADRESSE_PRESIDENT,
   CLE_POURCENTAGE_FRAIS_GESTION,
   CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_IA_CLE_API,
@@ -118,6 +120,32 @@ export function secretARessaisir(valeur: unknown): boolean {
   if (valeur === null || typeof valeur !== "object" || Array.isArray(valeur)) return false;
   const objet = valeur as Record<string, unknown>;
   return objet["secret"] === true && objet["lisible"] === false;
+}
+
+/** Copie de `_MOTIF_EMAIL` et `_LONGUEUR_MAX_EMAIL` : en ASCII, partie locale en `._%+-`,
+ *  lettres et chiffres, domaine d'au moins deux segments non vides. */
+const MOTIF_EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+const LONGUEUR_MAX_EMAIL = 254;
+
+export function emailValide(texte: string): boolean {
+  return texte.length <= LONGUEUR_MAX_EMAIL && MOTIF_EMAIL.test(texte);
+}
+
+/** Valeur de `signature.adresse_president` (copie d'`adresse_president_valide`) : la case, et
+ *  l'adresse gardée même décochée. */
+export interface AdressePresident {
+  active: boolean;
+  email: string | null;
+}
+
+/** Réglage enregistré, ou `null` s'il est absent ou n'a pas la forme admise. */
+export function adressePresidentDepuisValeur(valeur: unknown): AdressePresident | null {
+  if (valeur === null || typeof valeur !== "object" || Array.isArray(valeur)) return null;
+  const objet = valeur as Record<string, unknown>;
+  const { active, email } = objet;
+  if (Object.keys(objet).length !== 2 || typeof active !== "boolean") return null;
+  if (email === null) return active ? null : { active, email };
+  return typeof email === "string" && emailValide(email) ? { active, email } : null;
 }
 
 /** Bornes d'une clé API, copiées de `_LONGUEUR_MIN_CLE_API` / `_LONGUEUR_MAX_CLE_API`. */

@@ -36,8 +36,8 @@ from app.integrations.signature.base import (
 )
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
-from app.models import Document, DossierSignature
-from app.services import audit, synchronisation_action
+from app.models import Document, DossierSignature, Parametre
+from app.services import audit, parametres, synchronisation_action
 from app.services.generation import export_pdf
 from app.services.signature import envoi, suivi
 from tests.aides import erreur, evenements_audit
@@ -356,6 +356,61 @@ def test_sig02_annuaire_indisponible(
 
     assert reponse.status_code == 502, reponse.text
     assert erreur(reponse)["details"]["service"] == "annuaire"
+
+
+ADRESSE_SIGNATURE = "signature@etic.test"
+
+
+def _regler_adresse_president(db: Session, *, active: bool, email: str | None) -> None:
+    db.add(
+        Parametre(
+            cle=parametres.CLE_SIGNATURE_ADRESSE_PRESIDENT,
+            valeur={"active": active, "email": email},
+        )
+    )
+    db.commit()
+
+
+def test_sig02_l_adresse_de_signature_fixe_remplace_celle_du_president(
+    client, entetes_manage, db, pret, sources, document_genere, fournisseur_signature
+) -> None:
+    """Cochée, l'adresse fixe reçoit la demande du président, qui signe sous son nom — même
+    sans adresse dans l'annuaire ; l'aperçu le montre."""
+    _regler_adresse_president(db, active=True, email=ADRESSE_SIGNATURE)
+    sources(president={**PRESIDENT_ANNUAIRE, "email": None})
+    document = document_genere("CE")
+
+    apercu = client.get(f"/api/v1/documents/{document.id}/signature/apercu", headers=entetes_manage)
+    assert apercu.status_code == 200, apercu.text
+    president = apercu.json()["signataires"][0]
+    assert (president["nom"], president["email"]) == (
+        "Prisca Temoinpresidente",
+        ADRESSE_SIGNATURE,
+    )
+
+    reponse = _envoyer(client, entetes_manage, document)
+
+    assert reponse.status_code == 200, reponse.text
+    (dossier,) = _dossiers(db, document)
+    etat = fournisseur_signature._dossiers[dossier.dossier_externe_id]
+    assert [(s.role, s.email, s.nom) for s in etat.signataires] == [
+        ("president", ADRESSE_SIGNATURE, "Temoinpresidente"),
+        ("signataire", "paul@client.test", "Temoinsignataire"),
+    ]
+
+
+def test_sig02_decochee_l_adresse_fixe_est_ignoree(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature
+) -> None:
+    _regler_adresse_president(db, active=False, email=ADRESSE_SIGNATURE)
+    document = document_genere("CE")
+
+    reponse = _envoyer(client, entetes_manage, document)
+
+    assert reponse.status_code == 200, reponse.text
+    (dossier,) = _dossiers(db, document)
+    etat = fournisseur_signature._dossiers[dossier.dossier_externe_id]
+    assert etat.signataires[0].email == PRESIDENT_ANNUAIRE["email"]
 
 
 def test_sig03_directive_absente(client, entetes_manage, db, pret, document_genere) -> None:

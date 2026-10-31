@@ -28,7 +28,11 @@ import {
   CLE_POURCENTAGE_ACOMPTE,
   CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_POURCENTAGE_FRAIS_GESTION,
+  CLE_SIGNATURE_ADRESSE_PRESIDENT,
   DELAI_VALIDITE_MAX_JOURS,
+  type AdressePresident,
+  adressePresidentDepuisValeur,
+  emailValide,
   EFFORTS_IA,
   EFFORT_IA_DEFAUT,
   DUREE_RECETTE_MAX_SEMAINES,
@@ -159,6 +163,16 @@ export function ParametresPage() {
                 parametre={parCle.get(CLE_DELAI_VALIDITE_PROPOSITION)}
                 config={REGLAGE_DELAI_VALIDITE}
               />
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              titre="Signature électronique"
+              description="Le président signe en premier chaque document envoyé en signature."
+            />
+            <CardBody>
+              <ReglageAdressePresident parametre={parCle.get(CLE_SIGNATURE_ADRESSE_PRESIDENT)} />
             </CardBody>
           </Card>
 
@@ -641,6 +655,83 @@ function ReglageEffort({ parametre }: { parametre: Parametre | undefined }) {
       <MessageReglage erreurLocale={null} erreurServeur={enregistrement.error} />
     </div>
   );
+}
+
+/**
+ * Adresse de signature du président (`signature.adresse_president`) : cochée, la
+ * demande de signature du président part à cette adresse, toujours la même, au
+ * lieu de celle d'ETIC Members ; il signe toujours sous son nom. Décochée,
+ * l'adresse saisie est gardée pour la prochaine fois.
+ */
+function ReglageAdressePresident({ parametre }: { parametre: Parametre | undefined }) {
+  const enregistrement = useEnregistrerParametre();
+  const enregistre = adressePresidentDepuisValeur(parametre?.valeur);
+  const [active, setActive] = useState(enregistre?.active ?? false);
+  const [texte, setTexte] = useState(enregistre?.email ?? "");
+
+  const saisie = texte.trim();
+  const valeur: AdressePresident = { active, email: saisie === "" ? null : saisie };
+  const erreurLocale = erreurAdressePresident(active, saisie);
+  // Sans réglage, la case décochée sans adresse est l'état en vigueur : rien à enregistrer.
+  const enVigueur = parametre?.valeur ?? { active: false, email: null };
+  const modifie = erreurLocale === null && formeCanonique(valeur) !== formeCanonique(enVigueur);
+
+  const indice =
+    parametre !== undefined && enregistre === null
+      ? "La valeur enregistrée est inexploitable : les demandes partent à l'adresse d'ETIC Members."
+      : enregistre?.active
+        ? "Les demandes du président partent à cette adresse."
+        : "Les demandes du président partent à son adresse dans ETIC Members.";
+
+  return (
+    <div className="grid gap-3">
+      <label className="flex items-center gap-2 text-sm text-ink">
+        <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+        Envoyer les demandes du président à une adresse de signature fixe
+      </label>
+      <Field libelle="Adresse de signature" indice={indice}>
+        {(id) => (
+          <div className="flex items-center gap-2">
+            <Input
+              id={id}
+              type="email"
+              value={texte}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={erreurLocale !== null || undefined}
+              className="min-w-0 flex-1"
+              onChange={(e) => setTexte(e.target.value)}
+            />
+            <Button
+              taille="sm"
+              variante="primaire"
+              aria-label="Enregistrer l'adresse de signature"
+              disabled={!modifie}
+              occupe={enregistrement.isPending}
+              onClick={() =>
+                enregistrement.mutate({ cle: CLE_SIGNATURE_ADRESSE_PRESIDENT, valeur })
+              }
+            >
+              Enregistrer
+            </Button>
+          </div>
+        )}
+      </Field>
+      <MessageReglage erreurLocale={erreurLocale} erreurServeur={enregistrement.error} />
+    </div>
+  );
+}
+
+/** Ce que le serveur refuserait (`adresse_president_valide`) : une adresse mal formée, ou la
+ *  case cochée sans adresse. */
+function erreurAdressePresident(active: boolean, saisie: string): string | null {
+  if (saisie !== "" && !emailValide(saisie)) {
+    return "Saisissez une adresse e-mail valide (ex. signature@etic-insa.com).";
+  }
+  if (active && saisie === "") {
+    return "Saisissez l'adresse à laquelle envoyer les demandes du président.";
+  }
+  return null;
 }
 
 /** Refus d'un réglage : la saisie d'abord — tant qu'elle est fautive, rien n'est parti. */

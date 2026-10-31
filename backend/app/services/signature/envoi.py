@@ -6,9 +6,10 @@
    généré), au statut `brouillon`, sans envoi ouvert ;
 2. resynchronisation de l'étude (MET-10), comme toute action qui produit un document ;
 3. signataires, dans l'ordre (SIG-02) : le **président** en poste (annuaire ETIC Members, lu
-   pendant la resynchronisation), puis la contrepartie — le contact de rôle « Signataire »
-   (règle « un et un seul » de `resolution_balises.contact_unique`) ou l'intervenant du
-   document. Un signataire manquant refuse l'envoi, avec la correction à faire ;
+   pendant la resynchronisation ; sa demande part à l'adresse de signature fixe quand le
+   paramètre `signature.adresse_president` est coché), puis la contrepartie — le contact de
+   rôle « Signataire » (règle « un et un seul » de `resolution_balises.contact_unique`) ou
+   l'intervenant du document. Un signataire manquant refuse l'envoi, avec la correction à faire ;
 4. PDF à jour (GEN-05) : exporté, et les emplacements des signatures cherchés dans les octets
    que l'export rend (SIG-03, `emplacements.trouver_emplacements`) ;
 5. **le dossier est créé `envoye` avant l'appel au prestataire** et validé : l'index unique
@@ -68,6 +69,7 @@ from app.services import (
     audit,
     contexte_etude,
     documents,
+    parametres,
     resolution_balises,
     roles_hubspot,
     statuts_document,
@@ -174,9 +176,11 @@ class SignatairePrevu:
         return resolution_balises.sans_vide(self.prenom, self.nom)
 
 
-async def _president(annuaire: AnnuaireClient) -> SignatairePrevu:
+async def _president(annuaire: AnnuaireClient, adresse_fixe: str | None) -> SignatairePrevu:
     """Le président en poste, lu dans l'annuaire avec ses coordonnées. Siège vacant ou scope
-    refusé : un refus, avec la correction ; annuaire indisponible : `502`."""
+    refusé : un refus, avec la correction ; annuaire indisponible : `502`. `adresse_fixe`
+    (`parametres.adresse_signature_president`) remplace son e-mail : il signe toujours, sous son
+    nom, mais la demande part à cette adresse."""
     lu = await contexte_etude.lire_coordonnees_president(annuaire)
     if lu == resolution_balises.MOTIF_POSTE_VACANT:
         return SignatairePrevu(
@@ -199,7 +203,9 @@ async def _president(annuaire: AnnuaireClient) -> SignatairePrevu:
             service=SERVICE_ANNUAIRE,
         )
     # `MembreEtic` : chaque champ vide y vaut déjà `None` (`contexte_etude._membre_etic`).
-    prevu = SignatairePrevu(1, ROLE_PRESIDENT, prenom=lu.prenom, nom=lu.nom, email=lu.email)
+    prevu = SignatairePrevu(
+        1, ROLE_PRESIDENT, prenom=lu.prenom, nom=lu.nom, email=adresse_fixe or lu.email
+    )
     if prevu.email is None:
         return _sans_email(prevu, "Le président n'a pas d'adresse e-mail dans ETIC Members")
     return prevu
@@ -260,10 +266,13 @@ async def signataires_prevus(
     *,
     hubspot: HubSpotClient | None = None,
     annuaire: AnnuaireClient | None = None,
+    adresse_president: str | None,
 ) -> list[SignatairePrevu]:
-    """Les deux signataires du document, dans l'ordre, lus ensemble (SIG-02)."""
+    """Les deux signataires du document, dans l'ordre, lus ensemble (SIG-02). `adresse_president`
+    (`parametres.adresse_signature_president`) est exigé : un appelant qui l'oublierait
+    adresserait la demande à l'annuaire, case cochée."""
     return await ensemble(
-        _president(annuaire or AnnuaireClient()),
+        _president(annuaire or AnnuaireClient(), adresse_president),
         _contrepartie(document, hubspot or HubSpotClient()),
     )
 
@@ -293,7 +302,10 @@ async def apercu(
     ni la transaction resynchronisée : l'envoi le fera, et relira les signataires."""
     fournisseur_actif()
     document = await run_in_threadpool(document_a_envoyer, db, document_id)
-    return document, await signataires_prevus(document, hubspot=hubspot, annuaire=annuaire)
+    adresse = await run_in_threadpool(parametres.adresse_signature_president, db)
+    return document, await signataires_prevus(
+        document, hubspot=hubspot, annuaire=annuaire, adresse_president=adresse
+    )
 
 
 # --- Envoi ---------------------------------------------------------------------------------
@@ -476,6 +488,7 @@ async def envoyer(
     document = await run_in_threadpool(document_a_envoyer, db, document_id)
     client_hubspot = hubspot or HubSpotClient()
     client_drive = drive or client_drive_partage()
+    adresse_president = await run_in_threadpool(parametres.adresse_signature_president, db)
 
     # MET-10 au titre de la génération : l'envoi exporte et adresse un document produit sur le
     # JSON d'étude, et se refuse dans les mêmes cas qu'elle. Le président, lu dans l'annuaire,
@@ -490,7 +503,7 @@ async def envoyer(
             hubspot=client_hubspot,
             request=request,
         ),
-        _president(annuaire or AnnuaireClient()),
+        _president(annuaire or AnnuaireClient(), adresse_president),
     )
     prevus = [president, await _contrepartie(document, client_hubspot)]
     if (refus := refus_signataires(document_id, prevus)) is not None:

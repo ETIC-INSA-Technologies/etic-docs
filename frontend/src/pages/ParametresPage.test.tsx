@@ -769,3 +769,57 @@ describe("effort du fournisseur d'IA, choisi dans une liste fermée (ADM-04)", (
     ).toBe(false);
   });
 });
+
+describe("adresse de signature du président (SIG-02)", () => {
+  it("sans réglage, rien à enregistrer ; cochée, une adresse est exigée puis enregistrée", async () => {
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const champ = await screen.findByLabelText("Adresse de signature");
+    const bouton = screen.getByRole("button", {
+      name: "Enregistrer l'adresse de signature",
+    }) as HTMLButtonElement;
+    expect(bouton.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /adresse de signature fixe/ }));
+    expect(screen.getByText(/Saisissez l'adresse à laquelle envoyer/)).toBeDefined();
+    expect(bouton.disabled).toBe(true);
+
+    fireEvent.change(champ, { target: { value: " signature@etic-insa.com " } });
+    fireEvent.click(bouton);
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({
+      cle: "signature.adresse_president",
+      valeur: { active: true, email: "signature@etic-insa.com" },
+    });
+  });
+
+  it("décochée, garde l'adresse enregistrée", async () => {
+    const { ecritures } = simulerReglages([
+      {
+        cle: "signature.adresse_president",
+        valeur: { active: true, email: "signature@etic-insa.com" },
+        updated_at: "2026-10-31T09:00:00Z",
+      },
+    ]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const caseFixe = (await screen.findByRole("checkbox", {
+      name: /adresse de signature fixe/,
+    })) as HTMLInputElement;
+    expect(caseFixe.checked).toBe(true);
+    expect((screen.getByLabelText("Adresse de signature") as HTMLInputElement).value).toBe(
+      "signature@etic-insa.com",
+    );
+
+    fireEvent.click(caseFixe);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer l'adresse de signature" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({
+      cle: "signature.adresse_president",
+      valeur: { active: false, email: "signature@etic-insa.com" },
+    });
+  });
+});
