@@ -918,8 +918,8 @@ signature, §4.7). Un statut inconnu est une `IntegrationError` `invalid_respons
 deviné. Le suivi par signataire garde l'ordre, le rôle, le statut et la date, **jamais l'e-mail**
 que LiveConsent renvoie (MET-18) ; l'ordre est le rang dans la réponse, qui ne porte pas de champ
 `order` (§7 n° 23). Le rôle est le `recipient_unique_id` s'il est l'un des rôles métier, sinon
-`None` : le service le rattache alors, par l'ordre, au rôle enregistré à l'envoi, ou écarte le
-signataire du suivi — jamais un rôle inventé en base.
+`None` : le service écarte alors le signataire du suivi et le journalise — jamais un rôle inventé
+ni déduit de son rang, qui n'est pas fiable.
 
 ### 4.5 Rappel (callback) et sa sécurité
 

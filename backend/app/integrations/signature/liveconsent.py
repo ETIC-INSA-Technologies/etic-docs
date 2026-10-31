@@ -553,8 +553,8 @@ def _suivi(destinataire: Any, rang: int) -> SuiviSignataire:
     La réponse ne porte pas l'ordre de signature, et LiveConsent ne rend **pas** ses destinataires
     dans l'ordre de création (`INTEGRATIONS.md` §7) : le rang n'est qu'indicatif, le domaine
     rétablit l'ordre par le rôle (`suivi.normaliser`). Le rôle est l'identifiant donné à la
-    création — `None` s'il est absent ou n'est pas un rôle métier : le domaine le rattache alors
-    par le rang au rôle envoyé.
+    création — `None` s'il est absent ou n'est pas un rôle métier : le domaine écarte alors le
+    signataire du suivi, plutôt que de le rattacher par un rang non fiable.
     """
     chemin = "/request/recipientsstatus"
     if not isinstance(destinataire, dict):

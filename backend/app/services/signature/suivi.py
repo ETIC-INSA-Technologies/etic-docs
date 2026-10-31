@@ -30,10 +30,10 @@ passe à `envoye`, puis il est suivi comme les autres. Absent : il est clos `ann
 l'annulation d'un tel dossier aussi (`envoi.annuler`).
 
 **Rôles du suivi** : seuls les `ROLES_SIGNATAIRE` sont persistés. Un signataire que le
-prestataire rend sans rôle connu est rattaché, par son ordre, au rôle enregistré (`normaliser`).
-L'ordre du suivi est ensuite celui de SIG-02 — le président d'abord —, pas le rang de la
-réponse : un prestataire peut rendre ses destinataires dans un autre ordre que celui de la
-création.
+prestataire rend sans rôle connu est journalisé et n'est pas persisté (`suivi_json`) : son rang
+dans la réponse ne dit pas qui il est. L'ordre du suivi est ensuite celui de SIG-02 — le président
+d'abord —, pas le rang de la réponse : un prestataire peut rendre ses destinataires dans un autre
+ordre que celui de la création.
 """
 
 from __future__ import annotations
@@ -106,7 +106,8 @@ def url_retour(jeton: str) -> str:
 
 
 def suivi_json(signataires: Sequence[SuiviSignataire]) -> list[dict[str, Any]]:
-    """Le suivi persisté : ordre, rôle, statut, date — **aucune coordonnée** (MET-18)."""
+    """Le suivi persisté : ordre, rôle, statut, date — **aucune coordonnée** (MET-18). Un
+    signataire sans rôle connu n'y est pas écrit : jamais un rôle inventé ni déduit en base."""
     return [
         {
             "ordre": suivi.ordre,
@@ -117,44 +118,30 @@ def suivi_json(signataires: Sequence[SuiviSignataire]) -> list[dict[str, Any]]:
             else en_utc(suivi.horodatage).isoformat(),
         }
         for suivi in sorted(signataires, key=lambda s: s.ordre)
+        if suivi.role in ROLES_SIGNATAIRE
     ]
 
 
-def roles_par_ordre(suivi: Sequence[Any]) -> dict[int, str]:
-    """Le rôle de chaque ordre dans un suivi enregistré (`suivi_json`), entrées valides seules."""
-    return {
-        entree["ordre"]: entree["role"]
-        for entree in suivi
-        if isinstance(entree, Mapping)
-        and isinstance(entree.get("ordre"), int)
-        and entree.get("role") in ROLES_SIGNATAIRE
-    }
-
-
-def normaliser(etat: EtatSignature, roles: Mapping[int, str]) -> EtatSignature:
-    """L'état, chaque signataire portant l'un des `ROLES_SIGNATAIRE` : un rôle absent ou inconnu
-    est rattaché par l'ordre au rôle envoyé (`roles`) ; à défaut, le signataire est écarté du
-    suivi et journalisé — jamais un rôle inventé en base. Ce repli suppose le rang de la réponse
-    fiable, ce que le prestataire ne garantit pas (`INTEGRATIONS.md` §7) : il ne sert que si
-    l'identifiant donné à la création manque à la réponse, ce qui ne s'est pas vu."""
-    gardes: list[SuiviSignataire] = []
+def normaliser(etat: EtatSignature) -> EtatSignature:
+    """L'état, signataires dans l'ordre de SIG-02. Un rôle absent ou inconnu est journalisé et
+    rangé en dernier : le signataire compte encore pour la date de signature et le motif d'un
+    refus, mais n'est pas persisté (`suivi_json`). Son rang dans la réponse ne le rattache pas au
+    rôle envoyé : le prestataire ne le garantit pas (`INTEGRATIONS.md` §7)."""
     for signataire in etat.signataires:
-        role = signataire.role
-        if role not in ROLES_SIGNATAIRE:
-            role = roles.get(signataire.ordre)
-        if role is None:
+        if signataire.role not in ROLES_SIGNATAIRE:
             logger.warning(
                 "signataire sans rôle connu : écarté du suivi",
                 extra={"ordre": signataire.ordre, "fournisseur": etat.fournisseur},
             )
-            continue
-        gardes.append(signataire if role == signataire.role else replace(signataire, role=role))
     # SIG-02 : le président signe d'abord, quel que soit le rang que le prestataire lui donne.
-    gardes.sort(key=lambda signataire: signataire.role != ROLE_PRESIDENT)
+    ranges = sorted(
+        etat.signataires,
+        key=lambda s: (s.role != ROLE_PRESIDENT, s.role not in ROLES_SIGNATAIRE),
+    )
     return replace(
         etat,
         signataires=tuple(
-            replace(signataire, ordre=rang) for rang, signataire in enumerate(gardes, start=1)
+            replace(signataire, ordre=rang) for rang, signataire in enumerate(ranges, start=1)
         ),
     )
 
@@ -303,9 +290,7 @@ async def appliquer_statut(
             extra={"dossier_id": dossier_id, "fournisseur": ouvert.fournisseur},
         )
         return None
-    etat = normaliser(
-        await fournisseur.statut(ouvert.dossier_externe_id), roles_par_ordre(ouvert.suivi)
-    )
+    etat = normaliser(await fournisseur.statut(ouvert.dossier_externe_id))
     if not etat.statut.est_terminal:
         await run_in_threadpool(_mettre_a_jour_suivi, db, ouvert, etat)
         return etat.statut
@@ -328,10 +313,8 @@ async def appliquer_statut(
 
 def _mettre_a_jour_suivi(db: Session, ouvert: DossierOuvert, etat: EtatSignature) -> None:
     """Le suivi relu, s'il a changé depuis le dernier enregistré : pas d'écriture à vide."""
-    if not etat.signataires:
-        return
     nouveau = suivi_json(etat.signataires)
-    if nouveau == ouvert.suivi:
+    if not nouveau or nouveau == ouvert.suivi:
         return
     db.execute(
         update(DossierSignature)
@@ -461,8 +444,8 @@ def clore(
         "motif_fin": motif,
         **(fichiers or {}),
     }
-    if etat.signataires:
-        valeurs["suivi"] = suivi_json(etat.signataires)
+    if persiste := suivi_json(etat.signataires):
+        valeurs["suivi"] = persiste
     resultat = db.execute(
         update(DossierSignature)
         .where(DossierSignature.id == dossier_id, DossierSignature.statut == STATUT_DOSSIER_OUVERT)
@@ -639,7 +622,7 @@ async def reprendre_envoi(
             )
         )
         return None
-    trouve = normaliser(trouve, {})
+    trouve = normaliser(trouve)
     await run_in_threadpool(rattacher, db, dossier_id, trouve)
     return trouve
 

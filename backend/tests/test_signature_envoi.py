@@ -1031,11 +1031,11 @@ def _liste(client, entetes, document: Document) -> dict[str, Any]:
 # --- Rôles du suivi ------------------------------------------------------------------------
 
 
-def test_sig09_un_role_inconnu_du_prestataire_est_rattache_par_l_ordre(
+def test_sig09_un_role_inconnu_du_prestataire_est_ecarte_du_suivi(
     client, entetes_manage, db, pret, document_genere, fournisseur_signature, monkeypatch
 ) -> None:
-    """Le prestataire rend des signataires sans rôle connu : chacun reprend, par son ordre, le
-    rôle enregistré à l'envoi ; un ordre inconnu est écarté — jamais un rôle inventé en base."""
+    """Le prestataire rend un signataire sans rôle connu : il est écarté du suivi, jamais
+    rattaché par son rang au rôle enregistré à l'envoi — le rang n'est pas fiable."""
     document = document_genere("CE")
     _envoye(client, entetes_manage, db, document)
 
@@ -1046,8 +1046,7 @@ def test_sig09_un_role_inconnu_du_prestataire_est_rattache_par_l_ordre(
             statut=StatutSignature.ENVOYE,
             signataires=(
                 SuiviSignataire(1, None, StatutSignataire.SIGNE),
-                SuiviSignataire(2, None, StatutSignataire.OUVERT),
-                SuiviSignataire(3, None, StatutSignataire.ENVOYE),
+                SuiviSignataire(2, "president", StatutSignataire.SIGNE),
             ),
         )
 
@@ -1056,12 +1055,41 @@ def test_sig09_un_role_inconnu_du_prestataire_est_rattache_par_l_ordre(
     asyncio.run(suivi.balayer())
 
     (relu,) = _dossiers(db, document)
-    assert [(e["ordre"], e["role"], e["statut"]) for e in relu.suivi] == [
-        (1, "president", "signe"),
-        (2, "signataire", "ouvert"),
-    ]
+    assert [(e["ordre"], e["role"], e["statut"]) for e in relu.suivi] == [(1, "president", "signe")]
     signataires = _liste(client, entetes_manage, document)["signature"]["signataires"]
-    assert [s["role"] for s in signataires] == ["president", "signataire"]
+    assert [s["role"] for s in signataires] == ["president"]
+
+
+def test_sig06_un_signataire_sans_role_compte_pour_la_date_de_signature(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, monkeypatch
+) -> None:
+    """Le dernier à signer est rendu sans rôle connu : sa date fait celle de la signature
+    (SIG-06), bien qu'il ne soit pas persisté dans le suivi."""
+    document = document_genere("CE")
+    dossier = _envoye(client, entetes_manage, db, document)
+    fournisseur_signature.avancer(dossier.dossier_externe_id, StatutSignature.SIGNE)
+
+    async def statut(dossier_id: str) -> EtatSignature:
+        return EtatSignature(
+            fournisseur="factice",
+            dossier_id=dossier_id,
+            statut=StatutSignature.SIGNE,
+            signataires=(
+                SuiviSignataire(1, None, StatutSignataire.SIGNE, datetime(2026, 11, 3, tzinfo=UTC)),
+                SuiviSignataire(
+                    2, "president", StatutSignataire.SIGNE, datetime(2026, 10, 29, tzinfo=UTC)
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(fournisseur_signature, "statut", statut)
+
+    assert asyncio.run(suivi.balayer()) == 1
+
+    db.refresh(document)
+    assert document.signe_le == date(2026, 11, 3)
+    (clos,) = _dossiers(db, document)
+    assert [(e["ordre"], e["role"]) for e in clos.suivi] == [(1, "president")]
 
 
 def test_sig09_le_president_reste_premier_quel_que_soit_le_rang_rendu(

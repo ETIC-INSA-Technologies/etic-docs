@@ -463,7 +463,7 @@ async def test_un_identifiant_de_destinataire_inconnu_ne_devient_pas_un_role(
     fournisseur, auth, respx_router
 ) -> None:
     """Le rôle n'est jamais inventé : absent ou hors des rôles métier, il est `None`, et le
-    domaine le rattache par l'ordre (`suivi.normaliser`)."""
+    domaine écarte le signataire du suivi (`suivi.normaliser`)."""
     respx_router.get(f"{BASE}/request/status").mock(
         return_value=httpx.Response(200, json={"request_status": 4})
     )

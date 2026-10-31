@@ -147,8 +147,8 @@ class SuiviSignataire:
     """Où en est un signataire — **sans e-mail ni téléphone** : ce suivi est persisté (MET-18).
 
     `role` est l'un des `ROLES_SIGNATAIRE`, ou `None` quand le fournisseur ne rend pas un rôle
-    connu : le domaine le rattache alors, par son `ordre`, au rôle envoyé
-    (`services/signature/suivi.normaliser`), et l'écarte du suivi s'il ne le peut pas.
+    connu : le domaine le journalise sans le persister (`services/signature/suivi.normaliser`),
+    sans le rattacher par son `ordre`, non fiable.
     """
 
     ordre: int

@@ -378,10 +378,10 @@ def _enregistrer_envoi(
 ) -> None:
     """Identifiant externe et suivi du dossier, document `brouillon → envoye`, audit, `commit`.
     Le suivi initial est celui que rend le prestataire à la création (`base.DossierSignature`),
-    ou la recherche qui a levé le doute sur elle ; les rôles sont ceux des signataires prévus.
+    ou la recherche qui a levé le doute sur elle ; seuls les rôles connus y sont écrits.
     Un dossier qui n'est plus ouvert sans identifiant (repris par le balayage) refuse l'écriture,
     et l'appelant annule la demande."""
-    cree = suivi.normaliser(cree, {prevu.ordre: prevu.role for prevu in prevus})
+    cree = suivi.normaliser(cree)
     resultat = db.execute(
         update(DossierSignature)
         .where(
@@ -648,7 +648,6 @@ class _Ouvert:
     #: `None` : envoi interrompu (`DossierSignature.envoi_interrompu`), seul cas rendu sans lui.
     dossier_externe_id: str | None
     fournisseur: str
-    suivi: list[Any]
 
 
 def _dossier_ouvert_du_document(db: Session, document_id: int) -> _Ouvert:
@@ -674,9 +673,7 @@ def _dossier_ouvert_du_document(db: Session, document_id: int) -> _Ouvert:
             raison=RAISON_AUCUN_ENVOI,
             document_id=document_id,
         )
-    return _Ouvert(
-        dossier.id, dossier.dossier_externe_id, dossier.fournisseur, list(dossier.suivi or [])
-    )
+    return _Ouvert(dossier.id, dossier.dossier_externe_id, dossier.fournisseur)
 
 
 def _refus_clos_par_ailleurs(document_id: int) -> AppError:
@@ -740,7 +737,7 @@ async def annuler(
         if exc.code == _CODE_STATUT_INCOMPATIBLE:
             raise await _signature_terminee(db, ouvert, fournisseur, document_id) from exc
         raise
-    etat = suivi.normaliser(etat, suivi.roles_par_ordre(ouvert.suivi))
+    etat = suivi.normaliser(etat)
     clos = await run_in_threadpool(
         lambda: suivi.clore(
             db,
