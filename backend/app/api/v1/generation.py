@@ -42,6 +42,7 @@ from app.schemas.generation import (
     DocumentGenereOut,
     GenerationConfirmeeIn,
     GenerationIn,
+    SyntheseCcGenerationIn,
     TypeClientGenerationIn,
 )
 from app.services import documents, generation
@@ -189,6 +190,36 @@ async def enregistrer_type_client(
         etude_id=donnees.etude_id,
         type_document_id=donnees.type_document_id,
         type_client=donnees.type_client,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
+        document_parent_id=donnees.document_parent_id,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, apercu)
+
+
+@router.post("/synthese-cc", summary="Enregistre la synthèse d'une convention cadre (GEN-20)")
+async def enregistrer_synthese_cc(
+    db: SessionDb, principal: Gestion, request: Request, donnees: SyntheseCcGenerationIn
+) -> ApercuGenerationOut:
+    """Écrit dans le bloc `synthese` du JSON d'étude la description et les objectifs d'une
+    convention cadre, qui n'a pas de phasage, et rend **l'aperçu recalculé** de la même cible.
+
+    S'enregistre avant la génération, qui n'en porte rien. Journalisé
+    (`synthese_cc.confirmation`), précédé d'une resynchronisation (MET-10). Refus, avant toute
+    écriture : `422` sur `description` ou `objectifs` (vides, objectif sur plusieurs lignes) ;
+    `404`, `400`, `409` du type comme la génération, `409 template_mal_forme`, et `422` sur
+    `type_document_id` (`synthese_cc_non_attendue` : l'étude n'est pas une CC, ou son template
+    n'imprime ni description ni objectifs), avant HubSpot ; `502` / `409 etude_incoherente`
+    (MET-10). Puis ceux de la simulation.
+    """
+    apercu = await generation.enregistrer_synthese_cc(
+        db,
+        etude_id=donnees.etude_id,
+        type_document_id=donnees.type_document_id,
+        description=donnees.description,
+        objectifs=donnees.objectifs,
         hubspot_contact_id=donnees.hubspot_contact_id,
         livrable_id=donnees.livrable_id,
         document_parent_id=donnees.document_parent_id,

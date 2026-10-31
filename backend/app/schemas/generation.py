@@ -16,8 +16,9 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.core import libelles
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.corrections import (
     CorrectionsIn,
@@ -27,7 +28,7 @@ from app.schemas.corrections import (
 )
 from app.schemas.document import DocumentGestionOut, StatutDocument, TypeAvenantOut
 from app.schemas.etude import DocumentCarteIn, IdentifiantTransaction, IncoherencePrevue
-from app.schemas.etude_json.v4 import PourcentageAcompte, TypeClient
+from app.schemas.etude_json.v4 import LONGUEUR_MAX_TEXTE, PourcentageAcompte, TypeClient
 from app.schemas.type_document import CibleDocument, FamilleDocument
 
 #: Issue d'une régénération (GEN-06). `remplacement` : le brouillon généré cède sa place, son
@@ -96,7 +97,8 @@ class RegenerationOut(BaseModel):
 # requête de l'aperçu et de la génération (`hubspot_contact_id`, `livrable_id`), la
 # confirmation par `confirmation`. Une fenêtre qui écrit le JSON s'enregistre à part, avant
 # la génération, par sa propre route qui rend l'aperçu recalculé (décision du 2026-10-19) :
-# le type de client (`TypeClientGenerationIn`, `/generation/type-client`), l'acompte
+# le type de client (`TypeClientGenerationIn`, `/generation/type-client`), la synthèse d'une
+# convention cadre (`SyntheseCcGenerationIn`, `/generation/synthese-cc`), l'acompte
 # (`AcompteGenerationIn`, `/generation/acompte`) et la correction des phases et des livrables
 # (GEN-17, `schemas/corrections.py`, `CorrectionGenerationIn`).
 
@@ -197,6 +199,27 @@ class DemandeTypeClientOut(BaseModel):
     enregistre: bool
 
 
+class DemandeSyntheseCcOut(BaseModel):
+    """Description et objectifs d'une convention cadre (GEN-20), qui n'a pas de phasage :
+    demandée quand l'étude est une CC et que le template retenu en imprime l'un ou l'autre.
+
+    Pré-remplie avec la synthèse du JSON d'étude. Elle **s'enregistre** par sa route
+    (`/generation/synthese-cc`, et `/carte/generation/synthese-cc`), qui rend l'aperçu
+    recalculé ; tant qu'elle ne l'est pas, la génération manque de ces données (GEN-04).
+    """
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["synthese_cc"] = "synthese_cc"
+    description: str | None
+    #: Un objectif par élément, dans l'ordre : chacun devient une puce du document.
+    objectifs: list[str]
+    #: Vrai si le JSON d'étude porte déjà une description et des objectifs.
+    enregistre: bool
+    #: Consignes de rédaction, à afficher telles quelles au-dessus des champs.
+    consignes: list[str] = Field(default_factory=lambda: list(libelles.CONSIGNES_SYNTHESE_CC))
+
+
 class DemandeConfirmationOut(BaseModel):
     """Accord explicite avant de doubler un document envoyé ou signé (GEN-06) : la génération
     est refusée tant que `confirmation` ne l'accompagne pas. Le message est celui de
@@ -218,6 +241,7 @@ DemandeOut = Annotated[
     DemandeIntervenantOut
     | DemandeLivrableOut
     | DemandeTypeClientOut
+    | DemandeSyntheseCcOut
     | DemandeAcompteOut
     | DemandePhasesOut
     | DemandeLivrablesOut
@@ -427,6 +451,42 @@ class TypeClientGenerationCarteIn(ApercuGenerationCarteIn):
     """Type de client enregistré depuis la carte (GEN-14)."""
 
     type_client: TypeClient
+
+
+#: Un objectif d'une convention cadre : une ligne non vide, sans retour à la ligne — chaque
+#: objectif est une puce du document, et les lignes du JSON les séparent. Quinze objectifs à
+#: cette longueur tiennent dans le champ du JSON (`LONGUEUR_MAX_TEXTE`).
+_LONGUEUR_MAX_OBJECTIF_CC = 1_000
+ObjectifCc = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=_LONGUEUR_MAX_OBJECTIF_CC,
+        pattern=r"^[^\r\n]*$",
+    ),
+]
+#: Les objectifs d'une convention cadre : au moins un, quinze au plus.
+ObjectifsCc = Annotated[list[ObjectifCc], Field(min_length=1, max_length=15)]
+#: La description d'une convention cadre : un court paragraphe, non vide.
+DescriptionCc = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LONGUEUR_MAX_TEXTE)
+]
+
+
+class SyntheseCcGenerationIn(GenerationIn):
+    """Synthèse d'une convention cadre enregistrée depuis l'admin (GEN-20) : la cible de
+    l'aperçu, la description et les objectifs."""
+
+    description: DescriptionCc
+    objectifs: ObjectifsCc
+
+
+class SyntheseCcGenerationCarteIn(ApercuGenerationCarteIn):
+    """Synthèse d'une convention cadre enregistrée depuis la carte (GEN-20)."""
+
+    description: DescriptionCc
+    objectifs: ObjectifsCc
 
 
 class ExportPdfCarteIn(DocumentCarteIn):

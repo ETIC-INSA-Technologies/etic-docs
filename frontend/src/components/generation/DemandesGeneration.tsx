@@ -1,6 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useIntervenants } from "../../hooks/useEtudes";
-import { type ChoixAcompte, useEnregistrerTypeClient } from "../../hooks/useGeneration";
+import {
+  type ChoixAcompte,
+  useEnregistrerSyntheseCc,
+  useEnregistrerTypeClient,
+} from "../../hooks/useGeneration";
 import { useSaisieSignalee } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
 import { formaterEuros } from "../../lib/format";
@@ -15,6 +19,7 @@ import type {
   DemandeGeneration,
   DemandeIntervenant as Intervenant,
   DemandeLivrable as Livrable,
+  DemandeSyntheseCc as SyntheseCcDemande,
   DemandeTypeClient as TypeClientDemande,
   Regeneration,
   TypeClient,
@@ -22,7 +27,7 @@ import type {
 import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { ErrorState } from "../ErrorState";
-import { Field, Input, Select } from "../Field";
+import { Field, Input, Select, Textarea } from "../Field";
 import { LienExterne } from "../LienExterne";
 import { CorrectionGeneration } from "./CorrectionGeneration";
 
@@ -123,6 +128,17 @@ export function DemandesGeneration({
             return (
               <DemandeTypeClient
                 key={`${demande.sorte}-${demande.type_client}-${demande.enregistre}`}
+                apercu={apercu}
+                demande={demande}
+                occupe={occupe}
+                onApercu={onApercu}
+              />
+            );
+          case "synthese_cc":
+            return (
+              <DemandeSyntheseCc
+                // Un nouvel aperçu (après « Enregistrer ») repart de ce que le serveur a retenu.
+                key={`${demande.sorte}-${demande.description}-${demande.objectifs.join("\n")}`}
                 apercu={apercu}
                 demande={demande}
                 occupe={occupe}
@@ -314,6 +330,136 @@ function DemandeTypeClient({
           </label>
         ))}
       </fieldset>
+      {enregistrement.error ? <ErrorState erreur={enregistrement.error} compact /> : null}
+    </div>
+  );
+}
+
+/** Nombre d'objectifs que le serveur accepte pour une convention cadre. */
+const OBJECTIFS_CC_MAXIMUM = 15;
+
+/** Un objectif en cours de saisie : `id` garde la ligne stable quand une autre est retirée. */
+interface ObjectifSaisi {
+  id: number;
+  texte: string;
+}
+
+/**
+ * GEN-20 — la description et les objectifs d'une convention cadre, qui n'a pas de phasage. Un
+ * champ par objectif, chacun une puce du document : « Ajouter un objectif » et « Retirer » en
+ * règlent le nombre. « Enregistrer » l'écrit et remplace l'aperçu par celui que le serveur
+ * recalcule. Les consignes viennent du serveur.
+ */
+function DemandeSyntheseCc({
+  apercu,
+  demande,
+  occupe,
+  onApercu,
+}: {
+  apercu: ApercuGeneration;
+  demande: SyntheseCcDemande;
+  occupe: boolean;
+  onApercu: (apercu: ApercuGeneration) => void;
+}) {
+  const enregistrement = useEnregistrerSyntheseCc(String(apercu.etude_id));
+  const [description, setDescription] = useState(demande.description ?? "");
+  const [objectifs, setObjectifs] = useState<ObjectifSaisi[]>(() =>
+    (demande.objectifs.length > 0 ? demande.objectifs : [""]).map((texte, id) => ({ id, texte })),
+  );
+  const prochainId = useRef(objectifs.length);
+  const textes = objectifs.map((objectif) => objectif.texte.trim());
+  const modifie =
+    description.trim() !== (demande.description ?? "") ||
+    textes.join("\n") !== demande.objectifs.join("\n");
+  const valide = description.trim() !== "" && textes.every((texte) => texte !== "");
+  const aJour = demande.enregistre && !modifie;
+  useSaisieSignalee("synthese_cc", modifie);
+
+  function modifier(id: number, texte: string) {
+    setObjectifs((avant) => avant.map((o) => (o.id === id ? { ...o, texte } : o)));
+  }
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <p className="text-sm font-medium text-ink">Synthèse de la convention cadre</p>
+        {demande.consignes.map((consigne) => (
+          <p key={consigne} className="text-xs text-muted">
+            {consigne}
+          </p>
+        ))}
+      </div>
+      <Field libelle="Description">
+        {(id) => (
+          <Textarea
+            id={id}
+            rows={3}
+            required
+            value={description}
+            disabled={occupe}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        )}
+      </Field>
+      <ol className="space-y-2">
+        {objectifs.map((objectif, rang) => (
+          <li key={objectif.id} className="flex items-end gap-2">
+            <div className="min-w-0 flex-1">
+              <Field libelle={`Objectif ${rang + 1}`}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    required
+                    value={objectif.texte}
+                    disabled={occupe}
+                    onChange={(e) => modifier(objectif.id, e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+            {objectifs.length > 1 && (
+              <Button
+                taille="sm"
+                variante="secondaire"
+                disabled={occupe}
+                onClick={() => setObjectifs((avant) => avant.filter((o) => o.id !== objectif.id))}
+              >
+                Retirer
+              </Button>
+            )}
+          </li>
+        ))}
+      </ol>
+      <div className="flex flex-wrap items-center gap-2">
+        {objectifs.length < OBJECTIFS_CC_MAXIMUM && (
+          <Button
+            taille="sm"
+            variante="secondaire"
+            disabled={occupe}
+            onClick={() => {
+              const id = prochainId.current++;
+              setObjectifs((avant) => [...avant, { id, texte: "" }]);
+            }}
+          >
+            Ajouter un objectif
+          </Button>
+        )}
+        <Button
+          taille="sm"
+          variante={aJour ? "secondaire" : "primaire"}
+          disabled={occupe || !valide || aJour}
+          occupe={enregistrement.isPending}
+          onClick={() =>
+            enregistrement.mutate(
+              { ...apercu.cible, description: description.trim(), objectifs: textes },
+              { onSuccess: onApercu },
+            )
+          }
+        >
+          Enregistrer
+        </Button>
+        {aJour && <Badge ton="ok">Enregistré</Badge>}
+      </div>
       {enregistrement.error ? <ErrorState erreur={enregistrement.error} compact /> : null}
     </div>
   );

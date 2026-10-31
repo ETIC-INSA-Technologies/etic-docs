@@ -107,6 +107,7 @@ ACTION_ACOMPTE: Final[str] = "acompte_generation"
 ACTION_CORRECTION: Final[str] = "correction_generation"
 ACTION_APERCU: Final[str] = "apercu_generation"
 ACTION_TYPE_CLIENT: Final[str] = "type_client_generation"
+ACTION_SYNTHESE_CC: Final[str] = "synthese_cc_generation"
 ACTIONS: Final[tuple[str, ...]] = (
     ACTION_GENERATION,
     ACTION_PHASAGE,
@@ -117,6 +118,7 @@ ACTIONS: Final[tuple[str, ...]] = (
     ACTION_CORRECTION,
     ACTION_APERCU,
     ACTION_TYPE_CLIENT,
+    ACTION_SYNTHESE_CC,
 )
 
 #: **La** règle de MET-10 : nature d'incohérence → actions qu'elle, ouverte, ne refuse pas. Une
@@ -128,7 +130,14 @@ ACTIONS: Final[tuple[str, ...]] = (
 #: est refusée, en le nommant.
 ACTIONS_TOLERANTES: Final[dict[str, frozenset[str]]] = {
     INCOHERENCE_PHASAGE_INCOHERENT: frozenset(
-        {ACTION_PHASAGE, ACTION_CORRECTION, ACTION_ACOMPTE, ACTION_APERCU, ACTION_TYPE_CLIENT}
+        {
+            ACTION_PHASAGE,
+            ACTION_CORRECTION,
+            ACTION_ACOMPTE,
+            ACTION_APERCU,
+            ACTION_TYPE_CLIENT,
+            ACTION_SYNTHESE_CC,
+        }
     ),
     INCOHERENCE_LIVRABLES_A_RATTACHER: frozenset(ACTIONS),
 }

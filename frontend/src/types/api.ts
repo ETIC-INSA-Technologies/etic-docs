@@ -164,6 +164,11 @@ export type DemandeTypeClient = S["DemandeTypeClientOut"];
 export type TypeClient = DemandeTypeClient["type_client"];
 /** Corps de l'enregistrement du type de client : la cible de l'aperçu, plus le choix. */
 export type TypeClientGeneration = S["TypeClientGenerationIn"];
+/** Description et objectifs d'une convention cadre, qui n'a pas de phasage (GEN-20) : ils
+ *  s'enregistrent à part, avant la génération. */
+export type DemandeSyntheseCc = S["DemandeSyntheseCcOut"];
+/** Corps de l'enregistrement de la synthèse d'une CC : la cible de l'aperçu, plus la saisie. */
+export type SyntheseCcGeneration = S["SyntheseCcGenerationIn"];
 /** Corps de la simulation : l'étude, le type et, pour un document intervenant, la personne. */
 export type GenerationSimulation = S["GenerationIn"];
 /** Corps de la génération : la simulation, plus la confirmation qu'exige la régénération

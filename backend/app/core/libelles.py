@@ -132,6 +132,7 @@ ORIGINES_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
         "annuaire": "Annuaire ETIC",
         "configuration": "Configuration du type de document",
         "acompte": "Acompte",
+        "synthese_cc": "Synthèse de la convention cadre",
     }
 )
 
@@ -166,7 +167,19 @@ ACTIONS_ORIGINE_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
             "L'acompte n'est pas encore enregistré : choisissez-le dans la fenêtre de génération, "
             "enregistrez-le, puis générez."
         ),
+        "synthese_cc": (
+            "Une convention cadre n'a pas de phasage technique : saisissez sa description et ses "
+            "objectifs dans la fenêtre de génération, enregistrez-les, puis générez."
+        ),
     }
+)
+
+#: Consignes de la fenêtre de synthèse d'une convention cadre (GEN-20), reprises du template de
+#: la CC : l'admin et la carte les affichent telles quelles.
+CONSIGNES_SYNTHESE_CC: Final[tuple[str, ...]] = (
+    "Reste assez général pour laisser la possibilité de réaliser plusieurs missions répondant "
+    "au besoin énoncé ici.",
+    "Ne détaille pas le BC, décris uniquement l'objectif de la CC.",
 )
 
 #: Natures d'incohérence entre une étude et sa transaction : titre du bandeau de la carte,
@@ -342,6 +355,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "frais.fixation": "Frais de l'étude fixés",
         "acompte.confirmation": "Acompte enregistré",
         "type_client.confirmation": "Type de client enregistré",
+        "synthese_cc.confirmation": "Synthèse de la convention cadre enregistrée",
         "json.edition": "Édition du JSON d'étude",
         "json.resynchronisation": "Resynchronisation du JSON",
         "json.correction": "Correction des phases et des livrables",

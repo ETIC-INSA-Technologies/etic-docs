@@ -130,6 +130,7 @@ from app.core.constants import (
     ORIGINE_DONNEE_HUBSPOT,
     ORIGINE_DONNEE_PHASAGE,
     ORIGINE_DONNEE_RETRIBUTION,
+    ORIGINE_DONNEE_SYNTHESE_CC,
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_CIVILITE_CONTACT,
     PROPRIETE_RESPONSABLE_SUIVI,
@@ -145,6 +146,7 @@ from app.core.constants import (
     PROVENANCE_PHASAGE,
     PROVENANCE_SIGNATAIRE,
     PROVENANCE_TRANSACTION,
+    TYPES_AVEC_PHASAGE,
 )
 from app.core.horloge import date_a_paris
 from app.core.libelles import libelle
@@ -1106,6 +1108,29 @@ def _bloc(nom_bloc: str, champ: str) -> Callable[[_Vue], Any]:
     return extraire
 
 
+#: Sources de la synthèse qu'une convention cadre reçoit de sa fenêtre de génération (GEN-20).
+SOURCES_SYNTHESE_CC: Final[frozenset[str]] = frozenset(
+    {"synthese.description", "synthese.objectifs"}
+)
+
+
+def _synthese(champ: str) -> Callable[[_Vue], Any]:
+    """Un champ de la synthèse. Une convention cadre n'a pas de phasage (§5.6) : sa synthèse se
+    saisit dans la fenêtre de génération (GEN-20), et c'est là que renvoie sa donnée manquante."""
+    lire = _bloc("synthese", champ)
+
+    def extraire(vue: _Vue) -> Any:
+        valeur = lire(vue)
+        if valeur is None and vue.contexte.etude.type_contrat not in TYPES_AVEC_PHASAGE:
+            return _Absence(
+                ORIGINE_DONNEE_SYNTHESE_CC,
+                libelles.ACTIONS_ORIGINE_DONNEE[ORIGINE_DONNEE_SYNTHESE_CC],
+            )
+        return valeur
+
+    return extraire
+
+
 def _non_nul(valeur: Any) -> Any:
     """Un chiffre du phasage à `0` est **non renseigné**, pas une valeur à imprimer (GEN-04).
 
@@ -1565,10 +1590,10 @@ CHAMPS: Final[dict[str, _Champ]] = {
         _duree_etude_semaines,
     ),
     "synthese.description": _Champ(
-        "Description de l'étude", ORIGINE_DONNEE_PHASAGE, _bloc("synthese", "description")
+        "Description de l'étude", ORIGINE_DONNEE_PHASAGE, _synthese("description")
     ),
     "synthese.objectifs": _Champ(
-        "Objectifs de l'étude", ORIGINE_DONNEE_PHASAGE, _bloc("synthese", "objectifs")
+        "Objectifs de l'étude", ORIGINE_DONNEE_PHASAGE, _synthese("objectifs")
     ),
     "synthese.limites": _Champ(
         "Limites de l'étude", ORIGINE_DONNEE_PHASAGE, _bloc("synthese", "limites")

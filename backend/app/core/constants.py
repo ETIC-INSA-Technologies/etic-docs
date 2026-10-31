@@ -21,6 +21,9 @@ TYPE_CONTRAT_CE: Final[str] = "CE"
 TYPE_CONTRAT_CC: Final[str] = "CC"
 TYPE_CONTRAT_BC: Final[str] = "BC"
 TYPES_CONTRAT: Final[tuple[str, ...]] = (TYPE_CONTRAT_CE, TYPE_CONTRAT_CC, TYPE_CONTRAT_BC)
+# Types de contrat qui ont un phasage technique (§5.6) : une convention cadre n'a pas de phases
+# propres, ses bons de commande en ont ; sa synthese se saisit a sa generation (GEN-20).
+TYPES_AVEC_PHASAGE: Final[tuple[str, ...]] = (TYPE_CONTRAT_CE, TYPE_CONTRAT_BC)
 
 # Identifiant d'etude : 4 chiffres pour une CE ou une CC (les 4 premiers caracteres du nom de
 # la transaction), numero de la CC suivi du numero de BC pour un BC (« 3938 - BC 2 » -> 39382,
@@ -286,6 +289,9 @@ ORIGINE_DONNEE_ANNUAIRE: Final[str] = "annuaire"
 ORIGINE_DONNEE_CONFIGURATION: Final[str] = "configuration"
 # Choix d'acompte d'une PC, CE ou BC (GEN-18) : il s'enregistre dans la fenetre de generation.
 ORIGINE_DONNEE_ACOMPTE: Final[str] = "acompte"
+# Synthese d'une convention cadre, sans phasage (GEN-20) : elle s'enregistre dans la fenetre de
+# generation.
+ORIGINE_DONNEE_SYNTHESE_CC: Final[str] = "synthese_cc"
 ORIGINES_DONNEE: Final[tuple[str, ...]] = (
     ORIGINE_DONNEE_HUBSPOT,
     ORIGINE_DONNEE_PHASAGE,
@@ -293,6 +299,7 @@ ORIGINES_DONNEE: Final[tuple[str, ...]] = (
     ORIGINE_DONNEE_ANNUAIRE,
     ORIGINE_DONNEE_CONFIGURATION,
     ORIGINE_DONNEE_ACOMPTE,
+    ORIGINE_DONNEE_SYNTHESE_CC,
 )
 
 # Provenance d'une balise (ADM-03, §15.15) : **d'ou** vient l'information qu'elle affiche, telle

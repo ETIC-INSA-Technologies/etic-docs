@@ -77,6 +77,8 @@ ACTION_FRAIS_FIXATION: Final[str] = "frais.fixation"
 ACTION_ACOMPTE_CONFIRMATION: Final[str] = "acompte.confirmation"
 #: Type de client enregistré dans la fenêtre de génération (GEN-14).
 ACTION_TYPE_CLIENT_CONFIRMATION: Final[str] = "type_client.confirmation"
+#: Description et objectifs d'une convention cadre enregistrés à sa génération (GEN-20).
+ACTION_SYNTHESE_CC_CONFIRMATION: Final[str] = "synthese_cc.confirmation"
 ACTION_JSON_EDITION: Final[str] = "json.edition"
 ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
 #: Phases ou livrables corrigés dans la fenêtre de génération (GEN-17).
@@ -141,6 +143,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_FRAIS_FIXATION,
     ACTION_ACOMPTE_CONFIRMATION,
     ACTION_TYPE_CLIENT_CONFIRMATION,
+    ACTION_SYNTHESE_CC_CONFIRMATION,
     ACTION_JSON_EDITION,
     ACTION_JSON_RESYNCHRONISATION,
     ACTION_JSON_CORRECTION,

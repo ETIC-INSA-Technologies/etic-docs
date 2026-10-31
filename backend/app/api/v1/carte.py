@@ -82,6 +82,7 @@ from app.schemas.generation import (
     CorrectionGenerationOut,
     ExportPdfCarteIn,
     GenerationCarteIn,
+    SyntheseCcGenerationCarteIn,
     TypeClientGenerationCarteIn,
     TypeGenerableOut,
 )
@@ -1027,6 +1028,36 @@ async def generation_type_client(
         etude_id=etude.id,
         type_document_id=donnees.type_document_id,
         type_client=donnees.type_client,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
+        document_parent_id=donnees.document_parent_id,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, apercu)
+
+
+@router.post(
+    "/generation/synthese-cc", summary="Enregistre la synthèse d'une convention cadre (GEN-20)"
+)
+async def generation_synthese_cc(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: SyntheseCcGenerationCarteIn
+) -> ApercuGenerationOut:
+    """Description et objectifs d'une convention cadre saisis dans la fenêtre de génération :
+    les écrit dans le JSON d'étude et rend **l'aperçu recalculé** de la même cible.
+
+    `eticdocs.write` requis. Mêmes refus que l'admin (`/generation/synthese-cc`) : `422` sur
+    `description` ou `objectifs`, refus du type — dont `422 synthese_cc_non_attendue`, avant
+    HubSpot —, `502` / `409 etude_incoherente` (MET-10).
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    apercu = await generation.enregistrer_synthese_cc(
+        db,
+        etude_id=etude.id,
+        type_document_id=donnees.type_document_id,
+        description=donnees.description,
+        objectifs=donnees.objectifs,
         hubspot_contact_id=donnees.hubspot_contact_id,
         livrable_id=donnees.livrable_id,
         document_parent_id=donnees.document_parent_id,

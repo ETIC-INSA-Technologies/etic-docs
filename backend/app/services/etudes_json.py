@@ -1683,3 +1683,53 @@ def appliquer_type_client(
         request=request,
     )
     return ligne, ecriture.modele
+
+
+# --- Synthèse d'une convention cadre, saisie à la génération (GEN-20) ------------------------
+
+
+def appliquer_synthese_cc(
+    db: Session,
+    *,
+    etude_id: int,
+    description: str,
+    objectifs: list[str],
+    type_code: str,
+    principal: Principal,
+    request: Any = None,
+) -> tuple[EtudeJson, EtudeJsonV4]:
+    """Écrit la description et les objectifs d'une convention cadre dans le bloc `synthese` et
+    journalise (NFR-04).
+
+    Une CC n'a pas de phasage (§5.6) : cette fenêtre est la seule voie, hors édition du JSON
+    (MET-17), de sa synthèse. Les objectifs s'écrivent un par ligne — la zone du template, à
+    puces, en fait une puce chacun ; `limites` est conservé. `type_code` ne sert qu'à l'audit.
+
+    Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10).
+    """
+    etude = etudes.obtenir(db, etude_id)
+    ligne = chercher(db, etude_id)
+    charge = dict(ligne.payload) if ligne is not None else {}
+    charge["synthese"] = {
+        **charge.get("synthese", {}),
+        "description": description,
+        "objectifs": "\n".join(objectifs),
+    }
+    ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_SYNTHESE_CC_CONFIRMATION,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={
+            "numero": etude.numero,
+            "creation": creation,
+            "type_code": type_code,
+            "objectifs": len(objectifs),
+        },
+        request=request,
+    )
+    return ligne, ecriture.modele

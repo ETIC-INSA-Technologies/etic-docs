@@ -1119,6 +1119,12 @@ async def _completer(
             balises=base.balises,
             entreprise_associee=sources.lu.contexte.entreprise is not None,
         )
+        + demandes.demande_synthese_cc(
+            resynchronisation.modele,
+            type_contrat=base.etude.type_contrat,
+            cles_template=sources.formes_template,
+            balises=base.balises,
+        )
         + base.acompte
         + demandes.corrections(base.type_document, modele=resynchronisation.modele)
         + (

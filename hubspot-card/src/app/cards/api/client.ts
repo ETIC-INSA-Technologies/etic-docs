@@ -690,6 +690,32 @@ export function enregistrerTypeClient(
   });
 }
 
+/**
+ * Enregistre la synthese d'une convention cadre (GEN-20) — description et objectifs — avant la
+ * generation, et rend l'**apercu recalcule** de la meme cible, comme le type de client.
+ */
+export function enregistrerSyntheseCc(
+  hubspotDealId: string,
+  cible: CibleGeneration,
+  synthese: SyntheseCcSaisie,
+): Promise<ApercuGeneration> {
+  return appeler<ApercuGeneration>('/generation/synthese-cc', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      ...corpsCible(hubspotDealId, cible),
+      description: synthese.description,
+      objectifs: synthese.objectifs,
+    },
+  });
+}
+
+/** La saisie de la fenetre de synthese d'une CC (GEN-20) : un objectif par element, non vide. */
+export interface SyntheseCcSaisie {
+  description: string;
+  objectifs: string[];
+}
+
 /** Le choix de la fenetre d'acompte (GEN-18) : un pourcentage du montant total HT, par pas de 1. */
 export interface ChoixAcompte {
   actif: boolean;

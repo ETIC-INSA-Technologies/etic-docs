@@ -11,6 +11,8 @@
  *   part la fenêtre l'a déjà désigné ; sinon la liste des livrables de l'étude ;
  * - `type_client` (GEN-14) : particulier ou entreprise, enregistré dès qu'il change, avant la
  *   génération — l'aperçu recalculé remplace le précédent ;
+ * - `synthese_cc` (GEN-20, étude CC) : description et objectifs, un champ par objectif, enregistrés
+ *   à part avant la génération ;
  * - `acompte` (GEN-18, CE et BC) : l'interrupteur et le pourcentage, enregistrés à part avant la
  *   génération — l'aperçu recalculé par le serveur remplace alors le précédent ;
  * - `phases`, `livrables` et `elements_client` (GEN-17) : un seul éditeur pour les trois
@@ -27,14 +29,16 @@ import {
   Button,
   Checkbox,
   Flex,
+  Input,
   LoadingButton,
   Select,
   StatusTag,
   StepperInput,
   Text,
+  TextArea,
   Toggle,
 } from '@hubspot/ui-extensions';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type {
   DemandeAcompte as Acompte,
@@ -45,12 +49,14 @@ import type {
   DemandeLivrable as Livrable,
   DemandeLivrables,
   DemandePhases,
+  DemandeSyntheseCc as SyntheseCc,
   DemandeTypeClient as TypeClientDemande,
   MontantsAcompte,
   Regeneration,
   TypeAvenant,
   TypeClient,
 } from '../../api/types.ts';
+import type { SyntheseCcSaisie } from '../../api/client.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
 import { libelleOptionDemande } from '../../livrables.ts';
@@ -158,6 +164,17 @@ function UneDemande({
         <DemandeTypeClient
           demande={demande}
           onChoisir={generation.enregistrerTypeClient}
+          occupe={occupe}
+        />
+      );
+    case 'synthese_cc':
+      return (
+        <DemandeSyntheseCc
+          // Un nouvel aperçu (après « Enregistrer ») repart de ce que le serveur a retenu.
+          key={`${demande.description}-${demande.objectifs.join('\n')}`}
+          demande={demande}
+          onEnregistrer={generation.enregistrerSyntheseCc}
+          enregistrement={generation.actionEnCours === 'synthese_cc'}
           occupe={occupe}
         />
       );
@@ -288,6 +305,140 @@ function DemandeTypeClient({
         }
       }}
     />
+  );
+}
+
+/** Nombre d'objectifs que le serveur accepte pour une convention cadre. */
+const OBJECTIFS_CC_MAXIMUM = 15;
+
+/** Un objectif en cours de saisie : `id` garde la ligne stable quand une autre est retirée. */
+interface ObjectifSaisi {
+  id: number;
+  texte: string;
+}
+
+/**
+ * GEN-20 — la description et les objectifs d'une convention cadre, qui n'a pas de phasage. Un champ
+ * par objectif, chacun une puce du document : « Ajouter un objectif » et « Retirer » en règlent le
+ * nombre. « Enregistrer » l'écrit et remplace l'aperçu par celui que le serveur recalcule.
+ */
+function DemandeSyntheseCc({
+  demande,
+  onEnregistrer,
+  enregistrement,
+  occupe,
+}: {
+  demande: SyntheseCc;
+  onEnregistrer: (synthese: SyntheseCcSaisie) => void;
+  enregistrement: boolean;
+  occupe: boolean;
+}) {
+  const [description, setDescription] = useState(demande.description ?? '');
+  const [objectifs, setObjectifs] = useState<ObjectifSaisi[]>(() =>
+    (demande.objectifs.length > 0 ? demande.objectifs : ['']).map(
+      (texte, id) => ({ id, texte }),
+    ),
+  );
+  const prochainId = useRef(objectifs.length);
+  const textes = objectifs.map((objectif) => objectif.texte.trim());
+  const modifie =
+    description.trim() !== (demande.description ?? '') ||
+    textes.join('\n') !== demande.objectifs.join('\n');
+  const valide =
+    description.trim() !== '' && textes.every((texte) => texte !== '');
+  const aJour = demande.enregistre && !modifie;
+  useSaisieSignalee('synthese_cc', modifie);
+  const modifier = (id: number, texte: string) => {
+    setObjectifs((avant) =>
+      avant.map((objectif) =>
+        objectif.id === id ? { ...objectif, texte } : objectif,
+      ),
+    );
+  };
+  return (
+    <Flex direction="column" gap="extra-small">
+      <Text format={{ fontWeight: 'demibold' }}>
+        Synthèse de la convention cadre
+      </Text>
+      {demande.consignes.map((consigne) => (
+        <Text key={consigne} variant="microcopy">
+          {consigne}
+        </Text>
+      ))}
+      <TextArea
+        label="Description"
+        name="synthese-cc-description"
+        required
+        value={description}
+        rows={3}
+        readOnly={occupe}
+        error={description.trim() === ''}
+        onInput={setDescription}
+      />
+      {objectifs.map((objectif, rang) => (
+        <Flex key={objectif.id} direction="row" gap="small" align="end">
+          <Input
+            label={`Objectif ${rang + 1}`}
+            name={`synthese-cc-objectif-${objectif.id}`}
+            required
+            value={objectif.texte}
+            readOnly={occupe}
+            error={objectif.texte.trim() === ''}
+            onInput={(texte) => {
+              modifier(objectif.id, texte);
+            }}
+          />
+          {objectifs.length > 1 ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={occupe}
+              onClick={() => {
+                setObjectifs((avant) =>
+                  avant.filter((autre) => autre.id !== objectif.id),
+                );
+              }}
+            >
+              Retirer
+            </Button>
+          ) : null}
+        </Flex>
+      ))}
+      <Flex direction="row" gap="small" align="center">
+        {objectifs.length < OBJECTIFS_CC_MAXIMUM ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={occupe}
+            onClick={() => {
+              const id = prochainId.current++;
+              setObjectifs((avant) => [...avant, { id, texte: '' }]);
+            }}
+          >
+            Ajouter un objectif
+          </Button>
+        ) : null}
+        <LoadingButton
+          size="sm"
+          variant={aJour ? 'secondary' : 'primary'}
+          loading={enregistrement}
+          disabled={occupe || !valide || aJour}
+          onClick={() => {
+            onEnregistrer({
+              description: description.trim(),
+              objectifs: textes,
+            });
+          }}
+        >
+          Enregistrer
+        </LoadingButton>
+        {aJour ? (
+          <StatusTag variant="success" hollow>
+            Enregistré
+          </StatusTag>
+        ) : null}
+      </Flex>
+    </Flex>
   );
 }
 

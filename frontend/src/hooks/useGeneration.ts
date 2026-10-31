@@ -3,6 +3,7 @@ import type { ApiError } from "../api/client";
 import {
   corrigerAvantGeneration,
   enregistrerAcompte,
+  enregistrerSyntheseCc,
   enregistrerTypeClient,
   exporterPdf,
   genererDocument,
@@ -17,6 +18,7 @@ import type {
   DocumentGenere,
   GenerationEcriture,
   GenerationSimulation,
+  SyntheseCcGeneration,
   TypeClient,
   TypeClientGeneration,
 } from "../types/api";
@@ -114,6 +116,26 @@ export function useEnregistrerTypeClient(etudeId: string) {
         etude_id: Number(etudeId),
         ...corps,
       } satisfies TypeClientGeneration),
+    onSettled: () => invalider(FENETRE),
+  });
+}
+
+/** Saisie de la fenêtre de synthèse d'une convention cadre (GEN-20). */
+type SaisieSyntheseCc = Pick<SyntheseCcGeneration, "description" | "objectifs">;
+
+/**
+ * GEN-20 — la description et les objectifs d'une convention cadre, enregistrés avant la
+ * génération. La réponse est l'aperçu recalculé ; l'enregistrement écrit le JSON d'étude.
+ */
+export function useEnregistrerSyntheseCc(etudeId: string) {
+  const invalider = useInvalidationEtude(etudeId);
+  return useMutation<ApercuGeneration, ApiError, CibleGeneration & SaisieSyntheseCc>({
+    mutationKey: cleGeneration(etudeId, "synthese_cc"),
+    mutationFn: (corps) =>
+      enregistrerSyntheseCc({
+        etude_id: Number(etudeId),
+        ...corps,
+      } satisfies SyntheseCcGeneration),
     onSettled: () => invalider(FENETRE),
   });
 }

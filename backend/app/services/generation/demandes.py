@@ -11,8 +11,10 @@ Les sortes, dans l'ordre de la liste :
    `intervenant` (MET-16 : un RM, un RMAV — qui reprend celui de son RM, `avenants.verifier_parent`
    —, ou un type libre de la famille `intervenant`) et `livrable` (MET-20 : le PVFR) ;
 2. les **fenêtres qui écrivent le JSON** : le type de client (GEN-14, `type_client`), quand une
-   condition du template l'interroge — c'est la seule qui dépende du template, donc établie
-   après sa lecture —, puis, d'après la nature du type, l'acompte (GEN-18, `acompte` : PC,
+   condition du template l'interroge, et la synthèse d'une convention cadre (GEN-20,
+   `synthese_cc`), quand son template en imprime la description ou les objectifs — les deux
+   seules qui dépendent du template, donc établies après sa lecture —, puis, d'après la nature
+   du type, l'acompte (GEN-18, `acompte` : PC,
    CE et BC, `core/natures.demande_acompte`) et la correction des phases, des livrables et des
    éléments à fournir par le client (GEN-17, `phases`, `livrables` et `elements_client` :
    `core/natures.listes_corrigees`) ;
@@ -40,13 +42,18 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from app.core import natures
+from app.core.constants import TYPES_AVEC_PHASAGE
 from app.models import Balise, TypeDocument
 from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.etude_json.v4 import ElementClient, Livrable, Phase
 from app.services import acompte, type_client
 from app.services.acompte import MontantsAcompte
 from app.services.rendus.marqueurs import AnalyseDocs, AnalysePresentation
-from app.services.resolution_balises import SOURCE_TYPE_CLIENT, livrables_numerotes
+from app.services.resolution_balises import (
+    SOURCE_TYPE_CLIENT,
+    SOURCES_SYNTHESE_CC,
+    livrables_numerotes,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +132,22 @@ class DemandeTypeClient:
 
 
 @dataclass(frozen=True, slots=True)
+class DemandeSyntheseCc:
+    """Description et objectifs d'une convention cadre (GEN-20), qui n'a pas de phasage.
+
+    Pré-remplie avec la synthèse du JSON ; elle s'enregistre par sa propre route, avant la
+    génération. Tant qu'elle ne l'est pas, la balise est une donnée manquante
+    (`resolution_balises`), et la génération est refusée là, pas ici.
+    """
+
+    description: str | None
+    #: Un objectif par ligne du JSON, lignes vides écartées.
+    objectifs: tuple[str, ...]
+    #: Vrai si le JSON porte déjà une description et des objectifs.
+    enregistre: bool
+
+
+@dataclass(frozen=True, slots=True)
 class DemandeConfirmation:
     """Accord explicite avant de doubler un document envoyé ou signé (GEN-06)."""
 
@@ -167,6 +190,7 @@ Demande = (
     DemandeIntervenant
     | DemandeLivrable
     | DemandeTypeClient
+    | DemandeSyntheseCc
     | DemandeAcompte
     | DemandePhases
     | DemandeLivrables
@@ -310,6 +334,48 @@ def demande_type_client(
         return ()
     retenu = type_client.retenu(modele, entreprise_associee=entreprise_associee)
     return (DemandeTypeClient(type_client=retenu, enregistre=modele.type_client is not None),)
+
+
+def synthese_cc_demandee(
+    type_contrat: str, cles_template: Iterable[str], balises: Iterable[Balise]
+) -> bool:
+    """Vrai si le document demande la synthèse d'une convention cadre (GEN-20) : l'étude est
+    une CC, et son template retenu porte une balise de description ou d'objectifs. Seule règle :
+    la demande de l'aperçu et le refus de l'enregistrement (`synthese_cc.enregistrer`) la
+    partagent."""
+    if type_contrat in TYPES_AVEC_PHASAGE:
+        return False
+    portees = set(cles_template)
+    return any(
+        balise.cle in portees and (balise.source or "").strip() in SOURCES_SYNTHESE_CC
+        for balise in balises
+    )
+
+
+def demande_synthese_cc(
+    modele: EtudeJsonV4,
+    *,
+    type_contrat: str,
+    cles_template: Iterable[str],
+    balises: Iterable[Balise],
+) -> tuple[Demande, ...]:
+    """La fenêtre de synthèse d'une convention cadre (GEN-20), si le document la demande."""
+    if not synthese_cc_demandee(type_contrat, cles_template, balises):
+        return ()
+    synthese = modele.synthese
+    # Le séparateur de l'écriture (`etudes_json.appliquer_synthese_cc`), et lui seul : un
+    # objectif accepté ne revient jamais coupé en deux.
+    objectifs = tuple(
+        ligne.strip() for ligne in (synthese.objectifs or "").split("\n") if ligne.strip()
+    )
+    description = (synthese.description or "").strip() or None
+    return (
+        DemandeSyntheseCc(
+            description=description,
+            objectifs=objectifs,
+            enregistre=description is not None and bool(objectifs),
+        ),
+    )
 
 
 def toutes_repondues(demandes: tuple[Demande, ...]) -> bool:

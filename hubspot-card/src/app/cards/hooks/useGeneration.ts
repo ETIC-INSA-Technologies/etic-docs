@@ -36,6 +36,7 @@ import {
   corrigerAvantGeneration,
   donneesManquantesDuRefus,
   enregistrerAcompte as enregistrerAcompteApi,
+  enregistrerSyntheseCc as enregistrerSyntheseCcApi,
   enregistrerTypeClient as enregistrerTypeClientApi,
   ErreurApi,
   genererDocument,
@@ -45,6 +46,7 @@ import {
   refusRepartitionASaisir,
   simulerGeneration,
   type CorrectionsEnvoyees,
+  type SyntheseCcSaisie,
 } from '../api/client.ts';
 import type {
   ApercuGeneration,
@@ -58,7 +60,12 @@ import type {
 
 /** Écriture en cours, pour n'animer que le bouton qui l'a déclenchée. */
 export type ActionGenerationEnCours =
-  'simulation' | 'type_client' | 'acompte' | 'correction' | 'generation';
+  | 'simulation'
+  | 'type_client'
+  | 'synthese_cc'
+  | 'acompte'
+  | 'correction'
+  | 'generation';
 
 export interface EtatGeneration {
   /** Type choisi dans la liste ; `null` tant que l'utilisateur n'a rien choisi. */
@@ -109,6 +116,11 @@ export interface EtatGeneration {
    * remplace le précédent — blocs gardés ou retirés, données manquantes comprises.
    */
   enregistrerTypeClient: (typeClient: TypeClient) => void;
+  /**
+   * Enregistre la synthèse d'une convention cadre (GEN-20) : le serveur l'écrit et rend l'aperçu
+   * recalculé, qui remplace le précédent.
+   */
+  enregistrerSyntheseCc: (synthese: SyntheseCcSaisie) => void;
   /**
    * Enregistre la correction des phases et des livrables (GEN-17) : le serveur l'écrit dans le
    * JSON d'étude et rend l'aperçu recalculé, qui remplace le précédent. Rend `true` si elle est
@@ -389,6 +401,14 @@ export function useGeneration(
     [enregistrerFenetre, hubspotDealId],
   );
 
+  const enregistrerSyntheseCc = useCallback(
+    (synthese: SyntheseCcSaisie) =>
+      enregistrerFenetre('synthese_cc', (cible) =>
+        enregistrerSyntheseCcApi(hubspotDealId, cible, synthese),
+      ),
+    [enregistrerFenetre, hubspotDealId],
+  );
+
   const corriger = useCallback(
     async (corps: CorrectionsEnvoyees): Promise<boolean> => {
       if (apercu === null) {
@@ -505,6 +525,7 @@ export function useGeneration(
     resimuler,
     enregistrerAcompte,
     enregistrerTypeClient,
+    enregistrerSyntheseCc,
     corriger,
     incoherencesCreees,
     manquantesDuRefus,

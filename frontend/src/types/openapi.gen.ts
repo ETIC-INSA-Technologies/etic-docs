@@ -660,6 +660,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/generation/synthese-cc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre la synthèse d'une convention cadre (GEN-20)
+         * @description Description et objectifs d'une convention cadre saisis dans la fenêtre de génération :
+         *     les écrit dans le JSON d'étude et rend **l'aperçu recalculé** de la même cible.
+         *
+         *     `eticdocs.write` requis. Mêmes refus que l'admin (`/generation/synthese-cc`) : `422` sur
+         *     `description` ou `objectifs`, refus du type — dont `422 synthese_cc_non_attendue`, avant
+         *     HubSpot —, `502` / `409 etude_incoherente` (MET-10).
+         */
+        post: operations["generation_synthese_cc_api_v1_carte_generation_synthese_cc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/generation/type-client": {
         parameters: {
             query?: never;
@@ -1577,6 +1602,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/generation/synthese-cc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre la synthèse d'une convention cadre (GEN-20)
+         * @description Écrit dans le bloc `synthese` du JSON d'étude la description et les objectifs d'une
+         *     convention cadre, qui n'a pas de phasage, et rend **l'aperçu recalculé** de la même cible.
+         *
+         *     S'enregistre avant la génération, qui n'en porte rien. Journalisé
+         *     (`synthese_cc.confirmation`), précédé d'une resynchronisation (MET-10). Refus, avant toute
+         *     écriture : `422` sur `description` ou `objectifs` (vides, objectif sur plusieurs lignes) ;
+         *     `404`, `400`, `409` du type comme la génération, `409 template_mal_forme`, et `422` sur
+         *     `type_document_id` (`synthese_cc_non_attendue` : l'étude n'est pas une CC, ou son template
+         *     n'imprime ni description ni objectifs), avant HubSpot ; `502` / `409 etude_incoherente`
+         *     (MET-10). Puis ceux de la simulation.
+         */
+        post: operations["enregistrer_synthese_cc_api_v1_generation_synthese_cc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/generation/type-client": {
         parameters: {
             query?: never;
@@ -2451,7 +2505,7 @@ export interface components {
         ApercuGenerationOut: {
             cible: components["schemas"]["CibleGenerationOut"];
             /** Demandes */
-            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeConfirmationOut"])[];
+            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeConfirmationOut"])[];
             /** Donnees Manquantes */
             donnees_manquantes: components["schemas"]["DonneeManquanteOut"][];
             /** Etude Id */
@@ -3190,6 +3244,30 @@ export interface components {
              * @enum {string}
              */
             sorte: "phases";
+        };
+        /**
+         * DemandeSyntheseCcOut
+         * @description Description et objectifs d'une convention cadre (GEN-20), qui n'a pas de phasage :
+         *     demandée quand l'étude est une CC et que le template retenu en imprime l'un ou l'autre.
+         *
+         *     Pré-remplie avec la synthèse du JSON d'étude. Elle **s'enregistre** par sa route
+         *     (`/generation/synthese-cc`, et `/carte/generation/synthese-cc`), qui rend l'aperçu
+         *     recalculé ; tant qu'elle ne l'est pas, la génération manque de ces données (GEN-04).
+         */
+        DemandeSyntheseCcOut: {
+            /** Consignes */
+            consignes: string[];
+            /** Description */
+            description: string | null;
+            /** Enregistre */
+            enregistre: boolean;
+            /** Objectifs */
+            objectifs: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "synthese_cc";
         };
         /**
          * DemandeTypeClientOut
@@ -4270,7 +4348,7 @@ export interface components {
          */
         IncoherenceCarteOut: {
             /** Actions Fermees */
-            actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation")[];
+            actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation" | "synthese_cc_generation")[];
             /** Comparaison */
             comparaison: components["schemas"]["LigneComparaison"][];
             /** Id */
@@ -5448,6 +5526,53 @@ export interface components {
             limites: string | null;
             /** Objectifs */
             objectifs: string | null;
+        };
+        /**
+         * SyntheseCcGenerationCarteIn
+         * @description Synthèse d'une convention cadre enregistrée depuis la carte (GEN-20).
+         */
+        SyntheseCcGenerationCarteIn: {
+            /** Description */
+            description: string;
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /** Objectifs */
+            objectifs: string[];
+            /** Type Document Id */
+            type_document_id: number;
+        };
+        /**
+         * SyntheseCcGenerationIn
+         * @description Synthèse d'une convention cadre enregistrée depuis l'admin (GEN-20) : la cible de
+         *     l'aperçu, la description et les objectifs.
+         */
+        SyntheseCcGenerationIn: {
+            /** Description */
+            description: string;
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Etude Id */
+            etude_id: number;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /** Objectifs */
+            objectifs: string[];
+            /** Type Document Id */
+            type_document_id: number;
         };
         /**
          * TauxRetributionIn
@@ -8141,6 +8266,93 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ApercuGenerationCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    generation_synthese_cc_api_v1_carte_generation_synthese_cc_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyntheseCcGenerationCarteIn"];
             };
         };
         responses: {
@@ -11562,6 +11774,93 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["GenerationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    enregistrer_synthese_cc_api_v1_generation_synthese_cc_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyntheseCcGenerationIn"];
             };
         };
         responses: {

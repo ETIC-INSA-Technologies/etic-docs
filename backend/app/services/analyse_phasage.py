@@ -64,8 +64,7 @@ from app.core.constants import (
     ETAT_ANALYSE_INCOMPLETE,
     ETAT_ANALYSE_PRETE,
     ETATS_ANALYSE_OUVERTS,
-    TYPE_CONTRAT_BC,
-    TYPE_CONTRAT_CE,
+    TYPES_AVEC_PHASAGE,
 )
 from app.core.db import SessionLocal, conflit_si_doublon
 from app.core.errors import (
@@ -106,10 +105,6 @@ from app.services import (
 )
 
 logger = logging.getLogger(__name__)
-
-#: Types de contrat qui ont un phasage technique (§5.6) : une convention cadre n'a pas de
-#: phases propres, ses bons de commande en ont.
-TYPES_AVEC_PHASAGE: Final[tuple[str, ...]] = (TYPE_CONTRAT_CE, TYPE_CONTRAT_BC)
 
 
 def attend_un_phasage(etude: Etude) -> bool:

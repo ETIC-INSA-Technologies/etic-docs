@@ -202,7 +202,8 @@ export type ActionMet10 =
   | 'acompte_generation'
   | 'correction_generation'
   | 'apercu_generation'
-  | 'type_client_generation';
+  | 'type_client_generation'
+  | 'synthese_cc_generation';
 /** Confrontees au backend par `tests/test_contrat_carte.py`. */
 export const ACTION_APERCU = 'apercu_generation';
 export const ACTION_PHASAGE = 'analyse_phasage';
@@ -585,6 +586,7 @@ export type DemandeGeneration =
   | DemandeIntervenant
   | DemandeLivrable
   | DemandeTypeClient
+  | DemandeSyntheseCc
   | DemandeAcompte
   | DemandePhases
   | DemandeLivrables
@@ -754,6 +756,22 @@ export interface DemandeTypeClient {
   type_client: TypeClient;
   /** Vrai si ce choix est celui du JSON d'etude ; faux s'il n'est que deduit. */
   enregistre: boolean;
+}
+
+/**
+ * Description et objectifs d'une convention cadre (`DemandeSyntheseCcOut`, GEN-20), qui n'a pas de
+ * phasage : pre-remplis avec la synthese du JSON. Ils s'enregistrent par leur route
+ * (`enregistrerSyntheseCc`), qui rend l'apercu recalcule.
+ */
+export interface DemandeSyntheseCc {
+  sorte: 'synthese_cc';
+  description: string | null;
+  /** Un objectif par element : chacun devient une puce du document. */
+  objectifs: string[];
+  /** Vrai si le JSON d'etude porte deja une description et des objectifs. */
+  enregistre: boolean;
+  /** Consignes de redaction, affichees telles quelles. */
+  consignes: string[];
 }
 
 /** Accord explicite avant de doubler un document envoye ou signe (`DemandeConfirmationOut`, GEN-06). */

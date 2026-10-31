@@ -143,6 +143,7 @@ function routes({
   correction = () => reponseJson({ apercu: apercu(), incoherences_creees: [] }),
   acompte = () => reponseJson(apercu()),
   typeClient = () => reponseJson(apercu()),
+  syntheseCc = () => reponseJson(apercu()),
   pdf,
 }: {
   types?: TypeDocument[];
@@ -151,6 +152,7 @@ function routes({
   correction?: (url: string, init?: RequestInit) => Response;
   acompte?: (url: string, init?: RequestInit) => Response;
   typeClient?: (url: string, init?: RequestInit) => Response;
+  syntheseCc?: (url: string, init?: RequestInit) => Response;
   pdf?: (url: string, init?: RequestInit) => Response;
 } = {}): Route[] {
   return [
@@ -170,6 +172,7 @@ function routes({
     ["/generation/correction", correction],
     ["/generation/acompte", acompte],
     ["/generation/type-client", typeClient],
+    ["/generation/synthese-cc", syntheseCc],
     ["/api/v1/generation", generation],
     ["/pdf", pdf ?? (() => reponseJson(documentGenere()))],
   ];
@@ -386,6 +389,57 @@ describe("type de client (GEN-14)", () => {
     expect(
       (screen.getByRole("radio", { name: "Entreprise" }) as HTMLInputElement).checked,
     ).toBe(true);
+  });
+});
+
+describe("synthèse d'une convention cadre (GEN-20)", () => {
+  const CONSIGNE = "Ne détaille pas le BC, décris uniquement l'objectif de la CC.";
+
+  function apercuSynthese(description: string | null, objectifs: string[]) {
+    const enregistre = description !== null;
+    return apercu({
+      generation_possible: enregistre,
+      demandes: [
+        { sorte: "synthese_cc", description, objectifs, enregistre, consignes: [CONSIGNE] },
+      ],
+    });
+  }
+
+  it("affiche les consignes, un champ par objectif, et enregistre la saisie", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuSynthese(null, [])),
+        syntheseCc: (_url, init) => {
+          const envoye = corpsEnvoye(init);
+          corps.push(envoye);
+          return reponseJson(
+            apercuSynthese(envoye["description"] as string, envoye["objectifs"] as string[]),
+          );
+        },
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    expect(await screen.findByText(CONSIGNE)).toBeDefined();
+    const enregistrer = screen.getByRole("button", { name: "Enregistrer" });
+    expect((enregistrer as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Description"), {
+      target: { value: "Moderniser les outils " },
+    });
+    fireEvent.change(screen.getByLabelText("Objectif 1"), { target: { value: "Auditer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un objectif" }));
+    fireEvent.change(screen.getByLabelText("Objectif 2"), { target: { value: "Prototyper" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({
+      etude_id: 42,
+      description: "Moderniser les outils",
+      objectifs: ["Auditer", "Prototyper"],
+    });
+    expect(await screen.findByText("Enregistré")).toBeDefined();
+    expect((screen.getByLabelText("Objectif 2") as HTMLInputElement).value).toBe("Prototyper");
   });
 });
 

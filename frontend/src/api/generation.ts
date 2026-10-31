@@ -25,6 +25,7 @@ import type {
   DocumentGenere,
   GenerationEcriture,
   GenerationSimulation,
+  SyntheseCcGeneration,
   TypeClientGeneration,
 } from "../types/api";
 import { api } from "./client";
@@ -67,6 +68,14 @@ export function enregistrerAcompte(corps: AcompteGeneration) {
  */
 export function enregistrerTypeClient(corps: TypeClientGeneration) {
   return api.post<ApercuGeneration>("/api/v1/generation/type-client", corps);
+}
+
+/**
+ * GEN-20 — enregistre la description et les objectifs d'une convention cadre AVANT la
+ * génération, et rend l'aperçu recalculé de la même cible, comme le type de client.
+ */
+export function enregistrerSyntheseCc(corps: SyntheseCcGeneration) {
+  return api.post<ApercuGeneration>("/api/v1/generation/synthese-cc", corps);
 }
 
 /**

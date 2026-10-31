@@ -23,6 +23,7 @@ from app.schemas.generation import (
     DemandeIntervenantOut,
     DemandeLivrableOut,
     DemandeOut,
+    DemandeSyntheseCcOut,
     DemandeTypeClientOut,
     DocumentConcerneOut,
     DonneeManquanteOut,
@@ -38,6 +39,7 @@ from app.services.generation.demandes import (
     DemandeLivrable,
     DemandeLivrables,
     DemandePhases,
+    DemandeSyntheseCc,
     DemandeTypeClient,
 )
 from app.services.generation.preparation import Apercu, Regeneration
@@ -68,6 +70,7 @@ _SORTIES_DEMANDES: dict[type, type[BaseModel]] = {
     DemandeIntervenant: DemandeIntervenantOut,
     DemandeLivrable: DemandeLivrableOut,
     DemandeTypeClient: DemandeTypeClientOut,
+    DemandeSyntheseCc: DemandeSyntheseCcOut,
     DemandeAcompte: DemandeAcompteOut,
     DemandePhases: DemandePhasesOut,
     DemandeLivrables: DemandeLivrablesOut,
