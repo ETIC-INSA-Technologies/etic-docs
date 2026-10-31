@@ -192,7 +192,9 @@ describe("liste des balises", () => {
     );
 
     const autre = screen.getByText("{{prenom_client}}").closest("tr")!;
-    expect(within(autre).getByText("—")).toBeDefined();
+    // Aucun type ne l'emploie : elle ne remplit rien, la liste le signale.
+    expect(within(autre).getByText("Employée par aucun type")).toBeDefined();
+    expect(within(ligne).queryByText("Employée par aucun type")).toBeNull();
     expect(within(autre).queryByText(/propriété HubSpot/)).toBeNull();
   });
 

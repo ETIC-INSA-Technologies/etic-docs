@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { ChampRecherche } from "../components/ChampRecherche";
@@ -185,8 +186,15 @@ function LigneBalise({
       </Td>
       <Td className="whitespace-nowrap text-muted">{balise.format_libelle}</Td>
       <Td>
-        {codesTypes.length === 0 ? (
-          <span className="text-muted">—</span>
+        {/* Par les identifiants, servis avec la balise : les codes attendent la liste des types,
+            et le badge ne doit pas paraître le temps qu'elle arrive. */}
+        {balise.types_document_ids.length === 0 ? (
+          <Badge
+            ton="warn"
+            title="Aucun type de document ne l'emploie : elle ne remplit aucun document."
+          >
+            Employée par aucun type
+          </Badge>
         ) : (
           <span className="flex flex-wrap gap-1">
             {codesTypes.map((code) => (
