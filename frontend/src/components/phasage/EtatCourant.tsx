@@ -155,4 +155,4 @@ function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
   );
 }
 
-const ENTETES_ECART = ["Phasage déposé", "Transaction HubSpot"] as const;
+const ENTETES_ECART = ["Transaction HubSpot", "Phasage déposé"] as const;

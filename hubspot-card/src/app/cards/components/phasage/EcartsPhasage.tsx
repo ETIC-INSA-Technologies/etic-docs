@@ -62,7 +62,7 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
             <TableauEcart
               lignes={ecart.comparaison}
               colonneDonnee={false}
-              entetes={['Phasage déposé', 'Transaction HubSpot']}
+              entetes={['Transaction HubSpot', 'Phasage déposé']}
             />
             <Text>{ecart.consigne}</Text>
           </Flex>

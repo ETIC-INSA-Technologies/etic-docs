@@ -648,10 +648,12 @@ describe("incohérences sur la page d'une étude", () => {
 
     expect(await screen.findByText("Étude incohérente avec sa transaction HubSpot")).toBeDefined();
     expect(screen.getByText(/Corrigez le nom de la transaction dans HubSpot/)).toBeDefined();
-    // L'écart se lit côte à côte : ETIC Docs d'un côté, HubSpot de l'autre.
+    // L'écart se lit côte à côte : HubSpot à gauche, ETIC Docs à droite.
+    const entetes = screen.getAllByRole("columnheader").map((cellule) => cellule.textContent);
+    expect(entetes.slice(-2)).toEqual(["HubSpot", "ETIC Docs"]);
     const ligne = screen.getByRole("row", { name: /Identifiant/ });
-    expect(within(ligne).getByText("0421")).toBeDefined();
-    expect(within(ligne).getByText("0422")).toBeDefined();
+    const valeurs = within(ligne).getAllByRole("cell").map((cellule) => cellule.textContent);
+    expect(valeurs).toEqual(["0422", "0421"]);
     // La resynchronisation est ce qui lève l'incohérence une fois HubSpot corrigé :
     // l'écran ne doit pas la bloquer.
     const resync = screen.getByRole("button", { name: "Resynchroniser depuis HubSpot" });

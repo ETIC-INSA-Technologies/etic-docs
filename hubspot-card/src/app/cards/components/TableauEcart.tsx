@@ -1,6 +1,6 @@
 /**
- * Tableau d'écart entre ce que porte ETIC Docs et ce que porte HubSpot : une ligne par donnée
- * qui se compare, libellés et valeurs rédigés par le serveur (`LigneComparaison`).
+ * Tableau d'écart entre ce que porte HubSpot (à gauche) et ce que porte ETIC Docs : une ligne
+ * par donnée qui se compare, libellés et valeurs rédigés par le serveur (`LigneComparaison`).
  */
 
 import {
@@ -23,14 +23,14 @@ interface ProprietesTableauEcart {
   lignes: LigneEcart[];
   /** Colonne de la donnée comparée ; à omettre quand un titre la nomme déjà. */
   colonneDonnee?: boolean;
-  /** En-têtes des deux colonnes de valeurs (ETIC Docs, HubSpot par défaut). */
+  /** En-têtes des deux colonnes de valeurs, HubSpot d'abord (HubSpot, ETIC Docs par défaut). */
   entetes?: [string, string];
 }
 
 export function TableauEcart({
   lignes,
   colonneDonnee = true,
-  entetes = ['ETIC Docs', 'HubSpot'],
+  entetes = ['HubSpot', 'ETIC Docs'],
 }: ProprietesTableauEcart) {
   if (lignes.length === 0) {
     return null;
@@ -52,8 +52,8 @@ export function TableauEcart({
                 <Text format={{ fontWeight: 'demibold' }}>{ligne.libelle}</Text>
               </TableCell>
             ) : null}
-            <TableCell>{ligne.etic_docs}</TableCell>
             <TableCell>{ligne.hubspot}</TableCell>
+            <TableCell>{ligne.etic_docs}</TableCell>
           </TableRow>
         ))}
       </TableBody>

@@ -1,18 +1,19 @@
 import type { LigneComparaison } from "../types/api";
 
 /**
- * Une incohérence telle qu'elle se lit : ce qui se compare côte à côte (ETIC Docs / HubSpot),
+ * Une incohérence telle qu'elle se lit : ce qui se compare côte à côte (HubSpot / ETIC Docs),
  * puis le message — les constats sans contrepartie, et la conduite à tenir. Tout est rédigé par
  * le serveur — libellés, montants, dates : rien n'est reformaté ici.
  */
 export function EcartIncoherence({
   comparaison,
   message,
-  entetes = ["ETIC Docs", "HubSpot"],
+  entetes = ["HubSpot", "ETIC Docs"],
 }: {
   comparaison: LigneComparaison[];
   message: string;
-  /** Nom des deux côtés : un écart d'analyse oppose le phasage déposé à la transaction. */
+  /** Nom des deux côtés, HubSpot à gauche : un écart d'analyse oppose la transaction au phasage
+   *  déposé. */
   entetes?: readonly [string, string];
 }) {
   return (
@@ -38,8 +39,8 @@ export function EcartIncoherence({
                 <th scope="row" className="pr-4 text-left font-medium text-ink">
                   {ligne.libelle}
                 </th>
-                <td className="pr-4 text-ink">{ligne.etic_docs}</td>
-                <td className="text-ink">{ligne.hubspot}</td>
+                <td className="pr-4 text-ink">{ligne.hubspot}</td>
+                <td className="text-ink">{ligne.etic_docs}</td>
               </tr>
             ))}
           </tbody>
