@@ -29,6 +29,7 @@ import re
 import zlib
 from typing import Any
 
+from app.integrations.docs_slides import MASQUE_REVISION
 from tests.faux_docs_slides_structure import (
     RequeteRefuseeError,
     analyser_masque,
@@ -127,12 +128,13 @@ class FauxServiceDrive:
         """Le fichier de cet identifiant, **modifiable en place**, ou `None` s'il est inconnu."""
         return next((f for f in self.fichiers if f["id"] == identifiant), None)
 
-    def version(self, identifiant: str) -> str:
-        """`version` d'un fichier, telle que `files().get` la rend : tirée de son contenu.
+    def revision(self, identifiant: str) -> str:
+        """`revisionId` d'un Google Docs ou Slides, tel que `documents.get` /
+        `presentations.get` le rend : tiré de son contenu.
 
-        Le vrai Drive l'incrémente à chaque modification. Tirée ici du texte et de la structure
-        au moment de la lecture, elle change aussi quand un test réécrit `textes` ou
-        `structures` à la main — pas seulement après un `batchUpdate` —, et le cache de
+        Le vrai Google le change dès l'enregistrement d'une modification. Tiré ici du texte et
+        de la structure au moment de la lecture, il change aussi quand un test réécrit `textes`
+        ou `structures` à la main — pas seulement après un `batchUpdate` —, et le cache de
         l'analyse des templates ne sert jamais un contenu périmé.
         """
         contenu = json.dumps(
@@ -305,8 +307,7 @@ class _FauxFichiers:
         identifiant = kw.get("fileId")
         for fichier in self._service.fichiers:
             if fichier["id"] == identifiant:
-                version = self._service.version(str(identifiant))
-                return _Requete(self._service, {"trashed": False, **fichier, "version": version})
+                return _Requete(self._service, {"trashed": False, **fichier})
         identifiant = str(identifiant)
         cle = self._service._dossier(identifiant)
         jete = cle is None and identifiant in self._service.dossiers_corbeille
@@ -513,13 +514,14 @@ class _FauxDocuments:
             structure = structure_par_defaut(texte, document_=self._cle == "documentId")
         if structure is not None:
             rendu = copy.deepcopy(structure)
-            return _Requete(drive, filtrer(rendu, analyser_masque(masque)) if masque else rendu)
-        emplacement = self._service.emplacements.get(identifiant)
-        if self._cle == "documentId":
-            structure = _structure_document(identifiant, texte, emplacement or "corps")
         else:
-            structure = _structure_presentation(identifiant, texte, emplacement or "forme")
-        return _Requete(drive, structure)
+            emplacement = self._service.emplacements.get(identifiant)
+            if self._cle == "documentId":
+                rendu = _structure_document(identifiant, texte, emplacement or "corps")
+            else:
+                rendu = _structure_presentation(identifiant, texte, emplacement or "forme")
+        rendu = {**rendu, "revisionId": drive.revision(identifiant)}
+        return _Requete(drive, filtrer(rendu, analyser_masque(masque)) if masque else rendu)
 
     def batchUpdate(self, **kw: Any) -> _Requete:  # noqa: N802 - nom imposé par l'API Google
         drive = self._service.drive
@@ -716,6 +718,12 @@ def _structure_presentation(identifiant: str, texte: str, emplacement: str) -> d
             "notesPage": {"pageElements": [{"shape": {"text": contenu}}]}
         }
     return {"presentationId": identifiant, "slides": [diapositive]}
+
+
+def lecture_de_contenu(kw: dict[str, Any]) -> bool:
+    """Un `documents.get` / `presentations.get` qui lit le contenu — pas la seule révision
+    (`DocsSlidesClient.revision`), demandée avant chaque examen de template."""
+    return kw.get("fields") != MASQUE_REVISION
 
 
 def requete_en_panne(service: FauxServiceDrive, status: int) -> _Requete:

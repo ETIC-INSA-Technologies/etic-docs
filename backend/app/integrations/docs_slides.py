@@ -82,12 +82,21 @@ def est_template_supporte(mime_type: str) -> bool:
     return mime_type in MIMES_TEMPLATE_SUPPORTES
 
 
+#: Masque de `DocsSlidesClient.revision` : la révision seule.
+MASQUE_REVISION: Final[str] = "revisionId"
+
+
 @dataclass(frozen=True, slots=True)
 class LectureEntiere:
     """La réponse entière d'un `documents.get` ou `presentations.get` (`lire_entier`)."""
 
     mime_type: str
     reponse: Mapping[str, Any]
+
+    @property
+    def revision(self) -> str | None:
+        """Le `revisionId` de la réponse, entière ou masquée ; `None` s'il manque."""
+        return self.reponse.get("revisionId") or None
 
     @property
     def texte(self) -> str:
@@ -372,6 +381,26 @@ class DocsSlidesClient(ClientGoogle):
             raise ValueError(f"Type de template non lisible : {mime_type!r}")
         return await self._get(
             file_id, mime_type, lambda lu: lu, libelle="lire le texte d'un template"
+        )
+
+    async def revision(self, *, file_id: str, mime_type: str) -> str | None:
+        """Le `revisionId` d'un Google Docs ou Slides, sous masque : quelques octets.
+
+        Il change avec le contenu dès l'enregistrement : c'est lui qui indexe le cache de
+        l'analyse des templates (`types_document.examiner_template`). Google le dit opaque, et
+        libre de changer pour des raisons internes — au pire une relecture de trop : il ne sert
+        qu'à ce cache, et ne se conserve pas. `None` si la réponse n'en porte pas.
+
+        `ValueError` si le fichier n'est ni un Google Docs ni un Google Slides.
+        """
+        if mime_type not in self._APIS:
+            raise ValueError(f"Type de template non lisible : {mime_type!r}")
+        return await self._get(
+            file_id,
+            mime_type,
+            lambda lu: lu.revision,
+            libelle="lire la révision d'un template",
+            fields=MASQUE_REVISION,
         )
 
     async def _get[T](

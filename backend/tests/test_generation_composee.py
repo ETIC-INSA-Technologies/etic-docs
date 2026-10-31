@@ -24,7 +24,7 @@ from app.models import Document
 from app.services.resolution_balises import Resolution, neutraliser_balises
 from tests.aides import rattacher_balise
 from tests.faux_docs_slides_structure import document, paragraphe, tableau_docs
-from tests.faux_drive import requete_en_panne
+from tests.faux_drive import lecture_de_contenu, requete_en_panne
 from tests.faux_elements import FauxElements
 from tests.test_generation import (
     RACINE_DRIVE,
@@ -104,7 +104,11 @@ def _copie(drive_simule) -> str:
 
 
 def _lectures_structurees(drive_simule) -> list[dict[str, Any]]:
-    return [kw for nom, kw in drive_simule.appels if nom == "get.documentId" and kw.get("fields")]
+    return [
+        kw
+        for nom, kw in drive_simule.appels
+        if nom == "get.documentId" and kw.get("fields") and lecture_de_contenu(kw)
+    ]
 
 
 def _lectures(drive_simule) -> list[tuple[str, bool]]:
@@ -112,7 +116,7 @@ def _lectures(drive_simule) -> list[tuple[str, bool]]:
     return [
         (kw["documentId"], bool(kw.get("fields")))
         for nom, kw in drive_simule.appels
-        if nom == "get.documentId"
+        if nom == "get.documentId" and lecture_de_contenu(kw)
     ]
 
 

@@ -1239,6 +1239,37 @@ def test_adm03_un_retrait_non_controle_est_refuse(
     assert not MOTIF_INTERDIT.search(refus.value.message)
 
 
+def test_adm03_une_balise_otee_du_template_se_voit_et_se_retire_aussitot(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    """Le cache de l'analyse se règle sur la révision Docs, à jour dès l'enregistrement — pas
+    sur la version Drive, publiée plusieurs minutes plus tard : la comparaison et le contrôle du
+    retrait voient aussitôt la balise que l'admin vient d'ôter du template."""
+    type_document = make_type_document(code="CX")
+    template = drive_simule.deposer_template(
+        "Modèle", racine=RACINE_DRIVE, texte="{{numero}} {{titre}}"
+    )
+    type_document.template_drive_file_id = template
+    db.commit()
+    rattacher_balise(db, type_document, "numero", "etude.numero")
+    titre = rattacher_balise(db, type_document, "titre", "etude.titre")
+    db.commit()
+
+    def cles() -> list[str]:
+        reponse = client.get(
+            f"{RACINE}/{type_document.id}/balises-template", headers=entetes_manage
+        )
+        return [cle["cle"] for cle in reponse.json()["cles"]]
+
+    assert cles() == ["numero", "titre"]
+    drive_simule.textes[template] = "{{titre}}"
+
+    assert cles() == ["titre"]
+    reponse = _choisir(client, entetes_manage, type_document, titre)
+
+    assert reponse.status_code == 200, reponse.text
+
+
 def test_adm03_un_template_disparu_ne_retient_aucune_balise(
     client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
 ):

@@ -824,15 +824,17 @@ domaine, ce qui est sans commune mesure avec le besoin.
   génération (GEN-17, GEN-18) rend l'aperçu recalculé au même prix, avec **une seule**
   resynchronisation HubSpot. Le premier appel d'un processus paie en plus la résolution des
   dossiers de l'arborescence (un `files.list`, et un `files.create` par niveau absent).
-- **Analyse des templates en cache** : le `files.get` du template demande aussi sa `version` —
-  monotone, changée par toute modification du fichier selon la référence Drive v3 ; ni
-  `modifiedTime`, réinscriptible par un client, ni `headRevisionId`, absent des fichiers Google
-  natifs. Ce que le `documents.get`/`presentations.get` en a tiré est gardé **par processus**
-  sous la clé `file_id|version|type MIME|cible` (5 min, 64 entrées). Un template inchangé ne coûte
-  donc que son `files.get` : un aperçu repris passe de deux appels à **un**, et la génération qui
-  le suit de quatre à **trois**. Un template modifié change de version et est relu dès l'examen
-  suivant. La **copie** n'est jamais en cache : sa lecture structurée a lieu à chaque génération
-  composée.
+- **Analyse des templates en cache** : chaque examen d'un template lit sa **révision** — un
+  `documents.get`/`presentations.get` sous masque `fields=revisionId`, de quelques octets. Ce que
+  la lecture entière en a tiré est gardé **par processus** sous la clé
+  `file_id|révision|type MIME|cible` (5 min, 64 entrées), la révision étant celle de la lecture
+  entière elle-même. Un template inchangé ne coûte donc que son `files.get` et cette lecture
+  masquée, au lieu de la lecture entière (plusieurs centaines de Ko) et de son analyse. La
+  révision change dès l'enregistrement d'une modification, et le template est relu à l'examen
+  suivant ; pas la `version` de Drive, qui ne suit l'édition d'un Google Docs qu'après plusieurs
+  minutes. Google la dit opaque et susceptible de changer pour des raisons internes : au pire, une
+  relecture de trop — elle ne sert qu'au cache, jamais conservée. La **copie** n'est jamais en
+  cache : sa lecture structurée a lieu à chaque génération composée.
 - **Ordre des gestes, et ce qu'il garantit** (NFR-06) : la copie du template est le **premier**
   geste irréversible, et tout échec postérieur la met à la corbeille. La corbeille du fichier
   **remplacé** (GEN-06) et celle du **PDF précédent** (GEN-05) viennent, elles, *après* le `commit`

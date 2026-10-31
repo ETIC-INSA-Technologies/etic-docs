@@ -42,7 +42,12 @@ from tests.conftest import (
     CHEMIN_CARTE_CONTEXTE,
     CHEMIN_ENTREPRISE_HUBSPOT,
 )
-from tests.faux_drive import MIME_PRESENTATION, erreur_http, requete_en_panne
+from tests.faux_drive import (
+    MIME_PRESENTATION,
+    erreur_http,
+    lecture_de_contenu,
+    requete_en_panne,
+)
 
 RACINE = "/api/v1/generation"
 SIMULATION = f"{RACINE}/simulation"
@@ -1038,13 +1043,15 @@ def test_gen04_une_balise_declaree_absente_du_template_retenu_n_est_pas_exigee(
 
 
 def _lectures_template(drive_simule, file_id: str) -> tuple[int, int]:
-    """`(files.get, documents.get + presentations.get)` reçus par ce fichier, à cet instant."""
+    """`(files.get, documents.get + presentations.get)` reçus par ce fichier, à cet instant —
+    lectures de contenu seulement, sans celles de la révision, qui précèdent chaque examen."""
     metadonnees = sum(1 for kw in drive_simule.parametres("get") if kw.get("fileId") == file_id)
     contenus = sum(
         1
         for nom, kw in drive_simule.appels
         if nom in ("get.documentId", "get.presentationId")
         and file_id in (kw.get("documentId"), kw.get("presentationId"))
+        and lecture_de_contenu(kw)
     )
     return metadonnees, contenus
 
@@ -1071,7 +1078,7 @@ def test_gen04_un_second_apercu_ne_relit_pas_un_template_inchange(
 def test_gen04_un_template_modifie_est_relu_des_l_apercu_suivant(
     client, entetes_manage, etude, type_ce, drive_simule
 ):
-    """La version Drive indexe le cache : le template modifié entre deux aperçus est relu, et
+    """La révision Docs indexe le cache : le template modifié entre deux aperçus est relu, et
     l'aperçu suivant annonce la balise qu'il vient de recevoir."""
     template = type_ce.template_drive_file_id
     assert _simuler(client, entetes_manage, etude, type_ce).json()["generation_possible"]
@@ -1082,6 +1089,19 @@ def test_gen04_un_template_modifie_est_relu_des_l_apercu_suivant(
     assert _lectures_template(drive_simule, template) == (2, 2)
     assert apercu["generation_possible"] is False
     assert [d["cle"] for d in apercu["donnees_manquantes"]] == ["ajoutee"]
+
+
+def test_gen04_un_template_sans_revision_est_relu_a_chaque_apercu(
+    client, entetes_manage, etude, type_ce, drive_simule, monkeypatch
+):
+    """Sans révision dans la réponse, rien ne dit que le template est inchangé : pas de cache."""
+    monkeypatch.setattr(drive_simule, "revision", lambda identifiant: "")
+    template = type_ce.template_drive_file_id
+
+    _simuler(client, entetes_manage, etude, type_ce)
+    _simuler(client, entetes_manage, etude, type_ce)
+
+    assert _lectures_template(drive_simule, template) == (2, 2)
 
 
 def test_gen03_une_generation_apres_l_apercu_ne_relit_que_les_metadonnees_du_template(

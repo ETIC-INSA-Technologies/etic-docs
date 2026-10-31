@@ -16,9 +16,7 @@ INT-03/04/05, NFR-03, NFR-07. Ce module :
 - **minimise les appels** : les identifiants de dossiers résolus sont mis en cache mémoire, et les
   métadonnées de documents sont servies depuis PostgreSQL, pas depuis Drive (INT-04). Ce cache et
   le verrou de création de dossiers n'ont d'effet que sur un client **partagé par le processus** :
-  `client_drive_partage()`, et non un `DriveClient()` neuf par requête. `fichier()` rend en plus
-  la `version` du fichier : c'est la clé du cache de l'analyse des templates
-  (`services/types_document.examiner_template`), qui épargne la relecture d'un template inchangé.
+  `client_drive_partage()`, et non un `DriveClient()` neuf par requête.
 
 **Moindre privilège (INT-05, NFR-03) — configuration humaine à faire côté Google :**
 
@@ -111,14 +109,9 @@ TAILLE_BLOC_OCTETS: Final[int] = 5 * 1024 * 1024
 #: Champs demandés à Drive — le strict nécessaire (moins de données, réponses plus légères).
 _CHAMPS_FICHIER: Final[str] = "id, name, mimeType, parents"
 
-#: Champs du `files.get` d'un fichier (`DriveClient.fichier`) : ceux d'un fichier, la corbeille,
-#: et la **version** — « a monotonically increasing version number for the file. This reflects
-#: every change made to the file on the server, even those not visible to the user » (référence
-#: Drive v3, `files`). Elle change donc à chaque modification d'un Google Docs ou Slides, et ne
-#: revient jamais en arrière : c'est elle qui indexe le cache de l'analyse des templates. Ni
-#: `modifiedTime`, qu'un client peut **réécrire** (`files.update`) et qui n'est donc pas
-#: monotone, ni `headRevisionId` ou les sommes de contrôle, absents des fichiers Google natifs.
-_CHAMPS_FICHIER_LU: Final[str] = f"{_CHAMPS_FICHIER}, trashed, version"
+#: Champs du `files.get` d'un fichier (`DriveClient.fichier`) : ceux d'un fichier et la
+#: corbeille. Ce qui dit qu'un template a changé n'est pas ici (`INTEGRATIONS.md` §3.3).
+_CHAMPS_FICHIER_LU: Final[str] = f"{_CHAMPS_FICHIER}, trashed"
 
 #: Propriété privée (`appProperties`) posée sur chaque copie, avec une valeur tirée au hasard
 #: pour **cette** copie : c'est elle, et non le nom, qui retrouve une copie dont l'appel a
@@ -152,20 +145,15 @@ class FichierDrive:
     parents: tuple[str, ...] = ()
     #: Fichier mis à la corbeille : toujours lisible par son identifiant, mais plus utilisable.
     corbeille: bool = False
-    #: Version Drive du fichier (chaîne, `int64` de l'API) — lue par `DriveClient.fichier`
-    #: seul, `None` ailleurs : sans elle, l'analyse d'un template n'est pas mise en cache.
-    version: str | None = None
 
     @classmethod
     def depuis_api(cls, brut: dict[str, Any]) -> FichierDrive:
-        version = brut.get("version")
         return cls(
             id=str(brut.get("id", "")),
             nom=str(brut.get("name", "")),
             mime_type=str(brut.get("mimeType", "")),
             parents=tuple(brut.get("parents") or ()),
             corbeille=bool(brut.get("trashed", False)),
-            version=str(version) if version else None,
         )
 
 

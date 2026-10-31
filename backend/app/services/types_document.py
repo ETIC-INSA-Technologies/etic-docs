@@ -1058,8 +1058,8 @@ class TemplateExamine:
     signatures: frozenset[str] = frozenset()
 
 
-#: Durée de vie d'une analyse de template en cache (`examiner_template`). La version Drive est
-#: dans la clé : un template modifié est relu dès l'examen suivant, quelle que soit la durée.
+#: Durée de vie d'une analyse de template en cache (`examiner_template`). La révision est dans
+#: la clé : un template modifié est relu dès l'examen suivant, quelle que soit la durée.
 #: Celle-ci ne borne que la mémoire, et couvre un parcours de la fenêtre de génération (type,
 #: désignation, acompte, correction, génération), qui examine 4 à 5 fois le même template.
 TTL_CACHE_TEMPLATES_SECONDES: Final[float] = 300.0
@@ -1070,10 +1070,11 @@ TAILLE_CACHE_TEMPLATES: Final[int] = 64
 
 #: Cache **par processus** de l'examen d'un template : balises ordinaires, rendus et constats,
 #: jamais le fichier (relu à chaque examen) ni la réponse brute de l'API. Clé :
-#: `<file_id>|<version>|<type MIME>|<cible>`, soit tout ce dont l'examen dépend — le contenu du
-#: fichier (sa version), l'API qui le lit et la cible du type, que l'analyse des marqueurs
-#: reçoit. Un paramètre de plus passé à `formes_du_texte` ou à `_analyser` entre dans la clé.
-#: Les entrées ne sortent jamais telles quelles : `examiner_template` en rend une copie.
+#: `<file_id>|<révision>|<type MIME>|<cible>`, soit tout ce dont l'examen dépend — le contenu du
+#: fichier (sa révision, `DocsSlidesClient.revision`), l'API qui le lit et la cible du type,
+#: que l'analyse des marqueurs reçoit. Un paramètre de plus passé à `formes_du_texte` ou à
+#: `_analyser` entre dans la clé. Les entrées ne sortent jamais telles quelles :
+#: `examiner_template` en rend une copie.
 _cache_templates: CacheCourt[TemplateExamine] = CacheCourt(TAILLE_CACHE_TEMPLATES)
 
 
@@ -1082,11 +1083,11 @@ def vider_cache_templates() -> None:
     _cache_templates.vider()
 
 
-def _cle_cache_template(fichier: FichierDrive, cible: str) -> str | None:
-    """Clé du cache de l'examen de `fichier`, ou `None` sans version connue : pas de cache."""
-    if not fichier.version:
+def _cle_cache_template(fichier: FichierDrive, revision: str | None, cible: str) -> str | None:
+    """Clé du cache de l'examen de `fichier`, ou `None` sans révision connue : pas de cache."""
+    if not revision:
         return None
-    return f"{fichier.id}|{fichier.version}|{fichier.mime_type}|{cible}"
+    return f"{fichier.id}|{revision}|{fichier.mime_type}|{cible}"
 
 
 def _analyser(
@@ -1133,37 +1134,35 @@ async def examiner_template(
     présentateur, que le relevé du texte ignore, et une diapositive conditionnelle n'a parfois
     aucune autre marque.
 
-    L'analyse est **mise en cache** sur la version Drive du fichier (`_cache_templates`) : un
+    L'analyse est **mise en cache** sur la révision du fichier (`_cache_templates`) : un
     template inchangé depuis l'examen précédent ne coûte que le `files.get` de
-    `template_remplissable`, qui a lieu de toute façon — présence, corbeille, type. Une
-    modification change la version, et le template est relu dès l'examen suivant. Ce qui est
-    rendu est une copie : le fichier est celui du `files.get` qui vient d'avoir lieu, et les
-    balises un dictionnaire neuf, qu'un appelant peut modifier sans toucher à l'entrée.
+    `template_remplissable`, qui a lieu de toute façon — présence, corbeille, type —, et la
+    lecture de sa révision, sous masque (`INTEGRATIONS.md` §3.3). Une modification change la
+    révision dès son enregistrement, et le template est relu dès l'examen suivant. Relu, il est
+    rangé sous la révision de **sa** lecture, pas sous celle lue juste avant : un
+    enregistrement entre les deux ne range pas un contenu sous une révision qui n'est pas la
+    sienne. Ce qui est rendu est une copie : le fichier est celui du `files.get` qui vient
+    d'avoir lieu, et les balises un dictionnaire neuf, qu'un appelant peut modifier sans
+    toucher à l'entrée.
     """
     fichier = await template_remplissable(type_document, type_contrat=type_contrat, drive=drive)
+    client_docs = docs_slides or client_docs_slides_partage()
+    mime_type = str(fichier.mime_type)
     cible = type_document.cible
-    cle = _cle_cache_template(fichier, cible)
+    revision = await client_docs.revision(file_id=fichier.id, mime_type=mime_type)
+    cle = _cle_cache_template(fichier, revision, cible)
     examine = None if cle is None else _cache_templates.lire(cle)
     if examine is None:
-        examine = await _lire_et_analyser(fichier, cible, docs_slides)
-        if cle is not None:
+        lu = await client_docs.lire_entier(file_id=fichier.id, mime_type=mime_type)
+        examine = await run_in_threadpool(_examiner_lecture, fichier, cible, lu)
+        if (cle := _cle_cache_template(fichier, lu.revision, cible)) is not None:
             _cache_templates.ecrire(cle, examine, TTL_CACHE_TEMPLATES_SECONDES)
     return replace(examine, fichier=fichier, formes=dict(examine.formes))
 
 
-async def _lire_et_analyser(
-    fichier: FichierDrive, cible: str, docs_slides: DocsSlidesClient | None
-) -> TemplateExamine:
-    """Le template lu entier et analysé — l'examen sans cache (`examiner_template`). Le relevé
-    et l'analyse, du calcul pur, tournent hors de la boucle d'événements (`_examiner_lecture`).
-    """
-    client_docs = docs_slides or client_docs_slides_partage()
-    lu = await client_docs.lire_entier(file_id=fichier.id, mime_type=str(fichier.mime_type))
-    return await run_in_threadpool(_examiner_lecture, fichier, cible, lu)
-
-
 def _examiner_lecture(fichier: FichierDrive, cible: str, lu: LectureEntiere) -> TemplateExamine:
-    """Balises ordinaires et marqueurs de rendu d'un template lu entier (`_lire_et_analyser`)."""
+    """Balises ordinaires et marqueurs de rendu d'un template lu entier (`examiner_template`).
+    Du calcul pur, qui tourne hors de la boucle d'événements."""
     mime_type = str(fichier.mime_type)
     formes = resolution_balises.formes_du_texte(lu.texte)
     signatures = marqueurs.roles_signature(formes)
