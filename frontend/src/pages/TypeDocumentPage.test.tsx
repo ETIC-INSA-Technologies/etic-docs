@@ -240,7 +240,7 @@ describe("page d'un type de document", () => {
     expect(screen.queryByLabelText("Bon de commande (BC)")).toBeNull();
   });
 
-  it("ouvre le template choisi et le dossier des templates dans le Drive", async () => {
+  it("ouvre le template choisi dans le Drive", async () => {
     // Le nom du lien dit quel sélecteur il suit : il y en a un par contrat.
     const OUVRIR = "Ouvrir le template, Template pour tous les contrats";
     simulerApi(MEMBRE_MANAGE, routes());
@@ -248,9 +248,8 @@ describe("page d'un type de document", () => {
 
     const ouvrir = await screen.findByRole("link", { name: OUVRIR });
     expect(ouvrir.getAttribute("href")).toBe("https://drive.google.com/open?id=DRIVE-DOC-CE");
-    expect(
-      (await screen.findByRole("link", { name: "Dossier des templates" })).getAttribute("href"),
-    ).toBe(DOSSIER_TEMPLATES);
+    // Le dossier des templates s'ouvre depuis la liste des types, pas d'ici.
+    expect(screen.queryByRole("link", { name: "Dossier des templates" })).toBeNull();
 
     // Le lien suit le choix, avant même l'enregistrement.
     const champ = screen.getByLabelText<HTMLSelectElement>("Template pour tous les contrats");
