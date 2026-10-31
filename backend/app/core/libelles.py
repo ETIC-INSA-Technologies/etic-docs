@@ -193,6 +193,7 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
         "json_divergent": "JSON d'étude corrigé, divergent de HubSpot",
         "phasage_incoherent": "Phasage incohérent",
         "livrables_a_rattacher": "Livrables à rattacher",
+        "montant_incoherent": "Montant de la transaction incohérent",
     }
 )
 

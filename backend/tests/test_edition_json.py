@@ -226,8 +226,16 @@ def test_met17_un_montant_modifie_est_annonce_puis_liste_puis_leve(
     annonce = _simuler(client, entetes_manage, etude.id, corrige)
     assert annonce.status_code == 200, annonce.text
     prevues = annonce.json()["incoherences_prevues"]
-    assert [p["nature"] for p in prevues] == ["json_divergent"]
+    # Le montant ne vaut plus non plus le total signé plus les frais (§15.37).
+    assert [p["nature"] for p in prevues] == ["json_divergent", "montant_incoherent"]
     assert prevues[0]["details"]["champs"] == ["transaction.montant"]
+    assert prevues[1]["comparaison"] == [
+        {
+            "libelle": "Montant de la transaction",
+            "etic_docs": "13 790,00 €",
+            "hubspot": "9 000,00 €",
+        }
+    ]
     # L'écart se montre valeur contre valeur, pas seulement par le nom du champ.
     assert prevues[0]["comparaison"] == [
         {
@@ -242,12 +250,13 @@ def test_met17_un_montant_modifie_est_annonce_puis_liste_puis_leve(
     assert _ouvertes(client, entetes_manage, etude.id) == []
 
     assert _editer(client, entetes_manage, etude.id, corrige).status_code == 200
-    ouvertes = _ouvertes(client, entetes_manage, etude.id)
-    assert [inc["nature"] for inc in ouvertes] == ["json_divergent"]
-    assert ouvertes[0]["etude_numero"] == "0421"
+    ouvertes = {inc["nature"]: inc for inc in _ouvertes(client, entetes_manage, etude.id)}
+    assert ouvertes.keys() == {"json_divergent", "montant_incoherent"}
+    assert ouvertes["json_divergent"]["etude_numero"] == "0421"
     # Ce qui a été annoncé avant confirmation est mot pour mot ce qui est listé.
-    assert ouvertes[0]["comparaison"] == prevues[0]["comparaison"]
-    assert ouvertes[0]["message"] == prevues[0]["message"]
+    for prevue in prevues:
+        assert ouvertes[prevue["nature"]]["comparaison"] == prevue["comparaison"]
+        assert ouvertes[prevue["nature"]]["message"] == prevue["message"]
 
     reprise = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
 
@@ -351,7 +360,8 @@ def test_met17_corriger_la_correction_leve_l_incoherence_sans_resynchronisation(
         ).status_code
         == 200
     )
-    assert len(_ouvertes(client, entetes_manage, etude.id)) == 1
+    # Divergent de HubSpot, et différent du total signé plus les frais (§15.37).
+    assert len(_ouvertes(client, entetes_manage, etude.id)) == 2
 
     assert _editer(client, entetes_manage, etude.id, lu).status_code == 200
 
@@ -706,6 +716,36 @@ def test_gen16_hubspot_indisponible_n_empeche_pas_les_controles_de_rattachement_
     (entree,) = evenements_audit(db, action="json.edition")
     assert entree.details["coherence_verifiee"] is False
     assert entree.details["incoherences"] == ["phasage_incoherent"]
+
+
+def test_15_37_hubspot_indisponible_n_empeche_pas_le_controle_du_montant(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+) -> None:
+    """Le montant se juge sur le seul JSON : sans HubSpot, il s'annonce, s'ouvre, et une
+    correction qui le rétablit le lève."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(statut_http=500)
+    contacts_hubspot(statut_http=500)
+    montants = {
+        "total_signe_sans_frais": 12300.0,
+        "montant_frais_gestion": 1360.0,
+        "montant_eco_participation": 130.0,
+    }
+    faux = {"transaction": {**montants, "montant": 9000.0}}
+
+    simulation = _simuler(client, entetes_manage, etude.id, faux)
+
+    assert [p["nature"] for p in simulation.json()["incoherences_prevues"]] == [
+        "montant_incoherent"
+    ]
+    assert _editer(client, entetes_manage, etude.id, faux).status_code == 200
+    assert [i["nature"] for i in _ouvertes(client, entetes_manage, etude.id)] == [
+        "montant_incoherent"
+    ]
+
+    juste = {"transaction": {**montants, "montant": 13790.0}}
+    assert _editer(client, entetes_manage, etude.id, juste).status_code == 200
+    assert _ouvertes(client, entetes_manage, etude.id) == []
 
 
 @pytest.mark.usefixtures("_transaction_vide")

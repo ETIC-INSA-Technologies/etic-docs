@@ -23,9 +23,11 @@ from app.auth.deps import Principal
 from app.core.errors import AppError
 from app.integrations.base import IntegrationError
 from app.models import Incoherence
-from app.services import etudes_json
+from app.services import etudes_json, incoherences, synchronisation_action
+from app.services.redaction_incoherences import rediger
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_RESYNC
+from tests.phasage_exemples import MONTANTS_CONCORDANTS
 
 CHEMIN_ADMIN = "/api/v1/etudes/{etude_id}/resynchroniser"
 
@@ -727,3 +729,111 @@ def test_un_frais_fixe_depuis_la_carte_prime_et_survit_a_la_resynchronisation(
     }
     assert reprise["transaction"]["montant_frais_gestion"] == 2000.0
     assert reprise["transaction"]["montant_eco_participation"] == 40.0
+
+
+# --- Montant de la transaction (§15.37) --------------------------------------------------
+
+
+def _ouvertes(db: Session) -> list[Incoherence]:
+    db.expire_all()
+    return list(incoherences.ouvertes_pour_transaction(db, "DEAL-0421"))
+
+
+def test_15_37_un_montant_qui_ne_vaut_pas_total_et_frais_ouvre_une_incoherence(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, db: Session
+):
+    """La synchro aboutit, mais ouvre `montant_incoherent`, rédigée avec la somme attendue ; un
+    montant corrigé dans HubSpot la lève à la synchro suivante."""
+    etude = _preparer(client, entetes_manage, make_etude)
+    transaction_hubspot(proprietes={**MONTANTS_CONCORDANTS, "amount": "15000"})
+    contacts_hubspot()
+
+    assert _resynchroniser(client, entetes_manage, etude.id).status_code == 200
+
+    (ouverte,) = _ouvertes(db)
+    assert ouverte.nature == "montant_incoherent"
+    assert ouverte.details["valeurs"]["montant_transaction"]["etic_docs"] == 13790.0
+    assert ouverte.details["valeurs"]["montant_transaction"]["hubspot"] == 15000.0
+    redaction = rediger(ouverte.nature, ouverte.details)
+    assert [(ligne.etic_docs, ligne.hubspot) for ligne in redaction.comparaison] == [
+        ("13 790,00 €", "15 000,00 €")
+    ]
+    assert "le total signé sans frais (12 300,00 €)" in redaction.message
+    assert "« Montant »" in redaction.message
+
+    transaction_hubspot(proprietes=MONTANTS_CONCORDANTS)
+    assert _resynchroniser(client, entetes_manage, etude.id).status_code == 200
+
+    assert _ouvertes(db) == []
+
+
+@pytest.mark.parametrize(
+    ("proprietes", "attendue"),
+    [
+        # Arrondi des frais : moins d'un euro d'écart ne dit rien de faux.
+        ({**MONTANTS_CONCORDANTS, "amount": "13790.9"}, False),
+        ({**MONTANTS_CONCORDANTS, "amount": "13791.5"}, True),
+        # Une convention cadre n'a pas de montant : rien à comparer.
+        ({**MONTANTS_CONCORDANTS, "amount": ""}, False),
+        ({**MONTANTS_CONCORDANTS, "total_signe_sans_frais": ""}, False),
+    ],
+)
+def test_15_37_tolerance_et_montant_absent(
+    client,
+    entetes_manage,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+    db: Session,
+    proprietes,
+    attendue,
+):
+    etude = _preparer(client, entetes_manage, make_etude)
+    transaction_hubspot(proprietes=proprietes)
+    contacts_hubspot()
+
+    assert _resynchroniser(client, entetes_manage, etude.id).status_code == 200
+
+    assert ("montant_incoherent" in {i.nature for i in _ouvertes(db)}) is attendue
+
+
+def test_15_37_des_frais_fixes_depuis_la_carte_entrent_dans_la_somme(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, db: Session
+):
+    """Les frais comparés sont ceux que les documents impriment : fixés depuis la carte, ils
+    priment sur la transaction, et un montant qui ne les suit pas est incohérent."""
+    etude = _preparer(client, entetes_manage, make_etude)
+    transaction_hubspot(proprietes=MONTANTS_CONCORDANTS)
+    contacts_hubspot()
+    lu = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
+
+    saisi = _editer(
+        client,
+        entetes_manage,
+        etude.id,
+        {**lu, "frais_saisis": {"montant_frais_gestion": 2000, "montant_eco_participation": 130}},
+    )
+
+    assert saisi.status_code == 200, saisi.text
+    assert _resynchroniser(client, entetes_manage, etude.id).status_code == 200
+
+    (ouverte,) = _ouvertes(db)
+    assert ouverte.nature == "montant_incoherent"
+    assert ouverte.details["valeurs"]["montant_transaction"]["etic_docs"] == 14430.0
+
+
+@pytest.mark.parametrize(
+    ("action", "refusee"),
+    [
+        (synchronisation_action.ACTION_GENERATION, True),
+        (synchronisation_action.ACTION_RETRIBUTION, True),
+        (synchronisation_action.ACTION_IMPORT, True),
+        # Des frais mal fixés la causent : les refixer doit rester possible.
+        (synchronisation_action.ACTION_FRAIS, False),
+        (synchronisation_action.ACTION_PHASAGE, False),
+        (synchronisation_action.ACTION_CORRECTION, False),
+        (synchronisation_action.ACTION_APERCU, False),
+    ],
+)
+def test_15_37_un_montant_incoherent_refuse_la_generation_pas_les_frais(action, refusee):
+    assert synchronisation_action.refuse("montant_incoherent", action) is refusee

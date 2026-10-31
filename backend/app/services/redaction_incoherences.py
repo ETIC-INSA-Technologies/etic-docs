@@ -28,6 +28,7 @@ from app.core.constants import (
     CONTROLE_INTERVENANT_NON_ASSOCIE,
     CONTROLE_LIVRABLE_PVFR_ORPHELIN,
     CONTROLE_LIVRABLE_SANS_PHASE,
+    CONTROLE_MONTANT_TRANSACTION,
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
@@ -39,6 +40,7 @@ from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
+    INCOHERENCE_MONTANT_INCOHERENT,
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
@@ -351,6 +353,39 @@ _CONSIGNE_RATTACHEMENT: Final[str] = (
 )
 
 
+#: Composantes du montant (`coherence_json.COMPOSANTES_MONTANT`), avec l'article que la phrase
+#: demande — d'où une table, et non les libellés de `libelles.CHAMPS_JSON_ETUDE`.
+_COMPOSANTES_MONTANT: Final[Mapping[str, str]] = {
+    "total_signe_sans_frais": "le total signé sans frais",
+    "montant_frais_gestion": "les frais de gestion",
+    "montant_eco_participation": "l'éco-participation",
+}
+#: `amount` est une propriété standard de HubSpot, absente de `libelles.PROPRIETES_HUBSPOT`.
+_CONSIGNE_MONTANT: Final[str] = (
+    "Corrigez « Montant » ou « Total signé sans frais » de la transaction dans HubSpot, ou les "
+    "frais de l'étude depuis la carte (onglet « Trésorerie »)."
+)
+
+
+def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
+    """Le montant face à la somme qui le compose (§15.37), puis les deux façons de corriger :
+    le montant dans HubSpot, ou les frais depuis la carte — ceux que le JSON retient. Un
+    épisode consigné sans ses valeurs se dit sans chiffres."""
+    paire = _valeurs(details, CONTROLE_MONTANT_TRANSACTION) or {}
+    composantes = paire.get("composantes")
+    if not isinstance(composantes, Mapping):
+        constat = "Le montant de la transaction ne vaut pas le total signé plus les frais."
+        return Redaction([], f"{constat} {_CONSIGNE_MONTANT}")
+    libelle = libelles.libelle(libelles.CHAMPS_JSON_ETUDE, "transaction.montant")
+    ligne = _ligne(libelle, _montant(paire.get("etic_docs")), _montant(paire.get("hubspot")))
+    termes = [
+        f"{texte} ({_montant(composantes.get(champ)) or NON_RENSEIGNE})"
+        for champ, texte in _COMPOSANTES_MONTANT.items()
+    ]
+    constat = f"Le montant de la transaction devrait valoir {termes[0]}, plus {_et(termes[1:])}."
+    return Redaction([ligne], f"{constat} {_CONSIGNE_MONTANT}")
+
+
 def livrable_cite(livrable: Mapping[str, Any]) -> str:
     """`L2 « Maquette »` : le numéro du livrable (sa position, MET-20) et son nom."""
     nom = livrable.get("nom")
@@ -634,6 +669,8 @@ def rediger(
         return _phasage_incoherent(details)
     if nature == INCOHERENCE_LIVRABLES_A_RATTACHER:
         return _livrables_a_rattacher(details)
+    if nature == INCOHERENCE_MONTANT_INCOHERENT:
+        return _montant_incoherent(details)
     if nature == INCOHERENCE_NUMERO_DIVERGENT:
         return _numero_divergent(details)
     return _type_contradictoire(details)

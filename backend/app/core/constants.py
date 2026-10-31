@@ -63,6 +63,10 @@ INCOHERENCE_PHASAGE_INCOHERENT: Final[str] = "phasage_incoherent"
 # regeneration de ce document, jamais les actions de MET-10. Un livrable sans phase n'en est
 # plus (2026-10-20) : c'est un controle de `phasage_incoherent`, bloquant.
 INCOHERENCE_LIVRABLES_A_RATTACHER: Final[str] = "livrables_a_rattacher"
+# `montant_incoherent` (2026-10-31, §15.37) : le montant du bloc `transaction` ne vaut pas le
+# total signe sans frais plus les frais effectifs. Bloquante pour la generation, mais pas pour
+# la fixation des frais, qui la repare.
+INCOHERENCE_MONTANT_INCOHERENT: Final[str] = "montant_incoherent"
 NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_NUMERO_DIVERGENT,
@@ -71,6 +75,7 @@ NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
+    INCOHERENCE_MONTANT_INCOHERENT,
 )
 
 # Champs du JSON d'etude dont HubSpot fait foi (§5.4.1), cites par une incoherence
@@ -112,6 +117,10 @@ CONTROLES_PHASAGE: Final[tuple[str, ...]] = (
 # Controle cite par une incoherence `livrables_a_rattacher` (MET-20) : un PVFR designe un
 # livrable que le JSON ne porte plus — declare ici, controle avec les documents de livrable.
 CONTROLE_LIVRABLE_PVFR_ORPHELIN: Final[str] = "livrable_pvfr_orphelin"
+
+# Controle cite par une incoherence `montant_incoherent` (§15.37) : `transaction.montant` =
+# `total_signe_sans_frais` + frais de gestion + eco-participation, frais effectifs du JSON.
+CONTROLE_MONTANT_TRANSACTION: Final[str] = "montant_transaction"
 
 # --- Analyse du phasage technique (cahier §5.6) -----------------------------------------
 # Etats d'une analyse (PHA-03), miroir du CHECK de `analyses_phasage.etat`. `en_cours` :

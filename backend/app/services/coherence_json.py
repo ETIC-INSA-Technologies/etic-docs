@@ -9,7 +9,7 @@ finirait par diverger sur un arrondi ou un format de date, et la resynchronisati
 lever l'incohérence qu'une correction avait ouverte. Ici, « resynchroniser » et « ne plus
 diverger » sont la même égalité.
 
-Trois natures d'incohérence en sortent (§5.1.1) :
+Quatre natures d'incohérence en sortent (§5.1.1) :
 
 - `json_divergent` — un bloc de provenance HubSpot corrigé par un administrateur (MET-17) ne
   correspond plus à la transaction : montants, dates, personnes. Elle se lève d'elle-même dès
@@ -22,7 +22,9 @@ Trois natures d'incohérence en sortent (§5.1.1) :
   (GEN-16, 2026-10-20) ;
 - `livrables_a_rattacher` — un document de livrable désigne un livrable que le JSON ne porte
   plus (MET-20). Sans HubSpot, et **non bloquante** : elle ne refuse que la régénération de
-  l'orphelin.
+  l'orphelin ;
+- `montant_incoherent` — le montant de la transaction ne vaut pas le total signé sans frais
+  plus les frais effectifs (§15.37). Bloquante, sauf pour la fixation des frais qui la répare.
 
 Le module est **pur** : aucun accès base, aucune écriture. Les pourcentages de frais par
 défaut des Paramètres (ADM-04) lui sont passés par l'appelant, qui seul a la session.
@@ -44,11 +46,13 @@ from app.core.constants import (
     CONTROLE_INTERVENANT_NON_ASSOCIE,
     CONTROLE_LIVRABLE_PVFR_ORPHELIN,
     CONTROLE_LIVRABLE_SANS_PHASE,
+    CONTROLE_MONTANT_TRANSACTION,
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
+    INCOHERENCE_MONTANT_INCOHERENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
     PROPRIETE_NB_JEH,
     PROPRIETE_PRIX_TOTAL,
@@ -674,7 +678,8 @@ def constats(
             )
         )
 
-    phasage = _constat_phasage(
+    phasage = _constat(
+        INCOHERENCE_PHASAGE_INCOHERENT,
         etude,
         {
             **controles_phasage_en_echec(payload, proprietes, contacts),
@@ -683,18 +688,21 @@ def constats(
     )
     if phasage is not None:
         resultat.append(phasage)
+    montant = constat_montant(payload, etude=etude)
     return [
         *resultat,
         *constats_livrables(payload, etude=etude, documents_livrable=documents_livrable),
+        *([montant] if montant is not None else []),
     ]
 
 
-def _constat_phasage(etude: Etude, controles: Mapping[str, Any]) -> Constat | None:
-    """L'incohérence `phasage_incoherent` des contrôles en échec, `None` s'il n'y en a aucun."""
+def _constat(nature: str, etude: Etude, controles: Mapping[str, Any]) -> Constat | None:
+    """L'incohérence `nature` des contrôles en échec, nommés dans ses détails ; `None` s'il n'y
+    en a aucun."""
     if not controles:
         return None
     return Constat(
-        nature=INCOHERENCE_PHASAGE_INCOHERENT,
+        nature=nature,
         etude_id=etude.id,
         details={"numero": etude.numero, "controles": list(controles), "valeurs": dict(controles)},
     )
@@ -706,7 +714,20 @@ def constat_rattachement(payload: Mapping[str, Any], *, etude: Etude) -> Constat
 
     Pour une écriture qui n'a pas pu relire la transaction (`etudes_json._lire_pour_coherence`) :
     les contrôles avec HubSpot sont sautés, ceux-là ne dépendent que du payload."""
-    return _constat_phasage(etude, controles_rattachement_en_echec(payload))
+    return _constat(INCOHERENCE_PHASAGE_INCOHERENT, etude, controles_rattachement_en_echec(payload))
+
+
+def constats_sans_hubspot(payload: Mapping[str, Any], *, etude: Etude) -> list[Constat]:
+    """Ce que le payload dit seul, sans la transaction : rattachement à une phase (GEN-16) et
+    montant (§15.37). Pour une écriture qui n'a pas pu relire la transaction."""
+    return [
+        constat
+        for constat in (
+            constat_rattachement(payload, etude=etude),
+            constat_montant(payload, etude=etude),
+        )
+        if constat is not None
+    ]
 
 
 # --- Rattachement à une phase (GEN-16) : contrôles internes, bloquants ----------------------
@@ -823,13 +844,58 @@ def constats_livrables(
     if not orphelins:
         return []
     controles = {CONTROLE_LIVRABLE_PVFR_ORPHELIN: {"documents": orphelins}}
-    return [
-        Constat(
-            nature=INCOHERENCE_LIVRABLES_A_RATTACHER,
-            etude_id=etude.id,
-            details={"numero": etude.numero, "controles": list(controles), "valeurs": controles},
-        )
-    ]
+    constat = _constat(INCOHERENCE_LIVRABLES_A_RATTACHER, etude, controles)
+    return [constat] if constat is not None else []
+
+
+# --- Montant de la transaction (§15.37) : bloquant, sauf pour la fixation des frais --------
+
+
+#: Champs du bloc `transaction` dont `montant` est la somme (`PROPRIETES_MONTANTS`).
+COMPOSANTES_MONTANT: Final[tuple[str, ...]] = ("total_signe_sans_frais", *CHAMPS_FRAIS)
+
+
+def controles_montant_en_echec(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Contrôle `montant_transaction` : `transaction.montant` doit valoir
+    `total_signe_sans_frais` + frais de gestion + éco-participation, à `TOLERANCE_MINIMALE`
+    près — les frais tirés d'un pourcentage par défaut sont arrondis au centime chacun.
+
+    La relation est celle du portail (`PROPRIETES_MONTANTS`), appliquée aux frais **effectifs**
+    du JSON — fixés depuis la carte, propriété de la transaction ou défaut des Paramètres —,
+    puisque ce sont eux que les documents impriment à côté du montant. Sans phase requise : le
+    bloc `transaction` ne vient pas du phasage. Sauté dès qu'un des quatre montants manque —
+    une convention cadre n'a pas de montant, et un frais vide refuse déjà la génération
+    (GEN-04).
+
+    Valeurs : `etic_docs` est la somme recomposée, `hubspot` le montant de la transaction, et
+    `composantes` le détail de la somme, que le message cite.
+    """
+    bloc = payload.get("transaction")
+    if not isinstance(bloc, Mapping):
+        return {}
+    montant = bloc.get("montant")
+    composantes = {champ: bloc.get(champ) for champ in COMPOSANTES_MONTANT}
+    if not all(
+        isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+        for valeur in (montant, *composantes.values())
+    ):
+        return {}
+    somme = arrondir_montant(sum(composantes.values()))
+    if abs(montant - somme) <= TOLERANCE_MINIMALE:
+        return {}
+    return {
+        CONTROLE_MONTANT_TRANSACTION: {
+            "etic_docs": somme,
+            "hubspot": montant,
+            "composantes": composantes,
+        }
+    }
+
+
+def constat_montant(payload: Mapping[str, Any], *, etude: Etude) -> Constat | None:
+    """`montant_incoherent` du payload, sans HubSpot : `constats` l'établit avec les autres, et
+    la fixation des frais seule (`etudes_json.appliquer_frais`), qui la répare ou la cause."""
+    return _constat(INCOHERENCE_MONTANT_INCOHERENT, etude, controles_montant_en_echec(payload))
 
 
 #: Natures que `constats` sait établir : ce que l'appelant peut lever quand la liste est vide.
@@ -837,6 +903,7 @@ NATURES_JSON: Final[tuple[str, ...]] = (
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
+    INCOHERENCE_MONTANT_INCOHERENT,
 )
 
 #: Clé des détails d'un constat qui énumère ses écarts : champs divergents, contrôles en échec.
@@ -844,6 +911,7 @@ _CLES_ECARTS: Final[dict[str, str]] = {
     INCOHERENCE_JSON_DIVERGENT: "champs",
     INCOHERENCE_PHASAGE_INCOHERENT: "controles",
     INCOHERENCE_LIVRABLES_A_RATTACHER: "controles",
+    INCOHERENCE_MONTANT_INCOHERENT: "controles",
 }
 
 

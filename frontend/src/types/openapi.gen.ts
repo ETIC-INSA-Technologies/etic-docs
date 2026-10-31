@@ -4400,7 +4400,7 @@ export interface components {
              * Nature
              * @enum {string}
              */
-            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher";
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher" | "montant_incoherent";
             /**
              * Nature Libelle
              * @description Nature telle qu'elle s'affiche (`core/libelles.py`).
@@ -4435,7 +4435,7 @@ export interface components {
              * Nature
              * @enum {string}
              */
-            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher";
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher" | "montant_incoherent";
             /**
              * Nature Libelle
              * @description Nature telle qu'elle s'affiche (`core/libelles.py`).

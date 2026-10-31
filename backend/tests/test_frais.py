@@ -229,3 +229,30 @@ def test_une_saisie_invalide_est_refusee(
     reponse = _fixer(requete_carte, entetes_write, etude, saisie, {"mode": "montant", "valeur": 30})
 
     assert reponse.status_code == 422, reponse.text
+
+
+def test_15_37_fixer_les_frais_ouvre_puis_leve_le_montant_incoherent(
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, db: Session
+):
+    """Le montant incohérent ne ferme pas la fixation des frais, et la fixation le réévalue
+    sur-le-champ : des frais qui cassent la somme l'ouvrent, des frais justes le lèvent."""
+    hubspot(amount="1200", frais_de_gestion="150", eco_participation="50")
+
+    def ouvertes() -> set[str]:
+        db.expire_all()
+        return {i.nature for i in db.query(Incoherence).filter(Incoherence.levee_at.is_(None))}
+
+    faux = {"mode": "montant", "valeur": 300}
+    assert _fixer(requete_carte, entetes_write, etude, faux, faux).status_code == 200
+    assert ouvertes() == {"montant_incoherent"}
+
+    juste = _fixer(
+        requete_carte,
+        entetes_write,
+        etude,
+        {"mode": "montant", "valeur": 150},
+        {"mode": "montant", "valeur": 50},
+    )
+
+    assert juste.status_code == 200, juste.text
+    assert ouvertes() == set()

@@ -32,7 +32,9 @@ l'incohérence. Le dépôt d'un phasage passe par l'import d'un document (`docum
 qui se resynchronise au nom du phasage pour le seul type phasage technique. La rétribution et
 l'import de tout autre document restent refusés : ils produiraient ou classeraient un document
 sur un phasage faux. Toute autre nature ouverte refuse tout, phasage compris — elle dit que
-l'étude elle-même ne désigne plus la bonne transaction.
+l'étude elle-même ne désigne plus la bonne transaction —, sauf les deux natures portées par le
+JSON seul : `livrables_a_rattacher` (ci-dessous) et `montant_incoherent` (§15.37), qui laisse
+ouverts la fixation des frais, le phasage et les fenêtres de la génération.
 
 **Exception de la fenêtre de génération** (GEN-17, décision de Lino du 2026-10-19). Le JSON
 fait foi ; un JSON qui ne concorde pas avec HubSpot — total des JEH facturés, prix total,
@@ -82,7 +84,11 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core import libelles
-from app.core.constants import INCOHERENCE_LIVRABLES_A_RATTACHER, INCOHERENCE_PHASAGE_INCOHERENT
+from app.core.constants import (
+    INCOHERENCE_LIVRABLES_A_RATTACHER,
+    INCOHERENCE_MONTANT_INCOHERENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
+)
 from app.core.errors import AppError, conflict
 from app.integrations.hubspot import HubSpotClient
 from app.models import Incoherence
@@ -121,25 +127,27 @@ ACTIONS: Final[tuple[str, ...]] = (
     ACTION_SYNTHESE_CC,
 )
 
+#: Fenêtres de la génération qui écrivent ou servent le JSON sans générer (GEN-17, GEN-18,
+#: GEN-14, GEN-20) : elles réparent une incohérence, ou disent pourquoi la génération est refusée.
+ACTIONS_FENETRE_GENERATION: Final[frozenset[str]] = frozenset(
+    {ACTION_CORRECTION, ACTION_ACOMPTE, ACTION_APERCU, ACTION_TYPE_CLIENT, ACTION_SYNTHESE_CC}
+)
+
 #: **La** règle de MET-10 : nature d'incohérence → actions qu'elle, ouverte, ne refuse pas. Une
 #: nature absente refuse toutes les actions. Le phasage tolère sa propre incohérence, puisque
 #: c'est en le reprenant qu'on la corrige (2026-10-04) ; les fenêtres de la génération aussi
 #: (GEN-17, 2026-10-19) — sa correction la répare, son aperçu dit pourquoi la génération est
 #: refusée — un livrable ou un élément client sans phase compris (GEN-16, 2026-10-20). Un
 #: document dont le livrable a disparu ne refuse rien d'ici (MET-20) : seule sa régénération
-#: est refusée, en le nommant.
+#: est refusée, en le nommant. Un montant qui ne vaut pas le total signé plus les frais
+#: (§15.37) refuse la génération, la rétribution et l'import, mais pas la fixation des frais :
+#: des frais mal fixés la causent, et c'est en les refixant qu'on la corrige.
 ACTIONS_TOLERANTES: Final[dict[str, frozenset[str]]] = {
-    INCOHERENCE_PHASAGE_INCOHERENT: frozenset(
-        {
-            ACTION_PHASAGE,
-            ACTION_CORRECTION,
-            ACTION_ACOMPTE,
-            ACTION_APERCU,
-            ACTION_TYPE_CLIENT,
-            ACTION_SYNTHESE_CC,
-        }
-    ),
+    INCOHERENCE_PHASAGE_INCOHERENT: frozenset({ACTION_PHASAGE, *ACTIONS_FENETRE_GENERATION}),
     INCOHERENCE_LIVRABLES_A_RATTACHER: frozenset(ACTIONS),
+    INCOHERENCE_MONTANT_INCOHERENT: frozenset(
+        {ACTION_FRAIS, ACTION_PHASAGE, *ACTIONS_FENETRE_GENERATION}
+    ),
 }
 
 

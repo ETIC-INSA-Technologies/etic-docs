@@ -538,7 +538,7 @@ def test_pha04_un_prix_du_jeh_introuvable_est_un_ecart(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
     """Ni le phasage ni la transaction ne donnent le prix : en attente, rien n'est inventé."""
-    hubspot(proprietes={"total_signe_sans_frais": ""})
+    hubspot(proprietes={"total_signe_sans_frais": "", "amount": ""})
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
 
     _deposer(client, entetes_manage, etude)

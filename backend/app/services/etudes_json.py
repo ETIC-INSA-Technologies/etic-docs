@@ -65,6 +65,7 @@ from app.auth.deps import Principal
 from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
+    INCOHERENCE_MONTANT_INCOHERENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
 )
@@ -577,8 +578,9 @@ async def _lire_pour_coherence(
     **Aucune lecture ratée ne refuse une édition** (MET-17) : corriger le JSON est précisément
     ce qu'on veut pouvoir faire quand le CRM est en panne ou que la transaction est fausse. Le
     contrôle avec HubSpot est alors sauté et journalisé — « je ne sais pas » ne vaut ni
-    « c'est cohérent » ni « c'est incohérent ». Seuls les contrôles internes du rattachement à
-    une phase (GEN-16) restent joués (`_rattachement_sans_hubspot`), sans rien lever.
+    « c'est cohérent » ni « c'est incohérent ». Seuls les contrôles qui ne dépendent que du
+    payload — rattachement à une phase (GEN-16), montant (§15.37) — restent joués
+    (`_internes_sans_hubspot`).
     """
     # `return_exceptions` : les deux lectures partent ensemble, et un échec de l'une ne doit pas
     # laisser l'autre en vol avec une exception que personne ne relit (« Task exception was never
@@ -694,9 +696,9 @@ async def simuler_edition(
     )
     lecture = await _lire_pour_coherence(hubspot or HubSpotClient(), etude)
     if lecture is None:
-        # Sans la transaction, les seuls contrôles internes du rattachement (GEN-16), comme
-        # l'écriture qui suivrait (`_ecrire_edition`).
-        _, crees = _rattachement_crees(
+        # Sans la transaction, les seuls contrôles qui s'en passent (rattachement, montant),
+        # comme l'écriture qui suivrait (`_ecrire_edition`).
+        _, crees = _internes_crees(
             etude=etude,
             precedent=None if ligne is None else ligne.payload,
             charge=ecriture.charge,
@@ -847,9 +849,9 @@ def _ecrire_edition(
             apres=constats,
         )
     else:
-        # Transaction illisible : les contrôles internes du rattachement restent joués, comme
-        # pour la correction de la fenêtre de génération.
-        crees = _rattachement_sans_hubspot(
+        # Transaction illisible : les contrôles qui s'en passent restent joués, comme pour la
+        # correction de la fenêtre de génération.
+        crees = _internes_sans_hubspot(
             db, etude=etude, precedent=precedent, charge=ecriture.charge, request=request
         )
     natures = [constat.nature for constat in crees]
@@ -1386,7 +1388,7 @@ def _ecrire_correction(
             apres=constats,
         )
     else:
-        crees = _rattachement_sans_hubspot(
+        crees = _internes_sans_hubspot(
             db, etude=etude, precedent=precedent, charge=ecriture.charge, request=request
         )
 
@@ -1418,7 +1420,7 @@ def _ecrire_correction(
     return Correction(ligne=ligne, modele=ecriture.modele, constats_crees=crees)
 
 
-def _rattachement_sans_hubspot(
+def _internes_sans_hubspot(
     db: Session,
     *,
     etude: Etude,
@@ -1426,39 +1428,46 @@ def _rattachement_sans_hubspot(
     charge: Mapping[str, Any],
     request: Any,
 ) -> list[incoherences.Constat]:
-    """Contrôles internes du rattachement à une phase (GEN-16), joués quand la transaction ne
-    s'est pas relue : ils ne dépendent pas de HubSpot. Rend les constats créés, à annoncer.
+    """Contrôles qui ne dépendent pas de HubSpot (`coherence_json.constats_sans_hubspot`), joués
+    quand la transaction ne s'est pas relue. Rend les constats créés, à annoncer.
 
-    Asymétrique, comme `_lire_pour_coherence` le veut : un rattachement en échec ouvre ou met à
-    jour `phasage_incoherent` — dont les `details` ne portent alors que les contrôles internes,
-    jusqu'à la prochaine resynchronisation —, mais un rattachement réparé ne lève rien, la part
-    HubSpot du contrôle restant inconnue.
+    Le rattachement à une phase (GEN-16) est asymétrique, comme `_lire_pour_coherence` le veut :
+    en échec, il ouvre ou met à jour `phasage_incoherent` — dont les `details` ne portent alors
+    que les contrôles internes, jusqu'à la prochaine resynchronisation —, mais réparé, il ne lève
+    rien, la part HubSpot du contrôle restant inconnue. Le montant (§15.37), lui, se décide
+    entier sur le payload : il s'ouvre et se lève ici comme à toute écriture.
     """
-    apres, crees = _rattachement_crees(etude=etude, precedent=precedent, charge=charge)
-    if apres is not None:
+    apres, crees = _internes_crees(etude=etude, precedent=precedent, charge=charge)
+    rattachement = [c for c in apres if c.nature == INCOHERENCE_PHASAGE_INCOHERENT]
+    if rattachement:
         incoherences.synchroniser(
             db,
             hubspot_deal_id=etude.hubspot_deal_id,
             natures_verifiees=(INCOHERENCE_PHASAGE_INCOHERENT,),
-            constats=[apres],
+            constats=rattachement,
             request=request,
         )
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=(INCOHERENCE_MONTANT_INCOHERENT,),
+        constats=[c for c in apres if c.nature == INCOHERENCE_MONTANT_INCOHERENT],
+        request=request,
+    )
     return crees
 
 
-def _rattachement_crees(
+def _internes_crees(
     *, etude: Etude, precedent: Mapping[str, Any] | None, charge: Mapping[str, Any]
-) -> tuple[incoherences.Constat | None, list[incoherences.Constat]]:
-    """Le constat de rattachement du payload écrit (`None` s'il passe), et ceux qu'il crée face
-    au `precedent` — ce que la simulation d'une édition annonce sans HubSpot, et que l'écriture
-    consigne (`_rattachement_sans_hubspot`)."""
-    apres = coherence_json.constat_rattachement(charge, etude=etude)
-    if apres is None:
-        return None, []
+) -> tuple[list[incoherences.Constat], list[incoherences.Constat]]:
+    """Les constats sans HubSpot du payload écrit, et ceux qu'il crée face au `precedent` — ce
+    que la simulation d'une édition annonce sans HubSpot, et que l'écriture consigne
+    (`_internes_sans_hubspot`)."""
+    apres = coherence_json.constats_sans_hubspot(charge, etude=etude)
     avant = (
-        None if precedent is None else coherence_json.constat_rattachement(precedent, etude=etude)
+        [] if precedent is None else coherence_json.constats_sans_hubspot(precedent, etude=etude)
     )
-    return apres, coherence_json.constats_crees([] if avant is None else [avant], [apres])
+    return apres, coherence_json.constats_crees(avant, apres)
 
 
 # --- Confirmation des taux de rétribution (GEN-08) --------------------------------------
@@ -1562,7 +1571,8 @@ def appliquer_frais(
 
     Écriture chirurgicale, comme la rétribution : `frais_saisis` reçoit les montants, et le
     bloc `transaction` les mêmes — le montant fixé depuis la carte y prime (§5.4.4), et le
-    contrôle de cohérence qui suivra une resynchronisation compare donc les mêmes valeurs.
+    contrôle de cohérence qui suivra une resynchronisation compare donc les mêmes valeurs. Le
+    contrôle du montant (§15.37), lui, se rejoue tout de suite.
     `saisies` (mode et valeur, tels que saisis) ne sert qu'à l'audit : « 15 % » et « 182,93 € »
     ne disent pas la même intention.
 
@@ -1576,6 +1586,16 @@ def appliquer_frais(
     # La saisie conserve la fraîcheur HubSpot de la ligne (MET-08).
     ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+    # Seul contrôle que des frais changent sans HubSpot (§15.37) : la fixation qui le répare le
+    # lève ici, sans attendre la resynchronisation suivante.
+    constat = coherence_json.constat_montant(ligne.payload, etude=etude)
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=(INCOHERENCE_MONTANT_INCOHERENT,),
+        constats=[constat] if constat is not None else [],
+        request=request,
+    )
 
     audit.enregistrer_membre(
         db,

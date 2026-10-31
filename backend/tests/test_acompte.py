@@ -299,6 +299,7 @@ def _sources(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officier
     transaction_hubspot(
         proprietes={
             "date_de_signature": "2026-09-01",
+            "amount": "13000",
             "total_signe_sans_frais": "12000",
             "frais_de_gestion": "800",
             "eco_participation": "200",
@@ -434,6 +435,7 @@ def test_gen18_la_pc_demande_l_acompte_sans_date_de_signature(
     """La PC précède la signature (§15.25) : les montants ne dépendent pas de sa date."""
     transaction_hubspot(
         proprietes={
+            "amount": "13000",
             "total_signe_sans_frais": "12000",
             "frais_de_gestion": "800",
             "eco_participation": "200",

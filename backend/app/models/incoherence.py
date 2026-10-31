@@ -43,7 +43,8 @@ class Incoherence(Base):
     id: Mapped[int] = bigint_pk()
 
     #: `identifiant_en_double` | `numero_divergent` | `type_contradictoire` |
-    #: `transaction_introuvable` | `json_divergent` | `phasage_incoherent`.
+    #: `transaction_introuvable` | `json_divergent` | `phasage_incoherent` |
+    #: `livrables_a_rattacher` | `montant_incoherent`.
     nature: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
     #: Transaction HubSpot concernée — celle dont le nom ou le type pose problème.

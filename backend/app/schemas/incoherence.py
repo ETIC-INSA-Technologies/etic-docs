@@ -18,6 +18,7 @@ NatureIncoherence = Literal[
     "json_divergent",
     "phasage_incoherent",
     "livrables_a_rattacher",
+    "montant_incoherent",
 ]
 
 #: Actions couvertes par MET-10, qu'une incohérence ouverte peut refuser. Miroir de

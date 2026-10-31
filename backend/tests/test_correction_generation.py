@@ -889,7 +889,9 @@ def test_gen17_l_apercu_s_ouvre_sur_un_phasage_incoherent_que_hubspot_a_contredi
 ):
     """Un avenant change le prix dans HubSpot : le JSON ne concorde plus. L'aperçu sert la
     correction et dit pourquoi la génération est refusée ; la génération le refuse."""
-    transaction_hubspot(proprietes={**TRANSACTION, "total_signe_sans_frais": "14350"})
+    transaction_hubspot(
+        proprietes={**TRANSACTION, "amount": "15840", "total_signe_sans_frais": "14350"}
+    )
 
     apercu = _simuler(client, entetes_manage, etude, type_pc)
 

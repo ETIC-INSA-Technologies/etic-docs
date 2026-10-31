@@ -26,8 +26,23 @@ PAUL = ("C-2", ("Intervenant.e",), {"firstname": "Paul", "lastname": "Ferrand"})
 
 #: Totaux du phasage complet : 8 + 12 JEH, soit 20 JEH ; la transaction les vend 6400 €, d'où
 #: un prix du JEH de 320 € (PHA-04). Ce sont eux que la transaction doit porter pour que les
-#: contrôles passent.
-PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
+#: contrôles passent — sans frais, `amount` vaut donc aussi 6400 € (§15.37).
+PROPRIETES_CONCORDANTES = {
+    "nombre_de_jeh": "20",
+    "total_signe_sans_frais": "6400",
+    "amount": "6400",
+    "frais_de_gestion": "0",
+    "eco_participation": "0",
+}
+
+#: Montants d'une transaction réelle du portail : `amount` vaut le total signé sans frais plus
+#: les frais, ce que contrôle `montant_incoherent` (§15.37).
+MONTANTS_CONCORDANTS = {
+    "amount": "13790",
+    "total_signe_sans_frais": "12300",
+    "frais_de_gestion": "1360",
+    "eco_participation": "130",
+}
 
 #: Répartition juste du phasage complet entre Jeanne et Paul : 5 + 3 sur la phase 1, 12 à Paul
 #: sur la phase 2 — Jeanne à zéro, ce qui revient à ne pas la citer.

@@ -1,6 +1,6 @@
 """Incohérences entre une étude et sa transaction HubSpot — cahier §5.1.1.
 
-Sept natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
+Huit natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
 l'identifiant déjà pris par l'étude d'une autre), un numéro **divergent** (transaction renommée,
 MET-15), un type de contrat **contradictoire**, une transaction **introuvable** (supprimée ou
 fusionnée dans HubSpot : l'étude ne désigne plus rien), un JSON d'étude **divergent** et un
@@ -8,7 +8,8 @@ phasage **incohérent** (les deux nés d'une correction d'administrateur, MET-17
 `services/coherence_json.py`), plus des livrables **à rattacher** (2026-10-19, MET-20 : un
 PVFR dont le livrable a disparu du JSON ; un livrable sans phase relève, lui, de
 `phasage_incoherent`), seule nature non bloquante — elle ne refuse aucune action de MET-10
-(`synchronisation_action`). Elles se corrigent **dans HubSpot** — ou, quand HubSpot est déjà
+(`synchronisation_action`) —, et un **montant** qui ne vaut pas le total signé plus les frais
+(§15.37). Elles se corrigent **dans HubSpot** — ou, quand HubSpot est déjà
 juste, en faisant **suivre l'étude** sur une action explicite de la carte
 (`services/alignement_hubspot.py`) : l'étude s'aligne sur le CRM, elle ne le contredit jamais.
 Les deux dernières se corrigent en outre depuis l'éditeur JSON, ou par une resynchronisation,

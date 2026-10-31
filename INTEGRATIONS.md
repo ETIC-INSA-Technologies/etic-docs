@@ -311,7 +311,9 @@ seule.**
   lui, et non à `amount`, que le contrôle de cohérence du phasage compare `totaux.prix_total`
   (cahier §5.6, PHA-04). L'écart admis couvre l'arrondi du prix unitaire du JEH : **un euro par
   JEH**, au moins un euro (transaction 1779 : 4 JEH à 338 € = 1352 € calculés contre 1350 €
-  signés).
+  signés). La relation elle-même est contrôlée sur le bloc `transaction` du JSON, frais
+  **effectifs** compris : un montant qui s'en écarte de plus d'un euro ouvre l'incohérence
+  `montant_incoherent` (cahier §15.37).
 
   | Propriété HubSpot | Sens | Écrite dans |
   |---|---|---|
@@ -321,7 +323,7 @@ seule.**
   | `total_signe_sans_frais` | total signé hors frais (€), soit le prix des phases | `transaction.total_signe_sans_frais` ; base du contrôle de cohérence du phasage |
   | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion`, sauf montant fixé depuis la carte (`frais_saisis`, qui prime) ; vide → pourcentage par défaut (MET-19) |
   | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation`, même règle |
-  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_total` (cahier §5.6), et diviseur du prix du JEH déduit de la transaction (PHA-04). Le total du JSON reste **calculé** depuis les phases (MET-06) |
+  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_factures`, les JEH des phases facturées (cahier §5.6), et diviseur du prix du JEH déduit de la transaction (PHA-04). Le total du JSON reste **calculé** depuis les phases (MET-06) |
   | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` ; base des dates des phases planifiées en semaines (MET-06) |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
   | `charge_de_qualite`, `responsable_ua` | propriétaire HubSpot du chef de projet et du responsable suivi d'étude | nulle part : traduits à la génération en contacts ETIC (GEN-19, ci-dessus) |

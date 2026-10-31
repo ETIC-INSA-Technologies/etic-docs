@@ -26,6 +26,7 @@ from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import incoherences, synchronisation_action
 from tests.aides import evenements_audit
 from tests.phasage_exemples import (
+    MONTANTS_CONCORDANTS,
     PDF_PHASAGE,
     extraction_complete,
     installateur_hubspot,
@@ -118,7 +119,7 @@ async def test_met10_une_incoherence_survivant_a_la_resynchronisation_refuse_l_a
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     # Le prix des phases se compare au **total signé sans frais** (§5.6, décision du
     # 2026-09-23) : 4 € contre 12 300 € signés, bien au-delà de la tolérance d'arrondi.
-    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    transaction_hubspot(proprietes=MONTANTS_CONCORDANTS)
     contacts_hubspot(CONTACTS)
     ecriture = client.put(
         f"/api/v1/etudes/{etude.id}/json",
@@ -200,7 +201,7 @@ async def test_met10_un_phasage_incoherent_seul_n_empeche_pas_de_reprendre_le_ph
     """C'est en reprenant le phasage qu'on corrige son incohérence : l'action est admise, et
     l'incohérence reste ouverte jusqu'à ce qu'une analyse cohérente soit appliquée."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    transaction_hubspot(proprietes=MONTANTS_CONCORDANTS)
     contacts_hubspot(CONTACTS)
     _ouvrir_phasage_incoherent(client, entetes_manage, etude)
 
@@ -236,7 +237,7 @@ async def test_gen17_la_fenetre_de_generation_s_ouvre_sur_un_phasage_incoherent_
     l'incohérence qu'une correction vient d'enregistrer. L'incohérence reste ouverte, et
     signalée ; c'est la génération qui la refuse."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    transaction_hubspot(proprietes=MONTANTS_CONCORDANTS)
     contacts_hubspot(CONTACTS)
     _ouvrir_phasage_incoherent(client, entetes_manage, etude)
 
@@ -270,7 +271,7 @@ async def test_met10_un_phasage_incoherent_refuse_toujours_les_autres_actions(
     document sur un phasage faux : l'exception ne les couvre pas. Le JSON fait foi, et un JSON
     que la transaction contredit ne se génère pas (décision du 2026-10-19)."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    transaction_hubspot(proprietes=MONTANTS_CONCORDANTS)
     contacts_hubspot(CONTACTS)
     _ouvrir_phasage_incoherent(client, entetes_manage, etude)
 
@@ -304,7 +305,7 @@ async def test_met10_une_autre_nature_ouverte_refuse_aussi_le_phasage(
     phasage, la correction et l'aperçu de la génération comme le reste — et le refus cite les
     deux natures."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    transaction_hubspot(proprietes=MONTANTS_CONCORDANTS)
     contacts_hubspot(CONTACTS)
     _ouvrir_phasage_incoherent(client, entetes_manage, etude)
     incoherences.synchroniser(
