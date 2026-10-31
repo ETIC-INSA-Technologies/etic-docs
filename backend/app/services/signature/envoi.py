@@ -56,6 +56,7 @@ from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_SIGNATURE, Integrati
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import HubSpotClient
 from app.integrations.signature.base import (
+    ROLE_PRESIDENT,
     DemandeSignature,
     EmplacementSignature,
     FournisseurSignature,
@@ -82,12 +83,6 @@ from app.services.signature import sortie, suivi
 from app.services.signature.emplacements import EmplacementSignatureError, trouver_emplacements
 
 logger = logging.getLogger(__name__)
-
-#: Rôle du premier signataire, le président d'ETIC ; la contrepartie a celui de sa nature
-#: (`DefinitionNature.role_destinataire` : « Signataire » ou intervenant). Le président signe
-#: sur la première directive d'emplacement (`rendus.marqueurs.ROLES_SIGNATURE`), la contrepartie
-#: — quel que soit son rôle — sur la seconde.
-ROLE_PRESIDENT: Final[str] = "president"
 
 #: `details.raison` des refus de cette action, chaînes machine stables.
 RAISON_SIGNATURE_DESACTIVEE: Final[str] = "signature_desactivee"

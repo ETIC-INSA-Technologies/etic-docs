@@ -83,36 +83,41 @@ export function CellulePdf({ document }: ProprietesDocument) {
 
 /**
  * Le statut du document et, sous lui, le suivi de sa signature électronique (SIG-09) : où en est
- * chaque signataire (« Président : signé · Signataire : en attente »), le motif d'un retour en
- * brouillon (refus, expiration, annulation) et le lien du PDF signé.
+ * chaque signataire, une ligne chacun dans l'ordre de signature (« Président : signé le … »,
+ * « Signataire : à signer »), le motif d'un retour en brouillon (refus, expiration, annulation)
+ * et le lien du PDF signé.
  */
 export function StatutEtSignature({ document }: ProprietesDocument) {
   const signature = document.signature;
-  const signataires = [...(signature?.signataires ?? [])].sort(
-    (a, b) => a.ordre - b.ordre,
-  );
-  const suivi = signataires
+  const suivi = [...(signature?.signataires ?? [])]
+    .sort((a, b) => a.ordre - b.ordre)
     .map((signataire) => {
       const date =
         signataire.statut === 'signe' && signataire.horodatage !== null
           ? ` le ${formaterDate(signataire.horodatage)}`
           : '';
-      return `${signataire.role_libelle} : ${signataire.statut_libelle}${date}`;
-    })
-    .join(' · ');
+      return {
+        ordre: signataire.ordre,
+        texte: `${signataire.role_libelle} : ${signataire.statut_libelle}${date}`,
+      };
+    });
   // « Refusé : <motif> » — le statut de l'envoi précède son motif, rédigé par le serveur.
   const motif = signature?.motif_fin
     ? [signature.statut_libelle, signature.motif_fin]
         .filter((partie) => partie !== null && partie !== '')
         .join(' : ')
     : null;
-  if (suivi === '' && motif === null && !signature?.lien_pdf_signe) {
+  if (suivi.length === 0 && motif === null && !signature?.lien_pdf_signe) {
     return <StatutDocument document={document} />;
   }
   return (
     <Flex direction="column" gap="flush">
       <StatutDocument document={document} />
-      {suivi !== '' ? <Text variant="microcopy">{suivi}</Text> : null}
+      {suivi.map((ligne) => (
+        <Text key={ligne.ordre} variant="microcopy">
+          {ligne.texte}
+        </Text>
+      ))}
       {motif !== null ? <Text variant="microcopy">{motif}</Text> : null}
       {signature?.lien_pdf_signe ? (
         <Link href={{ url: signature.lien_pdf_signe, external: true }}>

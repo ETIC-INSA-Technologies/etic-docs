@@ -674,7 +674,7 @@ def test_sig04_la_carte_envoie_relance_et_annule(
     assert ligne["statut"] == "envoye"
     assert ligne["signature"]["actions"] == ["relancer", "annuler"]
     assert [s["statut_libelle"] for s in ligne["signature"]["signataires"]] == [
-        "invité à signer",
+        "à signer",
         "en attente",
     ]
 
@@ -1064,6 +1064,36 @@ def test_sig09_un_role_inconnu_du_prestataire_est_rattache_par_l_ordre(
     assert [s["role"] for s in signataires] == ["president", "signataire"]
 
 
+def test_sig09_le_president_reste_premier_quel_que_soit_le_rang_rendu(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, monkeypatch
+) -> None:
+    """Le prestataire rend ses destinataires dans un autre ordre que celui de la création : l'ordre
+    du suivi est celui de SIG-02, le président d'abord."""
+    document = document_genere("CE")
+    _envoye(client, entetes_manage, db, document)
+
+    async def statut(dossier_id: str) -> EtatSignature:
+        return EtatSignature(
+            fournisseur="factice",
+            dossier_id=dossier_id,
+            statut=StatutSignature.ENVOYE,
+            signataires=(
+                SuiviSignataire(1, "signataire", StatutSignataire.EN_ATTENTE),
+                SuiviSignataire(2, "president", StatutSignataire.ENVOYE),
+            ),
+        )
+
+    monkeypatch.setattr(fournisseur_signature, "statut", statut)
+
+    asyncio.run(suivi.balayer())
+
+    (relu,) = _dossiers(db, document)
+    assert [(e["ordre"], e["role"], e["statut"]) for e in relu.suivi] == [
+        (1, "president", "envoye"),
+        (2, "signataire", "en_attente"),
+    ]
+
+
 def test_sig09_une_entree_de_suivi_invalide_ne_fait_pas_tomber_la_liste(
     client, entetes_manage, db, make_document, caplog
 ) -> None:
@@ -1088,6 +1118,34 @@ def test_sig09_une_entree_de_suivi_invalide_ne_fait_pas_tomber_la_liste(
 
     assert [s["role"] for s in signature["signataires"]] == ["president"]
     assert "entrée de suivi de signature invalide" in caplog.text
+
+
+def test_sig09_un_suivi_enregistre_dans_l_ordre_du_prestataire_sert_le_president_d_abord(
+    client, entetes_manage, db, make_document
+) -> None:
+    """Un dossier clos avant que l'ordre ne soit rétabli garde en base le rang du prestataire."""
+    from tests.aides import dossier_signature
+
+    document = make_document(statut="signe")
+    db.add(
+        dossier_signature(
+            document,
+            dossier_externe_id="EXT-1",
+            statut="signe",
+            suivi=[
+                {"ordre": 1, "role": "signataire", "statut": "signe", "horodatage": None},
+                {"ordre": 2, "role": "president", "statut": "signe", "horodatage": None},
+            ],
+        )
+    )
+    db.commit()
+
+    signature = _liste(client, entetes_manage, document)["signature"]
+
+    assert [(s["ordre"], s["role"]) for s in signature["signataires"]] == [
+        (1, "president"),
+        (2, "signataire"),
+    ]
 
 
 def test_le_role_d_un_signataire_est_un_vocabulaire_unique() -> None:

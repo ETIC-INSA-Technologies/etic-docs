@@ -26,8 +26,9 @@ StatutDossierSignature = Literal["brouillon", "envoye", "signe", "refuse", "expi
 StatutSignataireSignature = Literal["en_attente", "envoye", "ouvert", "signe", "refuse"]
 
 #: Rôle d'un signataire : le président d'ETIC, puis la contrepartie — le contact « Signataire »
-#: (famille contractuelle) ou l'intervenant (RM, RMAV, RMRU) : `envoi.ROLE_PRESIDENT`, puis
-#: `DefinitionNature.role_destinataire` (`roles_hubspot.ROLE_SIGNATAIRE`, `ROLE_INTERVENANT`).
+#: (famille contractuelle) ou l'intervenant (RM, RMAV, RMRU) : `ROLE_PRESIDENT`
+#: (`integrations/signature/base.py`), puis `DefinitionNature.role_destinataire`
+#: (`roles_hubspot.ROLE_SIGNATAIRE`, `ROLE_INTERVENANT`).
 RoleSignataire = Literal["president", "signataire", "intervenant"]
 
 #: Action de signature qu'un écran peut proposer sur un document (`SignatureDocumentOut.actions`).

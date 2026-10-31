@@ -21,8 +21,9 @@ import { Td, Tr } from "../Table";
 
 /**
  * SIG-09 — suivi de la signature électronique, sous le nom du fichier : où en est chaque
- * signataire (« Président : signé · Signataire : en attente »), le motif d'un retour en
- * brouillon (refus, expiration, annulation) et le lien du PDF signé.
+ * signataire, une ligne chacun dans l'ordre de signature (« Président : signé le … »,
+ * « Signataire : à signer »), le motif d'un retour en brouillon (refus, expiration,
+ * annulation) et le lien du PDF signé.
  */
 function SuiviSignature({ signature }: { signature: SignatureDocument }) {
   const signataires = [...signature.signataires].sort((a, b) => a.ordre - b.ordre);
@@ -31,19 +32,14 @@ function SuiviSignature({ signature }: { signature: SignatureDocument }) {
   }
   return (
     <div className="mt-1 grid gap-0.5 text-xs font-normal text-muted">
-      {signataires.length > 0 && (
-        <p>
-          {signataires
-            .map(
-              (signataire) =>
-                `${signataire.role_libelle} : ${signataire.statut_libelle}` +
-                (signataire.statut === "signe" && signataire.horodatage
-                  ? ` le ${formaterDate(signataire.horodatage)}`
-                  : ""),
-            )
-            .join(" · ")}
+      {signataires.map((signataire) => (
+        <p key={signataire.ordre}>
+          {`${signataire.role_libelle} : ${signataire.statut_libelle}`}
+          {signataire.statut === "signe" && signataire.horodatage
+            ? ` le ${formaterDate(signataire.horodatage)}`
+            : ""}
         </p>
-      )}
+      ))}
       {signature.motif_fin && (
         <p>
           {signature.statut_libelle ? `${signature.statut_libelle} : ` : ""}

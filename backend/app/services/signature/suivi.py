@@ -31,6 +31,9 @@ l'annulation d'un tel dossier aussi (`envoi.annuler`).
 
 **Rôles du suivi** : seuls les `ROLES_SIGNATAIRE` sont persistés. Un signataire que le
 prestataire rend sans rôle connu est rattaché, par son ordre, au rôle enregistré (`normaliser`).
+L'ordre du suivi est ensuite celui de SIG-02 — le président d'abord —, pas le rang de la
+réponse : un prestataire peut rendre ses destinataires dans un autre ordre que celui de la
+création.
 """
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ from app.core.horloge import en_utc, maintenant
 from app.integrations import signature as integration_signature
 from app.integrations.drive import MIME_PDF, DriveClient, client_drive_partage
 from app.integrations.signature.base import (
+    ROLE_PRESIDENT,
     ROLES_SIGNATAIRE,
     FournisseurSignature,
     StatutSignataire,
@@ -130,7 +134,9 @@ def roles_par_ordre(suivi: Sequence[Any]) -> dict[int, str]:
 def normaliser(etat: EtatSignature, roles: Mapping[int, str]) -> EtatSignature:
     """L'état, chaque signataire portant l'un des `ROLES_SIGNATAIRE` : un rôle absent ou inconnu
     est rattaché par l'ordre au rôle envoyé (`roles`) ; à défaut, le signataire est écarté du
-    suivi et journalisé — jamais un rôle inventé en base."""
+    suivi et journalisé — jamais un rôle inventé en base. Ce repli suppose le rang de la réponse
+    fiable, ce que le prestataire ne garantit pas (`INTEGRATIONS.md` §7) : il ne sert que si
+    l'identifiant donné à la création manque à la réponse, ce qui ne s'est pas vu."""
     gardes: list[SuiviSignataire] = []
     for signataire in etat.signataires:
         role = signataire.role
@@ -143,7 +149,14 @@ def normaliser(etat: EtatSignature, roles: Mapping[int, str]) -> EtatSignature:
             )
             continue
         gardes.append(signataire if role == signataire.role else replace(signataire, role=role))
-    return replace(etat, signataires=tuple(gardes))
+    # SIG-02 : le président signe d'abord, quel que soit le rang que le prestataire lui donne.
+    gardes.sort(key=lambda signataire: signataire.role != ROLE_PRESIDENT)
+    return replace(
+        etat,
+        signataires=tuple(
+            replace(signataire, ordre=rang) for rang, signataire in enumerate(gardes, start=1)
+        ),
+    )
 
 
 def motif_fin(etat: EtatSignature) -> str | None:

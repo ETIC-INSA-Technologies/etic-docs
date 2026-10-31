@@ -24,9 +24,15 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, BinaryIO, Final, Protocol, runtime_checkable
 
+#: Rôle du premier signataire de tout envoi (SIG-02) : le président d'ETIC signe d'abord ; la
+#: contrepartie a le rôle de sa nature (`DefinitionNature.role_destinataire` : « Signataire » ou
+#: intervenant). Le président signe sur la première directive d'emplacement
+#: (`rendus.marqueurs.ROLES_SIGNATURE`), la contrepartie — quel que soit son rôle — sur la seconde.
+ROLE_PRESIDENT: Final[str] = "president"
+
 #: Les rôles métier d'un signataire (`SignataireSignature.role`), **seuls** admis dans un suivi :
 #: le président d'ETIC, le contact « Signataire » de la transaction, l'intervenant.
-ROLES_SIGNATAIRE: Final[frozenset[str]] = frozenset({"president", "signataire", "intervenant"})
+ROLES_SIGNATAIRE: Final[frozenset[str]] = frozenset({ROLE_PRESIDENT, "signataire", "intervenant"})
 
 
 class StatutSignature(StrEnum):
@@ -64,7 +70,7 @@ class StatutSignataire(StrEnum):
     """Où en est **un** signataire d'un dossier — valeurs ASCII sans accent.
 
     `en_attente` : pas encore sollicité (son tour n'est pas venu, signature dans l'ordre) ;
-    `envoye` : invité à signer ; `ouvert` : a ouvert la demande ; `signe` ; `refuse`.
+    `envoye` : la demande lui est parvenue ; `ouvert` : il l'a ouverte ; `signe` ; `refuse`.
     """
 
     EN_ATTENTE = "en_attente"

@@ -414,12 +414,14 @@ STATUTS_SIGNATURE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: Où en est un signataire d'un dossier (`StatutSignataire`).
+#: Où en est un signataire d'un dossier (`StatutSignataire`), en deux mots au plus : « en
+#: attente » de son tour, « à signer » quand la demande lui est parvenue, « consulté » s'il l'a
+#: ouverte.
 STATUTS_SIGNATAIRE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "en_attente": "en attente",
-        "envoye": "invité à signer",
-        "ouvert": "a ouvert la demande",
+        "envoye": "à signer",
+        "ouvert": "consulté",
         "signe": "signé",
         "refuse": "refusé",
     }

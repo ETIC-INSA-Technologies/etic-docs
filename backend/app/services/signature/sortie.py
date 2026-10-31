@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.constants import ORIGINE_DOCUMENT_GENERE
 from app.core.natures import nature_signable
 from app.integrations.drive import lien_fichier
+from app.integrations.signature.base import ROLE_PRESIDENT
 from app.models import Document, DossierSignature
 from app.models.dossier_signature import STATUT_DOSSIER_OUVERT
 from app.schemas.signature import (
@@ -125,7 +126,9 @@ def apercu_signature_out(document_id: int, prevus: Iterable[Any]) -> ApercuSigna
 
 def _suivi_out(dossier: DossierSignature) -> list[SuiviSignataireOut]:
     """Le suivi enregistré, entrée par entrée : une entrée hors contrat (rôle ou statut inconnu)
-    est écartée et journalisée — elle ne fait jamais tomber la liste des documents."""
+    est écartée et journalisée — elle ne fait jamais tomber la liste des documents. Le président
+    vient d'abord (SIG-02) : un dossier clos avant que `suivi.normaliser` ne rétablisse l'ordre
+    garde en base le rang que le prestataire lui avait donné."""
     sortie: list[SuiviSignataireOut] = []
     for entree in dossier.suivi or []:
         try:
@@ -134,4 +137,8 @@ def _suivi_out(dossier: DossierSignature) -> list[SuiviSignataireOut]:
             logger.warning(
                 "entrée de suivi de signature invalide : ignorée", extra={"dossier_id": dossier.id}
             )
-    return sortie
+    sortie.sort(key=lambda signataire: (signataire.role != ROLE_PRESIDENT, signataire.ordre))
+    return [
+        signataire.model_copy(update={"ordre": rang})
+        for rang, signataire in enumerate(sortie, start=1)
+    ]

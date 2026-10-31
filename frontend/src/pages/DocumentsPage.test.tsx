@@ -903,7 +903,8 @@ describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () =>
 
     await screen.findByText("document-1.pdf");
     const ligne = ligneDe("document-1.pdf");
-    expect(ligne.getByText("Président : en attente · Signataire : refusé")).toBeDefined();
+    expect(ligne.getByText("Président : en attente")).toBeDefined();
+    expect(ligne.getByText("Signataire : refusé")).toBeDefined();
     expect(ligne.getByText("Refusé : Claire Client a refusé de signer.")).toBeDefined();
     expect(ligne.getByRole("link", { name: /PDF signé/ }).getAttribute("href")).toBe(
       "https://drive.google.com/open?id=signe",

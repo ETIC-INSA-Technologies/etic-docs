@@ -1094,10 +1094,8 @@ describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
       ),
     );
 
-    rendu.find(
-      Text,
-      avecTexte('Président : signé le 12/10/2026 · Signataire : refusé'),
-    );
+    rendu.find(Text, avecTexte('Président : signé le 12/10/2026'));
+    rendu.find(Text, avecTexte('Signataire : refusé'));
     rendu.find(Text, avecTexte('Refusé : Claire Client a refusé de signer.'));
     expect(rendu.find(Link, avecTexte('PDF signé')).props.href).toEqual({
       url: 'https://drive.example/3732_CE_signe.pdf',

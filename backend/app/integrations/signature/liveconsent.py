@@ -550,10 +550,11 @@ def _nom_fichier(nom_document: str) -> str:
 def _suivi(destinataire: Any, rang: int) -> SuiviSignataire:
     """Suivi d'un signataire, **sans** son e-mail (MET-18).
 
-    La réponse ne porte pas l'ordre de signature : il est déduit du rang dans la liste, que
-    LiveConsent rend dans l'ordre de création (`INTEGRATIONS.md` §7) ; le rôle, lui, est
-    l'identifiant donné à la création — `None` s'il est absent ou n'est pas un rôle métier : le
-    domaine le rattache alors par l'ordre au rôle envoyé (`suivi.normaliser`).
+    La réponse ne porte pas l'ordre de signature, et LiveConsent ne rend **pas** ses destinataires
+    dans l'ordre de création (`INTEGRATIONS.md` §7) : le rang n'est qu'indicatif, le domaine
+    rétablit l'ordre par le rôle (`suivi.normaliser`). Le rôle est l'identifiant donné à la
+    création — `None` s'il est absent ou n'est pas un rôle métier : le domaine le rattache alors
+    par le rang au rôle envoyé.
     """
     chemin = "/request/recipientsstatus"
     if not isinstance(destinataire, dict):
