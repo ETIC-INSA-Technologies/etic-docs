@@ -15,6 +15,9 @@ from typing import Any
 
 import pytest
 import respx
+import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -450,3 +453,80 @@ def test_adm03_une_erreur_empeche_l_import_et_sort_en_echec(
     assert "rien n'a été écrit" in capsys.readouterr().err
     assert _nb_balises(db) == 0
     assert db.scalar(select(func.count()).select_from(EvenementAudit)) == 0
+
+
+# --- Migration 0039 ---------------------------------------------------------------------
+
+(_CHEMIN_0039,) = (LISTE_REFERENCE.parents[1] / "alembic" / "versions").glob("0039_*.py")
+M0039 = charger_module(_CHEMIN_0039)
+(_TYPE_DE_LIVRABLE, _DESCRIPTION_AVANT), (_GARANTIE, _DESCRIPTION_APRES) = M0039.AVANT, M0039.APRES
+
+
+def _migrer_0039(connexion: sa.Connection, sens: str) -> None:
+    with Operations.context(MigrationContext.configure(connexion)):
+        getattr(M0039, sens)()
+
+
+def _balises_0038(connexion: sa.Connection, *lignes: tuple[int, str, str, str | None]) -> None:
+    connexion.exec_driver_sql(
+        "CREATE TABLE balises (id INTEGER PRIMARY KEY, cle TEXT UNIQUE, source TEXT, "
+        "description TEXT)"
+    )
+    for ligne in lignes:
+        connexion.execute(
+            sa.text("INSERT INTO balises VALUES (:i, :c, :s, :d)"),
+            dict(zip(("i", "c", "s", "d"), ligne, strict=True)),
+        )
+
+
+def _lire(connexion: sa.Connection) -> set[tuple[Any, ...]]:
+    lignes = connexion.execute(sa.text("SELECT id, cle, source, description FROM balises"))
+    return {tuple(ligne) for ligne in lignes}
+
+
+def test_0039_renomme_la_balise_du_type_de_livrable_en_garantie_et_y_revient() -> None:
+    """La clé et la description suivent si ce sont celles de la liste ; une clé ou une
+    description réglée à la main est gardée ; les autres balises ne bougent pas."""
+    avant = {
+        (1, _TYPE_DE_LIVRABLE, _TYPE_DE_LIVRABLE, _DESCRIPTION_AVANT),
+        (2, "livrable_maison", _TYPE_DE_LIVRABLE, "Réglée à la main"),
+        (3, "etude.titre", "etude.titre", None),
+    }
+    with sa.create_engine("sqlite://").begin() as connexion:
+        _balises_0038(connexion, *avant)
+
+        _migrer_0039(connexion, "upgrade")
+        apres = {
+            (1, _GARANTIE, _GARANTIE, _DESCRIPTION_APRES),
+            (2, "livrable_maison", _GARANTIE, "Réglée à la main"),
+            (3, "etude.titre", "etude.titre", None),
+        }
+        assert _lire(connexion) == apres
+        _migrer_0039(connexion, "upgrade")
+        assert _lire(connexion) == apres
+
+        _migrer_0039(connexion, "downgrade")
+        assert _lire(connexion) == avant
+
+
+def test_0039_une_cle_garantie_deja_prise_ne_change_que_la_source() -> None:
+    with sa.create_engine("sqlite://").begin() as connexion:
+        _balises_0038(
+            connexion,
+            (1, _TYPE_DE_LIVRABLE, _TYPE_DE_LIVRABLE, _DESCRIPTION_AVANT),
+            (2, _GARANTIE, _GARANTIE, None),
+        )
+
+        _migrer_0039(connexion, "upgrade")
+
+        assert _lire(connexion) == {
+            (1, _TYPE_DE_LIVRABLE, _GARANTIE, _DESCRIPTION_AVANT),
+            (2, _GARANTIE, _GARANTIE, None),
+        }
+
+
+def test_0039_la_liste_de_reference_porte_la_balise_de_la_garantie() -> None:
+    """La migration renomme vers la balise de la liste : un import ultérieur la retrouve."""
+    (garantie,) = [b for b in LISTE if b.cle == _GARANTIE]
+    assert (garantie.source, garantie.description) == M0039.APRES
+    assert not any(b.source == _TYPE_DE_LIVRABLE for b in LISTE)

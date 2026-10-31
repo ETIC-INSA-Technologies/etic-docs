@@ -163,8 +163,9 @@ Ne garder que ce qu'ETIC peut effectivement mobiliser.
 >   commande⟧.
 > - Fin de l'étude {{etude.duree_semaines}} semaines après la
 >   signature de ⟦la convention d'étude / du bon de commande⟧.
-> - Garantie de conformité de ⟦1 mois / 3 mois⟧ après la signature du procès-verbal de fin
->   d'étude : toute non-conformité au cahier des charges est corrigée sans frais.
+> - Garantie de conformité de {{hubspot.transaction.garantie}} mois après la signature du
+>   procès-verbal de fin d'étude : toute non-conformité au cahier des charges est corrigée sans
+>   frais.
 > - Tout besoin nouveau fait l'objet d'une nouvelle prestation, avec son propre cahier des
 >   charges.
 

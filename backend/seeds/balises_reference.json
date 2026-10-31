@@ -322,11 +322,11 @@
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
-    "cle": "hubspot.transaction.type_de_livrable",
-    "source": "hubspot.transaction.type_de_livrable",
+    "cle": "hubspot.transaction.garantie",
+    "source": "hubspot.transaction.garantie",
     "format": "texte",
-    "description": "Transaction — propriété HubSpot « type_de_livrable »",
-    "types": ["CE", "BC", "BCRE", "PVFR", "PVF", "RM"]
+    "description": "Transaction — propriété HubSpot « garantie »",
+    "types": ["CE", "BC", "BCRE", "PVF", "RM"]
   },
   {
     "cle": "intervenant.adresse",
