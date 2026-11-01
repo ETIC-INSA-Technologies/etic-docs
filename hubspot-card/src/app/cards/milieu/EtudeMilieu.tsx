@@ -27,6 +27,7 @@ import {
   type Onglet,
   type ValeurEtude,
 } from '../contexte/ContexteEtude.tsx';
+import { useDossierDrive } from '../hooks/useDossierDrive.ts';
 import type { EtatCarte } from '../hooks/useEcrituresCarte.ts';
 import { useFrais } from '../hooks/useFrais.ts';
 import type { EtatPhasageCarte } from '../hooks/usePhasage.ts';
@@ -132,6 +133,10 @@ export function EtudeMilieu({
   const [onglet, setOnglet] = useState<Onglet>('documents');
   const retribution = useRetribution(hubspotDealId);
   const frais = useFrais(hubspotDealId);
+  const lienDossierDrive = useDossierDrive(
+    hubspotDealId,
+    contexte.documents.total,
+  );
 
   // Version de ce que les réglages en place ont lu : une resynchronisation la change, comme la
   // liste des intervenants.
@@ -314,6 +319,7 @@ export function EtudeMilieu({
                 documents={documentsEtude}
                 livrables={contexte.livrables}
                 tronques={documentsTronques}
+                lienDossierDrive={lienDossierDrive}
               />
             </Tab>
             <Tab tabId="intervenants" title="Intervenants">

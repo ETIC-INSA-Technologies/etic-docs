@@ -548,6 +548,15 @@ class DriveClient(ClientGoogle):
             self._cache_dossiers[(parent, nouveau_nom)] = dossier_id
             return dossier_id
 
+    async def chercher_dossier_etude(self, numero: str, type_contrat: str) -> str | None:
+        """Identifiant du dossier d'une étude, ou `None` s'il n'existe pas — **ne crée rien** :
+        une lecture (le lien de la carte) n'a pas à faire naître un dossier vide."""
+        trouve = await self._chercher_dossier_etude(nom_dossier_etude(numero, type_contrat))
+        if trouve is None:
+            return None
+        _, dossier_id = trouve
+        return dossier_id
+
     async def corbeille_dossier_etude(self, numero: str, type_contrat: str) -> str | None:
         """Met à la corbeille le dossier d'une étude supprimée, à la demande de l'administrateur.
 

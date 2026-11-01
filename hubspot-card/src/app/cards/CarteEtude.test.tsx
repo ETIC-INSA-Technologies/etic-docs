@@ -21,6 +21,7 @@ import {
   agirSignature,
   apercevoirSignature,
   chargerContexte,
+  chargerDossierDrive,
   chargerPhasage,
   confirmerRetribution,
   creerEtude,
@@ -74,6 +75,7 @@ import {
 vi.mock('./api/client.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/client.ts')>()),
   chargerContexte: vi.fn(),
+  chargerDossierDrive: vi.fn(),
   chargerPhasage: vi.fn(),
   creerEtude: vi.fn(),
   resynchroniser: vi.fn(),
@@ -234,6 +236,7 @@ function incoherence(actions_fermees: ActionMet10[]) {
 
 beforeEach(() => {
   vi.mocked(chargerPhasage).mockResolvedValue(etatPhasageVide());
+  vi.mocked(chargerDossierDrive).mockResolvedValue({ lien: null });
 });
 
 const rendre = () => rendreCarte(CarteEtude, 'crm.record.tab');
@@ -344,6 +347,65 @@ describe('carte d’étude', () => {
     expect(chargerPhasage).not.toHaveBeenCalled();
     expect(lireFrais).not.toHaveBeenCalled();
     expect(lireRetribution).not.toHaveBeenCalled();
+  });
+
+  it('ouvre le dossier Drive de l’étude depuis l’onglet Documents (INT-03)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({}) }),
+    );
+    vi.mocked(chargerDossierDrive).mockResolvedValue({
+      lien: 'https://drive.google.com/open?id=d-3732',
+    });
+
+    const rendu = await rendreEtude();
+
+    await rendu.waitFor(() => rendu.findByTestId(Link, 'dossier-drive'));
+    expect(rendu.findByTestId(Link, 'dossier-drive').props.href).toEqual({
+      url: 'https://drive.google.com/open?id=d-3732',
+      external: true,
+    });
+    expect(appelsPour(chargerDossierDrive, rendu)).toBe(1);
+  });
+
+  it('ne cherche le dossier Drive qu’une fois un document déposé', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({ total: 0 }) }),
+    );
+    vi.mocked(resynchroniser).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({ total: 1 }) }),
+    );
+    vi.mocked(chargerDossierDrive).mockResolvedValue({
+      lien: 'https://drive.google.com/open?id=d-3732',
+    });
+    const rendu = await rendreEtude();
+    expect(appelsPour(chargerDossierDrive, rendu)).toBe(0);
+
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro').trigger('onClick');
+
+    await rendu.waitFor(() => rendu.findByTestId(Link, 'dossier-drive'));
+    expect(appelsPour(chargerDossierDrive, rendu)).toBe(1);
+  });
+
+  it('cherche de nouveau un dossier Drive absent quand les documents changent', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({ total: 1 }) }),
+    );
+    vi.mocked(resynchroniser).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({ total: 2 }) }),
+    );
+    const rendu = await rendreEtude();
+    await vi.waitFor(() =>
+      expect(appelsPour(chargerDossierDrive, rendu)).toBe(1),
+    );
+    expect(rendu.maybeFindByTestId(Link, 'dossier-drive')).toBeNull();
+
+    vi.mocked(chargerDossierDrive).mockResolvedValue({
+      lien: 'https://drive.google.com/open?id=d-3732',
+    });
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro').trigger('onClick');
+
+    await rendu.waitFor(() => rendu.findByTestId(Link, 'dossier-drive'));
+    expect(appelsPour(chargerDossierDrive, rendu)).toBe(2);
   });
 
   it('lit le phasage au premier affichage de son onglet, puis le suit (HUB-07)', async () => {

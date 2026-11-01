@@ -1201,3 +1201,9 @@ export interface EtatPhasage {
 export interface LienDepot {
   url: string;
 }
+
+/** Dossier Drive de l'etude (`DossierDriveCarteOut`, INT-03). */
+export interface DossierDrive {
+  /** Lien d'ouverture du dossier ; `null` tant qu'aucun document n'y a ete depose. */
+  lien: string | null;
+}

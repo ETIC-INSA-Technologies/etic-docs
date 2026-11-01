@@ -39,6 +39,7 @@ import {
   type ContexteCarte,
   type CorrectionGeneration,
   type DonneeManquante,
+  type DossierDrive,
   type EnveloppeErreur,
   type EtatPhasage,
   type FenetreRetribution,
@@ -421,6 +422,19 @@ export function corriger(hubspotDealId: string): Promise<ContexteCarte> {
  */
 export function chargerPhasage(hubspotDealId: string): Promise<EtatPhasage> {
   return appeler<EtatPhasage>('/phasage', {
+    parametres: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Dossier Drive de l'étude (INT-03), lien de l'onglet Documents. Appel **séparé** du contexte :
+ * le dossier se cherche sur le Drive, recherche que l'ouverture de la carte n'attend pas.
+ * `lien: null` : aucun document n'a encore été déposé, le dossier n'existe pas.
+ */
+export function chargerDossierDrive(
+  hubspotDealId: string,
+): Promise<DossierDrive> {
+  return appeler<DossierDrive>('/dossier-drive', {
     parametres: { hubspot_deal_id: hubspotDealId },
   });
 }

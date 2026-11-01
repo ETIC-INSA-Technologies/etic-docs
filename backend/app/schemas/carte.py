@@ -320,6 +320,16 @@ class DocumentResumeOut(BaseModel):
         return libelle(libelles.STATUTS_DOCUMENT, self.statut)
 
 
+class DossierDriveCarteOut(BaseModel):
+    """Dossier Drive de l'étude (INT-03), ouvert depuis l'onglet Documents de la carte."""
+
+    model_config = SORTIE_COMPLETE
+
+    #: Lien d'ouverture du dossier `Etudes/<identifiant> - <type>` ; `null` tant qu'aucun
+    #: document n'y a été déposé — le dossier naît avec le premier dépôt, pas avant.
+    lien: str | None
+
+
 class ResumeCarteOut(BaseModel):
     """Aperçu des documents de l'étude, carte de la barre latérale (§7.1, §15.31).
 

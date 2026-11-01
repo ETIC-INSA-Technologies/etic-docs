@@ -597,7 +597,7 @@ Drive.
 
 | Appel | Usage | Remarque |
 |---|---|---|
-| `files.list` | Résoudre un dossier par son nom sous un parent (INT-03) | `corpora=drive`, `driveId`, `supportsAllDrives` |
+| `files.list` | Résoudre un dossier par son nom sous un parent (INT-03) — y compris, sans le créer, celui d'une étude dont la carte affiche le lien | `corpora=drive`, `driveId`, `supportsAllDrives` |
 | `files.create` (dossier) | Créer un niveau manquant de l'arborescence | |
 | `files.create` (média, `resumable`) | Téléverser un fichier importé ou déposé (ADM-02, PHA-01) | **En flux**, par blocs de 5 Mio : le contenu ne devient jamais un `bytes` en mémoire |
 | `files.get` | Métadonnées d'un fichier — vérification d'un template (ADM-03, avec sa `version`, §3.3), et dossier parent d'un document dont on exporte le PDF (GEN-05) | `404` ⇒ identifiant faux ou hors du Drive partagé, rendu comme « absent », pas comme une panne |

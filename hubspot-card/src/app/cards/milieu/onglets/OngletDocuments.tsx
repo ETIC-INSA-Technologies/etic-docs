@@ -7,7 +7,7 @@
  * onglet.
  */
 
-import { Divider, Flex, Tag, Text } from '@hubspot/ui-extensions';
+import { Divider, Flex, Link, Tag, Text } from '@hubspot/ui-extensions';
 
 import {
   CIBLE_ETUDE,
@@ -29,6 +29,8 @@ interface ProprietesOngletDocuments {
   livrables: LivrableCarte[];
   /** Le serveur n'a servi que les documents les plus récents ; `null` : liste complète. */
   tronques: { affiches: number; total: number } | null;
+  /** Dossier Drive de l'étude (INT-03) ; `null` tant qu'il n'existe pas ou n'est pas lu. */
+  lienDossierDrive: string | null;
 }
 
 function BlocLivrable({ livrable }: { livrable: LivrableCarte }) {
@@ -73,6 +75,7 @@ export function OngletDocuments({
   documents,
   livrables,
   tronques,
+  lienDossierDrive,
 }: ProprietesOngletDocuments) {
   const { typesPour, lienAdmin } = useEtude();
   // Un document intervenant se crée sur la ligne de son intervenant, un PV sur son livrable.
@@ -81,18 +84,28 @@ export function OngletDocuments({
   return (
     <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
       {/* Emplacement d'actions de l'onglet (§7.1). */}
-      {typesEtude.length > 0 ? (
-        <Flex direction="row" gap="small" wrap="wrap">
-          <BoutonNouveauDocument
-            types={typesEtude}
-            testId="nouveau-document-etude"
-            cible={{
-              cle: 'etude',
-              hubspotContactId: null,
-              livrableId: null,
-              documentParentId: null,
-            }}
-          />
+      {typesEtude.length > 0 || lienDossierDrive !== null ? (
+        <Flex direction="row" gap="small" align="center" wrap="wrap">
+          {typesEtude.length > 0 ? (
+            <BoutonNouveauDocument
+              types={typesEtude}
+              testId="nouveau-document-etude"
+              cible={{
+                cle: 'etude',
+                hubspotContactId: null,
+                livrableId: null,
+                documentParentId: null,
+              }}
+            />
+          ) : null}
+          {lienDossierDrive !== null ? (
+            <Link
+              href={{ url: lienDossierDrive, external: true }}
+              testId="dossier-drive"
+            >
+              Ouvrir le dossier Drive
+            </Link>
+          ) : null}
         </Flex>
       ) : null}
 

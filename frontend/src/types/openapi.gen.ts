@@ -500,6 +500,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/dossier-drive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lien du dossier Drive de l'étude d'une transaction
+         * @description Dossier `Etudes/<identifiant> - <type>` de l'étude (INT-03), **cherché, jamais créé**.
+         *
+         *     Route distincte de `/contexte` : l'identifiant du dossier n'est pas en base, il se résout
+         *     par une recherche Drive, que l'ouverture de la carte ne doit ni attendre ni voir échouer. La
+         *     carte l'appelle après son contexte, si l'étude a des documents, et de nouveau quand leur
+         *     nombre change tant que le dossier manque (`hooks/useDossierDrive.ts`).
+         */
+        get: operations["dossier_drive_api_v1_carte_dossier_drive_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/etudes": {
         parameters: {
             query?: never;
@@ -3679,6 +3704,14 @@ export interface components {
             origine_libelle: string;
             /** Source */
             source: string | null;
+        };
+        /**
+         * DossierDriveCarteOut
+         * @description Dossier Drive de l'étude (INT-03), ouvert depuis l'onglet Documents de la carte.
+         */
+        DossierDriveCarteOut: {
+            /** Lien */
+            lien: string | null;
         };
         /**
          * DossierTemplatesOut
@@ -7828,6 +7861,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    dossier_drive_api_v1_carte_dossier_drive_get: {
+        parameters: {
+            query: {
+                /** @description Transaction HubSpot. */
+                hubspot_deal_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DossierDriveCarteOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

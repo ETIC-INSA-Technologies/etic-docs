@@ -51,6 +51,7 @@ from app.core.db import SessionDb
 from app.core.errors import conflict, forbidden, not_found
 from app.core.horloge import en_utc
 from app.core.natures import CIBLE_INTERVENANT, CIBLE_LIVRABLE
+from app.integrations.drive import client_drive_partage, lien_fichier
 from app.models import Document, DossierSignature, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
     AnalyseCarteOut,
@@ -61,6 +62,7 @@ from app.schemas.carte import (
     CorrectionPhasageCarteIn,
     DocumentCarteOut,
     DocumentResumeOut,
+    DossierDriveCarteOut,
     EtatPhasageCarteOut,
     EtudeCarteOut,
     FraicheurCarteOut,
@@ -638,6 +640,28 @@ async def resume(
         sortie = await run_in_threadpool(_resume_out, db, hubspot_deal_id)
     chronometrage.publier(request, response, route="resume")
     return sortie
+
+
+@router.get("/dossier-drive", summary="Lien du dossier Drive de l'étude d'une transaction")
+async def dossier_drive(
+    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+) -> DossierDriveCarteOut:
+    """Dossier `Etudes/<identifiant> - <type>` de l'étude (INT-03), **cherché, jamais créé**.
+
+    Route distincte de `/contexte` : l'identifiant du dossier n'est pas en base, il se résout
+    par une recherche Drive, que l'ouverture de la carte ne doit ni attendre ni voir échouer. La
+    carte l'appelle après son contexte, si l'étude a des documents, et de nouveau quand leur
+    nombre change tant que le dossier manque (`hooks/useDossierDrive.ts`).
+    """
+    _exiger(principal, PERMISSION_READ)
+    with chronometrage.mesurer(request, "lecture"):
+        etude = await run_in_threadpool(_etude_de, db, hubspot_deal_id)
+    with chronometrage.mesurer(request, "drive"):
+        dossier_id = await client_drive_partage().chercher_dossier_etude(
+            etude.numero, etude.type_contrat
+        )
+    chronometrage.publier(request, response, route="dossier-drive")
+    return DossierDriveCarteOut(lien=None if dossier_id is None else lien_fichier(dossier_id))
 
 
 @router.post(
