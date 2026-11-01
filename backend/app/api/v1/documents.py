@@ -1,4 +1,5 @@
-"""Explorateur de documents, import, statuts et export PDF (ADM-01, ADM-02, DATA-03, GEN-05).
+"""Explorateur de documents, import, statuts, suppression et export PDF (ADM-01, ADM-02, DATA-03,
+GEN-05).
 
 L'export PDF est ici, et non dans `api/v1/generation.py` : il agit sur un document qui existe
 déjà, désigné par son identifiant, et se lit à côté du changement de statut plutôt qu'à côté
@@ -23,7 +24,7 @@ from app.schemas.document import (
     TriDocuments,
 )
 from app.schemas.signature import ApercuSignatureOut
-from app.services import documents, generation
+from app.services import documents, generation, suppression_document
 from app.services.signature import envoi as envoi_signature
 from app.services.signature.sortie import apercu_signature_out
 
@@ -225,6 +226,41 @@ def rattacher_livrable(
         request=request,
     )
     return documents.document_gestion_out(document)
+
+
+@router.delete(
+    "/{document_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Supprime un document"
+)
+async def supprimer_document(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    document_id: Annotated[int, Path(ge=1)],
+    confirmation: Annotated[
+        bool, Query(description="Supprime aussi un avenant ou un RM envoyé (§15.38).")
+    ] = False,
+) -> None:
+    """Supprime un document **non signé** : sa référence disparaît, son fichier et son PDF
+    partent à la corbeille du Drive (récupérables 30 jours), journalisé `document.suppression`.
+
+    Un document dont un numéro est en jeu — avenant ou RM envoyé, avenant qui n'est pas le
+    dernier de son type (`documents.numero_en_jeu`, §15.38) — répond d'abord `422` sur
+    `confirmation` (type `confirmation_requise`, message qui dit ce que la suppression ferait) ;
+    la même demande, rejouée avec `confirmation=true`, le supprime.
+
+    Refus : `404` document introuvable ; `409` (`details.raison`) sur un document signé
+    (`document_signe`), en cours de signature électronique (`signature_en_cours` — annuler
+    l'envoi d'abord), ou changé pendant l'appel Drive (`document_modifie`) ; `502` si le Drive
+    est indisponible, sans rien supprimer (NFR-06).
+    """
+    await suppression_document.supprimer(
+        db,
+        document_id=document_id,
+        principal=principal,
+        request=request,
+        admin=True,
+        confirmation=confirmation,
+    )
 
 
 @router.post("/{document_id}/pdf", summary="Exporte un document généré en PDF (GEN-05, ADM-06)")

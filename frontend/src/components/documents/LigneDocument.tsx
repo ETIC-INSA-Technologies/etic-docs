@@ -78,6 +78,7 @@ export function LigneDocument({
   actions,
   onRattacherLivrable,
   onSignature,
+  onSupprimer,
 }: {
   document: Document;
   colonnes: Colonne<Document>[];
@@ -88,6 +89,8 @@ export function LigneDocument({
   /** MET-20 — ouvre le rattachement d'un document de livrable à un autre livrable ; la
    *  fenêtre est rendue par l'écran, hors du tableau. */
   onRattacherLivrable?: () => void;
+  /** DATA-04 — ouvre la confirmation de la suppression ; la boîte est rendue par l'écran. */
+  onSupprimer?: () => void;
   /** Rang d'un avenant affiché sous son document d'origine (`AV1`) : la ligne est en retrait. */
   rang?: string | null;
   /** Actions propres à l'écran qui affiche la ligne, après les siennes. */
@@ -184,6 +187,17 @@ export function LigneDocument({
               onClick={onRattacherLivrable}
             >
               Rattacher à un autre livrable
+            </Button>
+          )}
+          {/* DATA-04 — ni signé ni en cours de signature, ce que le serveur dit `supprimable`. */}
+          {document.supprimable && onSupprimer && (
+            <Button
+              taille="sm"
+              variante="discret"
+              className="whitespace-nowrap"
+              onClick={onSupprimer}
+            >
+              Supprimer
             </Button>
           )}
           {actions}

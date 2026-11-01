@@ -23,7 +23,7 @@ from types import ModuleType
 from typing import Any
 from urllib.parse import urlencode
 
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 import app as paquet_application
@@ -164,6 +164,12 @@ def evenements_audit(db: Session, *, action: str | None = None) -> Sequence[Even
     if action is not None:
         requete = requete.where(EvenementAudit.action == action)
     return db.execute(requete).scalars().all()
+
+
+def compter(db: Session, modele: type) -> int:
+    """Nombre de lignes d'un modèle, relu comme `evenements_audit` (`expire_all()` d'abord)."""
+    db.expire_all()
+    return db.scalar(select(func.count()).select_from(modele)) or 0
 
 
 # --- Minimisation des données (NFR-05) --------------------------------------------------

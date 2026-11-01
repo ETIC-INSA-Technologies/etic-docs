@@ -856,6 +856,21 @@ export function exporterPdf(
 }
 
 /**
+ * Supprime un document non signe (HUB-13, DATA-04) : sa reference disparait, son fichier et son
+ * PDF partent a la corbeille du Drive. La reponse est le contexte complet, sans le document.
+ * Refus `409` sur un document signe ou en cours de signature ; `404` pour une autre etude.
+ */
+export function supprimerDocument(
+  hubspotDealId: string,
+  documentId: number,
+): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/documents/suppression', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId, document_id: documentId },
+  });
+}
+
+/**
  * Signataires d'un envoi en signature, avant confirmation (SIG-02, SIG-04) : le president
  * d'ETIC puis la contrepartie, nom et e-mail lus a l'instant, ou ce qui empeche l'envoi pour
  * chacun (`refus`). Rien n'est ecrit ; `eticdocs.write` requis, comme l'envoi.

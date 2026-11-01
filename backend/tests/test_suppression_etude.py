@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import TYPE_CONFIRMATION_REQUISE
@@ -18,6 +18,7 @@ from app.integrations.drive import SOUS_DOSSIER_ETUDES, DriveClient
 from app.models import AnalysePhasage, Document, Etude, EtudeJson, Incoherence
 from app.services import audit
 from tests import PORTAIL_HUBSPOT, VARIABLES
+from tests.aides import compter as _compter
 from tests.aides import erreur, evenements_audit
 from tests.faux_drive import FauxServiceDrive, erreur_http
 
@@ -29,11 +30,6 @@ RACINE_CLIENT = "RACINE"
 
 def _dossier_etude(drive: FauxServiceDrive, nom: str) -> str:
     return drive.dossier(drive.dossier(RACINE_DRIVE, SOUS_DOSSIER_ETUDES), nom)
-
-
-def _compter(db: Session, modele: type) -> int:
-    db.expire_all()
-    return db.scalar(select(func.count()).select_from(modele)) or 0
 
 
 def _avec_json_et_incoherence(db: Session, etude: Etude) -> None:

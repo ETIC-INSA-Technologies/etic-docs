@@ -15,6 +15,7 @@ function document(id: number, surcharge: Partial<Document> = {}): Document {
     origine: "importe",
     origine_libelle: "Importé",
     transitions_possibles: [],
+    supprimable: false,
     lien_drive: null,
     created_at: "2026-09-01T10:00:00Z",
     updated_at: "2026-09-01T10:00:00Z",

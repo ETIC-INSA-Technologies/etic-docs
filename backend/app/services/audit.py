@@ -69,6 +69,9 @@ ACTION_DOCUMENT_GENERATION: Final[str] = "document.generation"
 ACTION_DOCUMENT_EXPORT_PDF: Final[str] = "document.export_pdf"
 #: Document de livrable rattaché à un autre livrable de son étude (MET-20).
 ACTION_DOCUMENT_LIVRABLE: Final[str] = "document.livrable"
+#: Suppression d'un document non signé, son fichier mis à la corbeille du Drive
+#: (`services/suppression_document.py`).
+ACTION_DOCUMENT_SUPPRESSION: Final[str] = "document.suppression"
 #: Confirmation des taux de rétribution des intervenants (GEN-08).
 ACTION_RETRIBUTION_CONFIRMATION: Final[str] = "retribution.confirmation"
 #: Frais de gestion et éco-participation fixés depuis la carte (§5.4.4).
@@ -139,6 +142,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_DOCUMENT_GENERATION,
     ACTION_DOCUMENT_EXPORT_PDF,
     ACTION_DOCUMENT_LIVRABLE,
+    ACTION_DOCUMENT_SUPPRESSION,
     ACTION_RETRIBUTION_CONFIRMATION,
     ACTION_FRAIS_FIXATION,
     ACTION_ACOMPTE_CONFIRMATION,

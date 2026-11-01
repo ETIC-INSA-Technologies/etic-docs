@@ -80,6 +80,8 @@ export function documentCarte(
     types_avenant_acceptes: [],
     types_avenant_possibles: [],
     signature: null,
+    // Faux par défaut, pour qu'un menu « … » n'apparaisse que là où un test le demande.
+    supprimable: false,
     ...surcharges,
   };
 }
@@ -131,6 +133,7 @@ export function valeurEtude(
     exportPdfEnCours: null,
     erreurExport: null,
     agirSignature: () => Promise.resolve(null),
+    supprimerDocument: () => Promise.resolve(null),
     lienAdmin: null,
     ...surcharges,
   };

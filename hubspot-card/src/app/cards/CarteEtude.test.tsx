@@ -30,6 +30,7 @@ import {
   lireRetribution,
   resynchroniser,
   simulerGeneration,
+  supprimerDocument,
 } from './api/client.ts';
 import {
   ACTION_APERCU,
@@ -84,6 +85,7 @@ vi.mock('./api/client.ts', async (importOriginal) => ({
   exporterPdf: vi.fn(),
   apercevoirSignature: vi.fn(),
   agirSignature: vi.fn(),
+  supprimerDocument: vi.fn(),
 }));
 
 const RM: TypeGenerable = {
@@ -1101,5 +1103,85 @@ describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
       url: 'https://drive.example/3732_CE_signe.pdf',
       external: true,
     });
+  });
+});
+
+describe('suppression d’un document non signé (HUB-13)', () => {
+  const brouillon = documentCarte({ id: 7, supprimable: true });
+
+  async function rendreAvec(document: DocumentCarte, surcharges = {}) {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        documents: documentsDe({ contractuels: [document] }),
+        ...surcharges,
+      }),
+    );
+    return rendreEtude();
+  }
+
+  const entree = (rendu: RenduCarte) =>
+    rendu.maybeFindByTestId(Dropdown.ButtonItem, 'suppression-7');
+  const fenetre = (rendu: RenduCarte) =>
+    rendu.find(Modal, { id: 'etic-docs-suppression-7' });
+
+  it('ne propose « Supprimer » que pour un document supprimable, écriture ouverte', async () => {
+    expect(entree(await rendreAvec(brouillon))?.text).toBe('Supprimer');
+    expect(
+      entree(await rendreAvec(documentCarte({ id: 7, supprimable: false }))),
+    ).toBeNull();
+    expect(entree(await rendreAvec(brouillon, { permissions: [] }))).toBeNull();
+  });
+
+  it('confirme, supprime, referme la fenêtre puis retire la ligne', async () => {
+    vi.mocked(supprimerDocument).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({ contractuels: [] }) }),
+    );
+    const rendu = await rendreAvec(brouillon);
+
+    fenetre(rendu).trigger('onOpen');
+    expect(supprimerDocument).not.toHaveBeenCalled();
+    // Démontée ouverte, la fenêtre laisserait le voile de l'hôte sur la fiche.
+    let entreeALaFermeture: boolean | null = null;
+    rendu.mocks.actions.closeOverlay.willCall(() => {
+      entreeALaFermeture = entree(rendu) !== null;
+    });
+    fenetre(rendu)
+      .find(LoadingButton, avecTexte('Supprimer'))
+      .trigger('onClick');
+
+    await vi.waitFor(() =>
+      expect(rendu.mocks.actions.closeOverlay.calls).toContainEqual([
+        'etic-docs-suppression-7',
+      ]),
+    );
+    expect(entreeALaFermeture).toBe(true);
+    expect(supprimerDocument).toHaveBeenCalledWith(transactionDe(rendu), 7);
+    await rendu.waitFor(() => expect(entree(rendu)).toBeNull());
+  });
+
+  it('garde la fenêtre ouverte sur le refus du serveur', async () => {
+    vi.mocked(supprimerDocument).mockRejectedValue(
+      erreurApi(CODE_CONFLICT, {
+        statut: 409,
+        message:
+          'Un document signé ne se supprime pas : corrigez-le par un avenant.',
+        details: { raison: 'document_signe' },
+      }),
+    );
+    const rendu = await rendreAvec(brouillon);
+
+    fenetre(rendu).trigger('onOpen');
+    fenetre(rendu)
+      .find(LoadingButton, avecTexte('Supprimer'))
+      .trigger('onClick');
+
+    await rendu.waitFor(() =>
+      expect(fenetre(rendu).find(Alert).text ?? '').toContain(
+        'Un document signé ne se supprime pas',
+      ),
+    );
+    expect(rendu.mocks.actions.closeOverlay.calls).not.toContainEqual([
+      'etic-docs-suppression-7',
+    ]);
   });
 });

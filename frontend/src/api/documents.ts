@@ -1,5 +1,5 @@
-/** Explorateur de documents (ADM-01), import (ADM-02), statut (DATA-03) et signature
- *  électronique (SIG-04, SIG-08). */
+/** Explorateur de documents (ADM-01), import (ADM-02), statut (DATA-03), suppression (DATA-04)
+ *  et signature électronique (SIG-04, SIG-08). */
 import type {
   ActionSignature,
   ApercuSignature,
@@ -30,6 +30,15 @@ export function listerDocuments(filtres: ParamsDocuments, signal?: AbortSignal) 
 export function changerStatutDocument(id: number, statut: StatutDocument) {
   const corps: DocumentStatutEcriture = { statut };
   return api.patch<Document>(`/api/v1/documents/${id}/statut`, corps);
+}
+
+/** DATA-04 — supprime un document non signé ; son fichier et son PDF partent à la corbeille du
+ *  Drive. Un document signé ou en cours de signature revient en `409`. Un avenant ou un RM
+ *  envoyé répond d'abord `422` sur `confirmation` (§15.38) : la même demande, rejouée avec
+ *  `confirmation`, le supprime. */
+export function supprimerDocument(id: number, confirmation = false) {
+  const params = { confirmation: confirmation || undefined };
+  return api.delete<null>(`/api/v1/documents/${id}${queryString(params)}`);
 }
 
 /** MET-20 — rattache un document de livrable à un autre livrable de son étude ; un livrable

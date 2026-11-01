@@ -32,7 +32,14 @@ from app.auth.deps import Principal
 from app.core import natures
 from app.core.constants import ORIGINE_DOCUMENT_IMPORTE
 from app.core.db import conflit_si_doublon
-from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
+from app.core.errors import (
+    TYPE_CONFIRMATION_REQUISE,
+    AppError,
+    champ_refuse,
+    conflict,
+    invalid_request,
+    not_found,
+)
 from app.integrations.drive import (
     DriveClient,
     FichierDrive,
@@ -69,6 +76,10 @@ RAISON_LIVRABLE_DEJA_DOCUMENTE: Final[str] = "livrable_deja_documente"
 #: `details.raison` d'un changement de statut, ou d'une génération de même cible, refusés tant
 #: qu'un dossier de signature électronique est ouvert sur le document (Lot 3).
 RAISON_SIGNATURE_EN_COURS: Final[str] = "signature_en_cours"
+#: Refus de supprimer un document signé (DATA-04, `refus_suppression`).
+RAISON_DOCUMENT_SIGNE: Final[str] = "document_signe"
+#: Refus, hors de l'admin, de supprimer un avenant ou un RM envoyé (§15.38).
+RAISON_NUMERO_EN_CIRCULATION: Final[str] = "numero_en_circulation"
 
 _SIGNATURE_PDF: Final[tuple[bytes, ...]] = (b"%PDF-",)
 #: OOXML (docx/xlsx/pptx) et OpenDocument (odt/ods/odp) sont des archives ZIP.
@@ -229,9 +240,99 @@ def document_gestion_out(
                 document.statut, en_signature=sortie_signature.en_signature(dossier)
             )
         ),
+        supprimable=supprimable(document, dossier, admin=True),
         signature=sortie_signature.signature_out(document, dossier),
         **avenants.champs_sortie(document),
     )
+
+
+def numero_en_jeu(document: Document, *, envoye_en_signature: bool) -> str | None:
+    """Ce que la suppression ferait à une référence déjà sortie d'ETIC (§15.38), ou `None`.
+
+    Un numéro se calcule sur les documents restants : le rang d'un avenant parmi ceux de son
+    type au même document d'origine (`avenants.rang`), le numéro d'intervenant d'un RM, le plus
+    haut de l'étude plus un (`nommage.numero_intervenant`). Sont donc en jeu :
+
+    - un avenant numéroté (pas une rupture, sans numéro imprimé, §15.29) qui n'est pas le
+      dernier de son type : les suivants changeraient de numéro, quel que soit son statut ;
+    - un avenant ou un RM **envoyé** — au statut `envoye`, ou revenu en brouillon après un
+      envoi en signature (`envoye_en_signature`) : sa référence est chez son destinataire, et
+      le prochain document la reprendrait.
+
+    L'avenant se reconnaît à son document d'origine, renseigné exactement pour eux."""
+    envoye = envoye_en_signature or document.statut == statuts_document.STATUT_ENVOYE
+    parent = document.document_parent
+    if parent is not None and not avenants.est_rupture(document.type_document):
+        memes = [a for a in parent.avenants if a.type_document_id == document.type_document_id]
+        if memes and memes[-1] is not document:
+            return (
+                f"« {document.nom_fichier} » n'est pas le dernier avenant de son type : ceux qui "
+                "le suivent changeraient de numéro, et le prochain reprendrait celui du dernier."
+            )
+        if envoye:
+            return (
+                f"« {document.nom_fichier} » a été envoyé : sa référence est chez son "
+                "destinataire, et le prochain avenant reprendrait son numéro."
+            )
+    if envoye and natures.porte_numero_intervenant(document.type_document.nature):
+        return (
+            f"« {document.nom_fichier} » a été envoyé : sa référence est chez son destinataire, "
+            "et le prochain RM pourrait reprendre son numéro d'intervenant."
+        )
+    return None
+
+
+def refus_suppression(
+    document: Document, *, en_signature: bool, numero: str | None, admin: bool
+) -> AppError | None:
+    """La règle de DATA-04, en un seul endroit : le refus **ferme** de supprimer ce document, ou
+    `None`. Sert la proposition (`supprimable`) et la suppression elle-même
+    (`services/suppression_document.py`), qui demande en plus confirmation à l'admin quand un
+    numéro est en jeu (`confirmation_manquante`).
+
+    - Un document signé ne se supprime pas (il se corrige par un avenant), ni un document en
+      cours de signature électronique (l'envoi s'annule d'abord).
+    - Un document dont un numéro est en jeu (`numero_en_jeu`) ne se supprime que depuis l'admin
+      (`admin`) : `409 numero_en_circulation` ailleurs.
+    """
+    if document.statut == statuts_document.STATUT_SIGNE:
+        return conflict(
+            "Un document signé ne se supprime pas : corrigez-le par un avenant.",
+            raison=RAISON_DOCUMENT_SIGNE,
+            document_id=document.id,
+        )
+    if en_signature:
+        return refus_signature_en_cours(document.id)
+    if numero is not None and not admin:
+        return conflict(
+            f"{numero} Seul un administrateur peut le supprimer, depuis l'admin d'ETIC Docs.",
+            raison=RAISON_NUMERO_EN_CIRCULATION,
+            document_id=document.id,
+        )
+    return None
+
+
+def confirmation_manquante(document: Document, numero: str) -> AppError:
+    """`422 confirmation_requise` sur `confirmation` : l'admin supprime un document dont un
+    numéro est en jeu (§15.38) une fois averti de ce que la suppression lui ferait."""
+    return champ_refuse(
+        "confirmation",
+        numero,
+        type_=TYPE_CONFIRMATION_REQUISE,
+        emplacement="query",
+        document_id=document.id,
+    )
+
+
+def supprimable(
+    document: Document, dossier: DossierSignature | None, *, admin: bool = False
+) -> bool:
+    """La suppression se propose (DATA-04) ; `dossier` est son dernier dossier de signature. Dans
+    l'admin, une suppression qui demande confirmation se propose : la boîte la demande."""
+    numero = numero_en_jeu(document, envoye_en_signature=dossier is not None)
+    en_signature = sortie_signature.en_signature(dossier)
+    refus = refus_suppression(document, en_signature=en_signature, numero=numero, admin=admin)
+    return refus is None
 
 
 #: Clés de tri acceptées par `lister()` — miroir de `schemas.document.TriDocuments`. Les deux

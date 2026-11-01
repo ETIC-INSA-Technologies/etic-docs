@@ -158,6 +158,8 @@ def test_hub01_hub02_documents_repartis_par_famille(
         "types_avenant_possibles",
         # Lot 3 : la signature électronique — dernier envoi, suivi, actions (SIG-09).
         "signature",
+        # « Supprimer » dans le menu « … » (HUB-13, DATA-04).
+        "supprimable",
     }
     assert ligne["nom_fichier"]
     assert ligne["statut"] == "brouillon"

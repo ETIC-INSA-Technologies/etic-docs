@@ -35,6 +35,7 @@ const DOCUMENT = {
   type_code: "CE",
   etude_numero: "4117",
   transitions_possibles: ["envoye"],
+  supprimable: true,
   statut_libelle: "Brouillon",
   origine: "importe",
   origine_libelle: "Importé",

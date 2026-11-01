@@ -104,6 +104,7 @@ from app.services import (
     nommage,
     noms_intervenants,
     retribution,
+    suppression_document,
     synchronisation_action,
 )
 from app.services.generation import correction as correction_generation
@@ -250,6 +251,7 @@ def _fraicheur_out(ligne: EtudeJson | None) -> FraicheurCarteOut | None:
 def _document_out(
     document: Document, *, dossiers: Mapping[int, DossierSignature]
 ) -> DocumentCarteOut:
+    dossier = dossiers.get(document.id)
     return DocumentCarteOut(
         id=document.id,
         nom_fichier=document.nom_fichier,
@@ -259,7 +261,8 @@ def _document_out(
         lien_drive=documents.lien_drive(document.drive_file_id),
         lien_pdf=documents.lien_pdf(document),
         origine=document.origine,  # type: ignore[arg-type]
-        signature=sortie_signature.signature_out(document, dossiers.get(document.id)),
+        signature=sortie_signature.signature_out(document, dossier),
+        supprimable=documents.supprimable(document, dossier),
         **avenants.champs_sortie(document),
     )
 
@@ -1226,6 +1229,32 @@ async def exporter_pdf(
             db, document_id=donnees.document_id, principal=principal, request=request
         )
     return await _contexte_document(db, principal, request, response, donnees, "documents_pdf")
+
+
+@router.post("/documents/suppression", summary="Supprime un document non signé")
+async def supprimer_document(
+    db: SessionDb,
+    principal: CarteAction,
+    request: Request,
+    response: Response,
+    donnees: DocumentCarteIn,
+) -> CarteContexteOut:
+    """Supprime un document non signé de l'étude de la transaction, son fichier et son PDF mis
+    à la corbeille du Drive, et rend le contexte : le document a quitté la liste.
+
+    `eticdocs.write` requis, comme les autres actions sur un document. Refus : ceux de l'admin
+    (`DELETE /documents/{id}`), `404` pour un document d'une autre étude, et `409
+    numero_en_circulation` là où l'admin demanderait confirmation — un avenant ou un RM envoyé,
+    un avenant qui n'est pas le dernier de son type : seul l'admin le supprime (§15.38).
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    await _controler_document(db, donnees)
+    await suppression_document.supprimer(
+        db, document_id=donnees.document_id, principal=principal, request=request
+    )
+    return await _contexte_document(
+        db, principal, request, response, donnees, "documents_suppression"
+    )
 
 
 @router.post(

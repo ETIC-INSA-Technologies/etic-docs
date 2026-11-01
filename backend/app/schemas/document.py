@@ -174,6 +174,10 @@ class DocumentGestionOut(AvenantsOut):
     #: pendant un envoi en signature électronique, que seul le prestataire clôt (SIG-10).
     transitions_possibles: list[StatutDocument]
 
+    #: Le document se supprime (DATA-04) : ni signé, ni en cours de signature électronique. Un
+    #: avenant ou un RM envoyé se supprime aussi, après une seconde confirmation (§15.38).
+    supprimable: bool
+
     #: Signature électronique du document (SIG-09) : dernier envoi, suivi par signataire et
     #: actions possibles. Nul pour un document qui ne s'envoie pas en signature (PC, type libre)
     #: et n'a jamais été envoyé.

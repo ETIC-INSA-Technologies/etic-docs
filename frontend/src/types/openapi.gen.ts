@@ -471,6 +471,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/documents/suppression": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Supprime un document non signé
+         * @description Supprime un document non signé de l'étude de la transaction, son fichier et son PDF mis
+         *     à la corbeille du Drive, et rend le contexte : le document a quitté la liste.
+         *
+         *     `eticdocs.write` requis, comme les autres actions sur un document. Refus : ceux de l'admin
+         *     (`DELETE /documents/{id}`), `404` pour un document d'une autre étude, et `409
+         *     numero_en_circulation` là où l'admin demanderait confirmation — un avenant ou un RM envoyé,
+         *     un avenant qui n'est pas le dernier de son type : seul l'admin le supprime (§15.38).
+         */
+        post: operations["supprimer_document_api_v1_carte_documents_suppression_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/etudes": {
         parameters: {
             query?: never;
@@ -1067,6 +1093,37 @@ export interface paths {
          */
         post: operations["importer_document_api_v1_documents_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Supprime un document
+         * @description Supprime un document **non signé** : sa référence disparaît, son fichier et son PDF
+         *     partent à la corbeille du Drive (récupérables 30 jours), journalisé `document.suppression`.
+         *
+         *     Un document dont un numéro est en jeu — avenant ou RM envoyé, avenant qui n'est pas le
+         *     dernier de son type (`documents.numero_en_jeu`, §15.38) — répond d'abord `422` sur
+         *     `confirmation` (type `confirmation_requise`, message qui dit ce que la suppression ferait) ;
+         *     la même demande, rejouée avec `confirmation=true`, le supprime.
+         *
+         *     Refus : `404` document introuvable ; `409` (`details.raison`) sur un document signé
+         *     (`document_signe`), en cours de signature électronique (`signature_en_cours` — annuler
+         *     l'envoi d'abord), ou changé pendant l'appel Drive (`document_modifie`) ; `502` si le Drive
+         *     est indisponible, sans rien supprimer (NFR-06).
+         */
+        delete: operations["supprimer_document_api_v1_documents__document_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3301,6 +3358,19 @@ export interface components {
             type_client: "particulier" | "entreprise";
         };
         /**
+         * DocumentCarteIn
+         * @description Action de la carte sur un document de l'étude : export PDF, signature (base commune).
+         *
+         *     La transaction accompagne le document : la carte d'une transaction n'agit que sur les
+         *     documents de **son** étude, et c'est le serveur qui le vérifie.
+         */
+        DocumentCarteIn: {
+            /** Document Id */
+            document_id: number;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+        };
+        /**
          * DocumentCarteOut
          * @description Document référencé, tel que la carte l'affiche (HUB-01, HUB-02 ; le fichier vit sur le
          *     Drive, INT-04).
@@ -3334,6 +3404,8 @@ export interface components {
              * @description Statut tel qu'il s'affiche (`core/libelles.py`).
              */
             readonly statut_libelle: string;
+            /** Supprimable */
+            supprimable: boolean;
             /** Type Code */
             type_code: string;
             /** Type Code Affiche */
@@ -3422,6 +3494,8 @@ export interface components {
              * @description Statut tel qu'il s'affiche (`core/libelles.py`).
              */
             readonly statut_libelle: string;
+            /** Supprimable */
+            supprimable: boolean;
             /** Transitions Possibles */
             transitions_possibles: ("brouillon" | "envoye" | "signe")[];
             /** Type Code */
@@ -3501,6 +3575,8 @@ export interface components {
              * @description Statut tel qu'il s'affiche (`core/libelles.py`).
              */
             readonly statut_libelle: string;
+            /** Supprimable */
+            supprimable: boolean;
             /** Transitions Possibles */
             transitions_possibles: ("brouillon" | "envoye" | "signe")[];
             /** Type Code */
@@ -7742,6 +7818,93 @@ export interface operations {
             };
         };
     };
+    supprimer_document_api_v1_carte_documents_suppression_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     creer_etude_api_v1_carte_etudes_post: {
         parameters: {
             query?: never;
@@ -9860,6 +10023,92 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DocumentGestionOut"];
                 };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    supprimer_document_api_v1_documents__document_id__delete: {
+        parameters: {
+            query?: {
+                /** @description Supprime aussi un avenant ou un RM envoyé (§15.38). */
+                confirmation?: boolean;
+            };
+            header?: never;
+            path: {
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
             401: {

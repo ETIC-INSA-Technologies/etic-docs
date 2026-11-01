@@ -1,9 +1,9 @@
 /**
- * Documents de la carte d'étude (HUB-01, HUB-02, HUB-10, §15.14) : un `Table` à une colonne par
- * information — Type, Document, Statut, PDF — et, en bout de ligne, un menu « … » qui porte les
- * actions secondaires (réexporter, faire un avenant, envoyer en signature, relancer ou annuler
- * l'envoi). Les avenants sont rangés sous leur origine. Sous le statut, le suivi de la signature
- * électronique (SIG-09).
+ * Documents de la carte d'étude (HUB-01, HUB-02, HUB-10, HUB-13, §15.14) : un `Table` à une
+ * colonne par information — Type, Document, Statut, PDF — et, en bout de ligne, un menu « … »
+ * qui porte les actions secondaires (réexporter, faire un avenant, envoyer en signature,
+ * relancer ou annuler l'envoi, supprimer). Les avenants sont rangés sous leur origine. Sous le
+ * statut, le suivi de la signature électronique (SIG-09).
  *
  * Les mêmes cellules servent aux documents d'un intervenant, en lignes compactes dans la colonne
  * Documents de son tableau (`DocumentsCompacts`) ; le statut, le lien Drive et celui du PDF sont
@@ -47,6 +47,7 @@ import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import { formaterDate } from '../../format.ts';
 import { useFenetreGeneration } from '../generation/FenetreUnique.tsx';
 import { FenetreSignature, LIBELLES_SIGNATURE } from './FenetreSignature.tsx';
+import { FenetreSuppression } from './FenetreSuppression.tsx';
 
 interface ProprietesDocument {
   /* Même nom que dans les listes de documents ; aucun accès au DOM n'est en jeu. */
@@ -131,8 +132,9 @@ export function StatutEtSignature({ document }: ProprietesDocument) {
 /**
  * Menu « … » d'un document : réexporter un PDF déjà produit, faire l'un des avenants que le
  * serveur dit possibles (`types_avenant_possibles`), envoyer en signature, relancer ou annuler un
- * envoi — les seules actions que le serveur sert (`signature.actions`), écriture ouverte. Rien
- * quand aucune entrée n'est proposée.
+ * envoi — les seules actions que le serveur sert (`signature.actions`) —, supprimer un document
+ * que le serveur dit `supprimable` (HUB-13) ; écriture ouverte. Rien quand aucune entrée n'est
+ * proposée.
  */
 export function MenuDocument({ document }: ProprietesDocument) {
   const { ecritureOuverte, generationOuverte, exportPdfEnCours, exporterPdf } =
@@ -147,8 +149,14 @@ export function MenuDocument({ document }: ProprietesDocument) {
   const avenants = generationOuverte ? document.types_avenant_possibles : [];
   // Dans l'ordre du serveur (envoyer ; relancer, annuler), qui ne dépend que de l'état.
   const signature = ecritureOuverte ? (document.signature?.actions ?? []) : [];
+  const suppression = ecritureOuverte && document.supprimable;
 
-  if (!reexport && avenants.length === 0 && signature.length === 0) {
+  if (
+    !reexport &&
+    avenants.length === 0 &&
+    signature.length === 0 &&
+    !suppression
+  ) {
     return null;
   }
   return (
@@ -194,6 +202,14 @@ export function MenuDocument({ document }: ProprietesDocument) {
           {LIBELLES_SIGNATURE[action].entree}
         </Dropdown.ButtonItem>
       ))}
+      {suppression ? (
+        <Dropdown.ButtonItem
+          testId={`suppression-${document.id}`}
+          overlay={<FenetreSuppression document={document} />}
+        >
+          Supprimer
+        </Dropdown.ButtonItem>
+      ) : null}
     </Dropdown>
   );
 }

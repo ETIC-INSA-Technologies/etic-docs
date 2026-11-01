@@ -503,6 +503,17 @@ def test_met20_seule_la_regeneration_de_l_orphelin_est_refusee(
     )
 
 
+def test_met20_supprime_le_signalement_se_leve(
+    client, entetes_manage, pvfr_orphelin, drive_simule, db: Session
+):
+    pv, _, _ = pvfr_orphelin
+
+    reponse = client.delete(f"{DOCUMENTS}/{pv['id']}", headers=entetes_manage)
+
+    assert reponse.status_code == 204, reponse.text
+    assert _orphelins(db) == []
+
+
 def test_met20_rattache_par_l_admin_le_signalement_se_leve(
     client, entetes_manage, etude, type_pvfr, pvfr_orphelin, db: Session
 ):

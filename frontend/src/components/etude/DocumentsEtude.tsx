@@ -8,6 +8,7 @@ import { MenuAvenant } from "../documents/MenuAvenant";
 import { ModaleLivrable } from "../documents/ModaleLivrable";
 import { ModaleSignature, type DemandeSignature } from "../documents/ModaleSignature";
 import { ModaleStatut, type DemandeStatut } from "../documents/ModaleStatut";
+import { ModaleSuppressionDocument } from "../documents/ModaleSuppressionDocument";
 import { EtatRequete } from "../EtatRequete";
 import { Table, Th } from "../Table";
 import type { Document } from "../../types/api";
@@ -32,6 +33,7 @@ export function DocumentsEtude({
   const [demandeStatut, setDemandeStatut] = useState<DemandeStatut | null>(null);
   const [aRattacher, setARattacher] = useState<Document | null>(null);
   const [demandeSignature, setDemandeSignature] = useState<DemandeSignature | null>(null);
+  const [aSupprimer, setASupprimer] = useState<Document | null>(null);
   const lignes = useMemo(
     () => ordonnerAvecAvenants(documents.data?.items ?? []),
     [documents.data],
@@ -68,6 +70,7 @@ export function DocumentsEtude({
                 onChangerStatut={(vers) => setDemandeStatut({ document, vers })}
                 onRattacherLivrable={() => setARattacher(document)}
                 onSignature={(action) => setDemandeSignature({ document, action })}
+                onSupprimer={() => setASupprimer(document)}
                 actions={
                   <MenuAvenant
                     document={document}
@@ -102,6 +105,14 @@ export function DocumentsEtude({
           key={aRattacher.id}
           document={aRattacher}
           onFermer={() => setARattacher(null)}
+        />
+      )}
+
+      {aSupprimer && (
+        <ModaleSuppressionDocument
+          key={aSupprimer.id}
+          document={aSupprimer}
+          onFermer={() => setASupprimer(null)}
         />
       )}
     </Card>

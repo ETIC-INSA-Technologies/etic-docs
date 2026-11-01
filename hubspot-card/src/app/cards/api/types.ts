@@ -447,6 +447,12 @@ export interface DocumentCarte {
    * propose. `null` pour un document qui ne s'envoie pas en signature et n'a jamais ete envoye.
    */
   signature: SignatureDocument | null;
+  /**
+   * « Supprimer » dans le menu « … » (HUB-13, DATA-04) : ni signe, ni en cours de signature
+   * electronique, ni avenant ou RM envoye — que seul l'admin supprime (§15.38). Montre
+   * seulement avec `eticdocs.write`, comme les actions de signature.
+   */
+  supprimable: boolean;
 }
 
 /** Un type d'avenant qu'un document signe peut recevoir (`TypeAvenantOut`, §15.14). */

@@ -34,6 +34,8 @@ function document(id: number, surcharge: Partial<Document> = {}): Document {
     type_code: "CE",
     etude_numero: "0421",
     transitions_possibles: ["envoye"],
+    // Faux par défaut : « Supprimer » n'apparaît que là où un test le demande (DATA-04).
+    supprimable: false,
     // Origine d'un document de l'explorateur : importé par un membre par défaut. Seul un
     // document `genere` s'exporte en PDF (GEN-05).
     origine: "importe",
@@ -567,6 +569,144 @@ function lecturesListe(simulation: { appels: { url: string; methode: string }[] 
 function ligneDe(nomFichier: string) {
   return within(screen.getByText(nomFichier).closest("tr")!);
 }
+
+describe("suppression d'un document non signé (DATA-04)", () => {
+  /** Faux `/api/v1/documents` : la liste en GET, `reponseDelete` pour une suppression. */
+  function documentsAvecSuppression(reponseDelete: () => Response, appels: string[] = []) {
+    return (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        appels.push(url);
+        return reponseDelete();
+      }
+      const items = [document(1, { supprimable: true }), document(3, { statut: "signe" })];
+      return reponseJson({ items, total: items.length, limit: 25, offset: 0 });
+    };
+  }
+
+  it("ne propose « Supprimer » qu'à un document supprimable, et confirme avant", async () => {
+    const appels: string[] = [];
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        documentsAvecSuppression(() => new Response(null, { status: 204 }), appels),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    expect(ligneDe("document-3.pdf").queryByRole("button", { name: "Supprimer" })).toBeNull();
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Supprimer" }));
+
+    const modale = within(screen.getByRole("dialog"));
+    expect(modale.getByText(/corbeille du Drive/)).toBeDefined();
+    expect(appels).toEqual([]);
+
+    const lecturesAvant = lecturesListe(simulation);
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+
+    await waitFor(() => expect(appels).toHaveLength(1));
+    expect(appels[0]).toContain("/api/v1/documents/1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
+  });
+
+  it("demande une seconde confirmation pour un avenant ou un RM envoyé (§15.38)", async () => {
+    const appels: string[] = [];
+    let premiere = true;
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        documentsAvecSuppression(() => {
+          if (!premiere) return new Response(null, { status: 204 });
+          premiere = false;
+          return reponseErreur("validation_error", 422, {
+            errors: [
+              {
+                loc: ["query", "confirmation"],
+                msg: "« document-1.pdf » a été envoyé : sa référence est chez son destinataire.",
+                type: "confirmation_requise",
+              },
+            ],
+          });
+        }, appels),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Supprimer" }));
+    const modale = within(screen.getByRole("dialog"));
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+
+    const quandMeme = await modale.findByRole("button", { name: "Supprimer quand même" });
+    expect(modale.getByText(/sa référence est chez son destinataire/)).toBeDefined();
+    expect(modale.queryByRole("alert")).toBeNull();
+    fireEvent.click(quandMeme);
+
+    await waitFor(() => expect(appels).toHaveLength(2));
+    expect(appels[0]).not.toContain("confirmation");
+    expect(appels[1]).toContain("confirmation=true");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("retire « Supprimer quand même » sur un refus ferme après confirmation", async () => {
+    let premiere = true;
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        documentsAvecSuppression(() => {
+          if (!premiere) return reponseErreur("conflict", 409, { raison: "document_signe" });
+          premiere = false;
+          return reponseErreur("validation_error", 422, {
+            errors: [
+              {
+                loc: ["query", "confirmation"],
+                msg: "« document-1.pdf » a été envoyé.",
+                type: "confirmation_requise",
+              },
+            ],
+          });
+        }),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Supprimer" }));
+    const modale = within(screen.getByRole("dialog"));
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+    fireEvent.click(await modale.findByRole("button", { name: "Supprimer quand même" }));
+
+    await waitFor(() => expect(modale.getByRole("alert")).toBeDefined());
+    expect(modale.queryByRole("button", { name: "Supprimer quand même" })).toBeNull();
+  });
+
+  it("garde la boîte ouverte sur un refus du serveur et relit la liste", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        documentsAvecSuppression(() =>
+          reponseErreur("conflict", 409, { raison: "signature_en_cours" }),
+        ),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Supprimer" }));
+    const modale = within(screen.getByRole("dialog"));
+    const lecturesAvant = lecturesListe(simulation);
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+
+    await waitFor(() => expect(modale.getByRole("alert")).toBeDefined());
+    expect(screen.getByRole("dialog")).toBeDefined();
+    await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
+  });
+});
 
 describe("changement de statut d'un document", () => {
   it("ne propose que les transitions admissibles depuis le statut courant", async () => {

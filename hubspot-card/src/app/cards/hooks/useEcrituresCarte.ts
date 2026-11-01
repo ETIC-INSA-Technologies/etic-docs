@@ -1,7 +1,7 @@
 /**
  * Écritures de la carte portées par le contexte : création d'étude (§5.1.1), resynchronisation
- * (HUB-04), correction d'incohérence (§5.1.1), export PDF (HUB-10) et actions de signature
- * électronique (SIG-04, SIG-08).
+ * (HUB-04), correction d'incohérence (§5.1.1), export PDF (HUB-10), actions de signature
+ * électronique (SIG-04, SIG-08) et suppression d'un document (HUB-13).
  *
  * Chacune rend le contexte complet, que ce hook remet à la lecture (`appliquerContexte` de
  * `useContexteCarte`) : il ne tient lui-même que l'état de ses boutons et leurs échecs.
@@ -17,6 +17,7 @@ import {
   exporterPdf,
   normaliserErreur,
   resynchroniser,
+  supprimerDocument,
 } from '../api/client.ts';
 import {
   CODE_CONFLICT,
@@ -66,6 +67,11 @@ export interface EtatEcrituresCarte {
    */
   lancerSignature: (
     action: ActionSignature,
+    documentId: number,
+    auSucces: () => void,
+  ) => Promise<ErreurApi | null>;
+  /** HUB-13 — supprime un document non signé, depuis sa fenêtre ; comme `lancerSignature`. */
+  lancerSuppression: (
     documentId: number,
     auSucces: () => void,
   ) => Promise<ErreurApi | null>;
@@ -200,14 +206,13 @@ export function useEcrituresCarte(
    * se referme pas. Un refus `409` dit un état qui a changé (envoi clos par le prestataire, dont
    * l'issue vient d'être appliquée) : le contexte est relu sans masquer la carte.
    */
-  const lancerSignature = useCallback(
+  const confirmer = useCallback(
     async (
-      action: ActionSignature,
-      documentId: number,
+      ecrire: () => Promise<ContexteCarte>,
       auSucces: () => void,
     ): Promise<ErreurApi | null> => {
       try {
-        const contexte = await agirSignature(action, hubspotDealId, documentId);
+        const contexte = await ecrire();
         auSucces();
         appliquerContexte(contexte);
         return null;
@@ -219,7 +224,27 @@ export function useEcrituresCarte(
         return erreur;
       }
     },
-    [hubspotDealId, appliquerContexte, rafraichirContexte],
+    [appliquerContexte, rafraichirContexte],
+  );
+
+  const lancerSignature = useCallback(
+    (action: ActionSignature, documentId: number, auSucces: () => void) =>
+      confirmer(
+        () => agirSignature(action, hubspotDealId, documentId),
+        auSucces,
+      ),
+    [hubspotDealId, confirmer],
+  );
+
+  /**
+   * HUB-13 — suppression d'un document non signé, confirmée par sa fenêtre : le contexte rendu
+   * ne le porte plus. Un refus `409` (signé ou envoyé en signature entre-temps) reste dans la
+   * fenêtre, et le contexte est relu, comme pour la signature.
+   */
+  const lancerSuppression = useCallback(
+    (documentId: number, auSucces: () => void) =>
+      confirmer(() => supprimerDocument(hubspotDealId, documentId), auSucces),
+    [hubspotDealId, confirmer],
   );
 
   return useMemo(
@@ -235,6 +260,7 @@ export function useEcrituresCarte(
       lancerResynchronisation,
       lancerExportPdf,
       lancerSignature,
+      lancerSuppression,
       lancerCreation,
       lancerCorrection,
       recharger,
@@ -251,6 +277,7 @@ export function useEcrituresCarte(
       lancerResynchronisation,
       lancerExportPdf,
       lancerSignature,
+      lancerSuppression,
       lancerCreation,
       lancerCorrection,
       recharger,

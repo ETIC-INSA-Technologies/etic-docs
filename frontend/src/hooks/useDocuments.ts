@@ -7,6 +7,7 @@ import {
   importerDocument,
   listerDocuments,
   rattacherLivrable,
+  supprimerDocument,
 } from "../api/documents";
 import { invaliderCles } from "../lib/queryClient";
 import type {
@@ -70,6 +71,29 @@ export function useChangerStatutDocument() {
   return useMutation<Document, ApiError, { id: number; statut: StatutDocument }>({
     mutationFn: ({ id, statut }) => changerStatutDocument(id, statut),
     onSuccess: () => invaliderDocuments(queryClient),
+  });
+}
+
+/** DATA-04 — suppression d'un document non signé. Succès : les documents sont relus ; pour un
+ *  document de livrable, l'étude et ses incohérences aussi — le signalement d'un livrable
+ *  orphelin se lève avec son document. Aucun autre ne les touche. Un refus `409` dit un
+ *  document qui a changé (signé, envoyé, régénéré) : la liste est relue, sans « Supprimer ». */
+export function useSupprimerDocument() {
+  const queryClient = useQueryClient();
+  return useMutation<null, ApiError, { document: Document; confirmation: boolean }>({
+    mutationFn: ({ document, confirmation }) => supprimerDocument(document.id, confirmation),
+    onError: (erreur) => {
+      if (erreur.status === 409) invaliderDocuments(queryClient);
+    },
+    onSuccess: (_, { document }) => {
+      invaliderDocuments(queryClient);
+      if (document.livrable) {
+        invaliderApresSynchro(queryClient, String(document.etude_id), {
+          jsonAJour: true,
+          intervenants: false,
+        });
+      }
+    },
   });
 }
 

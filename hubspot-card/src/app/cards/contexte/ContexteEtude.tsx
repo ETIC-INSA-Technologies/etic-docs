@@ -57,6 +57,14 @@ export interface ValeurEtude extends Omit<DrapeauxEcriture, 'peutEcrire'> {
     documentId: number,
     auSucces: () => void,
   ) => Promise<ErreurApi | null>;
+  /**
+   * HUB-13 — supprime un document non signé depuis sa fenêtre de confirmation ; même contrat
+   * que `agirSignature` : `auSucces` referme la fenêtre avant que la ligne disparaisse.
+   */
+  supprimerDocument: (
+    documentId: number,
+    auSucces: () => void,
+  ) => Promise<ErreurApi | null>;
   /** HUB-05 — lien de l'étude dans l'admin, servi aux seuls comptes `manage` ; `null` sinon. */
   lienAdmin: string | null;
 }

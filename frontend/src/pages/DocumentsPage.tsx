@@ -12,6 +12,7 @@ import { LigneDocument } from "../components/documents/LigneDocument";
 import { ModaleLivrable } from "../components/documents/ModaleLivrable";
 import { ModaleSignature, type DemandeSignature } from "../components/documents/ModaleSignature";
 import { ModaleStatut, type DemandeStatut } from "../components/documents/ModaleStatut";
+import { ModaleSuppressionDocument } from "../components/documents/ModaleSuppressionDocument";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
 import { Field, Input, Select } from "../components/Field";
@@ -139,6 +140,7 @@ export function DocumentsPage() {
   const [demandeStatut, setDemandeStatut] = useState<DemandeStatut | null>(null);
   const [statutChange, setStatutChange] = useState<Document | null>(null);
   const [aRattacher, setARattacher] = useState<Document | null>(null);
+  const [aSupprimer, setASupprimer] = useState<Document | null>(null);
   const [demandeSignature, setDemandeSignature] = useState<DemandeSignature | null>(null);
 
   // Saisie de l'utilisateur, telle qu'elle vit dans l'URL : des chaînes.
@@ -414,6 +416,7 @@ export function DocumentsPage() {
                   onChangerStatut={(vers) => demanderStatut(document, vers)}
                   onRattacherLivrable={() => setARattacher(document)}
                   onSignature={(action) => setDemandeSignature({ document, action })}
+                  onSupprimer={() => setASupprimer(document)}
                 />
               ))}
             </tbody>
@@ -464,6 +467,14 @@ export function DocumentsPage() {
           key={aRattacher.id}
           document={aRattacher}
           onFermer={() => setARattacher(null)}
+        />
+      )}
+
+      {aSupprimer && (
+        <ModaleSuppressionDocument
+          key={aSupprimer.id}
+          document={aSupprimer}
+          onFermer={() => setASupprimer(null)}
         />
       )}
     </>

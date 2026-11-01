@@ -91,6 +91,11 @@ class DocumentCarteOut(AvenantsOut):
     #: pour un document qui ne s'envoie pas en signature et n'a jamais été envoyé.
     signature: SignatureDocumentOut | None
 
+    #: « Supprimer » dans le menu « … » (HUB-13, DATA-04) : ni signé, ni en cours de signature
+    #: électronique, ni avenant ou RM envoyé — que seul l'admin supprime (§15.38). Comme les
+    #: actions de signature, la carte ne le montre qu'avec `write`.
+    supprimable: bool
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def statut_libelle(self) -> str:

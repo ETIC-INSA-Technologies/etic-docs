@@ -122,6 +122,7 @@ function documentGenere(modifications: Partial<Document> = {}): Document {
     statut: "brouillon",
     statut_libelle: "Brouillon",
     transitions_possibles: ["envoye"],
+    supprimable: true,
     origine: "genere",
     origine_libelle: "Généré",
     pdf_drive_file_id: null,
@@ -1049,6 +1050,7 @@ describe("documents de l'étude et avenants (§5.3)", () => {
     statut: "signe",
     statut_libelle: "Signé",
     transitions_possibles: [],
+    supprimable: false,
     types_avenant_possibles: [{ id: TYPE_AVENANT.id, code: "AV", code_affiche: "AV", libelle: "Avenant" }],
   });
   const AV_1 = documentGenere({
