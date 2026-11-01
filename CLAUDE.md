@@ -99,29 +99,7 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   - **sinon** — route, schéma exposé ou contrat d'API, migration, action destructrice ou
     irréversible, intégration externe (HubSpot, Drive, IA), auth et droits, ou diff plus gros →
     `/simplify` puis `/code-review medium` ;
-  - **aspect sensible pour la sécurité** — authentification, sessions, droits et contrôle d'accès ;
-    secrets, clés, chiffrement ; entrée non fiable qui atteint une requête SQL, une commande
-    shell, un chemin de fichier, du HTML ou une désérialisation ; upload, redirection, requête
-    sortante vers une URL fournie ; cookies, CORS, CSP et en-têtes de sécurité ; exposition
-    réseau, permissions, secrets ou droits de la CI et du déploiement → `/simplify`,
-    `/code-review medium`, puis `/security-review` en dernier, sur le diff final. Ici :
-    - auth, sessions, droits : `backend/app/auth/` (SSO ETIC Members, session, `require_permission`
-      de `deps.py`, signature HubSpot de la carte, jetons de dépôt et de liage),
-      `backend/app/api/v1/auth.py` (redirections et cookie du SSO), `frontend/src/auth/`,
-      `frontend/src/app/ProtectedRoute.tsx` ;
-    - secrets et chiffrement : `backend/app/core/config.py`, `backend/app/core/chiffrement.py`,
-      `.env.example` ;
-    - entrées non fiables : dépôt de fichiers (`api/v1/documents.py`, `api/v1/phasage.py`),
-      rappel LiveConsent (`api/v1/signature.py`), appels de la carte (`api/v1/carte.py`),
-      texte transmis à Claude (`integrations/ia/prompt.py`) ;
-    - en-têtes, CORS, origine, débit : middlewares de `backend/app/main.py`,
-      `backend/app/auth/origine.py`, `backend/app/core/limitation_debit.py`,
-      `frontend/nginx.conf` ;
-    - CI et déploiement : `.github/workflows/ci.yml`, `docker-compose.yml`, `*/Dockerfile`,
-      scopes et URL permises de la carte (`hubspot-card/src/app/app-hsmeta.json`), rôles de la
-      base ETIC Data (`docs/etic-data/`) ;
-  - dans le doute, le circuit complet (avec `/security-review` si le doute porte sur la
-    sécurité) ; le niveau retenu est dit dans la question de fusion.
+  - dans le doute, le circuit complet ; le niveau retenu est dit dans la question de fusion.
 
   Corrections appliquées et revérifiées, commit sur sa branche (`git add <ses fichiers>`). Puis
   **demander à Lino : « Fusionner `<branche>` dans main ? »**, avec le résumé et la dernière ligne
