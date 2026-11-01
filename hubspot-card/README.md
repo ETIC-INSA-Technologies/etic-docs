@@ -327,7 +327,8 @@ hubspot-card/
   hsproject.json              # nom, srcDir, platformVersion
   .hsignore                   # exclusions de l'upload, ancrées sur le projet (uploads depuis un worktree)
   src/app/
-    app-hsmeta.json           # app privée : scopes, permittedUrls, support
+    app-hsmeta.json           # app privée : logo, scopes, permittedUrls, support
+    logo-etic-docs.png        # logo de l'app (HubSpot n'accepte pas le SVG : png, jpg, gif, bmp)
     cards/                    # un seul package.json pour les deux cartes
       etic-docs-etude-hsmeta.json  CarteEtude.tsx    # carte d'étude (crm.record.tab), point d'entrée
       etic-docs-card-hsmeta.json   CarteResume.tsx   # aperçu des documents (crm.record.sidebar)

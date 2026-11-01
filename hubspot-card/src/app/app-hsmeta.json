@@ -3,6 +3,7 @@
   "type": "app",
   "config": {
     "name": "ETIC Docs",
+    "logo": "/app/logo-etic-docs.png",
     "description": "Acces aux documents d'etude ETIC Docs depuis la fiche Transaction : documents contractuels, documents de tresorerie et intervenants.",
     "distribution": "private",
     "auth": {
