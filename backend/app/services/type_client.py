@@ -13,7 +13,7 @@ Module pur : l'entreprise associée est celle du contexte d'étude, déjà lu (G
 from __future__ import annotations
 
 from app.core.constants import TYPE_CLIENT_ENTREPRISE, TYPE_CLIENT_PARTICULIER
-from app.schemas.etude_json import EtudeJsonV4
+from app.schemas.etude_json import EtudeJsonV5
 
 
 def par_defaut(*, entreprise_associee: bool) -> str:
@@ -21,7 +21,7 @@ def par_defaut(*, entreprise_associee: bool) -> str:
     return TYPE_CLIENT_ENTREPRISE if entreprise_associee else TYPE_CLIENT_PARTICULIER
 
 
-def retenu(modele: EtudeJsonV4 | None, *, entreprise_associee: bool) -> str:
+def retenu(modele: EtudeJsonV5 | None, *, entreprise_associee: bool) -> str:
     """Le type que la génération retient : l'enregistré, sinon celui de `par_defaut`."""
     if modele is not None and modele.type_client is not None:
         return modele.type_client

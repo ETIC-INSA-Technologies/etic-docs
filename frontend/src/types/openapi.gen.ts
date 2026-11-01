@@ -343,7 +343,10 @@ export interface paths {
          *       sont relus dans HubSpot ;
          *     - **rattacher** à cette transaction l'étude dont elle dérive l'identifiant, quand la
          *       transaction qui la portait ne la désigne plus. Refusé tant que l'autre transaction
-         *       revendique l'étude : c'est alors à HubSpot de trancher.
+         *       revendique l'étude : c'est alors à HubSpot de trancher ;
+         *     - **aligner les montants** : seul sens inverse, HubSpot étant le seul stockage des montants
+         *       (§15.39) — le prix et les JEH des phases facturées sont écrits dans la transaction, et son
+         *       montant recalculé.
          *
          *     Sans correction à proposer (étude déjà alignée, correction devenue impossible), `conflict`.
          */
@@ -530,14 +533,16 @@ export interface paths {
         put?: never;
         /**
          * Fixe les frais de gestion et l'éco-participation de l'étude
-         * @description Chaque frais saisi en % du prix total signé ou en euros, figé en euros dans le JSON.
+         * @description Chaque frais saisi en % du prix total signé ou en euros, écrit en euros dans HubSpot.
          *
          *     Le prix total signé **inclut** les frais : 15 % de frais de gestion sur une étude de
-         *     1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Le montant fixé ici prime
-         *     sur la propriété de la transaction et sur le défaut des Paramètres (§5.4.4).
+         *     1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Les deux frais et le
+         *     montant de la transaction recalculé sont écrits dans la transaction, seul stockage des
+         *     montants (§15.39), puis relus.
          *
          *     Refus : `502` / `409` de MET-10 ; `422` si les pourcentages atteignent 100 % ensemble
-         *     (`pourcentages_excessifs`) ou si un pourcentage porte sur un prix inconnu (`prix_inconnu`).
+         *     (`pourcentages_excessifs`) ou si un pourcentage porte sur un prix inconnu (`prix_inconnu`) ;
+         *     `502` si HubSpot refuse l'écriture.
          */
         post: operations["frais_fixation_api_v1_carte_frais_post"];
         delete?: never;
@@ -2610,7 +2615,7 @@ export interface components {
          *     confirmé.
          */
         ApercuOut: {
-            json_etude: components["schemas"]["EtudeJsonV4"];
+            json_etude: components["schemas"]["EtudeJsonV5"];
         };
         /**
          * ApercuSignatureOut
@@ -3947,7 +3952,7 @@ export interface components {
          *
          *     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
          *     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-         *     détails métier (MET-07). Le typer en `EtudeJsonV4` ferait rejeter la requête par
+         *     détails métier (MET-07). Le typer en `EtudeJsonV5` ferait rejeter la requête par
          *     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
          *     l'utilisateur du message explicite exigé par MET-07.
          *
@@ -3975,7 +3980,7 @@ export interface components {
          * EtudeJsonOut
          * @description JSON d'étude servi par l'API (ADM-05).
          *
-         *     `payload` est typé `EtudeJsonV4` — pas `dict` — pour que le front reçoive la structure
+         *     `payload` est typé `EtudeJsonV5` — pas `dict` — pour que le front reçoive la structure
          *     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
          *     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
          *     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -3984,7 +3989,7 @@ export interface components {
             /** Etude Id */
             etude_id: number;
             fraicheur: components["schemas"]["FraicheurOut"];
-            payload: components["schemas"]["EtudeJsonV4"];
+            payload: components["schemas"]["EtudeJsonV5"];
             /** Schema Version */
             schema_version: number;
             /**
@@ -3994,16 +3999,15 @@ export interface components {
             updated_at: string;
         };
         /**
-         * EtudeJsonV4
-         * @description JSON d'étude, version 4 — source de vérité de suivi de l'étude (cahier §5.4).
+         * EtudeJsonV5
+         * @description JSON d'étude, version 5 — source de vérité de suivi de l'étude (cahier §5.4).
          */
-        EtudeJsonV4: {
+        EtudeJsonV5: {
             acompte?: components["schemas"]["Acompte"] | null;
             dates?: components["schemas"]["Dates"];
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClient"][];
             etude: components["schemas"]["EtudeRef"];
-            frais_saisis?: components["schemas"]["FraisSaisis"];
             /** Livrables */
             livrables?: components["schemas"]["Livrable"][];
             personnes?: components["schemas"]["Personnes"];
@@ -4012,10 +4016,10 @@ export interface components {
             phases?: components["schemas"]["Phase"][];
             /**
              * Schema Version
-             * @default 4
+             * @default 5
              * @constant
              */
-            schema_version: 4;
+            schema_version: 5;
             sync?: components["schemas"]["SyncMeta"] | null;
             synthese?: components["schemas"]["Synthese"];
             totaux?: components["schemas"]["Totaux"];
@@ -4317,28 +4321,15 @@ export interface components {
         };
         /**
          * FraisOut
-         * @description Frais de l'étude, tels qu'enregistrés dans le JSON d'étude après resynchronisation.
+         * @description Frais de l'étude, lus dans la transaction HubSpot après resynchronisation.
          */
         FraisOut: {
             eco_participation: components["schemas"]["LigneFraisOut"];
             frais_gestion: components["schemas"]["LigneFraisOut"];
+            /** Montant Transaction */
+            montant_transaction: number | null;
             /** Prix Sans Frais */
             prix_sans_frais: number | null;
-        };
-        /**
-         * FraisSaisis
-         * @description Frais **fixés depuis la carte** pour cette étude, en euros (§5.4.4, décision du 2026-10-04).
-         *
-         *     Le commercial les saisit en pourcentage du prix total signé ou en montant ; ETIC Docs les
-         *     traduit en euros **au moment de la saisie** et les fige ici. Ce bloc appartient à ETIC Docs :
-         *     une resynchronisation le conserve, et c'est lui qui prime sur la propriété HubSpot dans le
-         *     bloc `transaction`. `None` : rien n'est fixé, la transaction ou le défaut s'applique.
-         */
-        FraisSaisis: {
-            /** Montant Eco Participation */
-            montant_eco_participation?: number | null;
-            /** Montant Frais Gestion */
-            montant_frais_gestion?: number | null;
         };
         /**
          * GenerationCarteIn
@@ -4667,7 +4658,7 @@ export interface components {
         };
         /**
          * LigneFraisOut
-         * @description Un frais de l'étude, tel qu'enregistré dans le JSON d'étude.
+         * @description Un frais de l'étude, tel que la transaction HubSpot le porte.
          */
         LigneFraisOut: {
             /** Montant */
@@ -5480,7 +5471,7 @@ export interface components {
         SimulationEditionJsonOut: {
             /** Incoherences Prevues */
             incoherences_prevues?: components["schemas"]["IncoherencePrevue"][];
-            payload: components["schemas"]["EtudeJsonV4"];
+            payload: components["schemas"]["EtudeJsonV5"];
             /** Sources Indisponibles */
             sources_indisponibles?: string[];
         };
@@ -5767,12 +5758,11 @@ export interface components {
          *     depuis les phases (MET-06) : le total signé et le total du devis peuvent diverger, et c'est
          *     justement ce qu'il faut pouvoir constater.
          *
-         *     Frais de gestion et éco-participation sont des **montants** en euros (décision §15.8,
-         *     amendée le 2026-10-04), **effectifs** : le montant fixé depuis la carte (`frais_saisis`)
-         *     prime, puis la propriété de la transaction ; à défaut, le pourcentage réglé dans les
-         *     Paramètres (ADM-04) s'applique au prix total signé (`coherence_json.montants_frais`).
-         *     Sans prix connu, le champ reste `None` : rien n'est inventé ici, et c'est la génération qui
-         *     refuse une donnée manquante (GEN-04).
+         *     Frais de gestion et éco-participation sont des **montants** en euros, lus dans la
+         *     transaction comme le reste (§15.39) : la carte les fixe en les écrivant dans HubSpot, et
+         *     aucun pourcentage par défaut ne s'applique de lui-même. Une propriété vide laisse le champ à
+         *     `None` : rien n'est inventé ici, et c'est la génération qui refuse une donnée manquante
+         *     (GEN-04).
          *
          *     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
          *     bloquer la synchronisation des autres blocs. `None` quand la valeur n'existe nulle part —

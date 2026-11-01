@@ -43,7 +43,7 @@ from app.schemas.etude_json import DateISO
 
 # Longueur maximale d'un texte libre extrait : celle du JSON d'étude, qui devra l'accepter à
 # l'application (PHA-06). Plus permissif ici ne ferait que déplacer le refus.
-from app.schemas.etude_json.v4 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
+from app.schemas.etude_json.v5 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
 
 #: Chemin d'un manque et sa raison : assez long pour être lisible, assez court pour qu'une
 #: réponse verbeuse ne remplisse pas la base.

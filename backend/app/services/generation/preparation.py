@@ -43,7 +43,7 @@ from app.integrations.drive import (
 from app.integrations.hubspot import HubSpotClient
 from app.models import Balise, Document, Etude, Incoherence, TypeDocument
 from app.schemas.contexte import ContexteEtude, ContexteIntervenant
-from app.schemas.etude_json import EtudeJsonV4
+from app.schemas.etude_json import EtudeJsonV5
 from app.schemas.generation import TypeGenerableOut
 from app.services import (
     avenants,
@@ -120,7 +120,7 @@ class Preparation:
 
     etude: Etude
     type_document: TypeDocument
-    modele: EtudeJsonV4
+    modele: EtudeJsonV5
     hubspot_contact_id: str | None
     contexte: ContexteEtude
     intervenant: ContexteIntervenant | None
@@ -501,7 +501,7 @@ def _designation(
     etude_id: int,
     type_document_id: int,
     hubspot_contact_id: str | None,
-    modele: EtudeJsonV4,
+    modele: EtudeJsonV5,
     document_parent_id: int | None,
     livrable_id: str | None,
 ) -> _Designation:
@@ -534,7 +534,7 @@ def _designation(
 
 
 def _suite_des_controles(
-    db: Session, designation: _Designation, *, modele: EtudeJsonV4
+    db: Session, designation: _Designation, *, modele: EtudeJsonV5
 ) -> _ControlesBase:
     """Invariants du document intervenant (MET-16) et du document de livrable (MET-20), balises
     déclarées pour le type (GEN-02) et document de même type déjà présent (GEN-06)."""
@@ -645,7 +645,7 @@ def _controles(
     etude_id: int,
     type_document_id: int,
     hubspot_contact_id: str | None,
-    modele: EtudeJsonV4,
+    modele: EtudeJsonV5,
     document_parent_id: int | None,
     livrable_id: str | None,
     arreter_si_non_repondue: bool,
@@ -702,7 +702,7 @@ class _Sources:
 
 async def _lire_intervenant(
     base: _ControlesBase,
-    modele: EtudeJsonV4,
+    modele: EtudeJsonV5,
     *,
     noms_portail: tuple[str, ...],
     hubspot: HubSpotClient,
@@ -941,7 +941,7 @@ def refus_zone_trop_petite(
 
 
 def parametres_echeancier(
-    generation: ContexteGeneration, modele: EtudeJsonV4
+    generation: ContexteGeneration, modele: EtudeJsonV5
 ) -> ParametresEcheancier:
     """Ce que l'échéancier lit hors des listes (GEN-13) : les durées de recette réglées
     (ADM-04), lues une fois avec les balises (`contexte_etude.lire_contexte_generation`), et la

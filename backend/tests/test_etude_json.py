@@ -758,7 +758,7 @@ def test_met07_les_champs_requis_de_la_version_publiee_sont_figes() -> None:
     la relecture des payloads déjà écrits — c'est un changement cassant, qui impose une
     nouvelle version. Ce test échoue si quelqu'un le fait en place."""
     from app.schemas.etude_json import (
-        EtudeJsonV4,
+        EtudeJsonV5,
         EtudeRef,
         Intervenant,
         IntervenantPhase,
@@ -771,7 +771,7 @@ def test_met07_les_champs_requis_de_la_version_publiee_sont_figes() -> None:
     requis = {
         modele.__name__: {nom for nom, champ in modele.model_fields.items() if champ.is_required()}
         for modele in (
-            EtudeJsonV4,
+            EtudeJsonV5,
             EtudeRef,
             Phase,
             IntervenantPhase,
@@ -783,7 +783,7 @@ def test_met07_les_champs_requis_de_la_version_publiee_sont_figes() -> None:
     }
 
     assert requis == {
-        "EtudeJsonV4": {"etude"},
+        "EtudeJsonV5": {"etude"},
         "EtudeRef": {"numero", "hubspot_deal_id", "type_contrat", "titre"},
         "Phase": {"numero", "titre", "nb_jeh"},
         "IntervenantPhase": {"hubspot_contact_id", "nb_jeh"},

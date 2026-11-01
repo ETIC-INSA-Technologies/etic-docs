@@ -45,7 +45,7 @@ from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, invalid_request, not_found
 from app.integrations.ia.base import ModeleDisponible
 from app.models import Parametre
-from app.schemas.etude_json.v4 import (
+from app.schemas.etude_json.v5 import (
     MESSAGE_PLAGE_ACOMPTE,
     POURCENTAGE_ACOMPTE_MAXIMUM,
     POURCENTAGE_ACOMPTE_MINIMUM,
@@ -60,9 +60,10 @@ logger = logging.getLogger(__name__)
 CLE_SEUIL_FRAICHEUR_HEURES: Final[str] = "seuil.fraicheur_heures"
 
 #: Pourcentages par défaut des frais de gestion et de l'éco-participation (ADM-04, §5.4.4),
-#: **du prix total signé** de l'étude, frais compris : 15 pour 15 %. Le JSON d'étude porte, lui,
-#: des **montants** en euros, que ces pourcentages servent à calculer quand ni la carte ni la
-#: transaction HubSpot n'en fixent un (décision §15.8, amendée le 2026-10-04). Lus par
+#: **du prix total signé** de l'étude, frais compris : 15 pour 15 %. Les frais sont des
+#: **montants** en euros, portés par la transaction HubSpot ; ces pourcentages ne font que
+#: pré-remplir sur la carte la saisie d'un frais absent, jamais appliqués d'eux-mêmes
+#: (décision §15.39). Lus par
 #: `pourcentage_frais_gestion_defaut` et `pourcentage_eco_participation_defaut`, avec repli sur
 #: les valeurs usuelles ci-dessous — que le seed pose pour qu'elles soient visibles.
 CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[str] = "pourcentage.frais_gestion_defaut"
@@ -227,7 +228,7 @@ def _valider_pourcentage(cle: str, valeur: Any) -> None:
 
 def pourcentage_acompte_valide(valeur: Any) -> bool:
     """Pourcentage (`pourcentage_valide`) dans la plage unique de l'acompte, de 1 à 99 inclus, au
-    centième (`schemas/etude_json/v4.py::pourcentage_acompte_admis`, GEN-18)."""
+    centième (`schemas/etude_json/v5.py::pourcentage_acompte_admis`, GEN-18)."""
     return pourcentage_valide(valeur) and pourcentage_acompte_admis(valeur)
 
 

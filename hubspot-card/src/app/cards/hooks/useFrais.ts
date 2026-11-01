@@ -1,10 +1,15 @@
 /**
  * Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (§5.4.4).
  *
- * Le commercial dit, pour chacun, « 15 % du prix total signé » ou « 2 000 € » ; le serveur traduit
- * en euros et fige le montant dans le suivi de l'étude. La fenêtre affiche, pendant la saisie, ce
- * que chaque frais vaudra : `apercuFrais` reproduit **exactement** le calcul du serveur
- * (`coherence_json.montants_frais`), qui reste seul juge à l'enregistrement.
+ * HubSpot est le seul stockage des montants : les frais se lisent dans la transaction et s'y
+ * écrivent. Le commercial dit, pour chacun, « 15 % du prix total signé » ou « 2 000 € » ; le
+ * serveur traduit en euros et écrit dans la transaction les deux frais et son montant recalculé
+ * (prix sans frais + frais). L'onglet affiche, pendant la saisie, ce que chaque frais vaudra :
+ * `apercuFrais` reproduit **exactement** le calcul du serveur (`coherence_json.montants_frais`),
+ * qui reste seul juge à l'enregistrement.
+ *
+ * Un frais que la transaction ne porte pas est pré-rempli avec le pourcentage par défaut des
+ * Paramètres : rien n'est écrit tant qu'on n'enregistre pas.
  *
  * Le prix total signé **inclut** les frais : un frais à `p` % vaut `p × T`, où
  * `T = (prix sans frais + Σ frais fixes) / (1 − Σ p)`.
@@ -85,7 +90,7 @@ export function apercuFrais(
   return { montants, prixTotal };
 }
 
-/** Saisie de départ : le montant enregistré, à défaut le pourcentage par défaut. */
+/** Saisie de départ : le montant que porte HubSpot, à défaut le pourcentage par défaut. */
 function saisieInitiale(ligne: LigneFrais): SaisieEnCours {
   return ligne.montant === null
     ? { mode: 'pourcentage', valeur: ligne.pourcentage_defaut }
@@ -102,14 +107,14 @@ export interface EtatFrais {
   erreur: ErreurApi | null;
   /** Le dernier refus tient à une incohérence de l'étude (MET-10) : relire le contexte. */
   refusIncoherence: boolean;
-  /** Saisies complètes, différentes de l'enregistré et calculables : « Enregistrer » s'active. */
+  /** Saisies complètes, différentes de HubSpot et calculables : « Enregistrer » s'active. */
   enregistrable: boolean;
   /** Ouvre la fenêtre : relit les frais (le prix a pu changer dans HubSpot). */
   ouvrir: () => void;
   /** Change le mode d'un frais en convertissant sa valeur : le montant affiché ne bouge pas. */
   changerMode: (cle: CleFrais, mode: ModeFrais) => void;
   changerValeur: (cle: CleFrais, valeur: number | null) => void;
-  /** Rend `true` si les frais ont été enregistrés — c'est ce qui referme la fenêtre. */
+  /** Rend `true` si les frais ont été écrits dans HubSpot. */
   enregistrer: () => Promise<boolean>;
 }
 

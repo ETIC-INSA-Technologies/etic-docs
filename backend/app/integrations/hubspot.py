@@ -1,8 +1,9 @@
-"""Client HubSpot — app privée, **lecture seule** (INT-01, INT-02).
+"""Client HubSpot — app privée (INT-01, INT-02).
 
 Ce module lit ce dont le socle a besoin : la transaction (dont `dealname`, d'où est dérivé le
 numéro d'étude — MET-13), ses **contacts avec les libellés d'association** (§5.2) et son
-entreprise. Rien d'autre. Aucune écriture : les Lots 1 et 2 ne modifient pas le CRM.
+entreprise. Il n'écrit qu'une chose : les **montants** de la transaction, dont HubSpot est le
+seul stockage (§15.39, `modifier_transaction`). Rien d'autre n'est modifié dans le CRM.
 
 ⚠️ **Les noms internes d'association HubSpot sont trompeurs** (§5.2) :
 
@@ -21,15 +22,16 @@ pourquoi **ce client n'interprète pas les libellés** : il les restitue sous le
 pas ce mapping ici : ce client ne connaît aucun libellé, seulement la table « canonique →
 portail » qu'on lui donne.
 
-**Scopes de l'app privée à cocher — lecture seule, moindre privilège (INT-02, NFR-03) :**
+**Scopes de l'app privée à cocher — moindre privilège (INT-02, NFR-03) :**
 
 - `crm.objects.deals.read` — lecture de la transaction et de ses associations sortantes ;
+- `crm.objects.deals.write` — écriture des seuls montants de la transaction (§15.39) ;
 - `crm.objects.contacts.read` — lecture des contacts associés (batch read) ;
 - `crm.objects.companies.read` — lecture de l'entreprise associée ;
 - `crm.objects.owners.read` — contacts ETIC (GEN-19) : le propriétaire désigné sur la
   transaction est traduit en utilisateur HubSpot (`proprietaire`).
 
-Aucun scope d'écriture (`*.write`), aucun scope de schéma (`crm.schemas.*.read` : inutile, les
+Aucun autre scope d'écriture, aucun scope de schéma (`crm.schemas.*.read` : inutile, les
 libellés d'association sont servis en ligne avec les associations, et la lecture des définitions
 de propriétés et des libellés d'association accepte les scopes de lecture des objets), aucun scope
 `tickets`, `quotes` ou `line_items` — seul le Lot 3 pourra demander les deux derniers, s'il les
@@ -365,7 +367,7 @@ class EntrepriseAssociee:
 
 
 class HubSpotClient:
-    """Accès **en lecture seule** au CRM HubSpot (INT-01, INT-02).
+    """Accès au CRM HubSpot (INT-01, INT-02) : lectures, et les montants de la transaction.
 
     Le jeton d'app privée est lu depuis la configuration (`HUBSPOT_PRIVATE_APP_TOKEN`) et n'est
     **jamais** journalisé (NFR-02, NFR-08).
@@ -386,8 +388,9 @@ class HubSpotClient:
     action enchaîne la resynchronisation (MET-10), puis son contrôle ou son contexte, sur la même
     donnée : chacun redemande ce dont il a besoin sans relire HubSpot. La mémoire vit et meurt
     avec l'instance — jamais de cache global, qui servirait une donnée périmée à l'action
-    suivante. Ce client n'écrit jamais : aucune lecture mémorisée ne peut être rendue fausse par
-    l'instance elle-même. Les propriétés de contact, elles, sont relues à chaque appel : chaque
+    suivante. Sa seule écriture (`modifier_transaction`) oublie les lectures gardées de la
+    transaction écrite : aucune lecture mémorisée ne peut être rendue fausse par l'instance
+    elle-même. Les propriétés de contact, elles, sont relues à chaque appel : chaque
     lecteur en demande un jeu différent (`PROPRIETES_CONTACT`, `_GENERATION`, ou aucune).
 
     La correspondance des noms du portail est figée à la construction (`correspondance_active`
@@ -479,6 +482,24 @@ class HubSpotClient:
             self._garder_entreprises(deal_id, objet)
             self._transactions[cle] = self._transaction_canonique(objet, inverse)
         return self._transactions[cle]
+
+    async def modifier_transaction(self, deal_id: str, proprietes: Mapping[str, str]) -> None:
+        """Écrit des propriétés de la transaction (`PATCH`), sous leur nom canonique.
+
+        Seule écriture d'ETIC Docs dans HubSpot : les montants de l'étude, dont HubSpot est le
+        seul stockage (`services/montants_hubspot.py`, §15.39). Les noms sont traduits vers le
+        portail comme à la lecture. Les lectures gardées de cette transaction sont oubliées :
+        la suivante relit ce qui vient d'être écrit.
+        """
+        table = self._correspondance.proprietes_transaction
+        portail = {table.get(nom, nom): valeur for nom, valeur in proprietes.items()}
+        await self._appeler(
+            "PATCH",
+            f"/crm/objects/{VERSION_API_HUBSPOT}/deals/{deal_id}",
+            json={"properties": portail},
+        )
+        for cle in [cle for cle in self._transactions if cle[0] == deal_id]:
+            del self._transactions[cle]
 
     def _garder_entreprises(self, deal_id: str, objet: Any) -> None:
         """Garde les entreprises associées que la lecture de la transaction rapporte, sous la
@@ -875,7 +896,7 @@ class HubSpotClient:
 
         `POST /crm/objects/2026-09/contacts/batch/read` est une **lecture** malgré le verbe POST (le
         corps porte la liste d'identifiants) : elle est couverte par `crm.objects.contacts.read`
-        et ne modifie rien — la contrainte « lecture seule » d'INT-02 est respectée.
+        et ne modifie rien.
 
         Propriétés demandées sous leur nom sur le portail (`proprietes_portail`), rendues sous
         leur nom canonique.

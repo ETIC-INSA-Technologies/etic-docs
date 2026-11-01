@@ -7,11 +7,9 @@ maintenues cohérentes avec le payload à chaque écriture (`DATABASE.md` §4.2)
 
 **Périmètre de la resynchronisation (MET-09).** Elle écrit ce que HubSpot détient et ne touche à
 rien d'autre : l'identité de l'étude, le bloc Personnes (§5.4.5) et les blocs `transaction`
-(montants) et `dates`. Les frais de gestion et l'éco-participation fixés depuis la carte
-(`frais_saisis`) priment sur la propriété de la transaction ; à défaut des deux, le
-**pourcentage par défaut** des Paramètres s'applique au prix total signé (§5.4.4, décision §15.8,
-amendée le 2026-10-04). Les **taux de rétribution** des intervenants et les frais fixés sont
-reportés : ils appartiennent à ETIC Docs (GEN-08, carte), pas au CRM. Synthèse, phases,
+(montants, frais compris : HubSpot en est le seul stockage, §15.39) et `dates`. Les **taux de
+rétribution** des intervenants sont reportés : ils appartiennent à ETIC Docs (GEN-08), pas au
+CRM. Synthèse, phases,
 livrables et éléments client viennent du phasage (PHA-06) : les écraser depuis HubSpot ferait
 perdre un devis à la première synchronisation.
 
@@ -86,7 +84,7 @@ from app.schemas.etude import EtudeJsonOut, FraicheurOut
 from app.schemas.etude_json import (
     MESSAGE_JSON_INVALIDE,
     SCHEMA_VERSION_COURANTE,
-    EtudeJsonV4,
+    EtudeJsonV5,
     erreur_schema,
     payload_normalise,
     valider_payload,
@@ -132,7 +130,7 @@ def obtenir(db: Session, etude_id: int) -> EtudeJson:
     return ligne
 
 
-def modele_valide(ligne: EtudeJson) -> EtudeJsonV4:
+def modele_valide(ligne: EtudeJson) -> EtudeJsonV5:
     """Relit le payload persisté avec le schéma de **sa** version (MET-07).
 
     Un payload en base non conforme produit `json_schema_invalid` (422) plutôt qu'une
@@ -187,7 +185,7 @@ def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> Fraic
     )
 
 
-def sortie(ligne: EtudeJson, modele: EtudeJsonV4 | None = None) -> EtudeJsonOut:
+def sortie(ligne: EtudeJson, modele: EtudeJsonV5 | None = None) -> EtudeJsonOut:
     """JSON d'étude tel que le servent l'admin, la carte et le contexte : payload typé et
     fraîcheur (MET-07, MET-08).
 
@@ -236,7 +234,7 @@ class _Ecriture:
     """
 
     charge: dict[str, Any]
-    modele: EtudeJsonV4
+    modele: EtudeJsonV5
 
 
 def _preparer(
@@ -343,7 +341,7 @@ def documents_de_livrable(db: Session, etude_id: int) -> list[coherence_json.Doc
     ]
 
 
-def _attribuer_identifiants(modele: EtudeJsonV4, *, connus: set[str]) -> None:
+def _attribuer_identifiants(modele: EtudeJsonV5, *, connus: set[str]) -> None:
     """Attribue un identifiant à chaque livrable qui n'en a pas, et refuse un identifiant que le
     JSON ne portait pas (MET-20).
 
@@ -451,7 +449,7 @@ def _persister(
     ligne: EtudeJson | None,
     payload: dict[str, Any],
     synchronisation: bool,
-) -> tuple[EtudeJson, EtudeJsonV4, bool]:
+) -> tuple[EtudeJson, EtudeJsonV5, bool]:
     """Valide, recalcule et écrit en une fois — pour les appelants qui n'ont rien à intercaler.
 
     `ligne` est la ligne actuelle de l'étude, `None` si elle n'a pas encore de JSON : l'appelant
@@ -465,27 +463,7 @@ def _persister(
     return ligne, ecriture.modele, creation
 
 
-def pourcentages_defauts(db: Session) -> dict[str, float]:
-    """Pourcentages par défaut des frais (ADM-04), en % du prix total signé (§5.4.4).
-
-    Appliqués aux frais du bloc `transaction` que ni la carte ni la transaction HubSpot ne
-    fixent (décision §15.8, amendée le 2026-10-04). Indexé par les **champs du bloc**, pour que
-    le repli soit une simple recherche côté `services/coherence_json.py`.
-    """
-    lus = parametres.valeurs(
-        db,
-        (
-            parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
-            parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
-        ),
-    )
-    return {
-        "montant_frais_gestion": parametres.pourcentage_frais_gestion_defaut(db, lus=lus),
-        "montant_eco_participation": parametres.pourcentage_eco_participation_defaut(db, lus=lus),
-    }
-
-
-def _empreinte(modele: EtudeJsonV4) -> dict[str, Any]:
+def _empreinte(modele: EtudeJsonV5) -> dict[str, Any]:
     """Compteurs décrivant le contenu écrit, pour l'audit.
 
     Empreinte plutôt que contenu : le JSON d'étude porte des identifiants de contacts
@@ -513,7 +491,7 @@ class Simulation:
     calculés compris (MET-06), et les incohérences que la modification créerait.
     """
 
-    modele: EtudeJsonV4
+    modele: EtudeJsonV5
     constats: list[incoherences.Constat] = field(default_factory=list)
     #: `["hubspot"]` quand la transaction n'a pas pu être relue : seuls les contrôles internes
     #: du rattachement (GEN-16) ont été joués, et une liste vide ne veut pas dire « aucune ».
@@ -609,19 +587,15 @@ async def _lire_pour_coherence(
 
 @dataclass(frozen=True, slots=True)
 class ReferentielCoherence:
-    """Ce que le contrôle de cohérence du JSON lit en base : les pourcentages de frais par
-    défaut (ADM-04) et les documents de livrable de l'étude (MET-20). Lu **une fois** par
-    écriture, et passé aux contrôles du payload précédent comme du payload écrit."""
+    """Ce que le contrôle de cohérence du JSON lit en base : les documents de livrable de
+    l'étude (MET-20). Lu **une fois** par écriture, et passé aux contrôles du payload précédent
+    comme du payload écrit."""
 
-    pourcentages_defauts: dict[str, float]
     documents_livrable: list[coherence_json.DocumentLivrable]
 
 
 def lire_referentiel(db: Session, etude_id: int) -> ReferentielCoherence:
-    return ReferentielCoherence(
-        pourcentages_defauts=pourcentages_defauts(db),
-        documents_livrable=documents_de_livrable(db, etude_id),
-    )
+    return ReferentielCoherence(documents_livrable=documents_de_livrable(db, etude_id))
 
 
 def _constats_coherence(
@@ -638,7 +612,6 @@ def _constats_coherence(
         etude=etude,
         proprietes=proprietes,
         contacts=contacts,
-        pourcentages_defauts=referentiel.pourcentages_defauts,
         documents_livrable=referentiel.documents_livrable,
     )
 
@@ -758,7 +731,7 @@ async def editer(
     updated_at_lu: datetime | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV4]:
+) -> tuple[EtudeJson, EtudeJsonV5]:
     """Valide, recalcule, persiste et journalise une édition **confirmée** (ADM-05, MET-17).
 
     Séquence (`ARCHITECTURE.md` §2.1) : la permission est contrôlée par la garde du routeur et
@@ -801,7 +774,7 @@ def _ecrire_edition(
     updated_at_lu: datetime | None,
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV4]:
+) -> tuple[EtudeJson, EtudeJsonV5]:
     """Écriture d'une édition confirmée : payload, incohérences créées ou levées, audit.
 
     Synchrone — `editer` la passe par `run_in_threadpool`. Les incohérences rejoignent la
@@ -892,7 +865,7 @@ class Resynchronisation:
     """
 
     ligne: EtudeJson
-    modele: EtudeJsonV4
+    modele: EtudeJsonV5
     #: Incohérences ouvertes que l'action a tolérées (MET-10,
     #: `synchronisation_action.resynchroniser_avant`) ; vide hors de ce contrôle.
     incoherences_tolerees: tuple[Incoherence, ...] = ()
@@ -1048,7 +1021,7 @@ def _ecrire_resynchronisation(
     natures_levees: tuple[str, ...],
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV4]:
+) -> tuple[EtudeJson, EtudeJsonV5]:
     """Écriture d'une resynchronisation vérifiée sans écart : incohérences levées, identité,
     JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`.
 
@@ -1064,14 +1037,7 @@ def _ecrire_resynchronisation(
     etude.titre = etudes.identifiant_transaction(objet).titre
     ligne_actuelle = chercher(db, etude.id)
     payload = dict(ligne_actuelle.payload) if ligne_actuelle is not None else {}
-    payload.update(
-        coherence_json.blocs_hubspot(
-            proprietes,
-            contacts,
-            payload=payload,
-            pourcentages_defauts=referentiel.pourcentages_defauts,
-        )
-    )
+    payload.update(coherence_json.blocs_hubspot(proprietes, contacts, payload=payload))
 
     ecriture = _preparer(
         db,
@@ -1177,7 +1143,7 @@ def appliquer_phasage(
     phasage: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV4]:
+) -> tuple[EtudeJson, EtudeJsonV5]:
     """Écrit les blocs de provenance phasage d'une analyse confirmée (PHA-06) et journalise.
 
     Synchrone : l'appelant l'a déjà fait précéder de la resynchronisation (MET-10) et du
@@ -1284,7 +1250,7 @@ class Correction:
     l'écriture a **créées** — annoncées, jamais bloquantes (MET-17)."""
 
     ligne: EtudeJson
-    modele: EtudeJsonV4
+    modele: EtudeJsonV5
     constats_crees: list[incoherences.Constat]
 
 
@@ -1509,7 +1475,7 @@ def appliquer_retribution(
     inhabituels: Sequence[str] = (),
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV4]:
+) -> tuple[EtudeJson, EtudeJsonV5]:
     """Écrit les taux de rétribution confirmés (GEN-08) et journalise (NFR-04).
 
     Troisième et dernière voie d'écriture du JSON hors de l'admin (MET-17), avec la
@@ -1555,65 +1521,6 @@ def appliquer_retribution(
     return ligne, ecriture.modele
 
 
-# --- Frais fixés depuis la carte (§5.4.4) -----------------------------------------------
-
-
-def appliquer_frais(
-    db: Session,
-    *,
-    etude_id: int,
-    montants: Mapping[str, float],
-    saisies: Mapping[str, Any],
-    principal: Principal,
-    request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV4]:
-    """Fige les frais saisis dans la carte, en euros, et journalise la saisie (NFR-04).
-
-    Écriture chirurgicale, comme la rétribution : `frais_saisis` reçoit les montants, et le
-    bloc `transaction` les mêmes — le montant fixé depuis la carte y prime (§5.4.4), et le
-    contrôle de cohérence qui suivra une resynchronisation compare donc les mêmes valeurs. Le
-    contrôle du montant (§15.37), lui, se rejoue tout de suite.
-    `saisies` (mode et valeur, tels que saisis) ne sert qu'à l'audit : « 15 % » et « 182,93 € »
-    ne disent pas la même intention.
-
-    Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10).
-    """
-    etude = etudes.obtenir(db, etude_id)
-    ligne = chercher(db, etude_id)
-    charge = dict(ligne.payload) if ligne is not None else {}
-    charge["frais_saisis"] = {**(charge.get("frais_saisis") or {}), **montants}
-    charge["transaction"] = {**(charge.get("transaction") or {}), **montants}
-    # La saisie conserve la fraîcheur HubSpot de la ligne (MET-08).
-    ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
-    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
-    # Seul contrôle que des frais changent sans HubSpot (§15.37) : la fixation qui le répare le
-    # lève ici, sans attendre la resynchronisation suivante.
-    constat = coherence_json.constat_montant(ligne.payload, etude=etude)
-    incoherences.synchroniser(
-        db,
-        hubspot_deal_id=etude.hubspot_deal_id,
-        natures_verifiees=(INCOHERENCE_MONTANT_INCOHERENT,),
-        constats=[constat] if constat is not None else [],
-        request=request,
-    )
-
-    audit.enregistrer_membre(
-        db,
-        principal,
-        action=audit.ACTION_FRAIS_FIXATION,
-        cible_type=audit.CIBLE_ETUDE,
-        cible_id=str(etude.id),
-        details={
-            "numero": etude.numero,
-            "creation": creation,
-            "saisies": dict(saisies),
-            "montants": dict(montants),
-        },
-        request=request,
-    )
-    return ligne, ecriture.modele
-
-
 # --- Acompte choisi à la génération d'une PC, CE ou BC (GEN-18) ---------------------------
 
 
@@ -1626,11 +1533,11 @@ def appliquer_acompte(
     type_code: str,
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV4]:
+) -> tuple[EtudeJson, EtudeJsonV5]:
     """Écrit le choix de la fenêtre d'acompte dans le bloc `acompte` et journalise (NFR-04).
 
-    Écriture chirurgicale, comme les frais : le bloc `acompte` est remplacé, rien d'autre. Sa
-    seule provenance est cette fenêtre (§5.4) : une resynchronisation le conserve, une
+    Écriture chirurgicale, comme les taux de rétribution : le bloc `acompte` est remplacé, rien
+    d'autre. Sa seule provenance est cette fenêtre (§5.4) : une resynchronisation le conserve, une
     application de phasage aussi. `type_code` (PC, CE, BC) ne sert qu'à l'audit.
 
     Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10).
@@ -1672,7 +1579,7 @@ def appliquer_type_client(
     type_code: str,
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV4]:
+) -> tuple[EtudeJson, EtudeJsonV5]:
     """Écrit le type de client choisi dans la fenêtre de génération et journalise (NFR-04).
 
     Écriture chirurgicale, comme l'acompte : le champ `type_client` est remplacé, rien d'autre.
@@ -1717,7 +1624,7 @@ def appliquer_synthese_cc(
     type_code: str,
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV4]:
+) -> tuple[EtudeJson, EtudeJsonV5]:
     """Écrit la description et les objectifs d'une convention cadre dans le bloc `synthese` et
     journalise (NFR-04).
 

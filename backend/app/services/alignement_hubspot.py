@@ -12,6 +12,11 @@ saisi dans ETIC Docs :
 - **rattacher** l'étude à une autre transaction, quand celle qui la portait ne la désigne plus
   (supprimée, fusionnée, renommée) et qu'une autre en revendique l'identifiant.
 
+Une troisième correction va dans l'autre sens, parce que HubSpot est le seul stockage des
+montants (§15.39) : **aligner les montants** reporte dans la transaction le prix et les JEH du
+phasage, et recalcule son montant (`services/montants_hubspot.py`). Elle n'est proposée que
+lorsque l'identité de l'étude concorde.
+
 Rien n'est jamais automatique : la resynchronisation continue de refuser une étude incohérente
 (MET-15), et seule une action explicite, journalisée, fait suivre l'étude.
 
@@ -57,13 +62,23 @@ from app.core.errors import (
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import HubSpotClient
 from app.models import Document, Etude, Incoherence
-from app.services import audit, creation_etude, etudes, etudes_json, incoherences
+from app.services import (
+    audit,
+    creation_etude,
+    etudes,
+    etudes_json,
+    incoherences,
+    montants_hubspot,
+)
 from app.services.numero_etude import IdentifiantEtude
 
 #: Actions de correction : la carte n'en voit que le libellé (`CarteContexteOut.correction`) ;
 #: `POST /carte/corriger` recalcule la correction et applique celle-ci.
 ACTION_ALIGNER: Final[str] = "aligner_etude"
 ACTION_RATTACHER: Final[str] = "rattacher_etude"
+#: Seule correction dans le sens inverse : ETIC Docs écrit les montants dans HubSpot, leur
+#: seul stockage (`services/montants_hubspot.py`, §15.39).
+ACTION_MONTANTS: Final[str] = "aligner_montants"
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,8 +181,12 @@ def proposer_correction(
     divergence = par_nature.get(INCOHERENCE_NUMERO_DIVERGENT)
     contradiction = par_nature.get(INCOHERENCE_TYPE_CONTRADICTOIRE)
     constats = [inc.details or {} for inc in (divergence, contradiction) if inc is not None]
+    if not constats:
+        # L'identité concorde : reste, le cas échéant, à reporter les montants dans HubSpot.
+        libelle = montants_hubspot.libelle_alignement(ouvertes)
+        return None if libelle is None else Correction(ACTION_MONTANTS, libelle)
     # `raison` : le nom ou le type ne dérivent aucun identifiant — c'est HubSpot qui est faux.
-    if not constats or any(details.get("raison") for details in constats):
+    if any(details.get("raison") for details in constats):
         return None
     numero = str((divergence.details or {}).get("numero_derive") or "") if divergence else ""
     numero = numero or etude.numero

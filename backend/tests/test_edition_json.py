@@ -496,23 +496,33 @@ def test_un_prix_total_egal_au_montant_mais_pas_au_total_signe_est_incoherent(
 
 
 @pytest.mark.parametrize(
-    ("prix_jeh", "attendu"),
-    [(338.0, False), (339.5, True)],
-    ids=["ecart_d_arrondi_tolere", "ecart_trop_grand_signale"],
+    ("total_signe", "prix_jeh", "attendu"),
+    [("1000", 333.33, False), ("1350", 337.5, False), ("1350", 338.0, True)],
+    ids=["arrondi_au_centime_tolere", "prix_exact", "prix_arrondi_a_l_euro_signale"],
 )
-def test_la_tolerance_du_prix_total_vaut_un_euro_par_jeh(
-    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, prix_jeh, attendu
+def test_la_tolerance_du_prix_total_est_l_arrondi_au_centime_du_prix_du_jeh(
+    client,
+    entetes_manage,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+    total_signe,
+    prix_jeh,
+    attendu,
 ) -> None:
-    """4 JEH tolèrent 4 € d'écart : 1352 € passent contre 1350 € signés, 1358 € non."""
+    """§15.39 : 3 JEH à 333,33 € pour 1000 € signés passent — un prix au centime ne peut pas
+    mieux faire —, mais 4 JEH à 338 € pour 1350 € non : le document imprimerait un budget de
+    1352 € sous un total HT de 1350 €."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1350"})
+    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": total_signe})
     contacts_hubspot()
+    nb_jeh = 3 if total_signe == "1000" else 4
 
     annonce = _simuler(
         client,
         entetes_manage,
         etude.id,
-        {"phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": prix_jeh}]},
+        {"phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": nb_jeh, "prix_jeh": prix_jeh}]},
     )
 
     controles = [
@@ -526,14 +536,13 @@ def test_la_tolerance_du_prix_total_vaut_un_euro_par_jeh(
 
 @pytest.mark.parametrize(
     ("total_signe", "attendu"),
-    [("1", False), ("1.5", True)],
-    ids=["un_euro_tolere", "au_dela_signale"],
+    [("0", False), ("0.01", True)],
+    ids=["egal", "un_centime_signale"],
 )
-def test_sans_jeh_la_tolerance_du_prix_total_reste_d_un_euro(
+def test_sans_jeh_le_prix_total_se_compare_au_centime(
     client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, total_signe, attendu
 ) -> None:
-    """Une étude dont les phases ne portent aucun JEH garde un euro de tolérance : sans ce
-    plancher, un centime d'arrondi ouvrirait une incohérence."""
+    """Sans JEH, aucun prix unitaire n'est arrondi : l'égalité se juge au centime."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": total_signe})
     contacts_hubspot()

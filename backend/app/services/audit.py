@@ -74,8 +74,10 @@ ACTION_DOCUMENT_LIVRABLE: Final[str] = "document.livrable"
 ACTION_DOCUMENT_SUPPRESSION: Final[str] = "document.suppression"
 #: Confirmation des taux de rétribution des intervenants (GEN-08).
 ACTION_RETRIBUTION_CONFIRMATION: Final[str] = "retribution.confirmation"
-#: Frais de gestion et éco-participation fixés depuis la carte (§5.4.4).
+#: Frais de gestion et éco-participation fixés depuis la carte, écrits dans HubSpot (§15.39).
 ACTION_FRAIS_FIXATION: Final[str] = "frais.fixation"
+#: Prix, JEH et montant d'ETIC Docs reportés dans la transaction HubSpot (§15.39).
+ACTION_TRANSACTION_ALIGNEMENT_MONTANTS: Final[str] = "transaction.alignement_montants"
 #: Acompte enregistré dans la fenêtre de génération d'une PC, CE ou BC (GEN-18).
 ACTION_ACOMPTE_CONFIRMATION: Final[str] = "acompte.confirmation"
 #: Type de client enregistré dans la fenêtre de génération (GEN-14).
@@ -160,6 +162,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_PARAMETRE_MODIFICATION,
     ACTION_ETUDE_CREATION,
     ACTION_ETUDE_ALIGNEMENT_HUBSPOT,
+    ACTION_TRANSACTION_ALIGNEMENT_MONTANTS,
     ACTION_ETUDE_RATTACHEMENT,
     ACTION_ETUDE_SUPPRESSION,
     ACTION_INCOHERENCE_DETECTION,

@@ -327,7 +327,7 @@ hubspot-card/
   hsproject.json              # nom, srcDir, platformVersion
   .hsignore                   # exclusions de l'upload, ancrées sur le projet (uploads depuis un worktree)
   src/app/
-    app-hsmeta.json           # app privée : scopes (lecture seule), permittedUrls, support
+    app-hsmeta.json           # app privée : scopes, permittedUrls, support
     cards/                    # un seul package.json pour les deux cartes
       etic-docs-etude-hsmeta.json  CarteEtude.tsx    # carte d'étude (crm.record.tab), point d'entrée
       etic-docs-card-hsmeta.json   CarteResume.tsx   # aperçu des documents (crm.record.sidebar)
@@ -449,7 +449,7 @@ place, sauf la génération (cahier §7.1, §15.31).
 | **Documents** | « Nouveau document » (types de cible étude), le tableau Type · Document · Statut · PDF · « … » (« Réexporter en PDF », « Faire un … » par avenant possible, actions de signature ; « Exporter » dans la colonne PDF tant qu'il n'y en a pas), avenants sous leur origine (« ↳ »), avis de liste incomplète ; puis les livrables, chacun avec « Nouveau PVFR » et ses documents | `milieu/onglets/OngletDocuments.tsx`, `milieu/documents/` |
 | **Intervenants** | tableau Intervenant · JEH · Taux (%) · Documents · « Nouveau RM » ; taux réglés en place, lus à l'affichage de l'onglet, un seul « Enregistrer les taux » | `milieu/onglets/OngletIntervenants.tsx`, `hooks/useRetribution.ts` |
 | **Phasage** | `StepIndicator` Dépôt → Analyse → À vérifier → Appliqué et tout le parcours, dans l'onglet. Absent pour une convention cadre | `milieu/onglets/OngletPhasage.tsx`, `components/phasage/`, `hooks/usePhasage.ts` |
-| **Trésorerie** | frais saisis en place (% ou €, équivalent pendant la saisie), lus à l'affichage de l'onglet ; puis les documents FA/FI/FS, sans action ni génération | `milieu/onglets/OngletTresorerie.tsx`, `hooks/useFrais.ts` |
+| **Trésorerie** | frais saisis en place (% ou €, équivalent pendant la saisie), lus dans la transaction HubSpot à l'affichage de l'onglet ; un frais absent y est pré-rempli avec le pourcentage par défaut des Paramètres, sans rien écrire ; montant actuel de la transaction et celui qui sera écrit ; « Enregistrer dans HubSpot » écrit les deux frais et le montant recalculé, puis relit le contexte (bandeau des incohérences) ; puis les documents FA/FI/FS, sans action ni génération | `milieu/onglets/OngletTresorerie.tsx`, `hooks/useFrais.ts` |
 | Génération | **une seule** pour toute la carte, ouverte avec la cible de son déclencheur (étude, intervenant, livrable, document d'origine) ; type imposé quand il est seul (RM, PVFR) ; un taux manquant porte « Régler les taux », qui referme la fenêtre et ouvre l'onglet Intervenants | `milieu/generation/FenetreUnique.tsx`, `components/generation/`, `hooks/useGeneration.ts` |
 
 **Règles d'affichage.** Une action interdite (droit `read`, écritures suspendues) est
@@ -583,11 +583,15 @@ n'est écrit dans la carte, et un taux hors seuils avertit **sans bloquer**.
 
 ## Scopes de l'app privée (INT-02, NFR-03 — moindre privilège)
 
-Déclarés dans `src/app/app-hsmeta.json`, **tous en lecture seule**. La liste, la raison de
+Déclarés dans `src/app/app-hsmeta.json` : des scopes de lecture, plus un seul en écriture,
+`crm.objects.deals.write` — HubSpot est le seul stockage des montants d'une étude, et le backend
+écrit avec le jeton de l'app les frais et le montant (`amount`) de la transaction (onglet
+Trésorerie, correction du montant ou du phasage proposée par le bandeau). La liste, la raison de
 chacun et les scopes délibérément écartés : `INTEGRATIONS.md` §1.2, qui fait foi — un scope
 ajouté ou retiré ici s'y justifie dans le même commit.
 
-- **Après un déploiement qui ajoute un scope** (ainsi `crm.objects.owners.read`, GEN-19),
+- **Après un déploiement qui ajoute un scope** (ainsi `crm.objects.owners.read`, GEN-19, ou
+  `crm.objects.deals.write`),
   vérifier dans le portail (Applications connectées) si l'installation attend l'approbation d'un
   super-administrateur pour ce nouveau scope (`INTEGRATIONS.md` §7, point 16).
 - **Au premier appel réel du backend**, si l'API renvoie `MISSING_SCOPES` (les associations et
@@ -628,7 +632,7 @@ points soient réglés**.
 |---|---|---|---|
 | 1 | Authentifier le CLI sur le portail ETIC (`hs account auth`). | ✅ | Upload du projet. |
 | 2 | Relever le **secret client de l'app privée** dans la fiche de l'application et le placer dans `HUBSPOT_APP_SECRET` côté backend. | ✅ | **AUTH-03 / NFR-01** — c'est ce secret qui valide la signature v3 des requêtes de la carte. Sans lui, le backend rejette tout. |
-| 3 | Relever le **jeton d'accès de l'app privée** → `HUBSPOT_PRIVATE_APP_TOKEN`. | ✅ | INT-01 — lecture CRM par le backend. À ne pas confondre avec le secret client de la ligne 2 : intervertis, la signature est rejetée. |
+| 3 | Relever le **jeton d'accès de l'app privée** → `HUBSPOT_PRIVATE_APP_TOKEN`. | ✅ | INT-01 — lecture du CRM par le backend, et écriture des montants de la transaction (§15.39). À ne pas confondre avec le secret client de la ligne 2 : intervertis, la signature est rejetée. |
 | 4 | Confirmer l'URL publique réelle de l'API et l'aligner sur `config.ts` **et** `permittedUrls.fetch`. | ⬜ | Sinon `hubspot.fetch()` renvoie 403. |
 | 5 | Vérifier les **libellés d'association** du portail (§5.2) : `signataire` (= Client), `intervenant`, `signataire_decideur` (= Signataire), `payeur`. | ⬜ | ⚠ Noms internes trompeurs ; une confusion enverrait les documents contractuels au mauvais contact. |
 | 6 | Vérifier la **convention de nommage** des transactions existantes (4 chiffres en tête). | ⬜ | Risque 14.7, MET-14 — une transaction non conforme est refusée. |
@@ -682,7 +686,7 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 | Export PDF (HUB-10) | `POST /api/v1/carte/documents/pdf` | le contexte complet : `lien_pdf` du document est renseigné |
 | Aperçu d'un envoi en signature (SIG-02, SIG-04) | `POST /api/v1/carte/documents/signature/apercu` | `document_id`, `envoyable`, `signataires` (`ordre`, `role`, `role_libelle`, `nom`, `email`, `refus`) — nom et e-mail lus à l'instant, affichés dans la confirmation seulement (MET-18). Corps `{hubspot_deal_id, document_id}` ; `write` requis |
 | Envoi, annulation, relance (SIG-04, SIG-08) | `POST /api/v1/carte/documents/signature` · `…/signature/annulation` · `…/signature/relance` | le contexte complet : `signature` du document (`statut`, `statut_libelle`, `signataires` avec `statut_libelle` et `horodatage`, `motif_fin`, `lien_pdf_signe`, `actions`). Refus `409` (`details.raison` : `signature_desactivee`, `document_non_signable`, `signature_en_cours`, `signataire_manquant`, `emplacement_signature_absent`, `pdf_illisible`, `credits_insuffisants`, `aucun_envoi_en_cours`, `signature_terminee`) affichés avec le message du serveur |
-| Frais de l'étude (HUB-11) | `POST /api/v1/carte/frais/lecture` · `POST /api/v1/carte/frais` | `prix_sans_frais` et, par frais, `montant` et `pourcentage_defaut` ; la part du prix total signé se recalcule dans la carte. L'écriture envoie les **deux** frais, chacun `{mode, valeur}` (`mode` : `pourcentage` ou `montant`) : le serveur les fige en euros. `422` si les % atteignent 100 % ensemble ou portent sur un prix inconnu. **Écritures** : elles resynchronisent (MET-10), donc un `read` reçoit 403 |
+| Frais de l'étude (HUB-11) | `POST /api/v1/carte/frais/lecture` · `POST /api/v1/carte/frais` | `prix_sans_frais`, `montant_transaction` (`amount` de la transaction HubSpot, `null` s'il n'est pas renseigné) et, par frais, `montant` (celui que porte la transaction, `null` s'il est absent) et `pourcentage_defaut` (pré-remplit la saisie d'un frais absent, jamais appliqué de lui-même) ; la part du prix total signé se recalcule dans la carte. L'écriture envoie les **deux** frais, chacun `{mode, valeur}` (`mode` : `pourcentage` ou `montant`) : le serveur les traduit en euros et les écrit dans la transaction HubSpot avec son montant recalculé (prix sans frais + frais). `422` si les % atteignent 100 % ensemble ou portent sur un prix inconnu. **Écritures** : elles resynchronisent (MET-10), donc un `read` reçoit 403 |
 | Liage (AUTH-05) | refus `account_link_required` de n'importe quelle route | `details.url_liage` |
 
 **Le miroir `api/types.ts`.** C'est un miroir **écrit à la main** du contrat OpenAPI : la carte

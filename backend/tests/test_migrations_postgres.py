@@ -26,10 +26,17 @@ from app.core.constants import (
 from app.core.natures import CODES_NATURE
 from app.models import Base
 from app.models.dossier_signature import STATUTS_DOSSIER_SIGNATURE
-from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
+from app.schemas.etude_json import SCHEMA_VERSION_COURANTE, valider_payload
 from tests.aides import charger_module
 
 SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "migrations_postgres.py"
+#: Dernière migration de version du JSON d'étude.
+MIGRATION_JSON = (
+    Path(__file__).resolve().parents[1]
+    / "alembic"
+    / "versions"
+    / "0041_etude_json_v5_sans_frais_saisis.py"
+)
 
 
 @pytest.fixture(scope="module")
@@ -186,8 +193,33 @@ def test_les_index_viennent_des_modeles(controles: ModuleType) -> None:
     assert not set(controles.INDEX_SQL_BRUT) & set(index)
 
 
-def test_une_nouvelle_version_du_json_retablit_le_semis_du_job_5() -> None:
-    """Le job 5 jouait la dernière migration de version du JSON d'étude sur des données
-    (`cycle-json`), parti avec la fusion des migrations du 2026-10-27 : la v5 le rétablit dans
-    `migrations_postgres.py`, puis met ce test à jour (`DATABASE.md` §8)."""
-    assert SCHEMA_VERSION_COURANTE == 4, "rétablir le semis du job 5 (DATABASE.md §8)"
+def test_le_semis_du_job_5_suit_la_version_courante_du_json(controles: ModuleType) -> None:
+    """`cycle-json` joue la dernière migration de version du JSON d'étude sur des données
+    (`DATABASE.md` §8) : une nouvelle version reporte son semis, ou ce test le rappelle."""
+    migration = charger_module(MIGRATION_JSON)
+
+    assert controles.VERSION_JSON_PRECEDENTE + 1 == SCHEMA_VERSION_COURANTE
+    assert migration.down_revision == controles.REVISION_AVANT_JSON
+
+
+def test_la_conversion_v4_v5_ne_retire_que_les_frais_saisis() -> None:
+    """§15.39 : la conversion est pure, et sa sortie se relit par le schéma courant. Les frais
+    fixés depuis la carte sont rendus à part, pour être journalisés."""
+    migration = charger_module(MIGRATION_JSON)
+    v4 = {
+        "schema_version": 4,
+        "etude": {"numero": "9001", "hubspot_deal_id": "D-1", "type_contrat": "CE", "titre": "X"},
+        "transaction": {"montant_frais_gestion": 180.0},
+        "frais_saisis": {"montant_frais_gestion": 180.0, "montant_eco_participation": None},
+    }
+
+    v5, fixes = migration.convertir_v4_v5(v4)
+
+    assert fixes == {"montant_frais_gestion": 180.0}
+    assert v5 == {
+        "schema_version": 5,
+        "etude": v4["etude"],
+        "transaction": {"montant_frais_gestion": 180.0},
+    }
+    assert valider_payload(v5).transaction.montant_frais_gestion == 180.0
+    assert migration.convertir_v5_v4(v5)["schema_version"] == 4

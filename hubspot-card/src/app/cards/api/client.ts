@@ -818,8 +818,8 @@ export function lireFrais(hubspotDealId: string): Promise<FraisEtude> {
 
 /**
  * Fixe les deux frais de l'etude, chacun en % du prix total signe ou en euros : le serveur les
- * traduit en euros et les fige dans le suivi de l'etude. Les deux partent ensemble, parce qu'un
- * pourcentage se calcule sur un total qui contient l'autre frais.
+ * traduit en euros et les ecrit dans la transaction HubSpot, avec son montant recalcule. Les deux
+ * partent ensemble, parce qu'un pourcentage se calcule sur un total qui contient l'autre frais.
  */
 export function fixerFrais(
   hubspotDealId: string,

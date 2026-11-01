@@ -101,6 +101,7 @@ from app.services import (
     frais,
     generation,
     incoherences,
+    montants_hubspot,
     nommage,
     noms_intervenants,
     retribution,
@@ -719,7 +720,10 @@ async def corriger(
       sont relus dans HubSpot ;
     - **rattacher** à cette transaction l'étude dont elle dérive l'identifiant, quand la
       transaction qui la portait ne la désigne plus. Refusé tant que l'autre transaction
-      revendique l'étude : c'est alors à HubSpot de trancher.
+      revendique l'étude : c'est alors à HubSpot de trancher ;
+    - **aligner les montants** : seul sens inverse, HubSpot étant le seul stockage des montants
+      (§15.39) — le prix et les JEH des phases facturées sont écrits dans la transaction, et son
+      montant recalculé.
 
     Sans correction à proposer (étude déjà alignée, correction devenue impossible), `conflict`.
     """
@@ -731,6 +735,10 @@ async def corriger(
     with chronometrage.mesurer(request, "correction"):
         if etude is not None and correction.action == alignement_hubspot.ACTION_ALIGNER:
             await alignement_hubspot.aligner_etude(
+                db, etude_id=etude.id, principal=principal, request=request
+            )
+        elif etude is not None and correction.action == alignement_hubspot.ACTION_MONTANTS:
+            await montants_hubspot.aligner(
                 db, etude_id=etude.id, principal=principal, request=request
             )
         else:
@@ -1180,14 +1188,16 @@ async def frais_lecture(
 async def frais_fixation(
     db: SessionDb, principal: CarteAction, request: Request, donnees: FraisCarteIn
 ) -> FraisOut:
-    """Chaque frais saisi en % du prix total signé ou en euros, figé en euros dans le JSON.
+    """Chaque frais saisi en % du prix total signé ou en euros, écrit en euros dans HubSpot.
 
     Le prix total signé **inclut** les frais : 15 % de frais de gestion sur une étude de
-    1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Le montant fixé ici prime
-    sur la propriété de la transaction et sur le défaut des Paramètres (§5.4.4).
+    1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Les deux frais et le
+    montant de la transaction recalculé sont écrits dans la transaction, seul stockage des
+    montants (§15.39), puis relus.
 
     Refus : `502` / `409` de MET-10 ; `422` si les pourcentages atteignent 100 % ensemble
-    (`pourcentages_excessifs`) ou si un pourcentage porte sur un prix inconnu (`prix_inconnu`).
+    (`pourcentages_excessifs`) ou si un pourcentage porte sur un prix inconnu (`prix_inconnu`) ;
+    `502` si HubSpot refuse l'écriture.
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)

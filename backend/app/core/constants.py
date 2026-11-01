@@ -64,8 +64,8 @@ INCOHERENCE_PHASAGE_INCOHERENT: Final[str] = "phasage_incoherent"
 # plus (2026-10-20) : c'est un controle de `phasage_incoherent`, bloquant.
 INCOHERENCE_LIVRABLES_A_RATTACHER: Final[str] = "livrables_a_rattacher"
 # `montant_incoherent` (2026-10-31, §15.37) : le montant du bloc `transaction` ne vaut pas le
-# total signe sans frais plus les frais effectifs. Bloquante pour la generation, mais pas pour
-# la fixation des frais, qui la repare.
+# total signe sans frais plus les frais de la transaction. Bloquante pour la generation, mais pas
+# pour la fixation des frais, qui la repare.
 INCOHERENCE_MONTANT_INCOHERENT: Final[str] = "montant_incoherent"
 NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
@@ -119,7 +119,7 @@ CONTROLES_PHASAGE: Final[tuple[str, ...]] = (
 CONTROLE_LIVRABLE_PVFR_ORPHELIN: Final[str] = "livrable_pvfr_orphelin"
 
 # Controle cite par une incoherence `montant_incoherent` (§15.37) : `transaction.montant` =
-# `total_signe_sans_frais` + frais de gestion + eco-participation, frais effectifs du JSON.
+# `total_signe_sans_frais` + frais de gestion + eco-participation, tous lus dans la transaction.
 CONTROLE_MONTANT_TRANSACTION: Final[str] = "montant_transaction"
 
 # --- Analyse du phasage technique (cahier §5.6) -----------------------------------------

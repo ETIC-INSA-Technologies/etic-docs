@@ -60,6 +60,9 @@ etape "Une seule tête de révision"
 tetes=$("$alembic" heads)
 [[ $(wc -l <<< "$tetes") -eq 1 ]] || { echo "✘ plusieurs têtes :" >&2; echo "$tetes" >&2; exit 1; }
 
+etape "JSON d'étude semés dans la version précédente, migrés aller-retour"
+"$python" "$controles" cycle-json
+
 etape "alembic upgrade head"
 "$alembic" upgrade head
 "$python" "$controles" verifier-tete

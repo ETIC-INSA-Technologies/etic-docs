@@ -1,7 +1,11 @@
-"""JSON d'étude — schéma normatif, **version 4** (MET-06, MET-07, MET-11, cahier §5.4).
+"""JSON d'étude — schéma normatif, **version 5** (MET-06, MET-07, MET-11, cahier §5.4).
 
 Ce module est le schéma **normatif** du JSON d'étude. L'exemple JSON du cahier §5.4.1 est
 explicitement *illustratif, non normatif* : en cas d'écart, c'est ce fichier qui fait foi.
+
+La version 5 retire le bloc `frais_saisis` : les frais fixés depuis la carte sont écrits dans la
+transaction HubSpot, seul stockage des montants de l'étude, et le bloc `transaction` n'en est
+plus que le reflet (cahier §15.39). La migration 0041 convertit les payloads de la version 4.
 
 La version 4 rend le bloc `sync` **facultatif** : il est absent tant qu'aucune synchronisation
 HubSpot n'a eu lieu, et ne porte plus que `synchronise_le`. La v3 le rendait obligatoire, si bien
@@ -37,7 +41,7 @@ Deux règles structurent l'ensemble :
   `nb_jeh_total` et `jeh_par_intervenant` sont recalculés à **chaque** validation, donc à
   chaque écriture. Toute valeur fournie par le client est ignorée et remplacée. Le recalcul
   vit dans un `model_validator(mode="after")` : aucun chemin de construction du modèle ne peut
-  le contourner, pas même `EtudeJsonV4(...)` appelé directement dans un test.
+  le contourner, pas même `EtudeJsonV5(...)` appelé directement dans un test.
 - **MET-11 — pas de personne anonyme.** `hubspot_contact_id` est obligatoire et non vide
   sur chaque intervenant et chaque client ; c'est lui qui rend possibles les requêtes
   ultérieures vers le CRM, et c'est la seule donnée personnelle conservée (NFR-05).
@@ -65,7 +69,7 @@ from pydantic_core import PydanticCustomError
 
 #: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
 #: la reprend, le paquet ne connaissant qu'une version relisible.
-SCHEMA_VERSION: Final[int] = 4
+SCHEMA_VERSION: Final[int] = 5
 
 #: Arrondi monétaire des champs calculés. Les montants sont des `float` — suffisant pour des
 #: devis en euros à deux décimales, et directement représentable en JSON (JSONB n'a pas de
@@ -232,12 +236,11 @@ class Transaction(_Bloc):
     depuis les phases (MET-06) : le total signé et le total du devis peuvent diverger, et c'est
     justement ce qu'il faut pouvoir constater.
 
-    Frais de gestion et éco-participation sont des **montants** en euros (décision §15.8,
-    amendée le 2026-10-04), **effectifs** : le montant fixé depuis la carte (`frais_saisis`)
-    prime, puis la propriété de la transaction ; à défaut, le pourcentage réglé dans les
-    Paramètres (ADM-04) s'applique au prix total signé (`coherence_json.montants_frais`).
-    Sans prix connu, le champ reste `None` : rien n'est inventé ici, et c'est la génération qui
-    refuse une donnée manquante (GEN-04).
+    Frais de gestion et éco-participation sont des **montants** en euros, lus dans la
+    transaction comme le reste (§15.39) : la carte les fixe en les écrivant dans HubSpot, et
+    aucun pourcentage par défaut ne s'applique de lui-même. Une propriété vide laisse le champ à
+    `None` : rien n'est inventé ici, et c'est la génération qui refuse une donnée manquante
+    (GEN-04).
 
     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
     bloquer la synchronisation des autres blocs. `None` quand la valeur n'existe nulle part —
@@ -251,23 +254,10 @@ class Transaction(_Bloc):
     #: donc **le prix des phases** : c'est à lui, et non à `montant`, que se compare
     #: `totaux.prix_total` (PHA-04, §5.6).
     total_signe_sans_frais: float | None = None
-    #: Frais de gestion facturés, en euros — saisie de la carte, `frais_de_gestion`, ou défaut.
+    #: Frais de gestion facturés, en euros (`frais_de_gestion`).
     montant_frais_gestion: float | None = None
-    #: Éco-participation facturée, en euros — saisie de la carte, `eco_participation`, ou défaut.
+    #: Éco-participation facturée, en euros (`eco_participation`).
     montant_eco_participation: float | None = None
-
-
-class FraisSaisis(_Bloc):
-    """Frais **fixés depuis la carte** pour cette étude, en euros (§5.4.4, décision du 2026-10-04).
-
-    Le commercial les saisit en pourcentage du prix total signé ou en montant ; ETIC Docs les
-    traduit en euros **au moment de la saisie** et les fige ici. Ce bloc appartient à ETIC Docs :
-    une resynchronisation le conserve, et c'est lui qui prime sur la propriété HubSpot dans le
-    bloc `transaction`. `None` : rien n'est fixé, la transaction ou le défaut s'applique.
-    """
-
-    montant_frais_gestion: float | None = Field(default=None, ge=0)
-    montant_eco_participation: float | None = Field(default=None, ge=0)
 
 
 class IntervenantPhase(_Bloc):
@@ -622,15 +612,14 @@ class SyncMeta(_Bloc):
 # --- Document complet ------------------------------------------------------------------
 
 
-class EtudeJsonV4(_Bloc):
-    """JSON d'étude, version 4 — source de vérité de suivi de l'étude (cahier §5.4)."""
+class EtudeJsonV5(_Bloc):
+    """JSON d'étude, version 5 — source de vérité de suivi de l'étude (cahier §5.4)."""
 
-    schema_version: Literal[4] = SCHEMA_VERSION
+    schema_version: Literal[5] = SCHEMA_VERSION
 
     etude: EtudeRef
     synthese: Synthese = Field(default_factory=Synthese)
     transaction: Transaction = Field(default_factory=Transaction)
-    frais_saisis: FraisSaisis = Field(default_factory=FraisSaisis)
     dates: Dates = Field(default_factory=Dates)
     phases: list[Phase] = Field(default_factory=list)
     livrables: list[Livrable] = Field(default_factory=list)
@@ -649,7 +638,7 @@ class EtudeJsonV4(_Bloc):
     sync: SyncMeta | None = None
 
     @model_validator(mode="after")
-    def _appliquer_champs_calcules(self) -> EtudeJsonV4:
+    def _appliquer_champs_calcules(self) -> EtudeJsonV5:
         """Invariants des listes, puis MET-06 : recalcul systématique, quel que soit le chemin
         de construction."""
         _refuser_doublons(
@@ -670,7 +659,7 @@ def _refuser_doublons(valeurs: list[Any], message: str) -> None:
         raise ValueError(message)
 
 
-def appliquer_calculs(modele: EtudeJsonV4) -> None:
+def appliquer_calculs(modele: EtudeJsonV5) -> None:
     """Recalcule sur place tous les champs calculés (MET-06).
 
     `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` des phases facturées ·

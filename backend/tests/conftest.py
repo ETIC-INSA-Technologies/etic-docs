@@ -482,6 +482,34 @@ def transaction_hubspot(
     return _installer
 
 
+@pytest.fixture
+def transaction_hubspot_modifiable(
+    respx_router: respx.MockRouter, transaction_hubspot: Callable[..., respx.Route]
+) -> Callable[[dict[str, str]], list[dict[str, str]]]:
+    """Une transaction dont les montants s'écrivent (§15.39) : chaque `PATCH` met à jour les
+    propriétés que rendent les lectures suivantes. Rend la liste des écritures reçues, une
+    entrée par `PATCH` — les propriétés sous leur nom du portail, telles qu'envoyées."""
+
+    def _installer(proprietes: dict[str, str]) -> list[dict[str, str]]:
+        etat = dict(proprietes)
+        ecritures: list[dict[str, str]] = []
+        transaction_hubspot(proprietes=etat)
+
+        def _ecrire(requete: httpx.Request) -> httpx.Response:
+            ecrites = json.loads(requete.content)["properties"]
+            ecritures.append(ecrites)
+            etat.update(ecrites)
+            deal_id = requete.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"id": deal_id, "properties": ecrites})
+
+        respx_router.route(
+            method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
+        ).mock(side_effect=_ecrire)
+        return ecritures
+
+    return _installer
+
+
 #: Recherche de transactions — sert à retrouver la convention cadre d'un bon de commande.
 CHEMIN_RECHERCHE_TRANSACTIONS = "/crm/objects/2026-09/deals/search"
 

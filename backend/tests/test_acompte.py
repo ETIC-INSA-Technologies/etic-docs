@@ -96,8 +96,17 @@ def test_gen18_un_demi_centime_s_arrondit_vers_le_haut(
     assert calcul.acompte_ht + calcul.solde_ht == pytest.approx(total)
 
 
-def test_gen18_la_base_est_le_total_ht_frais_compris() -> None:
+def test_gen18_la_base_est_le_prix_des_phases_frais_compris() -> None:
+    """§15.39 : avec des phases, c'est leur prix que le budget additionne, et le total HT en est
+    la somme frais compris — le total signé ne sert qu'avant le phasage."""
     modele = valider_payload(_payload())
+
+    # 4 000 € de phases, 200 € de frais de gestion, 5 € d'éco-participation.
+    assert acompte.total_ht(modele) == 4205.0
+
+
+def test_gen18_avant_le_phasage_la_base_est_le_total_signe() -> None:
+    modele = valider_payload(_payload(phases=[], livrables=[], elements_client=[]))
 
     # 1 800 € de total signé sans frais, 200 € de frais de gestion, 5 € d'éco-participation.
     assert acompte.total_ht(modele) == 2005.0
@@ -146,15 +155,18 @@ def test_gen18_le_json_admet_un_acompte_dans_la_plage(actif: bool, pourcentage: 
     assert (modele.acompte.actif, modele.acompte.pourcentage) == (actif, pourcentage)
 
 
-def test_gen18_un_total_signe_a_zero_ne_retombe_pas_sur_le_prix_des_phases() -> None:
-    """La base des frais et celle de l'acompte sont une seule règle (`prix_sans_frais`) : un
-    total signé à 0 est une valeur, et un prix nul rend la base de l'acompte inconnue."""
+def test_gen18_un_total_signe_a_zero_rend_la_base_inconnue() -> None:
+    """La base des frais et celle de l'acompte sont une seule règle (`prix_sans_frais`) : avant
+    le phasage, un total signé à 0 est une valeur, et un prix nul rend la base de l'acompte
+    inconnue."""
     transaction = {
         "total_signe_sans_frais": 0.0,
         "montant_frais_gestion": 200.0,
         "montant_eco_participation": 0.0,
     }
-    modele = valider_payload(_payload(transaction=transaction))
+    modele = valider_payload(
+        _payload(transaction=transaction, phases=[], livrables=[], elements_client=[])
+    )
 
     assert acompte.prix_sans_frais(modele) == 0.0
     assert acompte.total_ht(modele) is None
@@ -172,13 +184,16 @@ def test_gen18_un_frais_inconnu_rend_la_base_inconnue() -> None:
 
 
 def _treize_mille(choix: dict[str, Any] | None) -> dict[str, object]:
-    """Payload à 13 000 € HT frais compris, avec le choix d'acompte donné."""
+    """Payload à 13 000 € HT frais compris, avant le phasage, avec le choix d'acompte donné."""
     return _payload(
         transaction={
             "total_signe_sans_frais": 12000.0,
             "montant_frais_gestion": 800.0,
             "montant_eco_participation": 200.0,
         },
+        phases=[],
+        livrables=[],
+        elements_client=[],
         acompte=choix,
     )
 

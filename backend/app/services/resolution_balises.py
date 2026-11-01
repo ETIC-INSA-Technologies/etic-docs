@@ -162,7 +162,7 @@ from app.core.typographie import (
 )
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
 from app.schemas.contexte import ContactHubSpot, ContexteEtude, ContexteIntervenant, Officier
-from app.schemas.etude_json import ElementClient, EtudeJsonV4, Livrable, Phase
+from app.schemas.etude_json import ElementClient, EtudeJsonV5, Livrable, Phase
 from app.services import roles_hubspot, type_client
 from app.services.acompte import MontantsAcompte, MontantsEtude, montants_etude
 from app.services.acompte import montants as montants_acompte
@@ -1233,9 +1233,28 @@ def _date_champ(libelle_champ: str, origine: str, extraire: Callable[[_Vue], Any
 #: n'est pas connue (`services/acompte.py::total_ht`).
 _ACOMPTE_SANS_TOTAL: Final[_Absence] = _Absence(
     ORIGINE_DONNEE_HUBSPOT,
-    "Le montant total de l'étude n'est pas connu : renseignez le total signé sans frais et les "
-    "frais dans HubSpot, ou appliquez le phasage technique, puis relancez la génération.",
+    "Le montant total de l'étude n'est pas connu : fixez les frais depuis l'onglet « Trésorerie » "
+    "de la carte — ils sont écrits dans HubSpot —, et renseignez le total signé sans frais dans "
+    "HubSpot ou appliquez le phasage technique, puis relancez la génération.",
 )
+
+#: Un frais que la transaction ne porte pas (§15.39) : aucun défaut ne s'applique de lui-même.
+_FRAIS_ABSENT: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_HUBSPOT,
+    "Ce frais n'est pas renseigné dans la transaction : fixez-le depuis l'onglet « Trésorerie » "
+    "de la carte, qui l'écrit dans HubSpot, puis relancez la génération.",
+)
+
+
+def _frais(champ: str) -> Callable[[_Vue], Any]:
+    """Un frais du bloc `transaction`, ou la consigne qui dit où le fixer."""
+    lire = _bloc("transaction", champ)
+
+    def extraire(vue: _Vue) -> Any:
+        valeur = lire(vue)
+        return _FRAIS_ABSENT if valeur is None and vue.payload is not None else valeur
+
+    return extraire
 
 
 def _choix_acompte(vue: _Vue) -> Any:
@@ -1571,12 +1590,10 @@ CHAMPS: Final[dict[str, _Champ]] = {
         _bloc("transaction", "total_signe_sans_frais"),
     ),
     "transaction.montant_frais_gestion": _montant_champ(
-        "Frais de gestion", ORIGINE_DONNEE_HUBSPOT, _bloc("transaction", "montant_frais_gestion")
+        "Frais de gestion", ORIGINE_DONNEE_HUBSPOT, _frais("montant_frais_gestion")
     ),
     "transaction.montant_eco_participation": _montant_champ(
-        "Éco-participation",
-        ORIGINE_DONNEE_HUBSPOT,
-        _bloc("transaction", "montant_eco_participation"),
+        "Éco-participation", ORIGINE_DONNEE_HUBSPOT, _frais("montant_eco_participation")
     ),
     "dates.signature": _date_champ(
         "Date de signature", ORIGINE_DONNEE_HUBSPOT, _bloc("dates", "signature")
@@ -1842,7 +1859,7 @@ def _prix_phase(phase: Any) -> Any:
 # son numéro L<n>, sa position dans la liste — qu'un livrable seul ne connaît pas.
 
 
-def livrables_numerotes(modele: EtudeJsonV4) -> list[ContexteLivrable]:
+def livrables_numerotes(modele: EtudeJsonV5) -> list[ContexteLivrable]:
     """Les livrables du JSON d'étude, chacun avec son numéro L<n> : sa position dans la liste,
     à partir de 1 (MET-20). La seule numérotation des livrables : la résolution, la fenêtre de
     génération et la désignation d'un livrable la partagent.

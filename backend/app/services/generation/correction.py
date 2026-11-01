@@ -55,7 +55,7 @@ from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude, EtudeJson, TypeDocument
 from app.schemas.corrections import ElementClientCorrigeIn, LivrableCorrigeIn, PhaseCorrigeeIn
-from app.schemas.etude_json import EtudeJsonV4
+from app.schemas.etude_json import EtudeJsonV5
 from app.schemas.generation import CorrectionGenerationOut
 from app.services import etudes, etudes_json, incoherences, synchronisation_action
 from app.services.generation.fenetre import enregistrer_fenetre
@@ -150,7 +150,7 @@ async def enregistrer(
 
     async def ecrire(
         type_document: TypeDocument, hubspot: HubSpotClient
-    ) -> tuple[EtudeJson, EtudeJsonV4]:
+    ) -> tuple[EtudeJson, EtudeJsonV5]:
         correction = await etudes_json.corriger(
             db,
             etude=await run_in_threadpool(etudes.obtenir, db, etude_id),

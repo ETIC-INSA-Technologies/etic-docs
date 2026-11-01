@@ -30,6 +30,7 @@ from app.core.constants import (
     ORIGINE_DONNEE_PHASAGE,
     ORIGINE_DONNEE_RETRIBUTION,
 )
+from app.core.typographie import montant_francais
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import SERVICE_ANNUAIRE
 from app.integrations.hubspot import PROPRIETE_CIVILITE_CONTACT
@@ -449,9 +450,13 @@ def test_tva_et_ttc_de_l_etude_sur_la_base_de_l_acompte() -> None:
         "etude.montant_tva": ("401,00 €", "quatre cent un euros"),
         "etude.montant_ttc": ("2 406,00 €", "deux mille quatre cent six euros"),
     }
+    # Avant le phasage : la base est le total signé. Avec des phases, c'est leur prix (§15.39).
+    avant_phasage = contexte(payload=_payload(phases=[], livrables=[], elements_client=[]))
     for source, (chiffres, lettres) in attendus.items():
-        assert valeur(source, FORMAT_BALISE_MONTANT) == chiffres
-        assert valeur(source, FORMAT_BALISE_MONTANT_LETTRES) == lettres
+        assert valeur(source, FORMAT_BALISE_MONTANT, contexte=avant_phasage) == chiffres
+        assert valeur(source, FORMAT_BALISE_MONTANT_LETTRES, contexte=avant_phasage) == lettres
+    # 4 000 € de phases, 200 € de frais de gestion, 5 € d'éco-participation.
+    assert valeur("etude.montant_ht", FORMAT_BALISE_MONTANT) == montant_francais(4205)
 
 
 def test_sans_total_connu_tva_et_ttc_sont_manquants() -> None:

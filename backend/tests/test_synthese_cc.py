@@ -18,8 +18,8 @@ from sqlalchemy.orm import Session
 from app.core import libelles
 from app.core.constants import ORIGINE_DONNEE_PHASAGE, ORIGINE_DONNEE_SYNTHESE_CC
 from app.models import Balise, EtudeJson
-from app.schemas.etude_json import EtudeJsonV4
-from app.schemas.etude_json.v4 import Synthese
+from app.schemas.etude_json import EtudeJsonV5
+from app.schemas.etude_json.v5 import Synthese
 from app.services import audit
 from app.services.generation import demandes
 from tests.aides import erreur, evenements_audit, rattacher_balise
@@ -99,7 +99,7 @@ def _demandes(apercu: dict[str, Any]) -> list[dict[str, Any]]:
     ],
 )
 def test_gen20_la_demande_relit_la_synthese_du_json(description, objectifs, attendue):
-    modele = EtudeJsonV4.model_construct(
+    modele = EtudeJsonV5.model_construct(
         synthese=Synthese(description=description, objectifs=objectifs)
     )
     balises = [Balise(cle="objectifs", source="synthese.objectifs")]

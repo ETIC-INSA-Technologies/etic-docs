@@ -55,7 +55,7 @@ export type EtudeJson = S["EtudeJsonOut"];
 /** Schéma normatif versionné du JSON d'étude (MET-07), en version 4 : intervenants des
  *  phases, JEH par intervenant, taux de rétribution, bloc Phasage, identité complète, bloc
  *  `sync` absent tant qu'aucune synchronisation HubSpot n'a eu lieu. */
-export type EtudeJsonPayload = S["EtudeJsonV4"];
+export type EtudeJsonPayload = S["EtudeJsonV5"];
 /** Corps de la SIMULATION : le payload seul — le serveur n'écrit rien (MET-17). */
 export type EtudeJsonSimulationEcriture = S["EtudeJsonIn"];
 /** Corps de l'ÉCRITURE : le payload et la confirmation, que le serveur exige (MET-17). */

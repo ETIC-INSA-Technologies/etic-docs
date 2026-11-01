@@ -59,19 +59,21 @@ parce qu'ils peuvent changer sans nous prévenir.
 | Fermeture d'une fenêtre (`Modal`, `Panel`) depuis un de ses boutons | **`closeOverlay(id)`**, lu par le hook du SDK `useExtensionActions()` ; le second argument des `onClick` (`reactions.closeModal`), encore typé par le SDK, est sans effet sur la plateforme 2026.03 | `hubspot-card/README.md` § « Grandes surfaces » |
 | Références d'implémentation | Exemples officiels, `platformVersion 2026.03` : [github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples) — correspondance exigence par exigence dans `hubspot-card/README.md` | — |
 
-### 1.2 Scopes demandés — lecture seule, moindre privilège (INT-02, NFR-03)
+### 1.2 Scopes demandés — lecture, et écriture des seuls montants (INT-02, NFR-03)
 
-ETIC Docs ne **lit** que le CRM (INT-02). Aucun scope d'écriture n'est demandé : il ne modifie
-jamais une transaction, un contact ni une entreprise, et ne génère aucune facture (cahier §6.5).
+ETIC Docs **lit** le CRM (INT-02) et n'y **écrit** qu'une chose : les montants d'une transaction,
+dont HubSpot est le seul stockage (cahier §15.39). Il ne modifie ni contact ni entreprise, aucune
+autre propriété de la transaction, et ne génère aucune facture (cahier §6.5).
 
 | Scope | Pourquoi il est nécessaire |
 |---|---|
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** (`POST /crm/objects/2026-09/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/objects/2026-09/deals/batch/read`, lecture elle aussi), qui vérifie que la transaction de chaque étude existe encore puis lit à la génération les propriétés que désignent les balises (§1.5). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
+| `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `total_signe_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par deux gestes : la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation. Une panne de HubSpot à l'écriture n'écrit rien dans ETIC Docs (`502`). Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39). |
 | `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03). Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07) et celles que désignent les balises — client, signataire, payeur, intervenant —, par lecture groupée (`POST /crm/objects/2026-09/contacts/batch/read`, §1.5). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée (raison sociale, coordonnées de facturation) ; lire les **définitions** des propriétés d'entreprise (`GET /crm/properties/2026-09/companies`) — liste proposée à l'admin pour une balise, vérification à l'enregistrement, libellé d'une option — et, à la génération, les propriétés d'entreprise que désignent les balises (`POST /crm/objects/2026-09/companies/batch/read`). |
 | `crm.objects.owners.read` | **Contacts ETIC** (GEN-19). `charge_de_qualite` et `responsable_ua` contiennent un **identifiant de propriétaire** HubSpot, pas un identifiant d'utilisateur, alors que l'annuaire ETIC Members retrouve un membre par son identifiant d'utilisateur (`hubspot_id`). La conversion passe par `GET /crm/owners/2026-09/{ownerId}`, qui sert le `userId` (§1.5). Refusé (`403`) : la génération qui emploie une balise de contact ETIC est refusée avec une donnée manquante qui renvoie à un administrateur. |
 
-Soit **quatre** scopes. Deux précisions qui évitent d'en demander un de plus par erreur :
+Soit **cinq** scopes. Deux précisions qui évitent d'en demander un de plus par erreur :
 
 - Il n'existe **pas** de scope `crm.associations.read` : les libellés d'association sont servis en
   ligne avec les associations et couverts par les scopes de lecture des objets concernés.
@@ -82,7 +84,7 @@ Soit **quatre** scopes. Deux précisions qui évitent d'en demander un de plus p
 
 | Scope écarté | Raison |
 |---|---|
-| Tout scope `*.write` | ETIC Docs ne modifie rien dans HubSpot (cahier §6.1, §6.5). |
+| Tout autre scope `*.write` | ETIC Docs ne modifie que les montants d'une transaction, par `crm.objects.deals.write` : ni contact, ni entreprise, ni autre objet (cahier §6.1, §6.5, §15.39). |
 | `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Non demandés ; minimisation RGPD (NFR-05). **À CONSTATER EN RECETTE** (cahier §13.4, §7 n° 9) : la génération d'un document intervenant lit des propriétés de contact (GEN-07) dont certaines — `date_of_birth`, `nationalite`, `n__de_securite_social` — **peuvent** être classées sensibles dans le portail d'ETIC. Les tests simulent HubSpot, où un scope manquant s'est rendu, pas refusé : seule la réponse du **vrai** portail tranchera. Si la génération d'un RM sur un contact réel les rend vides ou répond `403`, le scope correspondant est demandé et justifié ici (INT-02) — et l'absence de propriété continue de faire refuser la génération (GEN-04), jamais produire un document à trous. Même réserve pour une **balise** posée sur une propriété sensible (§7 n° 14). |
 | `crm.objects.line_items.read`, `crm.objects.quotes.read` | Devis et lignes de devis relèvent du **Lot 3** (cahier §7.4) : à demander alors, et seulement s'il les utilise (INT-02). |
 | `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes). La documentation HubSpot de `GET /crm/properties/2026-09/{deals\|companies\|contacts}` (options comprises) et de `GET /crm/associations/2026-09/deals/contacts/labels` les ouvre à **l'un** d'une liste de scopes qui comprend `crm.objects.*.read`, déjà accordés : aucun scope de schéma n'est demandé pour la correspondance HubSpot ni pour les balises (à constater, §7 n° 13 et 14). La resynchronisation (MET-09) **ne les utilise pas** : elle lit des libellés d'association servis en ligne et des propriétés numériques et de date dont la **valeur brute** suffit ; seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Si le portail refuse les définitions (`403`), une balise sur une liste de choix imprime la **valeur interne** de l'option plutôt que de bloquer, et l'admin ne peut pas lister les propriétés (`502`) — le serveur accepte alors une balise sur la seule forme du nom. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
@@ -300,30 +302,35 @@ seule.**
   resynchronisation suivante ; l'écart est annoncé avant confirmation, puis listé en incohérence
   `json_divergent`.
 
-  **Frais de gestion et éco-participation** : des **montants en euros**, dont la priorité
-  (montant fixé depuis la carte, propriété de la transaction, pourcentage par défaut) et le calcul
-  sont fixés par le cahier (MET-19, §15.8). Le repli se décide sur l'absence de propriété, jamais
-  sur la valeur : un `frais_de_gestion` à `0` est un montant négocié à zéro.
+  **Montants, frais de gestion et éco-participation** : HubSpot est leur **seul stockage**
+  (cahier MET-19, §15.39). Le bloc `transaction` du JSON les reflète tels que la transaction les
+  porte, sans repli ni calcul : un frais absent reste vide et la génération le refuse, avec une
+  consigne qui renvoie à l'onglet « Trésorerie » de la carte. Les pourcentages par défaut des
+  Paramètres pré-remplissent la saisie de la carte, jamais la donnée. Un `frais_de_gestion` à `0`
+  est un montant négocié à zéro, pas une absence. Ce que la carte change, elle l'**écrit dans
+  HubSpot** (§1.2, `services/montants_hubspot.py`) puis resynchronise.
 
   **Relation entre les montants** (vérifiée sur huit transactions du portail, dont la 1850 : 2945,
   2740, 200, 5) : `amount = total_signe_sans_frais + frais_de_gestion + eco_participation`.
   `total_signe_sans_frais` vaut nombre de JEH × prix du JEH, donc **le prix des phases** : c'est à
   lui, et non à `amount`, que le contrôle de cohérence du phasage compare `totaux.prix_total`
-  (cahier §5.6, PHA-04). L'écart admis couvre l'arrondi du prix unitaire du JEH : **un euro par
-  JEH**, au moins un euro (transaction 1779 : 4 JEH à 338 € = 1352 € calculés contre 1350 €
-  signés). La relation elle-même est contrôlée sur le bloc `transaction` du JSON, frais
-  **effectifs** compris : un montant qui s'en écarte de plus d'un euro ouvre l'incohérence
-  `montant_incoherent` (cahier §15.37).
+  (cahier §5.6, PHA-04). L'écart admis est l'arrondi au centime du prix unitaire du JEH :
+  **0,005 € par JEH facturé** (3 JEH à 333,33 € pour 1000 € passent ; 4 JEH à 338 € = 1352 €
+  calculés contre 1350 € signés, transaction 1779, ne passent pas : un prix réellement différent).
+  La relation elle-même est contrôlée, **au centime**, sur les quatre montants du bloc
+  `transaction` du JSON, qui sont ceux de HubSpot : un montant qui s'en écarte ouvre l'incohérence
+  `montant_incoherent` (cahier §15.37). La carte la répare en écrivant le montant recalculé
+  (§1.2).
 
   | Propriété HubSpot | Sens | Écrite dans |
   |---|---|---|
   | `dealname` | nom de la transaction | identifiant d'étude et `etudes.titre` (dérivés, cahier §5.1.1), bloc `etude` du JSON |
   | `type_de_contrat` | `CE`, `CC` ou `BC` | `etudes.type_contrat`, bloc `etude` |
-  | `amount` | montant de la transaction (€), frais compris | `transaction.montant` ; avec les frais et `nombre_de_jeh`, le **prix du JEH** d'un phasage qui ne l'écrit pas, faute de `total_signe_sans_frais` (PHA-04) |
-  | `total_signe_sans_frais` | total signé hors frais (€), soit le prix des phases | `transaction.total_signe_sans_frais` ; base du contrôle de cohérence du phasage |
-  | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion`, sauf montant fixé depuis la carte (`frais_saisis`, qui prime) ; vide → pourcentage par défaut (MET-19) |
-  | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation`, même règle |
-  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_factures`, les JEH des phases facturées (cahier §5.6), et diviseur du prix du JEH déduit de la transaction (PHA-04). Le total du JSON reste **calculé** depuis les phases (MET-06) |
+  | `amount` | montant de la transaction (€), frais compris | `transaction.montant` ; avec les frais et `nombre_de_jeh`, le **prix du JEH** d'un phasage qui ne l'écrit pas, faute de `total_signe_sans_frais` (PHA-04). **Écrite par la carte** : montant recalculé (HUB-11, alignement des montants) |
+  | `total_signe_sans_frais` | total signé hors frais (€), soit le prix des phases | `transaction.total_signe_sans_frais` ; base du contrôle de cohérence du phasage. **Écrite par la carte** : prix des phases facturées, s'il manquait (HUB-11) ou s'il s'écarte du total signé (alignement) |
+  | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion`, tel quel : vide reste vide (MET-19). **Écrite par la carte** (HUB-11) |
+  | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation`, même règle. **Écrite par la carte** (HUB-11) |
+  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_factures`, les JEH des phases facturées (cahier §5.6), et diviseur du prix du JEH déduit de la transaction (PHA-04). Le total du JSON reste **calculé** depuis les phases (MET-06). **Écrite par la carte** : JEH des phases facturées (alignement des montants) |
   | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` ; base des dates des phases planifiées en semaines (MET-06) |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
   | `charge_de_qualite`, `responsable_ua` | propriétaire HubSpot du chef de projet et du responsable suivi d'étude | nulle part : traduits à la génération en contacts ETIC (GEN-19, ci-dessus) |

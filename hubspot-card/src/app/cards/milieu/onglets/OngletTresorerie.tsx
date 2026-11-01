@@ -3,8 +3,11 @@
  * place, puis les documents de trésorerie (FA, FI, FS…).
  *
  * Frais de gestion et éco-participation : chacun en % du prix total signé ou en euros, avec son
- * équivalent dans l'autre unité pendant la saisie, figés en euros à l'enregistrement (§5.4.4). Lus
- * à l'affichage de l'onglet (`EtudeMilieu`), précédés d'une synchronisation côté serveur. Une
+ * équivalent dans l'autre unité pendant la saisie (§5.4.4). HubSpot est leur seul stockage : lus
+ * dans la transaction à l'affichage de l'onglet (`EtudeMilieu`), après une synchronisation côté
+ * serveur, ils y sont écrits en euros à l'enregistrement, avec le montant de la transaction
+ * recalculé. Un frais absent de HubSpot est pré-rempli avec le pourcentage par défaut, sans rien
+ * écrire. L'enregistrement fait relire le contexte : le bandeau des incohérences suit. Une
  * écriture : rien n'en est rendu à qui ne peut pas écrire.
  *
  * Aucune génération de facture, et il n'y en aura pas : Pennylane les produit (§6.5, INT-07).
@@ -63,6 +66,13 @@ function SaisieFrais({ cle, frais }: { cle: CleFrais; frais: EtatFrais }) {
     equivalent = `Soit ${formaterPourcentage((montant / total) * 100)} du prix total`;
   }
   const occupe = frais.actionEnCours !== null;
+  const servi = frais.frais?.[cle];
+  // Absent de HubSpot : la saisie part du pourcentage par défaut des Paramètres.
+  const preRempli =
+    servi !== undefined &&
+    servi.montant === null &&
+    saisie.mode === 'pourcentage' &&
+    saisie.valeur === servi.pourcentage_defaut;
   const surValeur = (valeur: number) => {
     frais.changerValeur(cle, Number.isFinite(valeur) ? valeur : null);
   };
@@ -107,6 +117,13 @@ function SaisieFrais({ cle, frais }: { cle: CleFrais; frais: EtatFrais }) {
           onChange={surValeur}
         />
       )}
+      {servi !== undefined && servi.montant === null ? (
+        <Text variant="microcopy" testId={`absent-${cle}`}>
+          {preRempli
+            ? `Absent de HubSpot : pré-rempli à ${formaterPourcentage(servi.pourcentage_defaut)} (défaut des Paramètres), rien n’est écrit avant l’enregistrement.`
+            : 'Absent de HubSpot : rien n’est écrit avant l’enregistrement.'}
+        </Text>
+      ) : null}
     </Flex>
   );
 }
@@ -119,6 +136,14 @@ function FraisEtude({
   onRelire: () => void;
 }) {
   const servis = frais.frais;
+  const { rafraichirContexte } = useEtude();
+  // L'écriture change le montant de la transaction : le contexte relu remet le bandeau des
+  // incohérences à jour (un montant incohérent levé, ou apparu).
+  const enregistrer = async () => {
+    if (await frais.enregistrer()) {
+      rafraichirContexte();
+    }
+  };
   return (
     <Flex direction="column" gap="small">
       <Heading>Frais de l’étude</Heading>
@@ -134,13 +159,21 @@ function FraisEtude({
       {servis && frais.apercu ? (
         <Flex direction="column" gap="small">
           <Text variant="microcopy">
+            L’enregistrement écrit dans la transaction HubSpot les deux frais et
+            son montant recalculé (prix sans frais + frais).
+          </Text>
+          <Text variant="microcopy" testId="montants-frais">
             {servis.prix_sans_frais === null
-              ? 'Prix de l’étude inconnu : saisissez les frais en euros.'
-              : `Prix sans frais : ${formaterMontant(servis.prix_sans_frais)}${
-                  frais.apercu.prixTotal === null
-                    ? ''
-                    : ` · prix total signé : ${formaterMontant(frais.apercu.prixTotal)}`
-                }`}
+              ? 'Prix de l’étude inconnu (frais à saisir en euros)'
+              : `Prix sans frais : ${formaterMontant(servis.prix_sans_frais)}`}
+            {` · montant actuel dans HubSpot : ${
+              servis.montant_transaction === null
+                ? 'non renseigné'
+                : formaterMontant(servis.montant_transaction)
+            }`}
+            {frais.apercu.prixTotal === null
+              ? ''
+              : ` · montant à écrire : ${formaterMontant(frais.apercu.prixTotal)} (prix total signé)`}
           </Text>
           <Flex direction="row" gap="large" wrap="wrap">
             {CLES_FRAIS.map((cle) => (
@@ -155,10 +188,10 @@ function FraisEtude({
               disabled={!frais.enregistrable || frais.actionEnCours !== null}
               loading={frais.actionEnCours === 'enregistrement'}
               onClick={() => {
-                void frais.enregistrer();
+                void enregistrer();
               }}
             >
-              Enregistrer les frais
+              Enregistrer dans HubSpot
             </LoadingButton>
           </Flex>
         </Flex>

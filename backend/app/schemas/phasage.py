@@ -27,7 +27,7 @@ from app.integrations.drive import lien_fichier
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.etude_json import EtudeJsonV4, IntervenantPhase
+from app.schemas.etude_json import EtudeJsonV5, IntervenantPhase
 from app.schemas.incoherence import LigneComparaison
 
 #: États d'une analyse (PHA-03) — miroir de `constants.ETATS_ANALYSE`, et donc du `CHECK` de
@@ -117,7 +117,7 @@ class ApercuOut(BaseModel):
 
     model_config = SORTIE_COMPLETE
 
-    json_etude: EtudeJsonV4
+    json_etude: EtudeJsonV5
 
 
 class RepartitionIn(BaseModel):
@@ -339,7 +339,7 @@ def _contexte_out(brut: dict[str, Any]) -> ContexteOut:
     return ContexteOut(texte=str(brut["texte"]), ajoute_le=brut["ajoute_le"])
 
 
-def apercu_out(modele: EtudeJsonV4) -> ApercuOut:
+def apercu_out(modele: EtudeJsonV5) -> ApercuOut:
     """Aperçu servi à l'écran, à partir du payload projeté (PHA-06)."""
     return ApercuOut(json_etude=modele)
 

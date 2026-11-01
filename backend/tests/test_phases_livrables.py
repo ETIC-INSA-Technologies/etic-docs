@@ -132,14 +132,6 @@ def test_gen16_phases_facturee_offerte_et_optionnelle_ensemble() -> None:
     }
 
 
-def test_met19_le_prix_des_phases_base_des_frais_exclut_offertes_et_optionnelles() -> None:
-    payload = {
-        "phases": [_phase(1, 10), _phase(2, 3, offerte=True), _phase(3, 6, optionnelle=True)]
-    }
-
-    assert coherence_json.prix_des_phases(payload) == 1000.0
-
-
 # --- Validation (MET-07) --------------------------------------------------------------------
 
 

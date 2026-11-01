@@ -830,20 +830,26 @@ export interface FenetreRetribution {
 // --------------------------------------------------------------------------------------------
 
 /**
- * Un frais de l'etude (`LigneFraisOut`). Sa part du prix total signe n'est pas servie : la fenetre
- * la recalcule a chaque saisie (`hooks/useFrais.ts::apercuFrais`).
+ * Un frais de l'etude (`LigneFraisOut`), tel que la transaction HubSpot le porte. Sa part du prix
+ * total signe n'est pas servie : l'onglet la recalcule a chaque saisie
+ * (`hooks/useFrais.ts::apercuFrais`).
  */
 export interface LigneFrais {
-  /** Montant en euros, `null` tant que le prix de l'etude n'est pas connu. */
+  /** Montant en euros, `null` tant que la transaction HubSpot ne le porte pas. */
   montant: number | null;
-  /** Pourcentage par defaut regle dans les Parametres de l'admin. */
+  /**
+   * Pourcentage par defaut regle dans les Parametres de l'admin : il pre-remplit la saisie d'un
+   * frais absent de HubSpot, sans jamais s'appliquer de lui-meme.
+   */
   pourcentage_defaut: number;
 }
 
-/** Frais de l'etude (`FraisOut`), tels qu'enregistres apres resynchronisation (MET-10). */
+/** Frais de l'etude (`FraisOut`), lus dans la transaction HubSpot apres resynchronisation. */
 export interface FraisEtude {
   /** Prix de l'etude sans les frais : base du calcul d'un pourcentage. */
   prix_sans_frais: number | null;
+  /** Montant (`amount`) de la transaction HubSpot, frais compris : l'enregistrement le recalcule. */
+  montant_transaction: number | null;
   frais_gestion: LigneFrais;
   eco_participation: LigneFrais;
 }

@@ -350,6 +350,12 @@ jobs:
         # `alembic heads` en liste une par ligne : deux lignes = deux têtes à fusionner.
         run: test "$(alembic heads | wc -l)" -eq 1 || { alembic heads; exit 1; }
 
+      - name: JSON d'étude semés dans la version précédente, migrés aller-retour
+        # La dernière migration de version du JSON d'étude (MET-07) jouée sur des lignes réelles :
+        # semis avant elle, relecture par le schéma courant après `upgrade head`, retour attendu
+        # après `downgrade` ; la base redevient neuve pour les étapes suivantes.
+        run: python ../.github/scripts/migrations_postgres.py cycle-json
+
       - name: alembic upgrade head
         run: alembic upgrade head
 

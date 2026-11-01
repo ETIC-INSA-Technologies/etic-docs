@@ -28,7 +28,7 @@ from app.schemas.corrections import (
 )
 from app.schemas.document import DocumentGestionOut, StatutDocument, TypeAvenantOut
 from app.schemas.etude import DocumentCarteIn, IdentifiantTransaction, IncoherencePrevue
-from app.schemas.etude_json.v4 import LONGUEUR_MAX_TEXTE, PourcentageAcompte, TypeClient
+from app.schemas.etude_json.v5 import LONGUEUR_MAX_TEXTE, PourcentageAcompte, TypeClient
 from app.schemas.type_document import CibleDocument, FamilleDocument
 
 #: Issue d'une régénération (GEN-06). `remplacement` : le brouillon généré cède sa place, son

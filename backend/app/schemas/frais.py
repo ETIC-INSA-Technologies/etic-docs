@@ -1,9 +1,9 @@
-"""Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (§5.4.4).
+"""Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (HUB-11).
 
 Le commercial saisit chaque frais **en pourcentage du prix total signé** (15 %) ou **en
-montant** (2 000 €) ; le serveur les traduit en euros et les fige dans le JSON d'étude
-(`frais_saisis`, décision §15.8 amendée le 2026-10-04). Les deux frais sont toujours envoyés
-ensemble : un pourcentage se calcule sur un total qui contient l'autre frais.
+montant** (2 000 €) ; le serveur les traduit en euros et les écrit dans la transaction HubSpot,
+avec son montant recalculé (§15.39). Les deux frais sont toujours envoyés ensemble : un
+pourcentage se calcule sur un total qui contient l'autre frais.
 """
 
 from __future__ import annotations
@@ -53,18 +53,21 @@ class FraisCarteIn(BaseModel):
 
 
 class LigneFraisOut(BaseModel):
-    """Un frais de l'étude, tel qu'enregistré dans le JSON d'étude."""
+    """Un frais de l'étude, tel que la transaction HubSpot le porte."""
 
-    #: Montant en euros, `None` s'il n'est pas encore connu (prix de l'étude inconnu).
+    #: Montant en euros, `None` tant que la transaction ne le porte pas.
     montant: float | None
-    #: Pourcentage par défaut réglé dans les Paramètres, pour pré-remplir une saisie en %.
+    #: Pourcentage par défaut réglé dans les Paramètres, qui pré-remplit la saisie d'un frais
+    #: absent — jamais appliqué de lui-même.
     pourcentage_defaut: float
 
 
 class FraisOut(BaseModel):
-    """Frais de l'étude, tels qu'enregistrés dans le JSON d'étude après resynchronisation."""
+    """Frais de l'étude, lus dans la transaction HubSpot après resynchronisation."""
 
     #: Prix de l'étude sans les frais, base du calcul — `None` s'il n'est pas connu.
     prix_sans_frais: float | None
+    #: Montant de la transaction (`amount`), frais compris, que l'enregistrement recalcule.
+    montant_transaction: float | None
     frais_gestion: LigneFraisOut
     eco_participation: LigneFraisOut

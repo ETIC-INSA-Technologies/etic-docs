@@ -3,7 +3,7 @@
 Point d'entrée unique du schéma d'étude. Le reste du code ne doit connaître que trois
 symboles : `SCHEMA_VERSION_COURANTE`, `valider_payload()` et `payload_normalise()`.
 
-`v4` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
+`v5` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
 
 ------------------------------------------------------------------------------------------
 Procédure de migration de version de schéma (exigée par MET-07)
@@ -26,11 +26,12 @@ unique : *tout payload déjà écrit dans la version N doit rester lisible par l
 - **Ajout optionnel avec valeur par défaut** (champ `X | None = None`, bloc
   `Field(default_factory=…)`) : reste **dans la version N**, en modifiant son module en place.
   Les payloads écrits avant l'ajout se relisent, le nouveau champ prenant son défaut ; la
-  réécriture suivante le matérialise. C'est ainsi que le bloc `frais_saisis` a rejoint la v2.
+  réécriture suivante le matérialise. C'est ainsi que le bloc `acompte` a rejoint la v4.
 - **Changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type
   ou d'une contrainte (motif, borne, `Literal` réduit), changement de sens d'un champ — :
   **nouvelle version N+1**, selon la procédure ci-dessous (la v3 rend requis deux champs et en
-  renomme un ; la v4 rend facultatif le bloc `sync` et en retire `source`). Garde-fou :
+  renomme un ; la v4 rend facultatif le bloc `sync` et en retire `source` ; la v5 retire le
+  bloc `frais_saisis`). Garde-fou :
   `test_met07_les_champs_requis_de_la_version_publiee_sont_figes`.
 - ⚠️ **Retour arrière du code non supporté après un ajout.** `extra="forbid"` rejette toute clé
   inconnue : un code antérieur à l'ajout ne relirait plus les payloads réécrits depuis — il y
@@ -69,16 +70,15 @@ from typing import Any, Final
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import CODE_JSON_SCHEMA_INVALID, AppError
-from app.schemas.etude_json.v4 import (
+from app.schemas.etude_json.v5 import (
     MOTIF_ID_LIVRABLE,
     SCHEMA_VERSION,
     Acompte,
     DateISO,
     Dates,
     ElementClient,
-    EtudeJsonV4,
+    EtudeJsonV5,
     EtudeRef,
-    FraisSaisis,
     Intervenant,
     IntervenantPhase,
     JehIntervenant,
@@ -102,7 +102,7 @@ SCHEMA_VERSION_COURANTE: Final[int] = SCHEMA_VERSION
 
 #: Versions **relisibles** — la courante, et elle seule. Une ligne dans une version remplacée
 #: est refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
-SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV4}
+SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV5}
 
 #: Nombre maximal d'erreurs de validation détaillées renvoyées au client. Au-delà, la liste
 #: n'aide plus personne et alourdit la réponse.
@@ -143,7 +143,7 @@ def _assainir_erreurs(exc: ValidationError) -> list[dict[str, str]]:
     return details
 
 
-def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV4:
+def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV5:
     """Valide un JSON d'étude et retourne le modèle **avec ses champs recalculés**.
 
     C'est LE point de passage obligé de toute écriture (DATA-01 : aucune écriture ne peut
@@ -183,7 +183,7 @@ def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> 
     return valide  # type: ignore[return-value]
 
 
-def payload_normalise(modele: EtudeJsonV4) -> dict[str, Any]:
+def payload_normalise(modele: EtudeJsonV5) -> dict[str, Any]:
     """Forme JSON persistable : dates en `AAAA-MM-JJ`, horodatages ISO 8601.
 
     `mode="json"` n'est pas cosmétique : c'est lui qui garantit que les dates arrivent en
@@ -204,9 +204,8 @@ __all__ = [
     "DateISO",
     "Dates",
     "ElementClient",
-    "EtudeJsonV4",
+    "EtudeJsonV5",
     "EtudeRef",
-    "FraisSaisis",
     "Intervenant",
     "IntervenantPhase",
     "JehIntervenant",

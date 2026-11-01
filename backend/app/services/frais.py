@@ -1,13 +1,19 @@
-"""Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (§5.4.4).
+"""Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (HUB-11).
 
-Le JSON d'étude porte des **montants** en euros ; un pourcentage n'est qu'une façon de les
-saisir (décision §15.8, amendée le 2026-10-04). Le commercial dit « 15 % du prix total signé »
-ou « 2 000 € » pour chacun des deux frais, et ce module les traduit en euros **au moment de la
-saisie** : un montant fixé ne suit plus le prix de l'étude, c'est ce qui le distingue du défaut.
+Les frais sont des **montants** en euros, portés par la transaction HubSpot comme les autres
+montants de l'étude (§15.39) : un pourcentage n'est qu'une façon de les saisir. Le commercial dit
+« 15 % du prix total signé » ou « 2 000 € » pour chacun des deux frais ; ce module les traduit
+en euros **au moment de la saisie**, puis les **écrit dans HubSpot** avec le montant de la
+transaction recalculé (`services/montants_hubspot.py`). ETIC Docs n'en garde aucune copie : le
+JSON d'étude les relit à la resynchronisation qui suit l'écriture.
+
+Les pourcentages par défaut des Paramètres (ADM-04) ne font que **pré-remplir** la saisie d'un
+frais que la transaction ne porte pas encore : ils ne s'appliquent jamais d'eux-mêmes.
 
 Comme la confirmation de la rétribution (GEN-08), la lecture et l'écriture sont précédées d'une
 resynchronisation (MET-10) : le prix sur lequel porte un pourcentage est celui du CRM à l'instant
-de la saisie, et une étude incohérente avec sa transaction est refusée.
+de la saisie, et une étude incohérente avec sa transaction est refusée — sauf d'un montant
+incohérent, que la fixation des frais répare.
 """
 
 from __future__ import annotations
@@ -20,19 +26,20 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.errors import AppError, champ_refuse
-from app.schemas.etude_json import EtudeJsonV4
+from app.integrations.hubspot import HubSpotClient
+from app.schemas.etude_json import EtudeJsonV5
 from app.schemas.frais import FraisOut, LigneFraisOut, SaisieFraisIn
-from app.services import coherence_json, etudes_json, synchronisation_action
+from app.services import audit, coherence_json, montants_hubspot, parametres, synchronisation_action
 from app.services.acompte import prix_sans_frais
 
-#: Champ du corps de la requête → champ des blocs `transaction` et `frais_saisis`.
+#: Champ du corps de la requête → champ du bloc `transaction`.
 CHAMPS_SAISIE: Final[dict[str, str]] = {
     "frais_gestion": "montant_frais_gestion",
     "eco_participation": "montant_eco_participation",
 }
 
 
-def montants_saisis(modele: EtudeJsonV4, saisies: Mapping[str, SaisieFraisIn]) -> dict[str, float]:
+def montants_saisis(modele: EtudeJsonV5, saisies: Mapping[str, SaisieFraisIn]) -> dict[str, float]:
     """Montants en euros des frais saisis, par champ du bloc `transaction` — ou `422`.
 
     Refus : les pourcentages atteignent 100 % ensemble (le total n'a pas de solution), ou un
@@ -63,8 +70,8 @@ def montants_saisis(modele: EtudeJsonV4, saisies: Mapping[str, SaisieFraisIn]) -
 
 async def lire(
     db: Session, *, etude_id: int, principal: Principal, request: Any = None
-) -> EtudeJsonV4:
-    """Frais de l'étude après resynchronisation (MET-10) : le prix affiché est celui du CRM."""
+) -> EtudeJsonV5:
+    """Frais de l'étude après resynchronisation (MET-10) : ceux de la transaction HubSpot."""
     resynchronisation = await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude_id,
@@ -82,46 +89,69 @@ async def fixer(
     saisies: Mapping[str, SaisieFraisIn],
     principal: Principal,
     request: Any = None,
-) -> EtudeJsonV4:
-    """Traduit les frais saisis en euros, les écrit dans le JSON d'étude et journalise (NFR-04).
+) -> EtudeJsonV5:
+    """Traduit les frais saisis en euros, les écrit dans HubSpot avec le montant recalculé,
+    resynchronise et journalise (NFR-04).
 
-    Refus : `502` / `409` de MET-10 ; `422` de `montants_saisis`. La resynchronisation qui
-    précède un refus est validée, comme pour la rétribution : elle n'a rien de faux.
+    Refus : `502` / `409` de MET-10 ; `422` de `montants_saisis` ; `502` si HubSpot refuse
+    l'écriture — rien n'est alors écrit. La resynchronisation qui précède un refus est validée,
+    comme pour la rétribution : elle n'a rien de faux.
     """
+    client = HubSpotClient()
     resynchronisation = await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude_id,
         action=synchronisation_action.ACTION_FRAIS,
         principal=principal,
+        hubspot=client,
         request=request,
     )
-    modele = resynchronisation.modele
     try:
-        montants = montants_saisis(modele, saisies)
+        montants = montants_saisis(resynchronisation.modele, saisies)
     except AppError:
         await run_in_threadpool(db.commit)
         raise
-    _, ecrit = await run_in_threadpool(
-        etudes_json.appliquer_frais,
+    ecrite = await montants_hubspot.ecrire(
         db,
+        client,
         etude_id=etude_id,
-        montants=montants,
-        saisies={nom: saisie.model_dump() for nom, saisie in saisies.items()},
+        proprietes=montants_hubspot.ecriture_frais(resynchronisation.modele, montants),
+        action=audit.ACTION_FRAIS_FIXATION,
+        # « 15 % » et « 182,93 € » ne disent pas la même intention : la saisie est gardée.
+        details={"saisies": {nom: saisie.model_dump() for nom, saisie in saisies.items()}},
         principal=principal,
         request=request,
     )
-    return ecrit
+    return ecrite.modele
 
 
-def frais_out(db: Session, modele: EtudeJsonV4) -> FraisOut:
-    """Frais servis à la carte : montants enregistrés, base du calcul et défauts.
+def pourcentages_defauts(db: Session) -> dict[str, float]:
+    """Pourcentages par défaut des frais (ADM-04), en % du prix total signé : ils pré-remplissent
+    la saisie d'un frais que la transaction ne porte pas. Indexés par champ du bloc."""
+    lus = parametres.valeurs(
+        db,
+        (
+            parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
+            parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
+        ),
+    )
+    return {
+        "montant_frais_gestion": parametres.pourcentage_frais_gestion_defaut(db, lus=lus),
+        "montant_eco_participation": parametres.pourcentage_eco_participation_defaut(db, lus=lus),
+    }
+
+
+def frais_out(db: Session, modele: EtudeJsonV5) -> FraisOut:
+    """Frais servis à la carte : ceux de la transaction, la base du calcul, le montant de la
+    transaction et les défauts qui pré-remplissent un frais absent.
 
     La part du prix total signé que représente chaque frais n'est pas servie : la carte la
     recalcule à chaque saisie, avec la même formule (`montants_frais`).
     """
-    defauts = etudes_json.pourcentages_defauts(db)
+    defauts = pourcentages_defauts(db)
     return FraisOut(
         prix_sans_frais=prix_sans_frais(modele),
+        montant_transaction=modele.transaction.montant,
         frais_gestion=LigneFraisOut(
             montant=modele.transaction.montant_frais_gestion,
             pourcentage_defaut=defauts["montant_frais_gestion"],

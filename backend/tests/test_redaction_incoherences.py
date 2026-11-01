@@ -141,7 +141,8 @@ def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> Non
 
     assert rediger("phasage_incoherent", details).message == (
         "2 contacts cités dans les phases ne sont pas associés à la transaction. Corrigez "
-        "« Nombre de JEH » de la transaction dans HubSpot et associez à la transaction les "
+        "« Nombre de JEH » de la transaction dans HubSpot — la carte propose d'y reporter le "
+        "phasage — et associez à la transaction les "
         "contacts cités dans les phases, avec le libellé « Intervenant.e », ou reprenez le "
         "phasage de l'étude."
     )
@@ -226,7 +227,8 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
     assert _lignes("phasage_incoherent", details) == [("Nombre total de JEH", "12", "13")]
     assert rediger("phasage_incoherent", details).message == (
         "Répartition des JEH d'une phase incohérente. Corrigez « Nombre de JEH » de la "
-        "transaction dans HubSpot, ou reprenez le phasage de l'étude."
+        "transaction dans HubSpot — la carte propose d'y reporter le phasage —, ou reprenez le "
+        "phasage de l'étude."
     )
 
 

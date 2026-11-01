@@ -10,6 +10,7 @@
       "requiredScopes": [
         "oauth",
         "crm.objects.deals.read",
+        "crm.objects.deals.write",
         "crm.objects.contacts.read",
         "crm.objects.companies.read",
         "crm.objects.owners.read"

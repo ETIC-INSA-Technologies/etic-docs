@@ -321,7 +321,11 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
                 sans_valeurs.append(libelle)
     actions = []
     if a_corriger:
-        actions.append(f"corrigez {_et(a_corriger)} de la transaction dans HubSpot")
+        # La carte propose de les y reporter depuis le phasage (`montants_hubspot`, §15.39).
+        actions.append(
+            f"corrigez {_et(a_corriger)} de la transaction dans HubSpot — la carte propose d'y "
+            "reporter le phasage —"
+        )
     if CONTROLE_INTERVENANT_NON_ASSOCIE in controles:
         actions.append(
             "associez à la transaction les contacts cités dans les phases, avec le libellé "
@@ -362,8 +366,9 @@ _COMPOSANTES_MONTANT: Final[Mapping[str, str]] = {
 }
 #: `amount` est une propriété standard de HubSpot, absente de `libelles.PROPRIETES_HUBSPOT`.
 _CONSIGNE_MONTANT: Final[str] = (
-    "Corrigez « Montant » ou « Total signé sans frais » de la transaction dans HubSpot, ou les "
-    "frais de l'étude depuis la carte (onglet « Trésorerie »)."
+    "Corrigez « Montant » ou « Total signé sans frais » de la transaction dans HubSpot — la "
+    "carte propose de recalculer le montant —, ou refixez les frais de l'étude depuis la carte "
+    "(onglet « Trésorerie »), qui les écrit dans HubSpot avec le montant."
 )
 
 

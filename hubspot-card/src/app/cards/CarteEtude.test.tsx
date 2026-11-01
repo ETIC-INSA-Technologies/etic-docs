@@ -174,6 +174,7 @@ function fenetreRetribution(taux: number, inhabituel: boolean) {
 
 const FRAIS: FraisEtude = {
   prix_sans_frais: 1000,
+  montant_transaction: 1000,
   frais_gestion: { montant: null, pourcentage_defaut: 15 },
   eco_participation: { montant: null, pourcentage_defaut: 3 },
 };
@@ -627,11 +628,17 @@ describe('réglages en place', () => {
     expect(appelsPour(lireFrais, rendu)).toBe(2);
   });
 
-  it('fixe les frais dans l’onglet Trésorerie (HUB-11)', async () => {
-    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+  it('écrit les frais dans HubSpot depuis l’onglet Trésorerie (HUB-11)', async () => {
+    const montantIncoherent = incoherence([]);
+    vi.mocked(chargerContexte)
+      .mockResolvedValueOnce(
+        contexteCarte({ incoherences: [montantIncoherent] }),
+      )
+      .mockResolvedValue(contexteCarte());
     vi.mocked(lireFrais).mockResolvedValue(FRAIS);
     vi.mocked(fixerFrais).mockResolvedValue({
       prix_sans_frais: 1000,
+      montant_transaction: 1219.52,
       frais_gestion: { montant: 182.93, pourcentage_defaut: 15 },
       eco_participation: { montant: 36.59, pourcentage_defaut: 3 },
     });
@@ -645,7 +652,20 @@ describe('réglages en place', () => {
     expect(
       rendu.findByTestId(NumberInput, 'frais-frais_gestion').props.description,
     ).toBe('Soit 182,93 €');
-    rendu.findByTestId(LoadingButton, 'enregistrer-frais').trigger('onClick');
+    // Le montant actuel de la transaction, et celui que l'enregistrement y écrira.
+    expect(rendu.findByTestId(Text, 'montants-frais').text).toBe(
+      // Séparateur des milliers : espace fine insécable (U+202F), comme `formaterMontant`.
+      'Prix sans frais : 1 000 € · montant actuel dans HubSpot : 1 000 € · ' +
+        'montant à écrire : 1 219,52 € (prix total signé)',
+    );
+    // Absents de HubSpot, les frais partent du défaut des Paramètres, sans rien écrire.
+    expect(rendu.findByTestId(Text, 'absent-frais_gestion').text).toBe(
+      'Absent de HubSpot : pré-rempli à 15 % (défaut des Paramètres), ' +
+        'rien n’est écrit avant l’enregistrement.',
+    );
+    const bouton = rendu.findByTestId(LoadingButton, 'enregistrer-frais');
+    expect(bouton.text).toBe('Enregistrer dans HubSpot');
+    bouton.trigger('onClick');
 
     await vi.waitFor(() =>
       expect(fixerFrais).toHaveBeenCalledWith(
@@ -654,6 +674,32 @@ describe('réglages en place', () => {
         { mode: 'pourcentage', valeur: 3 },
       ),
     );
+    // L'écriture relit le contexte : le bandeau des incohérences suit.
+    await vi.waitFor(() => expect(appelsPour(chargerContexte, rendu)).toBe(2));
+    await rendu.waitFor(() =>
+      expect(
+        rendu.maybeFind(Text, avecTexte(montantIncoherent.message)),
+      ).toBeNull(),
+    );
+    expect(rendu.maybeFindByTestId(Text, 'absent-frais_gestion')).toBeNull();
+  });
+
+  it('ne relit pas le contexte quand l’écriture des frais est refusée', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(lireFrais).mockResolvedValue(FRAIS);
+    vi.mocked(fixerFrais).mockRejectedValue(INDISPONIBLE);
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+    await rendu.waitFor(() =>
+      rendu.findByTestId(LoadingButton, 'enregistrer-frais'),
+    );
+    rendu.findByTestId(LoadingButton, 'enregistrer-frais').trigger('onClick');
+
+    await rendu.waitFor(() =>
+      onglet(rendu, 'tresorerie').find(Alert, TITRE_INDISPONIBLE),
+    );
+    expect(appelsPour(chargerContexte, rendu)).toBe(1);
   });
 });
 

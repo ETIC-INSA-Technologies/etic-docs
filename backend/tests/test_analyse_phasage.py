@@ -586,16 +586,22 @@ def test_pha04_un_prix_ecrit_qui_ne_retombe_pas_sur_le_total_signe_met_en_attent
     assert [ecart["ecart"] for ecart in _analyse(db, etude).ecarts] == [CONTROLE_PRIX_TOTAL]
 
 
-def test_pha04_l_arrondi_du_prix_du_jeh_reste_dans_la_tolerance(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+@pytest.mark.parametrize(
+    ("total_signe", "etat"),
+    [("6400.1", "prete"), ("6390", "en_attente")],
+    ids=["arrondi_au_centime", "dix_euros_d_ecart"],
+)
+def test_pha04_la_tolerance_est_l_arrondi_au_centime_du_prix_du_jeh(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, total_signe, etat
 ):
-    """§5.6 : la tolérance couvre l'arrondi du prix unitaire, 1 € par JEH."""
-    hubspot(proprietes={"total_signe_sans_frais": "6390"})
+    """§5.6, §15.39 : 20 JEH tolèrent 10 centimes — l'arrondi au centime du prix unitaire —, pas
+    10 € : le document imprimerait un budget qui ne s'additionne pas au total HT."""
+    hubspot(proprietes={"total_signe_sans_frais": total_signe})
     ia_factice.programmer(_avec_prix_ecrit(320.0))
 
     _deposer(client, entetes_manage, etude)
 
-    assert _analyse(db, etude).etat == "prete"
+    assert _analyse(db, etude).etat == etat
 
 
 def test_pha04_hubspot_indisponible_conserve_le_resultat_en_attente(
