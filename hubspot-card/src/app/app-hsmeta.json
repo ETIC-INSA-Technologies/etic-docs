@@ -12,6 +12,8 @@
         "oauth",
         "crm.objects.deals.read",
         "crm.objects.deals.write",
+        "crm.objects.line_items.read",
+        "crm.objects.line_items.write",
         "crm.objects.contacts.read",
         "crm.objects.companies.read",
         "crm.objects.owners.read"

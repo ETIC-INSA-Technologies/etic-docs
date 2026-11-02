@@ -16,7 +16,8 @@ un domaine en dur.
   d'un enum.
 - `components/erreurs.tsx` : les codes d'erreur traités (`case CODE_…`) et ceux qui retombent
   **explicitement** sur un rendu générique (`CODES_…_SANS_ECRAN`).
-- `config.ts` et `app-hsmeta.json` : la base des appels et `permittedUrls.fetch`.
+- `config.ts` et `app-hsmeta.json` : la base des appels et `permittedUrls.fetch` ; les scopes
+  de l'app, confrontés à ceux que justifie `INTEGRATIONS.md` §1.2.
 
 **Ce qu'il garantit.** Il échoue si la carte :
 
@@ -58,7 +59,7 @@ from app.integrations import base as integrations_base
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.schemas.incoherence import ActionMet10
 from app.services import generation, nommage, synchronisation_action
-from tests.aides import sources_front
+from tests.aides import source, sources_front
 
 pytestmark = pytest.mark.croise
 
@@ -530,6 +531,32 @@ def test_la_base_des_appels_est_autorisee_par_l_app(appels) -> None:
         assert any(url.startswith(prefixe) for prefixe in autorisees), (
             f"{url} hors de permittedUrls.fetch {autorisees}"
         )
+
+
+def test_les_scopes_de_l_app_sont_ceux_d_integrations() -> None:
+    """Les scopes requis de l'app sont ceux que justifie `INTEGRATIONS.md` §1.2, décompte compris :
+    un scope ajouté à la table pour un appel du backend ne peut plus manquer à l'app (`403`).
+    Ne lit pas les appels du backend : la table se relit à chaque ajout d'appel HubSpot (§1.2)."""
+    auth = json.loads(_source("app-hsmeta.json"))["config"]["auth"]
+    # Un scope optionnel n'est pas accordé d'office : tout scope employé est requis.
+    assert not auth["optionalScopes"]
+    assert not auth["conditionallyRequiredScopes"]
+    requis = set(auth["requiredScopes"])
+    assert "oauth" in requis, "`oauth` est requis par la plateforme des projets (§1.2)"
+    integrations = source(RACINE_CARTE.parents[2] / "INTEGRATIONS.md")
+    table = re.search(r"^\| Scope \| Pourquoi.*?\n\n", integrations, re.MULTILINE | re.DOTALL)
+    assert table, "table des scopes de `INTEGRATIONS.md` §1.2 introuvable"
+    justifies = set(re.findall(r"^\| `([a-z_.]+)` \|", table[0], re.MULTILINE))
+    assert requis - {"oauth"} == justifies, (
+        f"déclarés sans justification : {sorted(requis - {'oauth'} - justifies)} ; "
+        f"justifiés sans déclaration : {sorted(justifies - requis)}"
+    )
+    decompte = re.search(r"Soit \*\*(\w+)\*\* scopes", integrations[table.end() :])
+    nombres = {5: "cinq", 6: "six", 7: "sept", 8: "huit", 9: "neuf", 10: "dix", 11: "onze"}
+    assert decompte, "phrase « Soit **N** scopes » introuvable après la table de §1.2"
+    assert decompte[1] == nombres.get(len(justifies)), (
+        f"§1.2 annonce {decompte[1]} scopes, la table en justifie {len(justifies)}"
+    )
 
 
 # --------------------------------------------------------------------------------------------

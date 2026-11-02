@@ -588,17 +588,18 @@ n'est écrit dans la carte, et un taux hors seuils avertit **sans bloquer**.
 
 ## Scopes de l'app privée (INT-02, NFR-03 — moindre privilège)
 
-Déclarés dans `src/app/app-hsmeta.json` : des scopes de lecture, plus un seul en écriture,
-`crm.objects.deals.write` — HubSpot est le seul stockage des montants d'une étude, et le backend
-écrit avec le jeton de l'app les montants de la transaction (application du phasage, onglet
-Trésorerie, correction du montant ou du phasage proposée par le bandeau). La liste, la raison de
-chacun et les scopes délibérément écartés : `INTEGRATIONS.md` §1.2, qui fait foi — un scope
-ajouté ou retiré ici s'y justifie dans le même commit.
+Déclarés dans `src/app/app-hsmeta.json` (`requiredScopes`) : des scopes de lecture, plus
+l'écriture des montants et des lignes de la transaction. La liste, la raison de chacun et les
+scopes délibérément écartés : `INTEGRATIONS.md` §1.2, qui fait foi — un scope ajouté ou retiré
+ici s'y justifie dans le même commit, et `backend/tests/test_contrat_carte.py` refuse un écart
+entre les deux.
 
-- **Après un déploiement qui ajoute un scope** (ainsi `crm.objects.owners.read`, GEN-19, ou
-  `crm.objects.deals.write`),
-  vérifier dans le portail (Applications connectées) si l'installation attend l'approbation d'un
-  super-administrateur pour ce nouveau scope (`INTEGRATIONS.md` §7, point 16).
+Ces scopes ne se cochent pas dans HubSpot : chaque `hs project upload` (`/deployer-carte`) les
+réaligne sur `app-hsmeta.json`.
+
+- **Après un déploiement qui ajoute un scope**, faire approuver l'installation par un
+  super-administrateur dans le portail (*Applications connectées*) : jusque-là, le scope n'est
+  pas accordé et l'appel qui l'emploie répond `403` (`INTEGRATIONS.md` §7, points 16 et 25).
 - **Au premier appel réel du backend**, si l'API renvoie `MISSING_SCOPES` (les associations et
   leurs libellés passent par les scopes de lecture des objets, sans scope dédié), ajouter le scope
   indiqué par l'erreur **et mettre à jour `INTEGRATIONS.md` dans le même commit**.
