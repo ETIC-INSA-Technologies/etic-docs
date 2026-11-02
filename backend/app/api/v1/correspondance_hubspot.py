@@ -6,7 +6,12 @@ from fastapi import APIRouter, Request
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
-from app.schemas.correspondance_hubspot import CorrespondanceHubSpotIn, CorrespondanceHubSpotOut
+from app.schemas.correspondance_hubspot import (
+    CorrespondanceHubSpotIn,
+    CorrespondanceHubSpotOut,
+    EcartCorrespondanceOut,
+    VerificationCorrespondanceOut,
+)
 from app.services import correspondance_hubspot
 
 router = APIRouter(prefix="/correspondance-hubspot", tags=["correspondance-hubspot"])
@@ -30,3 +35,19 @@ async def enregistrer_correspondance(
         db, valeurs=donnees.valeurs, principal=principal, request=request
     )
     return CorrespondanceHubSpotOut.model_validate(resultat)
+
+
+@router.post(
+    "/verification", summary="Vérifie toute la correspondance sur le portail HubSpot (ADM-04)"
+)
+async def verifier_correspondance(
+    db: SessionDb, principal: Gestion
+) -> VerificationCorrespondanceOut:
+    """Toutes les valeurs en vigueur, défauts compris, sont vérifiées sur le portail ; rien
+    n'est écrit. Une entrée inconnue du portail est un écart (`200`), pas un refus. Accès
+    refusé à une lecture : `avertissements`. HubSpot injoignable : `502`."""
+    ecarts, avertissements = await correspondance_hubspot.verifier(db)
+    return VerificationCorrespondanceOut(
+        ecarts=[EcartCorrespondanceOut(cle=cle, message=texte) for cle, texte in ecarts.items()],
+        avertissements=avertissements,
+    )

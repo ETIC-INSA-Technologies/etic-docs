@@ -21,11 +21,13 @@ import respx
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.integrations.base import IntegrationError
 from app.integrations.hubspot import (
     CLE_TYPE_CONTRAT_PORTAIL,
     PROPRIETES_CONTACT_GENERATION,
     CorrespondanceHubSpot,
     HubSpotClient,
+    ProprieteInconnueError,
     correspondance_active,
     installer_correspondance,
 )
@@ -294,6 +296,99 @@ def test_hubspot_injoignable_n_enregistre_rien(
     assert db.get(Parametre, CLE_FRAIS) is None
 
 
+# --- Vérification de toute la correspondance ------------------------------------------------
+
+CHEMIN_VERIFICATION = f"{CHEMIN}/verification"
+CLE_MONTANT = "hubspot.propriete_transaction.total_signe_sans_frais"
+
+
+def _portail(respx_router: respx.MockRouter, *, sauf: tuple[str, ...] = ()) -> list[respx.Route]:
+    """Un portail qui porte tous les noms d'ETIC, sauf `sauf` : propriétés des trois objets,
+    options du type de contrat, libellés d'association."""
+
+    def _noms(categorie: str) -> list[str]:
+        return [
+            entree.defaut
+            for entree in correspondance_hubspot.ENTREES
+            if entree.categorie == categorie and entree.defaut not in sauf
+        ]
+
+    options = [{"value": code} for code in _noms("type_contrat")]
+    return [
+        _proprietes(
+            respx_router,
+            "deals",
+            *_noms("propriete_transaction"),
+            options={"type_de_contrat": options},
+        ),
+        _proprietes(respx_router, "contacts", *_noms("propriete_contact")),
+        _proprietes(respx_router, "line_items", *_noms("propriete_ligne")),
+        _libelles(respx_router, *_noms("association")),
+    ]
+
+
+def test_la_verification_controle_tous_les_noms_en_vigueur_sans_rien_ecrire(
+    client, entetes_manage, respx_router: respx.MockRouter, db: Session
+) -> None:
+    """Aucun nom n'a changé côté ETIC Docs : le portail a renommé sa propriété, la vérification
+    le voit — défaut compris, sans réglage enregistré."""
+    routes = _portail(respx_router, sauf=("total_signe_sans_frais",))
+
+    reponse = client.post(CHEMIN_VERIFICATION, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    [ecart] = reponse.json()["ecarts"]
+    assert ecart["cle"] == CLE_MONTANT
+    assert "« total_signe_sans_frais » n'existe pas" in ecart["message"]
+    assert reponse.json()["avertissements"] == []
+    # Une lecture par nature, toutes faites.
+    assert [route.call_count for route in routes] == [1, 1, 1, 1]
+    assert db.query(Parametre).count() == 0
+    assert evenements_audit(db, action=ACTION_PARAMETRE_MODIFICATION) == []
+
+
+def test_la_verification_controle_les_valeurs_enregistrees(
+    client, entetes_manage, respx_router: respx.MockRouter, db: Session
+) -> None:
+    db.add(Parametre(cle=CLE_MONTANT, valeur="montant_total_sans_frais"))
+    db.commit()
+    _portail(respx_router, sauf=("total_signe_sans_frais",))
+
+    reponse = client.post(CHEMIN_VERIFICATION, headers=entetes_manage)
+
+    [ecart] = reponse.json()["ecarts"]
+    assert "« montant_total_sans_frais » n'existe pas" in ecart["message"]
+
+
+def test_un_portail_conforme_ne_rend_aucun_ecart(
+    client, entetes_manage, respx_router: respx.MockRouter
+) -> None:
+    _portail(respx_router)
+
+    reponse = client.post(CHEMIN_VERIFICATION, headers=entetes_manage)
+
+    assert reponse.json() == {"ecarts": [], "avertissements": []}
+
+
+def test_la_verification_sans_acces_avertit_sans_parler_d_enregistrement(
+    client, entetes_manage, respx_router: respx.MockRouter
+) -> None:
+    for objet in ("deals", "contacts", "line_items"):
+        _proprietes(respx_router, objet, statut=403)
+    _libelles(respx_router, statut=403)
+
+    reponse = client.post(CHEMIN_VERIFICATION, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    avertissements = reponse.json()["avertissements"]
+    assert len(avertissements) == 2
+    assert not any("enregistré" in avertissement for avertissement in avertissements)
+
+
+def test_la_verification_est_reservee_a_manage(client, entetes_read) -> None:
+    assert client.post(CHEMIN_VERIFICATION, headers=entetes_read).status_code == 403
+
+
 # --- Routes génériques ----------------------------------------------------------------------
 
 
@@ -538,3 +633,101 @@ async def test_les_libelles_d_association_sont_rendus_sous_leur_libelle_d_etic(
         "client",
         "payeur",
     ]
+
+
+# --- Écriture sur une propriété inconnue du portail -----------------------------------------
+
+
+def _refus_propriete_inconnue(*noms: str) -> dict[str, str]:
+    """Le refus `400` de HubSpot, détail par propriété sérialisé dans `message`."""
+    detail = [
+        {
+            "isValid": False,
+            "message": f'Property "{nom}" does not exist',
+            "error": "PROPERTY_DOESNT_EXIST",
+            "name": nom,
+        }
+        for nom in noms
+    ]
+    return {
+        "status": "error",
+        "message": f"Property values were not valid: {json.dumps(detail)}",
+        "correlationId": "c",
+        "category": "VALIDATION_ERROR",
+    }
+
+
+async def test_une_ecriture_sur_une_propriete_inconnue_nomme_la_propriete(
+    respx_router: respx.MockRouter,
+) -> None:
+    respx_router.route(method="PATCH", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/D").mock(
+        return_value=httpx.Response(400, json=_refus_propriete_inconnue("montant_total_sans_frais"))
+    )
+    client = HubSpotClient(
+        correspondance=CorrespondanceHubSpot(
+            proprietes_transaction={"total_signe_sans_frais": "montant_total_sans_frais"}
+        )
+    )
+
+    with pytest.raises(ProprieteInconnueError) as refus:
+        await client.modifier_transaction("D", {"total_signe_sans_frais": "10", "amount": "12"})
+
+    assert refus.value.objet == "deals"
+    assert refus.value.proprietes == {"total_signe_sans_frais": "montant_total_sans_frais"}
+    message = refus.value.refus.message
+    assert "« montant_total_sans_frais » (Montant total sans frais) n'existe pas" in message
+    assert "Correspondance HubSpot" in message
+
+
+async def test_une_propriete_standard_inconnue_ne_renvoie_pas_a_la_correspondance(
+    respx_router: respx.MockRouter,
+) -> None:
+    """Détail structuré seul (`"name"`), sans la phrase : la propriété est nommée quand même ;
+    standard, elle ne se règle pas dans la page, qui n'est donc pas citée."""
+    detail = json.dumps([{"error": "PROPERTY_DOESNT_EXIST", "name": "amount"}])
+    respx_router.route(method="PATCH", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/D").mock(
+        return_value=httpx.Response(
+            400, json={"message": f"Property values were not valid: {detail}"}
+        )
+    )
+
+    with pytest.raises(ProprieteInconnueError) as refus:
+        await HubSpotClient().modifier_transaction("D", {"amount": "12"})
+
+    assert refus.value.proprietes == {"amount": "amount"}
+    message = refus.value.refus.message
+    assert "« amount »" in message
+    assert "Correspondance HubSpot" not in message
+
+
+async def test_un_autre_refus_de_hubspot_reste_une_erreur_d_integration(
+    respx_router: respx.MockRouter,
+) -> None:
+    respx_router.route(method="PATCH", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/D").mock(
+        return_value=httpx.Response(
+            400, json={"status": "error", "message": "x", "category": "VALIDATION_ERROR"}
+        )
+    )
+
+    with pytest.raises(IntegrationError) as refus:
+        await HubSpotClient().modifier_transaction("D", {"amount": "12"})
+
+    assert not isinstance(refus.value, ProprieteInconnueError)
+
+
+async def test_une_ligne_ecrite_sur_une_propriete_inconnue_est_reconnue(
+    respx_router: respx.MockRouter,
+) -> None:
+    """Les lots rendent le détail sous `errors[]` : il y est cherché aussi."""
+    corps = _refus_propriete_inconnue("prix_unitaire")
+    respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/line_items"
+    ).mock(return_value=httpx.Response(400, json={"status": "error", "errors": [corps]}))
+    client = HubSpotClient(
+        correspondance=CorrespondanceHubSpot(proprietes_ligne={"price": "prix_unitaire"})
+    )
+
+    with pytest.raises(ProprieteInconnueError) as refus:
+        await client.ecrire_lignes("D", creer=[{"name": "Phase 1", "price": "450"}])
+
+    assert refus.value.proprietes == {"price": "prix_unitaire"}

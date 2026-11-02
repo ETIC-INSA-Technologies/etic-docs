@@ -295,7 +295,9 @@ def create_app() -> FastAPI:
         `core/errors.py` parce que `core` ne depend pas de `integrations` (`ARCHITECTURE.md` §2).
         """
         erreur = traduire_en_app_error(exc)
-        logger.error(
+        logger.log(
+            # Un refus rédigé par le client (`exc.refus`) : un réglage à corriger, pas une panne.
+            logging.WARNING if exc.refus is not None else logging.ERROR,
             "integration_error_non_traduite",
             extra={
                 "service": exc.service,

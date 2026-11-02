@@ -101,7 +101,16 @@ class IntegrationError(Exception):
     Members), `code` est **son** `error.code` (`invalid_grant`, `server_misconfigured`…),
     `message_amont` son `error.message` et `details` ses `error.details` : c'est sur eux, et non
     sur le seul statut HTTP, que l'appelant décide.
+
+    `corps` porte le corps décodé d'un refus `4xx`, quelle que soit son enveloppe (HubSpot n'a
+    pas celle d'ETIC Members), pour le client qui connaît son contrat : jamais journalisé.
+
+    `refus` est l'erreur d'API d'un refus que le client a reconnu et rédigé (un réglage à
+    corriger plutôt qu'une panne) : `traduire_en_app_error` la rend au lieu du `502`.
     """
+
+    #: Posé par une sous-classe qui sait quoi dire du refus.
+    refus: AppError | None = None
 
     def __init__(
         self,
@@ -111,6 +120,7 @@ class IntegrationError(Exception):
         status: int | None = None,
         details: dict[str, Any] | None = None,
         message_amont: str | None = None,
+        corps: Any = None,
     ) -> None:
         super().__init__(f"{service}: {code} — {message}")
         self.service = service
@@ -119,6 +129,7 @@ class IntegrationError(Exception):
         self.status = status
         self.details = details or {}
         self.message_amont = message_amont
+        self.corps = corps
 
 
 def traduire_en_app_error(exc: IntegrationError) -> AppError:
@@ -126,8 +137,10 @@ def traduire_en_app_error(exc: IntegrationError) -> AppError:
 
     À appeler **au bord** (routeur ou gestionnaire d'exception), jamais au fond d'un service : le
     détail exposé se limite au nom du service et au code machine — ni jeton, ni URL signée, ni
-    corps de réponse du tiers.
+    corps de réponse du tiers. Un refus que le client a rédigé (`exc.refus`) est rendu tel quel.
     """
+    if exc.refus is not None:
+        return exc.refus
     return external_service_unavailable(
         "Le service externe est momentanément indisponible. Réessayez dans quelques instants.",
         service=exc.service,
@@ -332,18 +345,15 @@ def _code_erreur_client(status: int) -> str:
     }.get(status, f"http_{status}")
 
 
-def _enveloppe_erreur(reponse: httpx.Response) -> tuple[str | None, str | None, dict[str, Any]]:
-    """`(code, message, details)` de l'enveloppe `{"error": {…}}`, ou `(None, None, {})`.
+def _enveloppe_erreur(corps: Any) -> tuple[str | None, str | None, dict[str, Any]]:
+    """`(code, message, details)` de l'enveloppe `{"error": {…}}` d'un corps décodé (`_corps`),
+    ou `(None, None, {})`.
 
     Seul un `error.code` **textuel** est retenu : l'enveloppe de Google (`{"error": {"code":
     404, …}}`) porte un entier, qui n'est pas un code machine au sens de ce module. Le corps
     n'est jamais journalisé ici (NFR-08) : il reste sur l'exception, à la discrétion de
     l'appelant qui connaît son contrat.
     """
-    try:
-        corps = reponse.json()
-    except ValueError:
-        return None, None, {}
     erreur = corps.get("error") if isinstance(corps, dict) else None
     if not isinstance(erreur, dict):
         return None, None, {}
@@ -355,6 +365,14 @@ def _enveloppe_erreur(reponse: httpx.Response) -> tuple[str | None, str | None, 
         message if isinstance(message, str) else None,
         details if isinstance(details, dict) else {},
     )
+
+
+def _corps(reponse: httpx.Response) -> Any:
+    """Corps JSON décodé d'une réponse, ou `None` s'il n'en est pas."""
+    try:
+        return reponse.json()
+    except ValueError:
+        return None
 
 
 def _journaliser(niveau: int, evenement: str, service: str, **champs: Any) -> None:
@@ -393,7 +411,7 @@ async def _appel_unique(
 
     status = reponse.status_code
     if status in _STATUTS_REESSAYABLES or status >= 500:
-        code_amont, message_amont, details_amont = _enveloppe_erreur(reponse)
+        code_amont, message_amont, details_amont = _enveloppe_erreur(_corps(reponse))
         raise _ErreurReessayable(
             IntegrationError(
                 service,
@@ -408,7 +426,8 @@ async def _appel_unique(
     if status >= 400:
         # 4xx métier : erreur de contrat (scope, champ inconnu, ressource absente). La rejouer
         # ne peut pas la corriger et masquerait le vrai défaut.
-        code_amont, message_amont, details_amont = _enveloppe_erreur(reponse)
+        corps = _corps(reponse)
+        code_amont, message_amont, details_amont = _enveloppe_erreur(corps)
         code = code_amont or _code_erreur_client(status)
         _journaliser(
             logging.WARNING,
@@ -426,6 +445,7 @@ async def _appel_unique(
             status,
             details_amont,
             message_amont,
+            corps,
         )
 
     if status == 204 or not reponse.content:

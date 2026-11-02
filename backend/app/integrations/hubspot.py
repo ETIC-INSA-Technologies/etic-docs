@@ -53,23 +53,27 @@ ailleurs. Un type de contrat qui ne se traduit pas laisse sa valeur brute à cô
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 
 import httpx
 
+from app.core import libelles
 from app.core.config import get_settings
 
 # Contacts ETIC (GEN-19) et civilité d'un contact : déclarées dans `core/constants.py`, que la
 # résolution des balises lit sans charger ce client ; réexportées ici.
 from app.core.constants import (
     OBJET_HUBSPOT_LIGNE,
+    OBJET_HUBSPOT_TRANSACTION,
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_CIVILITE_CONTACT,
     PROPRIETE_RESPONSABLE_SUIVI,
     TYPES_CONTRAT,
 )
+from app.core.errors import conflict
 from app.integrations.base import (
     BUDGET_APPEL_INTERACTIF_SECONDES,
     SERVICE_HUBSPOT,
@@ -313,6 +317,94 @@ def _noms_portail(proprietes: Mapping[str, str], table: Mapping[str, str]) -> di
     return {table.get(nom, nom): valeur for nom, valeur in proprietes.items()}
 
 
+class ProprieteInconnueError(IntegrationError):
+    """HubSpot refuse une écriture qui nomme une propriété absente du portail : une
+    correspondance HubSpot qui ne désigne plus rien (propriété renommée ou supprimée).
+
+    `proprietes` va du nom canonique au nom sur le portail des propriétés envoyées que le refus
+    cite ; vide s'il n'en cite aucune. Son `refus` est un `409` qui les nomme et renvoie à la
+    page Correspondance HubSpot : réessayer n'y changerait rien.
+    """
+
+    def __init__(self, erreur: IntegrationError, objet: str, proprietes: dict[str, str]) -> None:
+        super().__init__(
+            erreur.service,
+            "property_doesnt_exist",
+            erreur.message,
+            erreur.status,
+            erreur.details,
+            erreur.message_amont,
+            erreur.corps,
+        )
+        self.objet = objet
+        self.proprietes = proprietes
+        citees = [
+            f"« {portail} » ({libelles.PROPRIETES_HUBSPOT[nom]})"
+            if nom in libelles.PROPRIETES_HUBSPOT
+            else f"« {portail} »"
+            for nom, portail in proprietes.items()
+        ]
+        if not citees:
+            cause = "une propriété écrite n'existe pas sur le portail"
+        elif len(citees) == 1:
+            cause = f"la propriété {citees[0]} n'existe pas sur le portail"
+        else:
+            cause = f"les propriétés {', '.join(citees)} n'existent pas sur le portail"
+        # Renvoyer à la page n'a de sens que si elle règle la propriété en cause.
+        reglables = {*PROPRIETES_TRANSACTION_PARAMETRABLES, *PROPRIETES_LIGNE_PARAMETRABLES}
+        suite = (
+            "Un administrateur corrige le nom dans la page Correspondance HubSpot d'ETIC Docs "
+            "(Paramètres), qui vérifie toute la correspondance."
+            if proprietes and set(proprietes) <= reglables
+            else "Signalez-le à un administrateur d'ETIC Docs."
+        )
+        self.refus = conflict(
+            f"HubSpot a refusé l'écriture : {cause}. {suite}",
+            service=SERVICE_HUBSPOT,
+            proprietes=sorted(proprietes.values()),
+        )
+
+
+#: Code et texte de HubSpot d'une propriété inconnue, dans le refus `400` d'une écriture.
+_CODE_PROPRIETE_INCONNUE: Final[str] = "PROPERTY_DOESNT_EXIST"
+_MOTIF_PROPRIETE_INCONNUE: Final[re.Pattern[str]] = re.compile(
+    r'Property \\?"([^"\\]+)\\?" does not exist'
+    # Le détail structuré (`"name"`, `"propertyName"`), si la phrase change.
+    r'|\\?"(?:name|propertyName)\\?"\s*:\s*\\?"([^"\\]+)\\?"'
+)
+
+
+def _textes(valeur: Any) -> list[str]:
+    """Toutes les chaînes d'un corps JSON décodé, à toute profondeur."""
+    if isinstance(valeur, str):
+        return [valeur]
+    if isinstance(valeur, Mapping):
+        return [texte for element in valeur.values() for texte in _textes(element)]
+    if isinstance(valeur, list):
+        return [texte for element in valeur for texte in _textes(element)]
+    return []
+
+
+def _relever_ecriture(
+    erreur: IntegrationError, objet: str, envoyees: Mapping[str, str]
+) -> NoReturn:
+    """Relève l'erreur d'une écriture : `ProprieteInconnueError` si HubSpot refuse une
+    propriété absente du portail, `erreur` telle quelle sinon.
+
+    HubSpot rend ce refus en `400` `VALIDATION_ERROR`, le détail par propriété sérialisé dans un
+    `message` (`"error":"PROPERTY_DOESNT_EXIST"`, `Property "<nom>" does not exist`), à la racine
+    ou sous `errors[]` selon l'API : le code et les noms se cherchent dans toutes les chaînes du
+    corps. `envoyees` va du nom canonique au nom sur le portail des propriétés écrites.
+    """
+    texte = "\n".join(_textes(erreur.corps)) if erreur.status == 400 else ""
+    if _CODE_PROPRIETE_INCONNUE not in texte:
+        raise erreur
+    citees = {nom for paire in _MOTIF_PROPRIETE_INCONNUE.findall(texte) for nom in paire if nom}
+    raise ProprieteInconnueError(
+        erreur, objet, {nom: portail for nom, portail in envoyees.items() if portail in citees}
+    ) from erreur
+
+
 def _valeur_canonique(brut: str, table: Mapping[str, str]) -> str | None:
     """Valeur du portail → valeur canonique (`table` : canonique → portail), ou `None`.
 
@@ -529,14 +621,20 @@ class HubSpotClient:
         Seule écriture d'ETIC Docs dans HubSpot : les montants de l'étude, dont HubSpot est le
         seul stockage (`services/montants_hubspot.py`, §15.39). Les noms sont traduits vers le
         portail comme à la lecture. Les lectures gardées de cette transaction sont oubliées :
-        la suivante relit ce qui vient d'être écrit.
+        la suivante relit ce qui vient d'être écrit. Une propriété inconnue du portail fait
+        lever `ProprieteInconnueError`.
         """
-        portail = _noms_portail(proprietes, self._correspondance.proprietes_transaction)
-        await self._appeler(
-            "PATCH",
-            f"/crm/objects/{VERSION_API_HUBSPOT}/deals/{deal_id}",
-            json={"properties": portail},
-        )
+        table = self._correspondance.proprietes_transaction
+        try:
+            await self._appeler(
+                "PATCH",
+                f"/crm/objects/{VERSION_API_HUBSPOT}/deals/{deal_id}",
+                json={"properties": _noms_portail(proprietes, table)},
+            )
+        except IntegrationError as erreur:
+            _relever_ecriture(
+                erreur, OBJET_HUBSPOT_TRANSACTION, {nom: table.get(nom, nom) for nom in proprietes}
+            )
         for cle in [cle for cle in self._transactions if cle[0] == deal_id]:
             del self._transactions[cle]
 
@@ -894,8 +992,9 @@ class HubSpotClient:
         suppressions par lot, **dans cet ordre** : une panne en route laisse la transaction avec
         trop de lignes plutôt qu'avec trop peu, ce que le contrôle signale et que l'écriture
         suivante répare. Une création que HubSpot rend sans identifiant est une réponse hors
-        contrat (`IntegrationError` `invalid_response`). Les lignes et les associations gardées
-        par l'instance sont oubliées.
+        contrat (`IntegrationError` `invalid_response`), une propriété inconnue du portail un
+        `ProprieteInconnueError`. Les lignes et les associations gardées par l'instance sont
+        oubliées.
         """
         table = self._correspondance.proprietes_ligne
         chemin = f"/crm/objects/{VERSION_API_HUBSPOT}/{OBJET_HUBSPOT_LIGNE}"
@@ -945,6 +1044,13 @@ class HubSpotClient:
                     f"{chemin}/batch/archive",
                     json={"inputs": [{"id": identifiant} for identifiant in lot]},
                 )
+        except IntegrationError as erreur:
+            envoyees = {
+                nom: table.get(nom, nom)
+                for proprietes in (*creer, *(modifier or {}).values())
+                for nom in proprietes
+            }
+            _relever_ecriture(erreur, OBJET_HUBSPOT_LIGNE, envoyees)
         finally:
             self._lignes.pop(deal_id, None)
             self._associations_lues.pop((deal_id, OBJET_HUBSPOT_LIGNE), None)

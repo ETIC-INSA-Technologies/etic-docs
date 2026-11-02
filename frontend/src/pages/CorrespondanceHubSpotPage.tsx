@@ -10,12 +10,14 @@ import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
 import {
   useCorrespondanceHubspot,
   useEnregistrerCorrespondance,
+  useVerifierCorrespondance,
 } from "../hooks/useCorrespondanceHubspot";
 import { erreursChamps } from "../lib/erreurs";
 import type {
   CategorieCorrespondance,
   CorrespondanceHubSpot,
   EntreeCorrespondance,
+  VerificationCorrespondance,
 } from "../types/api";
 
 /** Ordre et titres des groupes du formulaire. */
@@ -56,7 +58,9 @@ function erreurLocale(entree: EntreeCorrespondance, saisie: string): string | nu
 /**
  * Noms propres au portail HubSpot : propriétés personnalisées, valeurs du type de
  * contrat, libellés d'association. Chaque nom vaut celui du portail d'ETIC tant
- * qu'il n'est pas réglé ; le serveur vérifie sur le portail ceux qui changent.
+ * qu'il n'est pas réglé ; le serveur vérifie sur le portail ceux qui changent, et
+ * « Vérifier sur le portail » les vérifie tous, pour voir un nom renommé ou supprimé
+ * côté HubSpot depuis.
  */
 export function CorrespondanceHubSpotPage() {
   const correspondance = useCorrespondanceHubspot();
@@ -81,6 +85,7 @@ export function CorrespondanceHubSpotPage() {
 
 function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot }) {
   const enregistrement = useEnregistrerCorrespondance();
+  const verification = useVerifierCorrespondance();
   const [saisies, setSaisies] = useState<Record<string, string>>({});
 
   const entrees = correspondance.entrees;
@@ -110,8 +115,23 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
   const erreurGenerale =
     erreurs && !(erreurs instanceof ApiError && erreurs.status === 422 && erreursServeur.size > 0);
 
+  const enVigueur = Object.fromEntries(entrees.map((entree) => [entree.cle, entree.valeur]));
+  // Un écart ne vaut que pour la valeur vérifiée : une valeur rechargée depuis (autre
+  // administrateur) l'a peut-être corrigé. Il ne s'affiche que sur un champ inchangé.
+  const ecarts = new Map(
+    (verification.data?.ecarts ?? [])
+      .filter((ecart) => verification.variables?.[ecart.cle] === enVigueur[ecart.cle])
+      .map((ecart) => [ecart.cle, ecart.message]),
+  );
+
   function enregistrer() {
-    enregistrement.mutate(modifiees, { onSuccess: () => setSaisies({}) });
+    enregistrement.mutate(modifiees, {
+      onSuccess: () => {
+        setSaisies({});
+        // Les valeurs vérifiées ne sont plus celles en vigueur.
+        verification.reset();
+      },
+    });
   }
 
   return (
@@ -128,7 +148,8 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
                 const refusee = enregistrement.variables?.[entree.cle] === saisie(entree);
                 const erreur =
                   erreursLocales.get(entree.cle) ??
-                  (refusee ? erreursServeur.get(entree.cle) : undefined);
+                  (refusee ? erreursServeur.get(entree.cle) : undefined) ??
+                  (saisie(entree) === entree.valeur ? ecarts.get(entree.cle) : undefined);
                 return (
                   <Field
                     key={entree.cle}
@@ -175,23 +196,82 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
         </div>
       )}
 
-      <div className="flex justify-end gap-2">
+      {verification.error && <ErrorState erreur={verification.error} compact />}
+      {verification.data && (
+        <ResultatVerification
+          nombre={ecarts.size}
+          avertissements={verification.data.avertissements}
+        />
+      )}
+
+      <div className="flex flex-wrap justify-between gap-2">
         <Button
           variante="secondaire"
-          disabled={Object.keys(saisies).length === 0 || enregistrement.isPending}
-          onClick={() => setSaisies({})}
+          occupe={verification.isPending}
+          onClick={() => verification.mutate(enVigueur)}
         >
-          Annuler
+          Vérifier sur le portail
         </Button>
-        <Button
-          variante="primaire"
-          disabled={nombreModifiees === 0 || erreursLocales.size > 0}
-          occupe={enregistrement.isPending}
-          onClick={enregistrer}
-        >
-          Enregistrer
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            variante="secondaire"
+            disabled={Object.keys(saisies).length === 0 || enregistrement.isPending}
+            onClick={() => setSaisies({})}
+          >
+            Annuler
+          </Button>
+          <Button
+            variante="primaire"
+            disabled={nombreModifiees === 0 || erreursLocales.size > 0}
+            occupe={enregistrement.isPending}
+            onClick={enregistrer}
+          >
+            Enregistrer
+          </Button>
+        </div>
       </div>
     </div>
+  );
+}
+
+/** Bilan de la vérification : les écarts sont placés sur leurs champs, le bilan les
+ *  compte ; ce qui n'a pas pu être vérifié est dit à part. */
+function ResultatVerification({
+  nombre,
+  avertissements,
+}: {
+  nombre: number;
+  avertissements: VerificationCorrespondance["avertissements"];
+}) {
+  return (
+    <>
+      {nombre > 0 && (
+        <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">
+          <p className="text-sm text-ink">
+            {nombre === 1
+              ? "Une correspondance ne désigne rien sur le portail HubSpot"
+              : `${nombre} correspondances ne désignent rien sur le portail HubSpot`}{" "}
+            : corrigez les champs signalés. Tant qu'elles ne le sont pas, ETIC Docs ne trouve pas
+            ces noms dans HubSpot.
+          </p>
+        </div>
+      )}
+      {nombre === 0 && avertissements.length === 0 && (
+        <div role="status" className="rounded-lg border border-ok/30 bg-ok/5 px-4 py-3">
+          <p className="text-sm text-ok">
+            Toutes les correspondances existent sur le portail HubSpot.
+          </p>
+        </div>
+      )}
+      {avertissements.length > 0 && (
+        <div role="status" className="rounded-lg border border-info/30 bg-info/5 px-4 py-3">
+          {avertissements.map((avertissement) => (
+            <p key={avertissement} className="text-sm text-ink">
+              {avertissement}
+            </p>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

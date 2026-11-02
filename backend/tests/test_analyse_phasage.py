@@ -1460,6 +1460,31 @@ def test_15_40_une_panne_de_hubspot_ne_defait_pas_le_phasage_applique(
     assert "hubspot_apres" not in entree.details
 
 
+def test_15_40_une_propriete_inconnue_du_portail_est_nommee_dans_l_avertissement(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, respx_router, db: Session
+):
+    """« Écrire dans HubSpot » échouerait de même : l'avertissement renvoie à la
+    correspondance plutôt qu'à la réparation."""
+    hubspot(proprietes=SANS_FRAIS)
+    detail = (
+        '[{"error":"PROPERTY_DOESNT_EXIST",'
+        '"message":"Property \\"nombre_de_jeh\\" does not exist"}]'
+    )
+    respx_router.route(
+        method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
+    ).mock(return_value=httpx.Response(400, json={"message": detail}))
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    avertissement = reponse.json()["avertissement"]
+    assert avertissement.startswith("Le phasage est appliqué")
+    assert "« nombre_de_jeh »" in avertissement
+    assert "Correspondance HubSpot" in avertissement
+
+
 def test_15_40_un_echec_du_retablissement_des_incoherences_ne_fait_pas_echouer(
     client,
     entetes_manage,

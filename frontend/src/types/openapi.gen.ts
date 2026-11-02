@@ -1104,6 +1104,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/correspondance-hubspot/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vérifie toute la correspondance sur le portail HubSpot (ADM-04)
+         * @description Toutes les valeurs en vigueur, défauts compris, sont vérifiées sur le portail ; rien
+         *     n'est écrit. Une entrée inconnue du portail est un écart (`200`), pas un refus. Accès
+         *     refusé à une lecture : `avertissements`. HubSpot injoignable : `502`.
+         */
+        post: operations["verifier_correspondance_api_v1_correspondance_hubspot_verification_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents": {
         parameters: {
             query?: never;
@@ -3831,6 +3853,16 @@ export interface components {
             readonly lien_drive: string;
         };
         /**
+         * EcartCorrespondanceOut
+         * @description Une entrée en vigueur que le portail ne connaît pas : sa clé, et ce qui manque.
+         */
+        EcartCorrespondanceOut: {
+            /** Cle */
+            cle: string;
+            /** Message */
+            message: string;
+        };
+        /**
          * EcartOut
          * @description Un écart entre le résultat et la transaction HubSpot (PHA-04), **rédigé** par
          *     `redaction_incoherences.rediger_ecart` pour l'admin comme pour la carte, sur le modèle
@@ -6351,6 +6383,17 @@ export interface components {
             id: number;
             /** Libelle */
             libelle: string;
+        };
+        /**
+         * VerificationCorrespondanceOut
+         * @description Vérification de toute la correspondance sur le portail. `ecarts` vide : tout y existe,
+         *     sauf ce que `avertissements` dit n'avoir pas pu vérifier (accès refusé à l'app privée).
+         */
+        VerificationCorrespondanceOut: {
+            /** Avertissements */
+            avertissements: string[];
+            /** Ecarts */
+            ecarts: components["schemas"]["EcartCorrespondanceOut"][];
         };
         /**
          * VerificationTransactionsOut
@@ -10288,6 +10331,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CorrespondanceHubSpotOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    verifier_correspondance_api_v1_correspondance_hubspot_verification_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationCorrespondanceOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

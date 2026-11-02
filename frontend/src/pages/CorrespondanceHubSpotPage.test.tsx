@@ -151,4 +151,53 @@ describe("correspondance HubSpot", () => {
 
     expect(await screen.findByText("Les propriétés n'ont pas pu être vérifiées.")).toBeDefined();
   });
+
+  it("vérifie toute la correspondance et place chaque écart sous son champ", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/correspondance-hubspot/verification",
+        () =>
+          reponseJson({
+            ecarts: [
+              {
+                cle: CLE_FRAIS,
+                message: "La propriété « frais_de_gestion » n'existe pas sur le portail HubSpot.",
+              },
+            ],
+            avertissements: [],
+          }),
+      ],
+      ["/api/v1/correspondance-hubspot", () => reponseJson(CORRESPONDANCE)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    const champ = await screen.findByLabelText("Frais de gestion");
+    fireEvent.click(screen.getByRole("button", { name: "Vérifier sur le portail" }));
+
+    expect(await screen.findByText(/« frais_de_gestion » n'existe pas/)).toBeDefined();
+    expect(champ.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(/Une correspondance ne désigne rien/)).toBeDefined();
+    expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
+
+    // Modifié, le champ n'est plus la valeur vérifiée.
+    fireEvent.change(champ, { target: { value: "management_fees" } });
+    expect(screen.queryByText(/« frais_de_gestion » n'existe pas/)).toBeNull();
+  });
+
+  it("dit qu'une correspondance conforme existe entièrement sur le portail", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/correspondance-hubspot/verification",
+        () => reponseJson({ ecarts: [], avertissements: [] }),
+      ],
+      ["/api/v1/correspondance-hubspot", () => reponseJson(CORRESPONDANCE)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Vérifier sur le portail" }));
+
+    expect(
+      await screen.findByText("Toutes les correspondances existent sur le portail HubSpot."),
+    ).toBeDefined();
+  });
 });

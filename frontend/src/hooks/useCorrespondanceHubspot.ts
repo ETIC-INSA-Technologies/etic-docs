@@ -1,7 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
-import { enregistrerCorrespondance, lireCorrespondance } from "../api/correspondanceHubspot";
-import type { CorrespondanceHubSpot } from "../types/api";
+import {
+  enregistrerCorrespondance,
+  lireCorrespondance,
+  verifierCorrespondance,
+} from "../api/correspondanceHubspot";
+import type { CorrespondanceHubSpot, VerificationCorrespondance } from "../types/api";
 
 const cleCorrespondance = ["correspondance-hubspot"] as const;
 
@@ -21,5 +25,14 @@ export function useEnregistrerCorrespondance() {
     onSuccess: (correspondance) => {
       queryClient.setQueryData(cleCorrespondance, { ...correspondance, avertissements: [] });
     },
+  });
+}
+
+/** Vérification de toute la correspondance sur le portail : rien n'est écrit, le
+ *  résultat reste sur la mutation. Ses variables sont les valeurs vérifiées (clé →
+ *  valeur), que la page compare à celles en vigueur — le serveur n'en a pas besoin. */
+export function useVerifierCorrespondance() {
+  return useMutation<VerificationCorrespondance, ApiError, Record<string, string>>({
+    mutationFn: () => verifierCorrespondance(),
   });
 }

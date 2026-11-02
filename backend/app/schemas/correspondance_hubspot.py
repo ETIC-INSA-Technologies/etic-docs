@@ -36,6 +36,21 @@ class CorrespondanceHubSpotOut(BaseModel):
     avertissements: list[str]
 
 
+class EcartCorrespondanceOut(BaseModel):
+    """Une entrée en vigueur que le portail ne connaît pas : sa clé, et ce qui manque."""
+
+    cle: str
+    message: str
+
+
+class VerificationCorrespondanceOut(BaseModel):
+    """Vérification de toute la correspondance sur le portail. `ecarts` vide : tout y existe,
+    sauf ce que `avertissements` dit n'avoir pas pu vérifier (accès refusé à l'app privée)."""
+
+    ecarts: list[EcartCorrespondanceOut]
+    avertissements: list[str]
+
+
 class CorrespondanceHubSpotIn(BaseModel):
     """Écriture : clé d'une entrée → nom sur le portail. Une entrée absente garde sa valeur.
 

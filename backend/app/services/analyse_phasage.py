@@ -2036,6 +2036,12 @@ async def _ecrire_montants(
             extra={"etude_id": ligne.etude_id, "analyse_id": ligne.id, "erreur": repr(erreur)},
         )
         await run_in_threadpool(_coherence_sans_montants, db, ligne.etude_id, lecture, request)
+        if isinstance(erreur, IntegrationError) and erreur.refus is not None:
+            # Un refus rédigé (réglage à corriger) : « Écrire dans HubSpot » échouerait de même.
+            return (
+                "Le phasage est appliqué, mais ses montants n'ont pas été écrits. "
+                f"{erreur.refus.message}"
+            )
         return AVERTISSEMENT_MONTANTS
     if ecrite is None:
         return None

@@ -23,7 +23,11 @@ paramétrables, sans rien changer au reste du code :
   **vérification sur le portail** des seuls noms modifiés : propriété, option de la liste type
   de contrat, libellé d'association. Un nom inconnu du portail est refusé (`422` sur son
   champ) ; un accès refusé (`403`, scope manquant) n'empêche pas l'enregistrement et
-  l'annonce en avertissement.
+  l'annonce en avertissement ;
+- **vérification de toute la correspondance** à la demande (`verifier`), sans rien écrire :
+  un nom du portail renommé ou supprimé après l'enregistrement. Une écriture que HubSpot refuse
+  pour la même raison sort en `409` qui renvoie à cette page
+  (`integrations/hubspot.py::ProprieteInconnueError`).
 
 **Pourquoi un état du processus.** Le client HubSpot est construit sans session, souvent sur
 la boucle d'événements où aucun accès base n'a lieu (`ARCHITECTURE.md` §3.5), et par des
@@ -247,6 +251,11 @@ def _en_vigueur(enregistrees: Mapping[str, Any]) -> dict[str, str]:
     return valeurs
 
 
+def _valeurs_en_vigueur(db: Session) -> dict[str, str]:
+    """Valeur en vigueur de chaque entrée, telle que la base la porte."""
+    return _en_vigueur(_valeurs_enregistrees(db))
+
+
 def _correspondance(valeurs: Mapping[str, str]) -> CorrespondanceHubSpot:
     """La correspondance du client HubSpot : les seules entrées qui diffèrent du défaut."""
     surcharges: dict[str, dict[str, str]] = {}
@@ -311,7 +320,7 @@ class _Preparation:
 
 def _preparer(db: Session, valeurs: Mapping[str, Any]) -> _Preparation:
     """Valeurs en vigueur et valeurs proposées — `422` sur chaque champ refusé, sans rien écrire."""
-    actuelles = _en_vigueur(_valeurs_enregistrees(db))
+    actuelles = _valeurs_en_vigueur(db)
     proposees = dict(actuelles)
     erreurs: list[ErreurChamp] = []
     for cle, valeur in valeurs.items():
@@ -336,12 +345,14 @@ def _preparer(db: Session, valeurs: Mapping[str, Any]) -> _Preparation:
 
 _AVERTISSEMENT_PROPRIETES: Final[str] = (
     "Les propriétés n'ont pas pu être vérifiées : l'app privée HubSpot n'a pas accès à leurs "
-    "définitions. Le réglage est enregistré tel quel."
+    "définitions."
 )
 _AVERTISSEMENT_LIBELLES: Final[str] = (
     "Les libellés d'association n'ont pas pu être vérifiés : l'app privée HubSpot n'a pas accès "
-    "à leur liste. Le réglage est enregistré tel quel."
+    "à leur liste."
 )
+#: Suite de l'avertissement à l'enregistrement — la vérification seule n'enregistre rien.
+_SUITE_ENREGISTREMENT: Final[str] = " Le réglage est enregistré tel quel."
 
 
 def _acces_refuse(erreur: IntegrationError) -> bool:
@@ -359,15 +370,15 @@ _CLES_TYPES: Final[tuple[str, ...]] = tuple(
 )
 
 
-async def _lectures_portail(client: HubSpotClient, modifiees: Mapping[str, str]) -> dict[str, Any]:
+async def _lectures_portail(client: HubSpotClient, a_verifier: Mapping[str, str]) -> dict[str, Any]:
     """Ce que la vérification doit lire du portail, lu **en parallèle** : les propriétés de
     chaque objet concerné (`deals`, `contacts`), options comprises, et les libellés
-    d'association. Une lecture par nature, quel que soit le nombre de noms modifiés.
+    d'association. Une lecture par nature, quel que soit le nombre de noms à vérifier.
 
     Rend, par catégorie lue, son résultat ou l'`IntegrationError` qu'elle a levée.
     """
-    categories = {_PAR_CLE[cle].categorie for cle in modifiees}
-    if any(cle in modifiees for cle in (_CLE_PROPRIETE_TYPE, *_CLES_TYPES)):
+    categories = {_PAR_CLE[cle].categorie for cle in a_verifier}
+    if any(cle in a_verifier for cle in (_CLE_PROPRIETE_TYPE, *_CLES_TYPES)):
         categories.add(CATEGORIE_PROPRIETE_TRANSACTION)
     lectures = {
         categorie: client.definitions_proprietes(objet)
@@ -386,16 +397,15 @@ async def _lectures_portail(client: HubSpotClient, modifiees: Mapping[str, str])
 
 
 async def _verifier(
-    client: HubSpotClient, preparation: _Preparation
+    client: HubSpotClient, modifiees: Mapping[str, str], proposees: Mapping[str, str]
 ) -> tuple[list[ErreurChamp], list[str]]:
-    """Vérifie sur le portail les seuls noms modifiés : erreurs par champ, avertissements.
+    """Vérifie sur le portail les noms de `modifiees`, parmi les valeurs `proposees` : erreurs
+    par champ, avertissements.
 
     Une propriété inconnue du portail est refusée sur son champ ; un accès refusé (`403`)
     devient un avertissement, une fois par nature de lecture. Toute autre panne (HubSpot
     injoignable) remonte : réessayer vaut mieux qu'enregistrer sans vérifier.
     """
-    modifiees = preparation.modifiees
-    proposees = preparation.proposees
     lu = await _lectures_portail(client, modifiees)
     erreurs: list[ErreurChamp] = []
     avertissements: list[str] = []
@@ -471,12 +481,12 @@ def _lecture(valeurs: Mapping[str, str], avertissements: list[str]) -> Correspon
 
 def lire(db: Session) -> Correspondance:
     """La correspondance en vigueur, entrée par entrée (le défaut quand rien n'est réglé)."""
-    return _lecture(_en_vigueur(_valeurs_enregistrees(db)), [])
+    return _lecture(_valeurs_en_vigueur(db), [])
 
 
 def correspondance_enregistree(db: Session) -> CorrespondanceHubSpot:
     """La correspondance du client HubSpot telle que la base la porte."""
-    return _correspondance(_en_vigueur(_valeurs_enregistrees(db)))
+    return _correspondance(_valeurs_en_vigueur(db))
 
 
 def charger_au_demarrage() -> None:
@@ -522,9 +532,12 @@ async def enregistrer(
     preparation = await run_in_threadpool(_preparer, db, valeurs)
     if not preparation.modifiees:
         return _lecture(preparation.proposees, [])
-    erreurs, avertissements = await _verifier(hubspot or HubSpotClient(), preparation)
+    erreurs, avertissements = await _verifier(
+        hubspot or HubSpotClient(), preparation.modifiees, preparation.proposees
+    )
     if erreurs:
         raise _refus(erreurs)
+    avertissements = [avertissement + _SUITE_ENREGISTREMENT for avertissement in avertissements]
     return await run_in_threadpool(
         _ecrire,
         db,
@@ -533,3 +546,15 @@ async def enregistrer(
         request=request,
         avertissements=avertissements,
     )
+
+
+async def verifier(
+    db: Session, *, hubspot: HubSpotClient | None = None
+) -> tuple[dict[str, str], list[str]]:
+    """Vérifie sur le portail **toutes** les valeurs en vigueur, défauts compris, sans rien
+    écrire : une propriété renommée ou supprimée sur le portail depuis l'enregistrement se voit
+    ici, et non à la première écriture refusée. Rend les écarts (clé → ce qui manque) et ce qui
+    n'a pas pu être vérifié. HubSpot injoignable : l'`IntegrationError` remonte (`502`)."""
+    en_vigueur = await run_in_threadpool(_valeurs_en_vigueur, db)
+    erreurs, avertissements = await _verifier(hubspot or HubSpotClient(), en_vigueur, en_vigueur)
+    return {erreur.loc[-1]: erreur.message for erreur in erreurs}, avertissements

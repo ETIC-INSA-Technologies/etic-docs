@@ -1,5 +1,9 @@
 /** Correspondance HubSpot : noms propres au portail (ADM-04, §15.12 du cahier). */
-import type { CorrespondanceEcriture, CorrespondanceHubSpot } from "../types/api";
+import type {
+  CorrespondanceEcriture,
+  CorrespondanceHubSpot,
+  VerificationCorrespondance,
+} from "../types/api";
 import { api } from "./client";
 
 export function lireCorrespondance(signal?: AbortSignal) {
@@ -12,4 +16,11 @@ export function lireCorrespondance(signal?: AbortSignal) {
 export function enregistrerCorrespondance(valeurs: Record<string, string>) {
   const corps: CorrespondanceEcriture = { valeurs };
   return api.put<CorrespondanceHubSpot>("/api/v1/correspondance-hubspot", corps);
+}
+
+/** `manage` requis. Vérifie sur le portail toutes les valeurs en vigueur, sans rien
+ *  écrire : une entrée inconnue du portail est un écart (`200`) ; HubSpot injoignable :
+ *  `502`. */
+export function verifierCorrespondance() {
+  return api.post<VerificationCorrespondance>("/api/v1/correspondance-hubspot/verification");
 }

@@ -363,6 +363,48 @@ def test_hubspot_qui_refuse_l_ecriture_ne_laisse_rien_dans_etic_docs(
     assert ligne is None or "regles_frais" not in ligne.payload
 
 
+def test_une_propriete_inconnue_du_portail_est_un_refus_qui_renvoie_a_la_correspondance(
+    requete_carte,
+    liaison_carte,
+    entetes_write,
+    etude,
+    transaction_hubspot,
+    contacts_hubspot,
+    respx_router,
+    db: Session,
+):
+    """Pas un « HubSpot ne répond pas, réessayez » : un réglage à corriger, qui le dit."""
+    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1000"})
+    contacts_hubspot()
+    detail = (
+        '[{"error":"PROPERTY_DOESNT_EXIST",'
+        '"message":"Property \\"frais_de_gestion\\" does not exist"}]'
+    )
+    respx_router.route(
+        method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
+    ).mock(
+        return_value=httpx.Response(
+            400,
+            json={"message": f"Property values were not valid: {detail}", "category": "x"},
+        )
+    )
+
+    reponse = _fixer(
+        requete_carte,
+        entetes_write,
+        etude,
+        {"mode": "montant", "valeur": 100},
+        {"mode": "montant", "valeur": 10},
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "conflict"
+    assert "« frais_de_gestion » (Frais de gestion) n'existe pas" in corps["message"]
+    assert corps["details"]["proprietes"] == ["frais_de_gestion"]
+    assert evenements_audit(db, action=audit.ACTION_FRAIS_FIXATION) == []
+
+
 def test_des_pourcentages_qui_atteignent_100_sont_refuses(
     requete_carte, liaison_carte, entetes_write, etude, hubspot
 ):

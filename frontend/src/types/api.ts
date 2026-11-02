@@ -259,6 +259,7 @@ export type CorrespondanceHubSpot = S["CorrespondanceHubSpotOut"];
 export type EntreeCorrespondance = S["EntreeCorrespondanceOut"];
 export type CategorieCorrespondance = EntreeCorrespondance["categorie"];
 export type CorrespondanceEcriture = S["CorrespondanceHubSpotIn"];
+export type VerificationCorrespondance = S["VerificationCorrespondanceOut"];
 /** Un texte donné à l'IA : son défaut, celui en vigueur, et s'il a été modifié. */
 export type PromptIA = S["PromptIAOut"];
 export type PromptIAEcriture = S["PromptIAIn"];
