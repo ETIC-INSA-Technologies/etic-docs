@@ -46,7 +46,10 @@ logger = logging.getLogger("eticdocs.seed")
 #:   prix (PHA-04) : 450 €, repli du code (`services/parametres.py::PRIX_JEH_DEFAUT`).
 #:
 #: Dans tous les cas, le seed rend le réglage **visible et modifiable** sans en changer
-#: l'effet. À l'inverse, la **clé API** du fournisseur d'IA n'est pas semée : un secret ne
+#: l'effet. Seule exception, la **correspondance HubSpot** du montant total sans frais
+#: (`hubspot.propriete_transaction.total_signe_sans_frais`, §15.12) : le portail d'ETIC a
+#: renommé la propriété `montant_total_sans_frais`, le seed pose ce nom à la place du repli du
+#: code. À l'inverse, la **clé API** du fournisseur d'IA n'est pas semée : un secret ne
 #: s'invente pas, et l'analyse qui en dépend est refusée tant qu'il n'est pas réglé.
 #:
 #: Les rendre paramétrables suppose qu'ils **existent** ; sans ce seed, la page Paramètres
@@ -65,6 +68,7 @@ PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
     ("duree_recette_intermediaire_semaines", 1),
     ("duree_recette_finale_semaines", 2),
     ("delai_validite_proposition_jours", 30),
+    ("hubspot.propriete_transaction.total_signe_sans_frais", "montant_total_sans_frais"),
 )
 
 
