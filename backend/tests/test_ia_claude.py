@@ -16,6 +16,7 @@ fournisseur ») un test exécutable : le corps réellement émis est relu ici.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import re
@@ -30,6 +31,7 @@ from app.integrations.ia import claude
 from app.integrations.ia.base import (
     ECHEANCE_ANALYSE_SECONDES,
     TAILLE_MAX_PDF_OCTETS,
+    Consignes,
     DemandeAnalyse,
     DocumentAAnalyser,
     ReponseRejeteeError,
@@ -39,7 +41,7 @@ from app.integrations.ia.claude import (
     MAX_JETONS_REPONSE,
     FournisseurIAClaude,
 )
-from app.integrations.ia.prompt import CONSIGNE_ANALYSE, PROMPT_SYSTEME
+from app.integrations.ia.prompt import CONSIGNE_ANALYSE, CONSIGNES_PHASAGE, PROMPT_SYSTEME
 from app.schemas.extraction_phasage import ExtractionPhasage
 from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
 
@@ -195,7 +197,7 @@ def _demande(**options: Any) -> DemandeAnalyse[ExtractionPhasage]:
     return DemandeAnalyse(
         document=DocumentAAnalyser(nom="Phasage 0421.pdf", contenu=PDF_PHASAGE),
         schema=ExtractionPhasage,
-        **options,
+        **{"consignes": CONSIGNES_PHASAGE, **options},
     )
 
 
@@ -253,6 +255,40 @@ async def test_int09_le_contexte_et_le_precedent_sont_les_seuls_ajouts(
     contextes = blocs[2]["text"]
     assert contextes.index("2026-10-05") < contextes.index("Jeanne Martin assure 5 JEH")
     assert "Refonte du site vitrine" in blocs[3]["text"]
+
+
+async def test_adm04_les_consignes_reglees_remplacent_celles_du_code(
+    fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
+) -> None:
+    """Les quatre textes viennent de la demande ; les marqueurs, eux, restent ceux du code."""
+    claude_simule.repondre_extraction(extraction_complete())
+    precedent = ExtractionPhasage.model_validate(extraction_complete())
+
+    await fournisseur.analyser(
+        _demande(
+            contextes=("La phase 1 est offerte.",),
+            resultat_precedent=precedent,
+            consignes=Consignes(
+                systeme="Système réglé.",
+                analyse="Analyse réglée.",
+                introduction_contextes="Contextes réglés.",
+                introduction_fiche_precedente="Fiche réglée.",
+            ),
+        )
+    )
+
+    corps = claude_simule.corps
+    assert corps["system"] == "Système réglé."
+    blocs = corps["messages"][0]["content"]
+    assert blocs[1]["text"] == "Analyse réglée."
+    assert blocs[2]["text"] == "Contextes réglés.\nContexte 1 :\n<<<\nLa phase 1 est offerte.\n>>>"
+    assert blocs[3]["text"].startswith("Fiche réglée.\n<<<\n")
+    assert blocs[3]["text"].endswith("\n>>>")
+
+
+def test_adm04_une_consigne_vide_est_refusee() -> None:
+    with pytest.raises(ValueError, match="systeme"):
+        dataclasses.replace(CONSIGNES_PHASAGE, systeme="  ")
 
 
 async def test_nfr05_aucune_donnee_hubspot_ni_annuaire_dans_la_requete(
@@ -646,6 +682,7 @@ async def test_un_document_trop_volumineux_est_refuse_avant_l_appel(
             DemandeAnalyse(
                 document=DocumentAAnalyser(nom="gros.pdf", contenu=enorme),
                 schema=ExtractionPhasage,
+                consignes=CONSIGNES_PHASAGE,
             )
         )
 

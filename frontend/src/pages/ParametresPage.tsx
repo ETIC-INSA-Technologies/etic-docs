@@ -86,7 +86,7 @@ export function ParametresPage() {
   return (
     <>
       <PageHeader
-        titre="Paramètres"
+        titre="Paramètres généraux"
         description="Valeurs de configuration modifiables par un administrateur."
         actions={
           // Dans l'en-tête et non dans le tableau : c'est quand la table est

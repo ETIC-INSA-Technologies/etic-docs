@@ -87,7 +87,7 @@ CATEGORIE_ASSOCIATION: Final[str] = "association"
 #: routes génériques contournerait.
 _PREFIXE: Final[str] = "hubspot."
 parametres.reserver_prefixe(
-    _PREFIXE, message="Ce réglage se modifie dans la page Correspondance HubSpot."
+    _PREFIXE, message="Ce réglage se modifie dans l'onglet Correspondance HubSpot des paramètres."
 )
 
 #: Objet HubSpot de chaque catégorie de propriété, pour l'API properties.

@@ -1,6 +1,13 @@
 import { useId, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
+/** Classes d'un onglet, actif ou non — partagées avec les onglets-liens des paramètres. */
+export function classeOnglet(actif: boolean): string {
+  return `-mb-px border-b-2 px-0.5 pt-2 pb-2.5 text-sm ${
+    actif ? "border-accent font-medium text-ink" : "border-transparent text-muted hover:text-ink"
+  }`;
+}
+
 export interface Onglet {
   libelle: string;
   /** Une fonction reçoit `actif` : un panneau masqué peut ainsi différer ses lectures. */
@@ -50,11 +57,7 @@ export function Onglets({ onglets, libelle }: { onglets: Onglet[]; libelle: stri
             tabIndex={index === actif ? 0 : -1}
             onClick={() => setActif(index)}
             onKeyDown={(evenement) => clavier(evenement, index)}
-            className={`-mb-px border-b-2 px-0.5 pt-2 pb-2.5 text-sm ${
-              index === actif
-                ? "border-accent font-medium text-ink"
-                : "border-transparent text-muted hover:text-ink"
-            }`}
+            className={classeOnglet(index === actif)}
           >
             {onglet.libelle}
           </button>

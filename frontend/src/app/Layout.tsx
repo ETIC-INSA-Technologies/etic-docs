@@ -20,7 +20,6 @@ const NAVIGATION: EntreeNavigation[] = [
   { chemin: "/types-document", libelle: "Types de documents" },
   { chemin: "/balises", libelle: "Balises" },
   { chemin: "/parametres", libelle: "Paramètres" },
-  { chemin: "/correspondance-hubspot", libelle: "Correspondance HubSpot" },
   { chemin: "/audit", libelle: "Journal d'audit" },
 ];
 

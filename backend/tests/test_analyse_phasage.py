@@ -32,11 +32,12 @@ from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
 )
 from app.integrations.base import IntegrationError
+from app.integrations.ia import prompt
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.models import AnalysePhasage, Document, EtudeJson, Incoherence, Parametre
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.schemas.phasage import CodeEcart, EtatAnalyse, IssueAnalyse
-from app.services import audit, parametres
+from app.services import audit, parametres, prompts_ia
 from tests import HOTE_HUBSPOT
 from tests.aides import (
     erreur,
@@ -983,6 +984,27 @@ def test_pha01_le_contexte_du_depot_est_range_et_transmis_a_la_premiere_analyse(
     assert evenement.details["longueur_contexte"] == len("La phase 2 est offerte au client.")
     assert evenement.details["au_depot"] is True
     assert "offerte" not in str(evenement.details)
+
+
+def test_adm04_l_analyse_part_avec_les_prompts_regles(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Un prompt réglé dans l'admin vaut pour la prochaine analyse ; les autres, leur défaut."""
+    db.add(
+        Parametre(
+            cle=prompts_ia.cle(prompts_ia.ANALYSE_PHASAGE, "systeme"), valeur="Système réglé."
+        )
+    )
+    db.commit()
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    reponse = _deposer(client, entetes_manage, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    consignes = ia_factice.appels[0].consignes
+    assert consignes.systeme == "Système réglé."
+    assert consignes.analyse == prompt.CONSIGNE_ANALYSE
 
 
 def test_pha01_le_contexte_du_depot_est_rejoue_par_un_completer(

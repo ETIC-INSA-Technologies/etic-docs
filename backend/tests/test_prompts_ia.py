@@ -1,0 +1,165 @@
+"""Prompts IA — textes donnés au fournisseur d'IA, réglables par un administrateur (ADM-04).
+
+La page (`/api/v1/prompts-ia`) : lecture des défauts, remplacement, réinitialisation, refus,
+journal d'audit, et routes génériques fermées aux clés `ia.prompt.*`. Que l'analyse emploie
+les textes réglés est vérifié dans `test_analyse_phasage.py` et `test_ia_claude.py`.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from app.integrations.ia import prompt
+from app.models import Parametre
+from app.schemas.prompt_ia import LONGUEUR_MAX_PROMPT
+from app.services import prompts_ia
+from app.services.audit import ACTION_PARAMETRE_MODIFICATION
+from tests.aides import erreur, evenements_audit
+
+CHEMIN = "/api/v1/prompts-ia"
+CLE = prompts_ia.cle(prompts_ia.ANALYSE_PHASAGE, "systeme")
+
+
+def _par_cle(reponse) -> dict[str, dict]:
+    return {entree["cle"]: entree for entree in reponse.json()}
+
+
+def test_sans_reglage_les_textes_par_defaut_sont_en_vigueur(client, entetes_manage) -> None:
+    reponse = client.get(CHEMIN, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    entrees = _par_cle(reponse)
+    assert list(entrees) == [entree.cle for entree in prompts_ia.PROMPTS]
+    systeme = entrees[CLE]
+    assert systeme["valeur"] == systeme["defaut"] == prompt.PROMPT_SYSTEME
+    assert systeme["modifie"] is False
+    assert systeme["groupe"] == "Analyse du phasage"
+
+
+def test_les_prompts_sont_reserves_a_manage(client, entetes_read) -> None:
+    assert client.get(CHEMIN, headers=entetes_read).status_code == 403
+    reponse = client.put(f"{CHEMIN}/{CLE}", json={"texte": "x"}, headers=entetes_read)
+    assert reponse.status_code == 403
+    assert client.delete(f"{CHEMIN}/{CLE}", headers=entetes_read).status_code == 403
+
+
+def test_un_texte_modifie_est_enregistre_et_journalise(client, entetes_manage, db: Session) -> None:
+    reponse = client.put(f"{CHEMIN}/{CLE}", json={"texte": "Nouveau."}, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["valeur"] == "Nouveau."
+    assert reponse.json()["modifie"] is True
+    assert db.get(Parametre, CLE).valeur == "Nouveau."
+    [evenement] = evenements_audit(db, action=ACTION_PARAMETRE_MODIFICATION)
+    assert evenement.cible_id == CLE
+    assert evenement.details["valeur_apres"] == "Nouveau."
+    assert _par_cle(client.get(CHEMIN, headers=entetes_manage))[CLE]["valeur"] == "Nouveau."
+
+
+def test_la_reinitialisation_supprime_le_reglage_et_se_journalise(
+    client, entetes_manage, db: Session
+) -> None:
+    client.put(f"{CHEMIN}/{CLE}", json={"texte": "Nouveau."}, headers=entetes_manage)
+
+    reponse = client.delete(f"{CHEMIN}/{CLE}", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["valeur"] == prompt.PROMPT_SYSTEME
+    assert reponse.json()["modifie"] is False
+    db.expire_all()
+    assert db.get(Parametre, CLE) is None
+    *_, evenement = evenements_audit(db, action=ACTION_PARAMETRE_MODIFICATION)
+    assert evenement.details["valeur_avant"] == "Nouveau."
+    assert evenement.details["valeur_apres"] is None
+
+
+def test_reinitialiser_un_texte_non_modifie_ne_journalise_rien(
+    client, entetes_manage, db: Session
+) -> None:
+    reponse = client.delete(f"{CHEMIN}/{CLE}", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert evenements_audit(db, action=ACTION_PARAMETRE_MODIFICATION) == []
+
+
+def test_un_texte_identique_au_defaut_supprime_le_reglage(
+    client, entetes_manage, db: Session
+) -> None:
+    db.add(Parametre(cle=CLE, valeur="Ancien."))
+    db.commit()
+
+    reponse = client.put(
+        f"{CHEMIN}/{CLE}", json={"texte": prompt.PROMPT_SYSTEME}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["modifie"] is False
+    db.expire_all()
+    assert db.get(Parametre, CLE) is None
+
+
+def test_un_texte_egal_au_defaut_aux_espaces_pres_supprime_le_reglage(
+    client, entetes_manage, db: Session
+) -> None:
+    db.add(Parametre(cle=CLE, valeur="Ancien."))
+    db.commit()
+
+    texte = f"{prompt.PROMPT_SYSTEME}\n"
+    reponse = client.put(f"{CHEMIN}/{CLE}", json={"texte": texte}, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    assert db.get(Parametre, CLE) is None
+
+
+def test_un_reglage_egal_au_defaut_reste_modifie_et_se_retablit(
+    client, entetes_manage, db: Session
+) -> None:
+    """Un réglage écrit avant que le défaut du code ne le rejoigne fige toujours le texte."""
+    db.add(Parametre(cle=CLE, valeur=prompt.PROMPT_SYSTEME))
+    db.commit()
+
+    assert _par_cle(client.get(CHEMIN, headers=entetes_manage))[CLE]["modifie"] is True
+    reponse = client.delete(f"{CHEMIN}/{CLE}", headers=entetes_manage)
+    assert reponse.json()["modifie"] is False
+    db.expire_all()
+    assert db.get(Parametre, CLE) is None
+
+
+def test_un_texte_vide_ou_trop_long_est_refuse(client, entetes_manage, db: Session) -> None:
+    for texte in ("   ", "x" * (LONGUEUR_MAX_PROMPT + 1)):
+        reponse = client.put(f"{CHEMIN}/{CLE}", json={"texte": texte}, headers=entetes_manage)
+        assert reponse.status_code == 422, reponse.text
+        assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "texte"]
+    assert db.get(Parametre, CLE) is None
+
+
+def test_une_cle_inconnue_est_introuvable(client, entetes_manage) -> None:
+    cle = "ia.prompt.phasage.inconnu"
+    assert (
+        client.put(f"{CHEMIN}/{cle}", json={"texte": "x"}, headers=entetes_manage).status_code
+        == 404
+    )
+    assert client.delete(f"{CHEMIN}/{cle}", headers=entetes_manage).status_code == 404
+
+
+def test_les_routes_generiques_ne_touchent_pas_les_prompts(
+    client, entetes_manage, db: Session
+) -> None:
+    db.add(Parametre(cle=CLE, valeur="Réglé."))
+    db.commit()
+
+    assert client.get("/api/v1/parametres", headers=entetes_manage).json() == []
+    reponse = client.put(f"/api/v1/parametres/{CLE}", json={"valeur": "x"}, headers=entetes_manage)
+    assert reponse.status_code == 400
+    assert "Prompts IA" in erreur(reponse)["message"]
+    db.expire_all()
+    assert db.get(Parametre, CLE).valeur == "Réglé."
+
+
+def test_une_valeur_illisible_vaut_le_defaut(db: Session) -> None:
+    db.add(Parametre(cle=CLE, valeur=42))
+    db.commit()
+
+    consignes = prompts_ia.consignes(db, prompts_ia.ANALYSE_PHASAGE)
+    assert consignes == prompt.CONSIGNES_PHASAGE

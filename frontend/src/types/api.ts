@@ -259,6 +259,9 @@ export type CorrespondanceHubSpot = S["CorrespondanceHubSpotOut"];
 export type EntreeCorrespondance = S["EntreeCorrespondanceOut"];
 export type CategorieCorrespondance = EntreeCorrespondance["categorie"];
 export type CorrespondanceEcriture = S["CorrespondanceHubSpotIn"];
+/** Un texte donné à l'IA : son défaut, celui en vigueur, et s'il a été modifié. */
+export type PromptIA = S["PromptIAOut"];
+export type PromptIAEcriture = S["PromptIAIn"];
 export type EvenementAudit = S["EvenementAuditOut"];
 export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;
 export type TriAudit = NonNullable<ParamsAudit["tri"]>;

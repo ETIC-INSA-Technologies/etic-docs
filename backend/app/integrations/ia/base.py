@@ -2,8 +2,9 @@
 
 Ce que le backend demande à une IA, et **rien de plus** : analyser un document PDF et en
 rendre un résultat conforme à un schéma imposé, accompagné de la liste de ce qui manque.
-Quatre entrées — le PDF, le schéma attendu, les contextes complémentaires éventuels, un
-résultat précédent éventuel (PHA-05) — et une sortie : `ResultatAnalyse`.
+Cinq entrées — le PDF, le schéma attendu, les contextes complémentaires éventuels, un
+résultat précédent éventuel (PHA-05), les consignes en vigueur — et une sortie :
+`ResultatAnalyse`.
 
 Le vocabulaire est celui du **métier**, jamais celui d'un fournisseur : ni « message », ni
 « prompt », ni « token » n'apparaissent dans cette interface. C'est ce qui permet au Lot 3
@@ -15,7 +16,7 @@ Deux implémentations au Lot 2 : `claude.py` (API Anthropic, SDK officiel) et `f
 
 **Ce qui part chez le fournisseur (NFR-05, INT-09).** Tout ce qu'une implémentation transmet
 est construit à partir de cette `DemandeAnalyse` : le PDF déposé, les contextes complémentaires
-saisis par les utilisateurs et le résultat précédent. Rien d'autre n'entre dans cette structure —
+saisis par les utilisateurs, le résultat précédent et les consignes. Rien d'autre n'y entre —
 elle ne porte ni identifiant de transaction, ni contact HubSpot, ni membre de l'annuaire, et
 le schéma attendu (`ResultatExtraction`) interdit lui-même ces champs (`extra="forbid"`).
 
@@ -31,7 +32,7 @@ de la demande, avant tout appel sortant.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Protocol, runtime_checkable
 
 from app.integrations.base import IntegrationError
@@ -95,6 +96,27 @@ class DocumentAAnalyser:
 
 
 @dataclass(frozen=True, slots=True)
+class Consignes:
+    """Les quatre textes en vigueur pour une analyse. Sans défaut : chaque analyse a les siens
+    (ceux du code dans `prompt.py`, ou ceux réglés par un administrateur), et une analyse qui
+    les oublierait ne partirait pas avec ceux d'une autre.
+
+    Les noms des champs sont aussi les derniers segments des clés de réglage
+    (`ia.prompt.<analyse>.<champ>`, `services/prompts_ia.py`).
+    """
+
+    systeme: str
+    analyse: str
+    introduction_contextes: str
+    introduction_fiche_precedente: str
+
+    def __post_init__(self) -> None:
+        for champ in fields(self):
+            if not getattr(self, champ.name).strip():
+                raise ValueError(f"La consigne « {champ.name} » est vide.")
+
+
+@dataclass(frozen=True, slots=True)
 class DemandeAnalyse[ResultatT: ResultatExtraction]:
     """Ce qu'on demande au fournisseur (INT-08) — et tout ce qu'il recevra (NFR-05).
 
@@ -113,6 +135,8 @@ class DemandeAnalyse[ResultatT: ResultatExtraction]:
     schema: type[ResultatT]
     contextes: tuple[str, ...] = ()
     resultat_precedent: ResultatT | None = None
+    #: Textes donnés au modèle, en vigueur pour cette analyse (`services/prompts_ia.py`).
+    consignes: Consignes = field(kw_only=True)
 
     def __post_init__(self) -> None:
         for contexte in self.contextes:

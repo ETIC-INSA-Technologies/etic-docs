@@ -20,6 +20,7 @@ from pydantic import model_validator
 from app.integrations.base import IntegrationError
 from app.integrations.ia.base import (
     TAILLE_MAX_CONTEXTE,
+    Consignes,
     DemandeAnalyse,
     DocumentAAnalyser,
     FournisseurIA,
@@ -27,6 +28,7 @@ from app.integrations.ia.base import (
     ResultatAnalyse,
 )
 from app.integrations.ia.factice import MODELE_FACTICE, FournisseurIAFactice
+from app.integrations.ia.prompt import CONSIGNES_PHASAGE
 from app.schemas.extraction_phasage import ExtractionPhasage
 from tests.aides import RACINE_APP, arbre_ast
 from tests.phasage_exemples import PDF_PHASAGE, extraction_complete, extraction_lacunaire
@@ -42,7 +44,11 @@ def _document(contenu: bytes = PDF_PHASAGE) -> DocumentAAnalyser:
 
 
 def _demande(**options) -> DemandeAnalyse[ExtractionPhasage]:
-    return DemandeAnalyse(document=_document(), schema=ExtractionPhasage, **options)
+    return DemandeAnalyse(
+        document=_document(),
+        schema=ExtractionPhasage,
+        **{"consignes": CONSIGNES_PHASAGE, **options},
+    )
 
 
 # --- L'abstraction tient --------------------------------------------------------------------
@@ -151,8 +157,15 @@ async def test_nfr05_la_demande_ne_porte_que_le_document_les_contextes_et_le_pre
 ) -> None:
     """NFR-05, INT-09 : la structure d'entrée n'a **pas de place** pour une donnée du CRM."""
     champs = set(DemandeAnalyse.__dataclass_fields__)
-    assert champs == {"document", "schema", "contextes", "resultat_precedent"}
+    assert champs == {"document", "schema", "contextes", "resultat_precedent", "consignes"}
     assert set(DocumentAAnalyser.__dataclass_fields__) == {"nom", "contenu", "mime_type"}
+    # Les consignes ne sont que les textes réglés dans l'admin, sans rien de l'étude.
+    assert set(Consignes.__dataclass_fields__) == {
+        "systeme",
+        "analyse",
+        "introduction_contextes",
+        "introduction_fiche_precedente",
+    }
 
     fournisseur.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     await fournisseur.analyser(_demande(contextes=("Jeanne Martin fait 5 JEH.",)))
@@ -176,7 +189,9 @@ async def test_pha07_une_reponse_hors_schema_porte_sa_consommation(
     fournisseur.programmer(ExtractionPhasage.model_validate(extraction_complete()))
 
     with pytest.raises(ReponseRejeteeError) as capture:
-        await fournisseur.analyser(DemandeAnalyse(document=_document(), schema=Stricte))
+        await fournisseur.analyser(
+            DemandeAnalyse(document=_document(), schema=Stricte, consignes=CONSIGNES_PHASAGE)
+        )
 
     assert capture.value.code == "reponse_invalide"
     assert capture.value.modele == MODELE_FACTICE
@@ -199,17 +214,9 @@ def test_pha01_un_fichier_qui_n_est_pas_un_pdf_est_refuse() -> None:
 
 def test_pha05_un_contexte_de_4001_caracteres_est_refuse() -> None:
     """PHA-05 : chaque contexte complémentaire est borné à 4000 caractères."""
-    DemandeAnalyse(
-        document=_document(),
-        schema=ExtractionPhasage,
-        contextes=("a" * TAILLE_MAX_CONTEXTE, "b" * TAILLE_MAX_CONTEXTE),
-    )
+    _demande(contextes=("a" * TAILLE_MAX_CONTEXTE, "b" * TAILLE_MAX_CONTEXTE))
     with pytest.raises(ValueError, match="contexte"):
-        DemandeAnalyse(
-            document=_document(),
-            schema=ExtractionPhasage,
-            contextes=("court", "a" * (TAILLE_MAX_CONTEXTE + 1)),
-        )
+        _demande(contextes=("court", "a" * (TAILLE_MAX_CONTEXTE + 1)))
 
 
 def test_un_resultat_precedent_d_un_autre_schema_est_refuse() -> None:
@@ -223,6 +230,7 @@ def test_un_resultat_precedent_d_un_autre_schema_est_refuse() -> None:
             document=_document(),
             schema=AutreSchema,
             resultat_precedent=ExtractionPhasage.model_validate(extraction_complete()),
+            consignes=CONSIGNES_PHASAGE,
         )
 
 

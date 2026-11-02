@@ -86,6 +86,7 @@ from app.integrations.ia.base import (
     ECHEANCE_ANALYSE_SECONDES,
     TAILLE_MAX_CONTEXTE,
     TAILLE_MAX_PDF_OCTETS,
+    Consignes,
     DemandeAnalyse,
     DocumentAAnalyser,
     FournisseurIA,
@@ -105,6 +106,7 @@ from app.services import (
     montants_hubspot,
     parametres,
     phasage_resultat,
+    prompts_ia,
     synchronisation_action,
 )
 
@@ -782,6 +784,7 @@ class _Preparation:
     drive_file_id: str
     contextes: tuple[str, ...]
     resultat_precedent: ExtractionPhasage | None
+    consignes: Consignes
 
 
 async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, float]) -> str | None:
@@ -815,6 +818,7 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
         schema=ExtractionPhasage,
         contextes=preparation.contextes,
         resultat_precedent=preparation.resultat_precedent if preparation.contextes else None,
+        consignes=preparation.consignes,
     )
     logger.info(
         "appel au fournisseur d'IA pour un phasage",
@@ -868,6 +872,7 @@ def _preparer_appel(analyse_id: int) -> _Preparation | None:
                 if isinstance(contexte, dict) and contexte.get("texte")
             ),
             resultat_precedent=resultat_valide(ligne),
+            consignes=prompts_ia.consignes(db, prompts_ia.ANALYSE_PHASAGE),
         )
 
 

@@ -9,7 +9,8 @@ modèles accessibles à la clé, pour le réglage du modèle dans l'admin (ADM-0
 ici, et nulle part ailleurs :
 
 1. le PDF du phasage, encodé en base64 dans un bloc `document` ;
-2. la consigne d'analyse et le prompt système (`prompt.py`), deux textes constants ;
+2. la consigne d'analyse et le prompt système en vigueur (`DemandeAnalyse.consignes` : ceux de
+   `prompt.py`, ou ceux qu'un administrateur a réglés) ;
 3. les contextes complémentaires, quand des utilisateurs en ont rédigé (PHA-05) — tous, dans
    l'ordre ;
 4. le résultat précédent, quand il y en a un — un objet du schéma d'extraction, qui ne peut
@@ -87,12 +88,7 @@ from app.integrations.ia.base import (
     ReponseRejeteeError,
     ResultatAnalyse,
 )
-from app.integrations.ia.prompt import (
-    CONSIGNE_ANALYSE,
-    PROMPT_SYSTEME,
-    consigne_contexte,
-    consigne_resultat_precedent,
-)
+from app.integrations.ia.prompt import consigne_contexte, consigne_resultat_precedent
 from app.schemas.extraction_phasage import ResultatExtraction
 
 logger = logging.getLogger(__name__)
@@ -240,7 +236,7 @@ class FournisseurIAClaude:
                 client.messages.stream(
                     model=self.modele,
                     max_tokens=MAX_JETONS_REPONSE,
-                    system=PROMPT_SYSTEME,
+                    system=demande.consignes.systeme,
                     messages=[{"role": "user", "content": contenu}],
                     # Réflexion adaptative : le modèle décide de la profondeur de son
                     # raisonnement. Un phasage mal structuré en a besoin.
@@ -307,6 +303,7 @@ class FournisseurIAClaude:
         Le document vient **en premier** : c'est la source d'autorité, et la documentation
         Anthropic recommande de placer le bloc `document` avant le texte qui l'accompagne.
         """
+        consignes = demande.consignes
         contenu: list[dict[str, Any]] = [
             {
                 "type": "document",
@@ -316,19 +313,19 @@ class FournisseurIAClaude:
                     "data": base64.standard_b64encode(demande.document.contenu).decode("ascii"),
                 },
             },
-            {"type": "text", "text": CONSIGNE_ANALYSE},
+            {"type": "text", "text": consignes.analyse},
         ]
         if demande.contextes:
-            contenu.append({"type": "text", "text": consigne_contexte(demande.contextes)})
-        if demande.resultat_precedent is not None:
-            contenu.append(
-                {
-                    "type": "text",
-                    "text": consigne_resultat_precedent(
-                        demande.resultat_precedent.model_dump_json()
-                    ),
-                }
+            texte = consigne_contexte(
+                demande.contextes, introduction=consignes.introduction_contextes
             )
+            contenu.append({"type": "text", "text": texte})
+        if demande.resultat_precedent is not None:
+            texte = consigne_resultat_precedent(
+                demande.resultat_precedent.model_dump_json(),
+                introduction=consignes.introduction_fiche_precedente,
+            )
+            contenu.append({"type": "text", "text": texte})
         return contenu
 
     # ------------------------------------------------------------------ exploitation de la réponse

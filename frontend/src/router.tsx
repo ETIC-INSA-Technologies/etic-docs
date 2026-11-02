@@ -16,7 +16,9 @@ import { EtudesPage } from "./pages/EtudesPage";
 import { IncoherencesPage } from "./pages/IncoherencesPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { ParametresOnglets } from "./pages/ParametresOnglets";
 import { ParametresPage } from "./pages/ParametresPage";
+import { PromptsIaPage } from "./pages/PromptsIaPage";
 import { TypeDocumentPage } from "./pages/TypeDocumentPage";
 import { TypesDocumentPage } from "./pages/TypesDocumentPage";
 
@@ -85,8 +87,20 @@ export const routes: RouteObject[] = [
                   { path: "types-document", element: <TypesDocumentPage /> },
                   { path: "types-document/:id", element: <TypeDocumentPage /> },
                   { path: "balises", element: <BalisesPage /> },
-                  { path: "parametres", element: <ParametresPage /> },
-                  { path: "correspondance-hubspot", element: <CorrespondanceHubSpotPage /> },
+                  {
+                    path: "parametres",
+                    element: <ParametresOnglets />,
+                    children: [
+                      { index: true, element: <ParametresPage /> },
+                      { path: "correspondance-hubspot", element: <CorrespondanceHubSpotPage /> },
+                      { path: "prompts-ia", element: <PromptsIaPage /> },
+                    ],
+                  },
+                  // Ancienne adresse de la correspondance, avant qu'elle rejoigne les paramètres.
+                  {
+                    path: "correspondance-hubspot",
+                    element: <Navigate to="/parametres/correspondance-hubspot" replace />,
+                  },
                   { path: "audit", element: <AuditPage /> },
                   { path: "*", element: <NotFoundPage /> },
                 ],

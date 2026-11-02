@@ -1152,6 +1152,11 @@ trois premiers sur une étude de test, le dernier sur la page Paramètres :
   invitant un administrateur à la renseigner**. Une clé vide n'atteint jamais le SDK : il se
   rabattrait sinon sur la variable d'environnement `ANTHROPIC_API_KEY` ou sur un profil
   d'authentification local.
+- **Prompts** : le prompt système, la consigne d'analyse et les introductions des contextes et de
+  la fiche précédente se règlent un par un dans la sous-page « Prompts IA » des paramètres
+  (`DATABASE.md` §4.8, décision §15.42 du cahier), et se rétablissent un par un à leur texte par
+  défaut, celui de `integrations/ia/prompt.py`. Les marqueurs `<<< >>>` qui encadrent les
+  contextes et la fiche ne se règlent pas. Un texte modifié vaut pour la prochaine analyse.
 - **Modèle** : repli sur `claude-sonnet-5-5` à défaut de réglage (deux fois plus rapide au banc
   que `claude-opus-5` pour une extraction équivalente, §6.2). Aucun alias « dernier Sonnet »
   n'existe chez le fournisseur ; la version reste donc figée, et passer à un modèle plus récent
@@ -1179,7 +1184,7 @@ trois premiers sur une étude de test, le dernier sur la page Paramètres :
 ### 6.4 Données transmises (NFR-05)
 
 Le PDF du phasage, les contextes complémentaires (du dépôt et de « compléter »), le résultat
-précédent, le prompt système et la consigne d'analyse — **et rien d'autre**. Aucune donnée issue
+précédent, le prompt système et la consigne d'analyse (en vigueur, §6.3) — **et rien d'autre**. Aucune donnée issue
 de HubSpot ni de l'annuaire. La lecture du catalogue des modèles (§6.2) n'envoie que la clé : une
 requête `GET` sans corps.
 

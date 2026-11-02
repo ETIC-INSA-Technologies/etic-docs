@@ -10,7 +10,7 @@
  *   • le lien profond `/etudes/:id` (HUB-05) atteint bien sa page.
  * Un `tsc -b` vert ne dit rien de tout cela.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { routes } from "../router";
@@ -25,7 +25,7 @@ import type { Me } from "../types/api";
  * et l'audit une enveloppe `Paginated`. Un simulacre uniforme masquerait
  * précisément l'écart que le contrat sert à révéler.
  */
-const ROUTES_TABLEAU = ["/types-document", "/parametres", "/balises"];
+const ROUTES_TABLEAU = ["/types-document", "/parametres", "/balises", "/prompts-ia"];
 
 function simulerApi(me: Me | null) {
   const appels: string[] = [];
@@ -49,6 +49,9 @@ function simulerApi(me: Me | null) {
       if (url.includes("/api/v1/phasage")) return Promise.resolve(reponseJson(ETAT_PHASAGE_VIDE));
       if (url.endsWith("/etudes/42")) return Promise.resolve(reponseJson(ETUDE));
       // Catalogue des sources de balises : un objet, servi sous le préfixe d'une liste.
+      if (url.includes("/api/v1/correspondance-hubspot")) {
+        return Promise.resolve(reponseJson({ entrees: [], avertissements: [] }));
+      }
       if (url.includes("/balises/sources")) {
         return Promise.resolve(reponseJson({ provenances: [], sources: [], formats_propriete: [] }));
       }
@@ -184,6 +187,33 @@ describe("arborescence de routes", () => {
       .filter((texte) => ["Types de documents", "Balises", "Paramètres"].includes(texte ?? ""));
     expect(entrees).toEqual(["Types de documents", "Balises", "Paramètres"]);
     expect(screen.getByRole("link", { name: "Balises" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("range la correspondance HubSpot et les prompts IA en sous-pages des paramètres", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    rendreA("/correspondance-hubspot");
+
+    // L'ancienne adresse mène à la sous-page ; le menu ne garde que « Paramètres », actif.
+    expect(
+      await screen.findByRole("heading", { name: "Correspondance HubSpot" }),
+    ).toBeDefined();
+    const sousPages = within(screen.getByRole("navigation", { name: "Paramètres" }));
+    expect(sousPages.getAllByRole("link").map((lien) => lien.textContent)).toEqual([
+      "Généraux",
+      "Correspondance HubSpot",
+      "Prompts IA",
+    ]);
+    expect(
+      sousPages.getByRole("link", { name: "Correspondance HubSpot" }).getAttribute("aria-current"),
+    ).toBe("page");
+    const menu = within(screen.getByRole("navigation", { name: "Navigation principale" }));
+    expect(menu.queryByRole("link", { name: "Correspondance HubSpot" })).toBeNull();
+    expect(menu.getByRole("link", { name: "Paramètres" }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+
+    fireEvent.click(sousPages.getByRole("link", { name: "Prompts IA" }));
+    expect(await screen.findByRole("heading", { name: "Prompts IA" })).toBeDefined();
   });
 
   it("garde la navigation visible sur une page consultée (la frontière n'a pas sauté)", async () => {

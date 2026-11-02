@@ -828,9 +828,31 @@ def definir_reservee(
     Une clé hors de tout préfixe réservé est une erreur de programmation, pas une saisie : elle
     lève `ValueError` plutôt que de laisser une coquille contourner la réservation.
     """
+    _exiger_reservee(cle)
+    return _ecrire(db, cle=cle, valeur=valeur, principal=principal, request=request)
+
+
+def _exiger_reservee(cle: str) -> None:
     if _prefixe_reserve(cle) is None:
         raise ValueError(f"« {cle} » n'est couverte par aucun préfixe réservé.")
-    return _ecrire(db, cle=cle, valeur=valeur, principal=principal, request=request)
+
+
+def supprimer_reservee(db: Session, *, cle: str, principal: Principal, request: Any = None) -> None:
+    """Supprime le réglage d'une clé réservée, que son propriétaire ramène ainsi à son défaut.
+
+    Journalisée comme une écriture (`valeur_apres: null`) ; une clé déjà absente ne laisse ni
+    écriture ni entrée d'audit.
+    """
+    _exiger_reservee(cle)
+    parametre = db.get(Parametre, cle)
+    if parametre is None:
+        return
+    ancienne = parametre.valeur
+    db.delete(parametre)
+    db.flush()
+    _journaliser(
+        db, principal, cle=cle, creation=False, ancienne=ancienne, valeur=None, request=request
+    )
 
 
 def _ecrire(db: Session, *, cle: str, valeur: Any, principal: Principal, request: Any) -> Parametre:
@@ -846,7 +868,9 @@ def _ecrire(db: Session, *, cle: str, valeur: Any, principal: Principal, request
         db.add(parametre)
     else:
         parametre.valeur = a_stocker
-    db.flush()
+    # Deux premières écritures concurrentes d'une même clé : la seconde est un conflit, pas un 500.
+    with conflit_si_doublon("Ce paramètre vient d'être créé par ailleurs.", cle=cle):
+        db.flush()
 
     _journaliser(
         db,
