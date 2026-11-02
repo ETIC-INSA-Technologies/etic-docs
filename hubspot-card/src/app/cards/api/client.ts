@@ -36,6 +36,7 @@ import {
   type ApercuGeneration,
   type ApercuSignature,
   type CibleGeneration,
+  type ContenuEtudeCarte,
   type ContexteCarte,
   type CorrectionGeneration,
   type DonneeManquante,
@@ -422,6 +423,18 @@ export function corriger(hubspotDealId: string): Promise<ContexteCarte> {
  */
 export function chargerPhasage(hubspotDealId: string): Promise<EtatPhasage> {
   return appeler<EtatPhasage>('/phasage', {
+    parametres: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Contenu en vigueur de l'étude — synthèse, phases, livrables, éléments à fournir par le client —
+ * pour l'onglet Contenu, lu à son affichage. **Lecture** : `eticdocs.read` suffit.
+ */
+export function chargerContenu(
+  hubspotDealId: string,
+): Promise<ContenuEtudeCarte> {
+  return appeler<ContenuEtudeCarte>('/contenu', {
     parametres: { hubspot_deal_id: hubspotDealId },
   });
 }

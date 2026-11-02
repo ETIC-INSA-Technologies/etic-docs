@@ -485,15 +485,13 @@ class TotauxCarteOut(BaseModel):
     jeh_par_intervenant: list[JehIntervenantCarteOut]
 
 
-class ApercuCarteOut(BaseModel):
-    """Aperçu d'une analyse `prete`, tel que la carte l'affiche (PHA-06, HUB-07).
+class ContenuCarteOut(BaseModel):
+    """Blocs de provenance phasage d'un JSON d'étude, tels que la carte les affiche.
 
-    Les blocs de provenance phasage, et eux seuls. L'admin reçoit le payload complet
-    (`ApercuOut.json_etude`) parce que son écran l'affiche entier ; la carte n'en lit que
-    cette part, et `hubspot.fetch` plafonne à 1 Mo par requête (§4.5) — l'aperçu d'un gros
-    phasage n'a aucune raison d'y transporter des blocs que personne ne regarde.
-
-    Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
+    Ceux-là, et eux seuls. L'admin reçoit le payload complet (`ApercuOut.json_etude`) parce que
+    son écran l'affiche entier ; la carte n'en lit que cette part, et `hubspot.fetch` plafonne à
+    1 Mo par requête (§4.5) — un gros phasage n'a aucune raison d'y transporter des blocs que
+    personne ne regarde.
     """
 
     synthese: SyntheseCarteOut
@@ -501,9 +499,28 @@ class ApercuCarteOut(BaseModel):
     livrables: list[LivrableCarteOut]
     elements_client: list[ElementClientCarteOut]
     totaux: TotauxCarteOut
+
+
+class ApercuCarteOut(ContenuCarteOut):
+    """Aperçu d'une analyse `prete` (PHA-06, HUB-07) : le contenu que la confirmation écrirait.
+
+    Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
+    """
+
     #: Montants que l'application écrira dans la transaction HubSpot (§15.39), annoncés avant
     #: de confirmer.
     montants_hubspot: MontantsHubSpotOut | None = None
+
+
+class ContenuEtudeCarteOut(BaseModel):
+    """Contenu **en vigueur** de l'étude — onglet « Contenu » de la carte, en lecture seule.
+
+    `contenu: null` n'est pas une erreur : l'étude n'a pas encore de JSON d'étude.
+    """
+
+    model_config = SORTIE_COMPLETE
+
+    contenu: ContenuCarteOut | None = None
 
 
 class AnalyseCarteOut(AnalyseBaseOut):
@@ -540,13 +557,9 @@ class EtatPhasageCarteOut(BaseModel):
     depot_possible: bool = True
 
 
-def apercu_carte_out(
-    modele: EtudeJsonV5, montants: MontantsHubSpotOut | None = None
-) -> ApercuCarteOut:
-    """Aperçu servi à la carte, à partir du payload projeté (PHA-06), et les montants que son
-    application écrira dans HubSpot."""
-    return ApercuCarteOut(
-        montants_hubspot=montants,
+def contenu_carte_out(modele: EtudeJsonV5) -> ContenuCarteOut:
+    """Contenu servi à la carte : les blocs de provenance phasage d'un payload."""
+    return ContenuCarteOut(
         synthese=SyntheseCarteOut.model_validate(modele.synthese),
         phases=[PhaseCarteOut.model_validate(phase) for phase in modele.phases],
         livrables=[LivrableCarteOut.model_validate(livrable) for livrable in modele.livrables],
@@ -555,6 +568,15 @@ def apercu_carte_out(
         ],
         totaux=TotauxCarteOut.model_validate(modele.totaux),
     )
+
+
+def apercu_carte_out(
+    modele: EtudeJsonV5, montants: MontantsHubSpotOut | None = None
+) -> ApercuCarteOut:
+    """Aperçu servi à la carte, à partir du payload projeté (PHA-06), et les montants que son
+    application écrira dans HubSpot."""
+    # Itérer un modèle rend ses champs tels quels, sans sérialisation.
+    return ApercuCarteOut(**dict(contenu_carte_out(modele)), montants_hubspot=montants)
 
 
 def analyse_carte_out(

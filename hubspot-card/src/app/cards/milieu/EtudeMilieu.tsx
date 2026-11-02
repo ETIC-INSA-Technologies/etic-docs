@@ -1,7 +1,7 @@
 /**
  * État nominal de la carte d'étude : l'en-tête, le bandeau des incohérences et sa correction,
- * puis quatre onglets — Documents, Intervenants, Phasage, Trésorerie (§7.1). Fournit l'étude à
- * tout ce qu'il rend (`FournisseurEtude`).
+ * puis cinq onglets — Documents, Intervenants, Contenu, Phasage, Trésorerie (§7.1). Fournit
+ * l'étude à tout ce qu'il rend (`FournisseurEtude`).
  *
  * L'onglet affiché est piloté ici (`Tabs` contrôlé) : une donnée manquante « taux » de la
  * génération y mène à l'onglet Intervenants. Les réglages en place — taux de rétribution, frais —
@@ -27,6 +27,7 @@ import {
   type Onglet,
   type ValeurEtude,
 } from '../contexte/ContexteEtude.tsx';
+import { useContenu } from '../hooks/useContenu.ts';
 import { useDossierDrive } from '../hooks/useDossierDrive.ts';
 import type { EtatCarte } from '../hooks/useEcrituresCarte.ts';
 import { useFrais } from '../hooks/useFrais.ts';
@@ -34,6 +35,7 @@ import type { EtatPhasageCarte } from '../hooks/usePhasage.ts';
 import { useRetribution } from '../hooks/useRetribution.ts';
 import { EnTeteEtude } from './EnTeteEtude.tsx';
 import { FournisseurFenetreGeneration } from './generation/FenetreUnique.tsx';
+import { OngletContenu } from './onglets/OngletContenu.tsx';
 import { OngletDocuments } from './onglets/OngletDocuments.tsx';
 import { OngletIntervenants } from './onglets/OngletIntervenants.tsx';
 import { OngletPhasage } from './onglets/OngletPhasage.tsx';
@@ -42,9 +44,13 @@ import { OngletTresorerie } from './onglets/OngletTresorerie.tsx';
 const ONGLETS: readonly Onglet[] = [
   'documents',
   'intervenants',
+  'contenu',
   'phasage',
   'tresorerie',
 ];
+
+/** Onglets d'une étude à phases : une convention cadre n'en a pas (§5.6). */
+const ONGLETS_A_PHASES: readonly Onglet[] = ['contenu', 'phasage'];
 
 function estOnglet(valeur: unknown): valeur is Onglet {
   return ONGLETS.includes(valeur as Onglet);
@@ -206,9 +212,17 @@ export function EtudeMilieu({
     }
   }, [refusIncoherence, rafraichirContexte]);
 
-  // Une convention cadre n'a pas de phases (§5.6) : pas d'onglet.
+  // Une convention cadre n'a pas de phases (§5.6) : ni onglet Phasage, ni onglet Contenu.
   const ongletAffiche =
-    onglet === 'phasage' && !contexte.phasage_attendu ? 'documents' : onglet;
+    ONGLETS_A_PHASES.includes(onglet) && !contexte.phasage_attendu
+      ? 'documents'
+      : onglet;
+  // Lu à chaque affichage de son onglet, et relu sous lui après une resynchronisation.
+  const contenu = useContenu(
+    hubspotDealId,
+    ongletAffiche === 'contenu',
+    versionSynchro,
+  );
 
   // HUB-10 — l'export part de l'onglet affiché : son échec s'y affiche.
   const [ongletExport, setOngletExport] = useState<Onglet>('documents');
@@ -329,6 +343,11 @@ export function EtudeMilieu({
                 onRelire={relireTaux}
               />
             </Tab>
+            {contexte.phasage_attendu ? (
+              <Tab tabId="contenu" title="Contenu">
+                <OngletContenu contenu={contenu} />
+              </Tab>
+            ) : null}
             {contexte.phasage_attendu ? (
               <Tab tabId="phasage" title="Phasage">
                 <OngletPhasage phasage={phasage} />

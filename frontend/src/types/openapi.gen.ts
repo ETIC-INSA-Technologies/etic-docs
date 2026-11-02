@@ -281,6 +281,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/contenu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Phases, livrables et éléments client de l'étude (onglet Contenu)
+         * @description Contenu **en vigueur** du JSON d'étude : synthèse, phases, livrables, éléments à fournir
+         *     par le client et totaux — ce que l'aperçu d'une analyse montre avant application.
+         *
+         *     **Lecture** en base seule, `eticdocs.read` suffit. Route distincte de `/contexte` : ces
+         *     blocs pèsent, et la carte ne les lit qu'à l'affichage de son onglet Contenu.
+         */
+        get: operations["contenu_api_v1_carte_contenu_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/contexte": {
         parameters: {
             query?: never;
@@ -2558,12 +2582,7 @@ export interface components {
         };
         /**
          * ApercuCarteOut
-         * @description Aperçu d'une analyse `prete`, tel que la carte l'affiche (PHA-06, HUB-07).
-         *
-         *     Les blocs de provenance phasage, et eux seuls. L'admin reçoit le payload complet
-         *     (`ApercuOut.json_etude`) parce que son écran l'affiche entier ; la carte n'en lit que
-         *     cette part, et `hubspot.fetch` plafonne à 1 Mo par requête (§4.5) — l'aperçu d'un gros
-         *     phasage n'a aucune raison d'y transporter des blocs que personne ne regarde.
+         * @description Aperçu d'une analyse `prete` (PHA-06, HUB-07) : le contenu que la confirmation écrirait.
          *
          *     Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
          */
@@ -3015,6 +3034,34 @@ export interface components {
             };
             /** Role Metier */
             role_metier?: string | null;
+        };
+        /**
+         * ContenuCarteOut
+         * @description Blocs de provenance phasage d'un JSON d'étude, tels que la carte les affiche.
+         *
+         *     Ceux-là, et eux seuls. L'admin reçoit le payload complet (`ApercuOut.json_etude`) parce que
+         *     son écran l'affiche entier ; la carte n'en lit que cette part, et `hubspot.fetch` plafonne à
+         *     1 Mo par requête (§4.5) — un gros phasage n'a aucune raison d'y transporter des blocs que
+         *     personne ne regarde.
+         */
+        ContenuCarteOut: {
+            /** Elements Client */
+            elements_client: components["schemas"]["ElementClientCarteOut"][];
+            /** Livrables */
+            livrables: components["schemas"]["LivrableCarteOut"][];
+            /** Phases */
+            phases: components["schemas"]["PhaseCarteOut"][];
+            synthese: components["schemas"]["SyntheseCarteOut"];
+            totaux: components["schemas"]["TotauxCarteOut"];
+        };
+        /**
+         * ContenuEtudeCarteOut
+         * @description Contenu **en vigueur** de l'étude — onglet « Contenu » de la carte, en lecture seule.
+         *
+         *     `contenu: null` n'est pas une erreur : l'étude n'a pas encore de JSON d'étude.
+         */
+        ContenuEtudeCarteOut: {
+            contenu: components["schemas"]["ContenuCarteOut"] | null;
         };
         /**
          * ContexteCarteIn
@@ -7264,6 +7311,92 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    contenu_api_v1_carte_contenu_get: {
+        parameters: {
+            query: {
+                /** @description Transaction HubSpot. */
+                hubspot_deal_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContenuEtudeCarteOut"];
+                };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
             401: {

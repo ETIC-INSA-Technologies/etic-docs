@@ -1,4 +1,5 @@
 import {
+  Accordion,
   Alert,
   Button,
   Dropdown,
@@ -20,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   agirSignature,
   apercevoirSignature,
+  chargerContenu,
   chargerContexte,
   chargerDossierDrive,
   chargerPhasage,
@@ -47,6 +49,7 @@ import {
   type AnalysePhasage,
   type ApercuGeneration,
   type ApercuSignature,
+  type ContenuEtude,
   type ContexteCarte,
   type DocumentCarte,
   type DonneeManquante,
@@ -76,6 +79,7 @@ import {
 // Les hooks tournent pour de vrai ; seul le client réseau est simulé.
 vi.mock('./api/client.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/client.ts')>()),
+  chargerContenu: vi.fn(),
   chargerContexte: vi.fn(),
   chargerDossierDrive: vi.fn(),
   chargerPhasage: vi.fn(),
@@ -259,6 +263,49 @@ async function rendreEtude(rendu = rendre()) {
   return rendu;
 }
 
+/** Une phase, un livrable, un élément client — sans synthèse, dont le bloc n'apparaît pas. */
+const CONTENU: ContenuEtude = {
+  synthese: { description: null, objectifs: null, limites: null },
+  phases: [
+    {
+      numero: 1,
+      titre: 'Cadrage',
+      description: null,
+      nb_jeh: 3,
+      prix_jeh: 300,
+      prix_phase: 900,
+      semaine_debut: 1,
+      semaine_fin: 2,
+      date_debut: null,
+      date_fin: null,
+      intervenants: [],
+      offerte: false,
+      optionnelle: false,
+    },
+  ],
+  livrables: [
+    {
+      nom: 'Site',
+      fonctionnalites: null,
+      utilisation: null,
+      ressources: null,
+      format: null,
+      phase: 1,
+    },
+  ],
+  elements_client: [
+    {
+      nom: 'Charte graphique',
+      fonctionnalites: null,
+      utilisation: null,
+      ressources: null,
+      format: null,
+      phases: [1],
+    },
+  ],
+  totaux: { prix_total: 900, nb_jeh_total: 3, jeh_par_intervenant: [] },
+};
+
 function choisirOnglet(rendu: RenduCarte, onglet: string) {
   // Le type du SDK attend le gestionnaire lui-même ; l'hôte, lui, lui passe l'identifiant.
   rendu.find(Tabs).trigger('onSelectedChange', onglet as never);
@@ -342,7 +389,7 @@ describe('aiguillage d’états de la carte d’étude (NFR-06)', () => {
 });
 
 describe('carte d’étude', () => {
-  it('affiche l’étude en quatre onglets, sans lire le phasage (HUB-07)', async () => {
+  it('affiche l’étude en cinq onglets, sans lire le phasage (HUB-07)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
 
     const rendu = await rendreEtude();
@@ -350,14 +397,17 @@ describe('carte d’étude', () => {
     expect(rendu.findAll(Tab).map((tab) => tab.props.tabId)).toEqual([
       'documents',
       'intervenants',
+      'contenu',
       'phasage',
       'tresorerie',
     ]);
     expect(rendu.find(Tabs).props.selected).toBe('documents');
     rendu.findByTestId(LoadingButton, 'rafraichir-synchro');
     expect(rendu.maybeFindByTestId(Text, 'motif-actions')).toBeNull();
-    // Le phasage et les réglages en place ne sont lus qu'à l'affichage de leur onglet.
+    // Le phasage, le contenu et les réglages en place ne sont lus qu'à l'affichage de leur
+    // onglet.
     expect(chargerPhasage).not.toHaveBeenCalled();
+    expect(chargerContenu).not.toHaveBeenCalled();
     expect(lireFrais).not.toHaveBeenCalled();
     expect(lireRetribution).not.toHaveBeenCalled();
   });
@@ -516,7 +566,7 @@ describe('carte d’étude', () => {
     );
   });
 
-  it('n’a pas d’onglet Phasage pour une convention cadre (§5.6)', async () => {
+  it('n’a ni onglet Phasage ni onglet Contenu pour une convention cadre (§5.6)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({ phasage_attendu: false }),
     );
@@ -524,7 +574,66 @@ describe('carte d’étude', () => {
     const rendu = await rendreEtude();
 
     expect(rendu.maybeFind(Tab, { tabId: 'phasage' })).toBeNull();
+    expect(rendu.maybeFind(Tab, { tabId: 'contenu' })).toBeNull();
     expect(chargerPhasage).not.toHaveBeenCalled();
+  });
+
+  it('montre le contenu en vigueur à l’affichage de son onglet, blocs fermés', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerContenu).mockResolvedValue({ contenu: CONTENU });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+
+    await rendu.waitFor(() => rendu.find(Accordion, { title: 'Phases (1)' }));
+    expect(appelsPour(chargerContenu, rendu)).toBe(1);
+    expect(rendu.findAll(Accordion).map((bloc) => bloc.props.title)).toEqual([
+      'Phases (1)',
+      'Livrables (1)',
+      'Éléments à fournir par le client (1)',
+    ]);
+    expect(
+      rendu.findAll(Accordion).some((bloc) => bloc.props.defaultOpen),
+    ).toBe(false);
+
+    // Chaque affichage de l'onglet relit le contenu : un phasage a pu être appliqué entre-temps.
+    choisirOnglet(rendu, 'documents');
+    choisirOnglet(rendu, 'contenu');
+    await vi.waitFor(() => expect(appelsPour(chargerContenu, rendu)).toBe(2));
+  });
+
+  it('dit qu’aucun phasage n’est appliqué quand l’étude n’a pas de JSON', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerContenu).mockResolvedValue({ contenu: null });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+
+    await rendu.waitFor(() =>
+      rendu.find(
+        Text,
+        avecTexte(
+          'Aucune phase, aucun livrable : le phasage n’a pas encore été appliqué.',
+        ),
+      ),
+    );
+    expect(rendu.maybeFind(Accordion)).toBeNull();
+  });
+
+  it('propose de relire le contenu après un échec de lecture (NFR-06)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerContenu)
+      .mockRejectedValueOnce(erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE))
+      .mockResolvedValue({ contenu: CONTENU });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'relire-contenu'));
+    rendu.findByTestId(Button, 'relire-contenu').trigger('onClick');
+
+    await rendu.waitFor(() => rendu.find(Accordion, { title: 'Phases (1)' }));
+    expect(rendu.maybeFindByTestId(Button, 'relire-contenu')).toBeNull();
   });
 
   it('masque les écritures pendant une incohérence, et dit pourquoi (§7.1)', async () => {

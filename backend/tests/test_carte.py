@@ -22,7 +22,12 @@ from app.integrations.drive import SOUS_DOSSIER_ETUDES
 from app.models import AnalysePhasage, Document, EtudeJson
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, requetes_sql
-from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESUME, CHEMIN_CARTE_RESYNC
+from tests.conftest import (
+    CHEMIN_CARTE_CONTENU,
+    CHEMIN_CARTE_CONTEXTE,
+    CHEMIN_CARTE_RESUME,
+    CHEMIN_CARTE_RESYNC,
+)
 from tests.faux_drive import FauxServiceDrive
 
 CHEMIN_CARTE_DOSSIER_DRIVE = "/api/v1/carte/dossier-drive"
@@ -1068,6 +1073,111 @@ def test_resume_sans_droit_du_tout_ne_lit_rien(
     assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
     assert not [requete for requete in requetes if "FROM etudes" in requete]
     assert not [requete for requete in requetes if "FROM documents" in requete]
+
+
+# --- Contenu en vigueur de l'étude (onglet Contenu) -----------------------------------------
+
+
+def test_contenu_sert_phases_livrables_et_elements_client_en_vigueur(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+    respx_router,
+) -> None:
+    """Les blocs de provenance phasage du JSON d'étude, totaux calculés compris ; lus en base
+    seule, sans appel à HubSpot."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot((("C-7", ("Intervenant.e",), {}),))
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {
+            "personnes": {"intervenants": [{"hubspot_contact_id": "C-7"}]},
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Cadrage",
+                    "nb_jeh": 3,
+                    "prix_jeh": 300,
+                    "intervenants": [{"hubspot_contact_id": "C-7", "nb_jeh": 3}],
+                },
+            ],
+            "livrables": [{"nom": "Site", "phase": 1}],
+            "elements_client": [{"nom": "Charte graphique", "phases": [1]}],
+        },
+    )
+    appels_avant = respx_router.calls.call_count
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTENU, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    contenu = reponse.json()["contenu"]
+    assert [(phase["numero"], phase["titre"]) for phase in contenu["phases"]] == [(1, "Cadrage")]
+    assert contenu["phases"][0]["prix_phase"] == 900
+    assert [(livrable["nom"], livrable["phase"]) for livrable in contenu["livrables"]] == [
+        ("Site", 1)
+    ]
+    assert [(element["nom"], element["phases"]) for element in contenu["elements_client"]] == [
+        ("Charte graphique", [1])
+    ]
+    assert contenu["totaux"]["nb_jeh_total"] == 3
+    # Ni identifiant de livrable (MET-20) ni montants HubSpot : ce n'est pas un aperçu.
+    assert "id" not in contenu["livrables"][0]
+    assert "montants_hubspot" not in contenu
+    assert respx_router.calls.call_count == appels_avant
+
+
+def test_contenu_etude_sans_json_est_vide(
+    requete_carte, entetes_read, make_liaison, make_etude
+) -> None:
+    """`contenu: null` : l'étude n'a pas encore de JSON, ce n'est pas une erreur."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTENU, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() == {"contenu": None}
+
+
+def test_contenu_transaction_sans_etude_404(requete_carte, entetes_read, make_liaison) -> None:
+    """Comme `/phasage` : la carte n'ouvre l'onglet que sur une étude ; sans elle, `not_found`."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTENU, hubspot_deal_id="DEAL-SANS-ETUDE", entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 404, reponse.text
+    assert erreur(reponse)["code"] == "not_found"
+
+
+def test_contenu_sans_droit_du_tout_ne_lit_rien(
+    requete_carte, droits_carte, make_liaison, make_etude
+) -> None:
+    """AUTH-06 : sans `eticdocs.read`, 403 avant toute lecture de l'étude."""
+    droits_carte("M-1", permissions=())
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    make_etude(hubspot_deal_id="DEAL-0421")
+
+    with requetes_sql() as requetes:
+        reponse = requete_carte(CHEMIN_CARTE_CONTENU, hubspot_deal_id="DEAL-0421")
+
+    assert reponse.status_code == 403, reponse.text
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
+    assert not [requete for requete in requetes if "FROM etudes" in requete]
 
 
 # --- Dossier Drive de l'étude (INT-03) ----------------------------------------------------

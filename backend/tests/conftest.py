@@ -351,6 +351,7 @@ def entetes_carte() -> Callable[..., dict[str, str]]:
 #: Routes de la carte HubSpot — une seule définition pour toute la suite.
 CHEMIN_CARTE_CONTEXTE = "/api/v1/carte/contexte"
 CHEMIN_CARTE_RESUME = "/api/v1/carte/resume"
+CHEMIN_CARTE_CONTENU = "/api/v1/carte/contenu"
 CHEMIN_CARTE_RESYNC = "/api/v1/carte/resynchroniser"
 CHEMIN_CARTE_CORRIGER = "/api/v1/carte/corriger"
 CHEMIN_CARTE_ETUDES = "/api/v1/carte/etudes"

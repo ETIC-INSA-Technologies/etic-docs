@@ -19,7 +19,8 @@ import type {
 } from '../api/types.ts';
 import type { DrapeauxEcriture } from '../drapeaux.ts';
 
-export type Onglet = 'documents' | 'intervenants' | 'phasage' | 'tresorerie';
+export type Onglet =
+  'documents' | 'intervenants' | 'contenu' | 'phasage' | 'tresorerie';
 
 export interface ValeurEtude extends Omit<DrapeauxEcriture, 'peutEcrire'> {
   /** Transaction affichée : la génération et l'export ne connaissent que HubSpot. */

@@ -57,6 +57,7 @@ from app.schemas.carte import (
     AnalyseCarteOut,
     CarteContexteOut,
     CarteDocumentsOut,
+    ContenuEtudeCarteOut,
     ContexteCarteIn,
     CorrectionOut,
     CorrectionPhasageCarteIn,
@@ -72,6 +73,7 @@ from app.schemas.carte import (
     RepartitionCarteIn,
     ResumeCarteOut,
     analyse_carte_out,
+    contenu_carte_out,
 )
 from app.schemas.etude import DocumentCarteIn, IdentifiantTransaction, TransactionHubSpotIn
 from app.schemas.frais import FraisCarteIn, FraisCarteLectureIn, FraisOut
@@ -799,6 +801,31 @@ def _correction_proposee(
     if correction is None:
         raise conflict(MESSAGE_SANS_CORRECTION, hubspot_deal_id=hubspot_deal_id)
     return etude, correction
+
+
+def _contenu_out(db: Session, hubspot_deal_id: str) -> ContenuEtudeCarteOut:
+    etude = _etude_de(db, hubspot_deal_id)
+    ligne = etudes_json.chercher(db, etude.id)
+    if ligne is None:
+        return ContenuEtudeCarteOut(contenu=None)
+    return ContenuEtudeCarteOut(contenu=contenu_carte_out(etudes_json.modele_valide(ligne)))
+
+
+@router.get("/contenu", summary="Phases, livrables et éléments client de l'étude (onglet Contenu)")
+async def contenu(
+    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+) -> ContenuEtudeCarteOut:
+    """Contenu **en vigueur** du JSON d'étude : synthèse, phases, livrables, éléments à fournir
+    par le client et totaux — ce que l'aperçu d'une analyse montre avant application.
+
+    **Lecture** en base seule, `eticdocs.read` suffit. Route distincte de `/contexte` : ces
+    blocs pèsent, et la carte ne les lit qu'à l'affichage de son onglet Contenu.
+    """
+    _exiger(principal, PERMISSION_READ)
+    with chronometrage.mesurer(request, "lecture"):
+        sortie = await run_in_threadpool(_contenu_out, db, hubspot_deal_id)
+    chronometrage.publier(request, response, route="contenu")
+    return sortie
 
 
 # --- Phasage technique (HUB-07, §5.6) -------------------------------------------------------

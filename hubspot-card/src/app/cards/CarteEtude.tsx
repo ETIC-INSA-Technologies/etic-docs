@@ -3,9 +3,10 @@
  * §7.1, §15.31). Point d'entrée déclaré dans `etic-docs-etude-hsmeta.json`.
  *
  * Elle porte **toutes** les actions de l'étude : l'en-tête (HUB-04, HUB-05), le bandeau des
- * incohérences et sa correction (§5.1.1), puis quatre onglets — Documents (HUB-01, HUB-08,
- * HUB-10, MET-20), Intervenants (HUB-03, HUB-09, HUB-12), Phasage (HUB-07) et Trésorerie (HUB-02,
- * HUB-11). Une action interdite est masquée, l'en-tête dit pourquoi.
+ * incohérences et sa correction (§5.1.1), puis cinq onglets — Documents (HUB-01, HUB-08,
+ * HUB-10, MET-20), Intervenants (HUB-03, HUB-09, HUB-12), Contenu (lecture seule), Phasage
+ * (HUB-07) et Trésorerie (HUB-02, HUB-11). Une action interdite est masquée, l'en-tête dit
+ * pourquoi.
  *
  * Mêmes contraintes que la carte de droite (`CarteResume.tsx`) : composants du SDK
  * seuls (CHA-02), appels par `hubspot.fetch()` seuls (`api/client.ts`, AUTH-03), un rendu explicite

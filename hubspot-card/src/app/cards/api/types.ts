@@ -1246,6 +1246,23 @@ export interface EtatPhasage {
 }
 
 /**
+ * Contenu **en vigueur** de l'étude (`ContenuCarteOut`) : les mêmes blocs que l'aperçu d'une
+ * analyse, lus dans le JSON d'étude. Onglet « Contenu », en lecture seule.
+ */
+export interface ContenuEtude {
+  synthese: SyntheseApercu;
+  phases: PhaseApercu[];
+  livrables: LivrableApercu[];
+  elements_client: ElementClientApercu[];
+  totaux: TotauxApercu;
+}
+
+/** Réponse de `GET /carte/contenu` (`ContenuEtudeCarteOut`) ; `null` : l'étude n'a pas de JSON. */
+export interface ContenuEtudeCarte {
+  contenu: ContenuEtude | null;
+}
+
+/**
  * Lien de dépôt du phasage (`LienDepotOut`, AUTH-09) : **usage unique**, courte durée. Le PDF
  * ne passe pas par la carte (`hubspot.fetch` plafonne à 1 Mo, §4.5) mais par cette page, ouverte
  * dans une fenêtre HubSpot.
