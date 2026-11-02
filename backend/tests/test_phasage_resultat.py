@@ -2,11 +2,11 @@
 
 Tests **unitaires** du module pur : ce sont les règles que le reste du parcours suppose
 acquises. Depuis l'amendement du 2026-10-05, un phasage ne dit ni le prix du JEH ni qui fait
-quoi : l'analyse les complète depuis la transaction. Trois règles décident du sort d'un phasage
-entier, et sont fixées ici :
+quoi : l'analyse les complète. Trois règles décident du sort d'un phasage entier, et sont
+fixées ici :
 
-- le **prix du JEH** se déduit de la transaction, et seulement d'elle — indéterminable, c'est un
-  écart, jamais un zéro ;
+- le **prix du JEH** d'une phase qui n'en écrit pas est le prix par défaut des paramètres —
+  jamais un écart, toujours signalé ;
 - les **intervenants** sont les contacts « Intervenant.e » : un seul réalise tous les JEH,
   plusieurs exigent une répartition saisie, juste à la phase près ;
 - ce que l'analyse complète elle-même n'est **pas un manque** du document.
@@ -16,19 +16,14 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.constants import (
-    ECART_AUCUN_INTERVENANT,
-    ECART_PRIX_JEH_INDETERMINE,
-    ECART_REPARTITION_A_SAISIR,
-)
+from app.core.constants import ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAISIR
 from app.core.errors import AppError
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.etude_json import IntervenantPhase
 from app.schemas.etude_json.v5 import intervenants_ecrits
 from app.schemas.extraction_phasage import ExtractionPhasage
-from app.services import coherence_json, phasage_resultat
+from app.services import phasage_resultat
 from tests.phasage_exemples import (
-    PROPRIETES_CONCORDANTES,
     REPARTITION_JEANNE_PAUL,
     extraction_complete,
     extraction_lacunaire,
@@ -61,78 +56,52 @@ def _codes(ecarts) -> list[str]:
     return [ecart["ecart"] for ecart in ecarts]
 
 
-# --- Prix du JEH de la transaction ---------------------------------------------------------
+#: Prix du JEH par défaut des paramètres, tel que le contrôle le lit (ADM-04).
+PRIX_DEFAUT = 450.0
 
 
-@pytest.mark.parametrize(
-    ("proprietes", "attendu"),
-    [
-        pytest.param({"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}, 320.0, id="total"),
-        pytest.param(
-            {
-                "nombre_de_jeh": "14",
-                "amount": "7140",
-                "frais_de_gestion": "700",
-                "eco_participation": "140",
-            },
-            450.0,
-            id="montant_moins_frais",
-        ),
-        pytest.param(
-            {
-                "nombre_de_jeh": "9.0",
-                "amount": "4050",
-                "frais_de_gestion": "0",
-                "eco_participation": "0",
-            },
-            450.0,
-            id="frais_negocies_a_zero",
-        ),
-        pytest.param({"nombre_de_jeh": "4", "total_signe_sans_frais": "1350"}, 337.5, id="cents"),
-    ],
-)
-def test_pha04_le_prix_du_jeh_se_deduit_de_la_transaction(proprietes, attendu):
-    """PHA-04 : prix des phases (total signé, à défaut montant moins frais) / nombre de JEH."""
-    assert coherence_json.prix_jeh_transaction(proprietes) == attendu
+def _completer(extraction, contacts, saisie):
+    return phasage_resultat.completer(extraction, contacts, saisie, prix_jeh_defaut=PRIX_DEFAUT)
 
 
-@pytest.mark.parametrize(
-    "proprietes",
-    [
-        pytest.param({"total_signe_sans_frais": "6400"}, id="sans_nombre_de_jeh"),
-        pytest.param({"nombre_de_jeh": "0", "total_signe_sans_frais": "6400"}, id="zero_jeh"),
-        pytest.param(
-            {"nombre_de_jeh": "14", "amount": "7140", "frais_de_gestion": "700"},
-            id="eco_participation_absente",
-        ),
-        pytest.param({"nombre_de_jeh": "14", "amount": "abc"}, id="montant_illisible"),
-    ],
-)
-def test_pha04_un_prix_du_jeh_indeductible_n_est_pas_invente(proprietes):
-    """Une propriété absente n'est pas un zéro : rien ne se déduit, rien n'est inventé."""
-    assert coherence_json.prix_jeh_transaction(proprietes) is None
+# --- Prix du JEH par défaut -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("proprietes", "manquantes"),
-    [
-        pytest.param({"total_signe_sans_frais": "6400"}, ["nombre_de_jeh"], id="jeh"),
-        pytest.param(
-            {"nombre_de_jeh": "0", "amount": "abc"},
-            ["nombre_de_jeh", "total_signe_sans_frais"],
-            id="les_deux",
-        ),
-        pytest.param(
-            {"nombre_de_jeh": "14", "amount": "7140", "frais_de_gestion": "700"},
-            ["total_signe_sans_frais"],
-            id="eco_participation_absente",
-        ),
-        pytest.param({"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}, [], id="aucune"),
-    ],
-)
-def test_pha04_l_ecart_de_prix_nomme_les_proprietes_a_renseigner(proprietes, manquantes):
-    """La consigne de l'écart cite ce qu'il faut renseigner, pas « JEH, montant ou frais »."""
-    assert coherence_json.proprietes_prix_jeh_manquantes(proprietes) == manquantes
+def test_pha04_une_phase_sans_prix_prend_le_prix_par_defaut_sans_ecart():
+    """Le phasage ne donne pas le prix : le prix par défaut le remplace, jamais un écart — et
+    l'avertissement nomme les phases qui l'ont reçu."""
+    extraction = _extraction()
+
+    complement, ecarts = _completer(extraction, [JEANNE], None)
+
+    assert ecarts == []
+    assert complement.prix_jeh == PRIX_DEFAUT
+    blocs = phasage_resultat.blocs_phasage(extraction, complement)
+    assert [phase["prix_jeh"] for phase in blocs["phases"]] == [PRIX_DEFAUT, PRIX_DEFAUT]
+    assert phasage_resultat.prix_par_defaut(extraction, complement) == (
+        phasage_resultat.PrixParDefaut(PRIX_DEFAUT, [1, 2])
+    )
+
+
+def test_pha04_le_prix_ecrit_par_le_document_n_est_pas_signale():
+    """Une phase qui écrit son prix le garde, et sort de l'avertissement ; toutes chiffrées, il
+    n'y a rien à signaler."""
+    fiche = extraction_complete()
+    fiche["phases"][0]["prix_jeh"] = 400.0
+    extraction = _extraction(fiche)
+    complement, _ = _completer(extraction, [JEANNE], None)
+
+    assert phasage_resultat.prix_par_defaut(extraction, complement) == (
+        phasage_resultat.PrixParDefaut(PRIX_DEFAUT, [2])
+    )
+
+    fiche["phases"][1]["prix_jeh"] = 380.0
+    assert phasage_resultat.prix_par_defaut(_extraction(fiche), complement) is None
+
+
+def test_pha04_sans_complement_aucun_avertissement():
+    """Pas de complément (contrôle pas encore fait) : rien à dire du prix."""
+    assert phasage_resultat.prix_par_defaut(_extraction(), None) is None
 
 
 # --- Complément : intervenants et répartition ----------------------------------------------
@@ -140,20 +109,16 @@ def test_pha04_l_ecart_de_prix_nomme_les_proprietes_a_renseigner(proprietes, man
 
 def test_pha04_un_seul_intervenant_realise_tous_les_jeh_sans_saisie():
     """CA de PHA-04 : un seul contact « Intervenant.e » → prête, tous les JEH à lui."""
-    complement, ecarts = phasage_resultat.completer(
-        _extraction(), PROPRIETES_CONCORDANTES, [JEANNE], None
-    )
+    complement, ecarts = _completer(_extraction(), [JEANNE], None)
 
     assert ecarts == []
-    assert complement.prix_jeh == 320.0
+    assert complement.prix_jeh == PRIX_DEFAUT
     assert complement.repartition == [[_jeh("C-1", 8)], [_jeh("C-1", 12)]]
 
 
 def test_pha04_une_transaction_sans_intervenant_est_un_ecart():
     """CA de PHA-04 : aucun contact « Intervenant.e » → en attente, écart nommé."""
-    complement, ecarts = phasage_resultat.completer(
-        _extraction(), PROPRIETES_CONCORDANTES, [], None
-    )
+    complement, ecarts = _completer(_extraction(), [], None)
 
     assert _codes(ecarts) == [ECART_AUCUN_INTERVENANT]
     assert complement.repartition is None
@@ -163,16 +128,14 @@ def test_met03_un_contact_client_n_est_pas_un_intervenant():
     """MET-03, §5.2 : `signataire` désigne le **client** — le compter serait un bug de rôle."""
     client = _contact("C-9", libelle="Client.e")
 
-    _, ecarts = phasage_resultat.completer(_extraction(), PROPRIETES_CONCORDANTES, [client], None)
+    _, ecarts = _completer(_extraction(), [client], None)
 
     assert _codes(ecarts) == [ECART_AUCUN_INTERVENANT]
 
 
 def test_pha04_plusieurs_intervenants_attendent_la_repartition():
     """CA de PHA-04 : deux intervenants associés → en attente de la répartition."""
-    complement, ecarts = phasage_resultat.completer(
-        _extraction(), PROPRIETES_CONCORDANTES, [JEANNE, PAUL], None
-    )
+    complement, ecarts = _completer(_extraction(), [JEANNE, PAUL], None)
 
     assert _codes(ecarts) == [ECART_REPARTITION_A_SAISIR]
     assert complement.intervenants == ("C-1", "C-2")
@@ -183,9 +146,7 @@ def test_pha05_une_repartition_saisie_juste_s_applique_sans_les_zeros():
     """PHA-05 : la saisie s'applique telle que saisie ; un intervenant à zéro JEH ne figure pas
     sur la phase écrite — le schéma du JSON d'étude, seul juge, l'en retire."""
     extraction = _extraction()
-    complement, ecarts = phasage_resultat.completer(
-        extraction, PROPRIETES_CONCORDANTES, [JEANNE, PAUL], _saisie()
-    )
+    complement, ecarts = _completer(extraction, [JEANNE, PAUL], _saisie())
 
     assert ecarts == []
     assert complement.repartition == _saisie()
@@ -200,9 +161,7 @@ def test_pha04_une_saisie_citant_un_contact_desassocie_est_a_revoir():
     """Paul n'est plus intervenant depuis la saisie : elle ne vaut plus, sans rien inventer."""
     autre = _contact("C-3")
 
-    complement, ecarts = phasage_resultat.completer(
-        _extraction(), PROPRIETES_CONCORDANTES, [JEANNE, autre], _saisie()
-    )
+    complement, ecarts = _completer(_extraction(), [JEANNE, autre], _saisie())
 
     assert _codes(ecarts) == [ECART_REPARTITION_A_SAISIR]
     assert complement.repartition is None
@@ -226,9 +185,7 @@ def test_pha04_un_contact_desassocie_a_zero_jeh_ne_remet_pas_la_saisie_en_cause(
         ]
     )
 
-    complement, ecarts = phasage_resultat.completer(
-        _extraction(), PROPRIETES_CONCORDANTES, [JEANNE, PAUL], saisie
-    )
+    complement, ecarts = _completer(_extraction(), [JEANNE, PAUL], saisie)
 
     assert ecarts == []
     assert complement.repartition == saisie
@@ -245,9 +202,7 @@ def test_pha05_une_saisie_qui_omet_un_intervenant_ajoute_est_a_revoir():
         ]
     )
 
-    complement, ecarts = phasage_resultat.completer(
-        _extraction(), PROPRIETES_CONCORDANTES, [JEANNE, PAUL], saisie
-    )
+    complement, ecarts = _completer(_extraction(), [JEANNE, PAUL], saisie)
 
     assert _codes(ecarts) == [ECART_REPARTITION_A_SAISIR]
     assert ecarts[0]["valeurs"]["etic_docs"] == phasage_resultat.REPARTITION_INTERVENANT_OMIS
@@ -343,30 +298,9 @@ def test_pha04_une_saisie_qui_ne_tombe_plus_juste_le_dit():
     fiche = extraction_complete()
     fiche["phases"][0]["nb_jeh"] = 9
 
-    _, ecarts = phasage_resultat.completer(
-        _extraction(fiche), PROPRIETES_CONCORDANTES, [JEANNE, PAUL], _saisie()
-    )
+    _, ecarts = _completer(_extraction(fiche), [JEANNE, PAUL], _saisie())
 
     assert ecarts[0]["valeurs"]["etic_docs"] == phasage_resultat.REPARTITION_PHASES
-
-
-def test_pha04_un_prix_absent_partout_est_un_ecart():
-    """Ni le document ni la transaction ne donnent le prix : écart, pas un devis à 0 €."""
-    _, ecarts = phasage_resultat.completer(_extraction(), {"nombre_de_jeh": "20"}, [JEANNE], None)
-
-    assert _codes(ecarts) == [ECART_PRIX_JEH_INDETERMINE]
-    assert ecarts[0]["valeurs"]["hubspot"] == ["total_signe_sans_frais"]
-
-
-def test_pha04_le_prix_ecrit_par_le_document_suffit():
-    """Un document qui écrit son prix n'a pas besoin de celui de la transaction."""
-    fiche = extraction_complete()
-    for phase in fiche["phases"]:
-        phase["prix_jeh"] = 320.0
-
-    _, ecarts = phasage_resultat.completer(_extraction(fiche), {}, [JEANNE], None)
-
-    assert ecarts == []
 
 
 @pytest.mark.parametrize(
@@ -418,9 +352,7 @@ def test_pha05_la_phase_fautive_est_nommee_par_son_numero():
 def test_le_complement_se_relit_tel_qu_il_a_ete_range():
     """Le complément conservé sert l'aperçu sans HubSpot (NFR-10) : il doit se relire à
     l'identique."""
-    complement, _ = phasage_resultat.completer(
-        _extraction(), PROPRIETES_CONCORDANTES, [JEANNE, PAUL], _saisie()
-    )
+    complement, _ = _completer(_extraction(), [JEANNE, PAUL], _saisie())
 
     relu = phasage_resultat.Complement.depuis_persiste(complement.persiste())
 
@@ -490,17 +422,15 @@ def test_pha02_ce_que_l_analyse_complete_n_est_pas_un_manque_du_document():
 
 
 def test_pha06_les_blocs_recopient_le_resultat_complete():
-    """PHA-06 : le document, complété du prix de la transaction et des intervenants."""
+    """PHA-06 : le document, complété du prix par défaut et des intervenants."""
     extraction = _extraction()
-    complement, _ = phasage_resultat.completer(
-        extraction, PROPRIETES_CONCORDANTES, [JEANNE, PAUL], _saisie()
-    )
+    complement, _ = _completer(extraction, [JEANNE, PAUL], _saisie())
 
     blocs = phasage_resultat.blocs_phasage(extraction, complement)
 
     assert set(blocs) == {"synthese", "phases", "livrables", "elements_client"}
     premiere = blocs["phases"][0]
-    assert premiere["prix_jeh"] == 320.0
+    assert premiere["prix_jeh"] == PRIX_DEFAUT
     assert (premiere["semaine_debut"], premiere["semaine_fin"]) == (1, 4)
     assert premiere["intervenants"] == [
         {"hubspot_contact_id": "C-1", "nb_jeh": 5},
@@ -510,16 +440,16 @@ def test_pha06_les_blocs_recopient_le_resultat_complete():
     assert blocs["livrables"][0]["nom"] == "Site vitrine"
 
 
-def test_pha06_le_prix_ecrit_par_le_document_prime_sur_celui_de_la_transaction():
-    """Le document fait foi sur ce qu'il écrit ; le contrôle du prix total dira s'il diverge."""
+def test_pha06_le_prix_ecrit_par_le_document_prime_sur_le_prix_par_defaut():
+    """Le document fait foi sur ce qu'il écrit ; le prix par défaut ne comble que les vides."""
     fiche = extraction_complete()
     fiche["phases"][0]["prix_jeh"] = 400.0
     extraction = _extraction(fiche)
-    complement, _ = phasage_resultat.completer(extraction, PROPRIETES_CONCORDANTES, [JEANNE], None)
+    complement, _ = _completer(extraction, [JEANNE], None)
 
     blocs = phasage_resultat.blocs_phasage(extraction, complement)
 
-    assert [phase["prix_jeh"] for phase in blocs["phases"]] == [400.0, 320.0]
+    assert [phase["prix_jeh"] for phase in blocs["phases"]] == [400.0, PRIX_DEFAUT]
 
 
 # --- Correction des phases et des livrables (PHA-06, GEN-17) --------------------------------
@@ -565,6 +495,16 @@ def test_pha05_un_seul_intervenant_recoit_les_jeh_d_une_phase_renvoyee_sans_repa
     # Corrigée à sa place : numéro et prix du JEH restent ceux de la phase.
     assert (phase["numero"], phase["prix_jeh"], phase["nb_jeh"]) == (1, 410.0, 5)
     assert phase["intervenants"] == [{"hubspot_contact_id": "C-1", "nb_jeh": 5}]
+
+
+def test_gen17_la_fenetre_de_generation_ne_corrige_pas_le_prix_du_jeh():
+    """Le prix du JEH ne se corrige que dans l'aperçu d'une analyse (PHA-04) : envoyé à la
+    fenêtre de génération, il est ignoré."""
+    corrigees = phasage_resultat.appliquer_corrections(
+        _EN_PLACE, phases=[{**_phase_corrigee(5, []), "prix_jeh": None}], livrables=None
+    )
+
+    assert corrigees["phases"][0]["prix_jeh"] == 410.0
 
 
 @pytest.mark.parametrize("intervenants", [(), ("C-1", "C-2")])

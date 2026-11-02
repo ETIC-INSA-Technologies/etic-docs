@@ -180,8 +180,8 @@ class PhaseExtraite(_Bloc):
             "écrit. Ne jamais le déduire d'un total d'étude ni d'une somme d'autres phases."
         ),
     )
-    #: Prix unitaire du JEH, en euros — souvent absent : celui de la transaction le remplace
-    #: (PHA-04), et son absence n'est pas un manque.
+    #: Prix unitaire du JEH, en euros — souvent absent : le prix par défaut des paramètres le
+    #: remplace (PHA-04, ADM-04), et son absence n'est pas un manque.
     prix_jeh: float | None = Field(
         ge=0,
         description=(
@@ -422,8 +422,8 @@ class ExtractionPhasage(ResultatExtraction):
 
 
 #: Champs d'une phase dont l'absence du document n'est pas un manque : ce que l'analyse complète
-#: depuis la transaction (PHA-04), et les marques offerte et optionnelle — une phase qui n'en
-#: porte aucune est une phase facturée ordinaire (GEN-16).
+#: (PHA-04) — prix du JEH par défaut, intervenants de la transaction —, et les marques offerte
+#: et optionnelle — une phase qui n'en porte aucune est une phase facturée ordinaire (GEN-16).
 CHAMPS_COMPLETES: Final[tuple[str, ...]] = ("prix_jeh", "intervenants", "offerte", "optionnelle")
 
 #: Chemin d'un champ de phase dans un manque : `phases[2].prix_jeh`, `phases[0].intervenants[1]`.

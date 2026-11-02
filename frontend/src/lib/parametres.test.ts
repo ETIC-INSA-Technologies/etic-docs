@@ -10,9 +10,10 @@ import {
   cleParametreValide,
   formeCanonique,
   modeleIaValide,
-  pourcentageArrondi,
-  pourcentageDepuisValeur,
+  arrondiAuCentieme,
+  nombreAuCentieme,
   pourcentageValide,
+  prixJehValide,
 } from "./parametres";
 
 describe("validation d'une clé de paramètre", () => {
@@ -68,17 +69,17 @@ describe("pourcentages de frais par défaut (ADM-04, §5.4.4)", () => {
   });
 
   it("arrondit au centième ce qui part au serveur", () => {
-    expect(pourcentageArrondi(15)).toBe(15);
-    expect(pourcentageArrondi(2.556)).toBe(2.56);
-    expect(pourcentageArrondi(0.1 + 0.2)).toBe(0.3);
+    expect(arrondiAuCentieme(15)).toBe(15);
+    expect(arrondiAuCentieme(2.556)).toBe(2.56);
+    expect(arrondiAuCentieme(0.1 + 0.2)).toBe(0.3);
   });
 
   it("affiche la valeur enregistrée à la française, vide si ce n'est pas un nombre", () => {
-    expect(pourcentageDepuisValeur(15)).toBe("15");
-    expect(pourcentageDepuisValeur(2.5)).toBe("2,5");
-    expect(pourcentageDepuisValeur(0)).toBe("0");
+    expect(nombreAuCentieme(15)).toBe("15");
+    expect(nombreAuCentieme(2.5)).toBe("2,5");
+    expect(nombreAuCentieme(0)).toBe("0");
     for (const valeur of [null, undefined, "15 %", {}, Number.NaN]) {
-      expect(pourcentageDepuisValeur(valeur)).toBe("");
+      expect(nombreAuCentieme(valeur)).toBe("");
     }
   });
 });
@@ -91,6 +92,23 @@ describe("durée de recette par défaut (ADM-04, GEN-13)", () => {
     for (const semaines of [0, -1, 1.5, 53, Number.NaN]) {
       expect(dureeRecetteValide(semaines), String(semaines)).toBe(false);
     }
+  });
+});
+
+describe("prix du JEH par défaut (ADM-04, PHA-04)", () => {
+  it("accepte de plus de 0 à 5000 €, une fois arrondi au centime, comme le serveur", () => {
+    for (const prix of [0.01, 450, 412.5, 5000, 5000.004]) {
+      expect(prixJehValide(prix), String(prix)).toBe(true);
+    }
+    for (const prix of [0, 0.004, -1, 5000.01, Number.NaN]) {
+      expect(prixJehValide(prix), String(prix)).toBe(false);
+    }
+  });
+
+  it("arrondit au centime et affiche à la française", () => {
+    expect(arrondiAuCentieme(412.506)).toBe(412.51);
+    expect(nombreAuCentieme(412.5)).toBe("412,5");
+    expect(nombreAuCentieme("450")).toBe("");
   });
 });
 

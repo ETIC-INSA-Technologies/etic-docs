@@ -40,6 +40,7 @@ from app.core.constants import (
     DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
     DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
     DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
+    PRIX_JEH_MAXIMUM,
 )
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, invalid_request, not_found
@@ -50,6 +51,7 @@ from app.schemas.etude_json.v5 import (
     POURCENTAGE_ACOMPTE_MAXIMUM,
     POURCENTAGE_ACOMPTE_MINIMUM,
     pourcentage_acompte_admis,
+    prix_jeh_admis,
 )
 from app.services import audit
 
@@ -60,16 +62,25 @@ logger = logging.getLogger(__name__)
 CLE_SEUIL_FRAICHEUR_HEURES: Final[str] = "seuil.fraicheur_heures"
 
 #: Pourcentages par défaut des frais de gestion et de l'éco-participation (ADM-04, §5.4.4),
-#: **du prix total signé** de l'étude, frais compris : 15 pour 15 %. Les frais sont des
-#: **montants** en euros, portés par la transaction HubSpot ; ces pourcentages ne font que
-#: pré-remplir sur la carte la saisie d'un frais absent, jamais appliqués d'eux-mêmes
-#: (décision §15.39). Lus par
+#: **du montant total** de l'étude, frais compris : 15 pour 15 %. Les frais sont des
+#: **montants** en euros, portés par la transaction HubSpot ; ces pourcentages sont la règle
+#: d'un frais sans règle enregistrée que la transaction ne porte pas, appliquée d'elle-même à
+#: l'import du phasage et pré-remplie dans la saisie de la carte (décision §15.39). Lus par
 #: `pourcentage_frais_gestion_defaut` et `pourcentage_eco_participation_defaut`, avec repli sur
 #: les valeurs usuelles ci-dessous — que le seed pose pour qu'elles soient visibles.
 CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[str] = "pourcentage.frais_gestion_defaut"
 CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[str] = "pourcentage.eco_participation_defaut"
 POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[float] = 15.0
 POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[float] = 3.0
+
+#: Prix unitaire du JEH par défaut, en euros (ADM-04, PHA-04) : celui d'une phase dont le
+#: phasage ne donne pas le prix — la colonne est souvent vide. Strictement positif, au centime,
+#: au plus `PRIX_JEH_MAXIMUM` (`prix_jeh_valide`). Lu par `prix_jeh_defaut` au moment où
+#: l'analyse établit son complément, repli sur 450 € : la médiane des prix unitaires des lignes
+#: de produit de phase du portail depuis 09/2025. L'analyse dit à l'écran quelles phases l'ont
+#: reçu (`phasage_resultat.prix_par_defaut`).
+CLE_PRIX_JEH_DEFAUT: Final[str] = "montant.prix_jeh_defaut"
+PRIX_JEH_DEFAUT: Final[float] = 450.0
 
 #: Durées de la recette d'un livrable, en semaines (ADM-04, GEN-13, décision du 2026-10-20) :
 #: celle d'un livrable **intermédiaire**, 1 semaine, et celle d'un livrable **final** — rattaché à
@@ -200,7 +211,7 @@ def _valider_seuil_fraicheur(cle: str, valeur: Any) -> None:
 def pourcentage_valide(valeur: Any) -> bool:
     """Pourcentage fini, de 0 inclus à 100 exclu. `True` n'est pas un nombre ici.
 
-    100 % est exclu : des frais égaux au prix total signé ne laisseraient rien aux phases, et
+    100 % est exclu : des frais égaux au montant total ne laisseraient rien aux phases, et
     le calcul du montant (`coherence_json.montants_frais`) n'aurait pas de solution.
     """
     return (
@@ -243,6 +254,32 @@ def _valider_pourcentage_acompte(cle: str, valeur: Any) -> None:
             cle=cle,
             minimum=POURCENTAGE_ACOMPTE_MINIMUM,
             maximum=POURCENTAGE_ACOMPTE_MAXIMUM,
+        )
+
+
+def prix_jeh_valide(valeur: Any) -> bool:
+    """Prix du JEH en euros (`schemas/etude_json/v5.py::prix_jeh_admis`) : strictement positif,
+    au centime, au plus `PRIX_JEH_MAXIMUM`. `True` n'est pas un nombre ici."""
+    return (
+        isinstance(valeur, (int, float))
+        and not isinstance(valeur, bool)
+        and math.isfinite(valeur)
+        and prix_jeh_admis(valeur)
+    )
+
+
+def _valider_prix_jeh(cle: str, valeur: Any) -> None:
+    """Un prix nul ferait des phases gratuites sans le dire : une phase offerte se marque
+    offerte (GEN-16). Au-delà du maximum, c'est une faute de frappe, pas un prix."""
+    if not prix_jeh_valide(valeur):
+        raise champ_refuse(
+            "valeur",
+            f"Le prix du JEH est un montant en euros, au centime, de plus de 0 à "
+            f"{PRIX_JEH_MAXIMUM:g} : 450 pour 450 €.",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
+            minimum_exclu=0,
+            maximum=PRIX_JEH_MAXIMUM,
         )
 
 
@@ -391,6 +428,7 @@ _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
     CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: _valider_pourcentage,
     CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: _valider_pourcentage,
     CLE_POURCENTAGE_ACOMPTE_DEFAUT: _valider_pourcentage_acompte,
+    CLE_PRIX_JEH_DEFAUT: _valider_prix_jeh,
     CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES: _valider_duree_recette,
     CLE_DUREE_RECETTE_FINALE_SEMAINES: _valider_duree_recette,
     CLE_DELAI_VALIDITE_PROPOSITION_JOURS: _valider_delai_validite,
@@ -491,7 +529,7 @@ def _reglage(db: Session, cle: str, lus: Lus) -> Any:
     return valeur(db, cle) if lus is None else lus.get(cle)
 
 
-def _pourcentage_defaut(
+def _reel_regle(
     db: Session,
     cle: str,
     repli: float,
@@ -499,7 +537,8 @@ def _pourcentage_defaut(
     *,
     admis: Callable[[Any], bool] = pourcentage_valide,
 ) -> float:
-    """Pourcentage réglé pour `cle`, ou `repli` s'il n'est pas réglé.
+    """Réglage réel de `cle` — un pourcentage par défaut, un prix —, ou `repli` s'il n'est pas
+    réglé.
 
     Une valeur non admise (`admis`, la règle que valide l'écriture) est refusée à l'écriture ;
     il ne peut en subsister qu'une écrite hors API. Elle est ignorée et journalisée plutôt
@@ -509,21 +548,23 @@ def _pourcentage_defaut(
     if reglage is None:
         return repli
     if not admis(reglage):
-        logger.warning("pourcentage par défaut non admis, repli", extra={"cle": cle})
+        logger.warning("réglage réel non admis, repli", extra={"cle": cle})
         return repli
     return float(reglage)
 
 
 def pourcentage_frais_gestion_defaut(db: Session, *, lus: Lus = None) -> float:
-    """Frais de gestion par défaut, en % du prix total signé (15.0 = 15 %) — §5.4.4."""
-    return _pourcentage_defaut(
+    """Frais de gestion par défaut, en % du montant total, frais compris (15.0 = 15 %) : la
+    règle des frais de gestion sans règle enregistrée ni montant dans HubSpot — §15.39."""
+    return _reel_regle(
         db, CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, POURCENTAGE_FRAIS_GESTION_DEFAUT, lus
     )
 
 
 def pourcentage_eco_participation_defaut(db: Session, *, lus: Lus = None) -> float:
-    """Éco-participation par défaut, en % du prix total signé (3.0 = 3 %) — §5.4.4."""
-    return _pourcentage_defaut(
+    """Éco-participation par défaut, en % du montant total, frais compris (3.0 = 3 %) : la
+    règle de l'éco-participation sans règle enregistrée ni montant dans HubSpot — §15.39."""
+    return _reel_regle(
         db, CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT, POURCENTAGE_ECO_PARTICIPATION_DEFAUT, lus
     )
 
@@ -531,13 +572,19 @@ def pourcentage_eco_participation_defaut(db: Session, *, lus: Lus = None) -> flo
 def pourcentage_acompte_defaut(db: Session, *, lus: Lus = None) -> float:
     """Acompte proposé par défaut, en % du montant total HT de l'étude (30.0 = 30 %) — GEN-18 :
     de 1 à 99, au centième (`pourcentage_acompte_valide`)."""
-    return _pourcentage_defaut(
+    return _reel_regle(
         db,
         CLE_POURCENTAGE_ACOMPTE_DEFAUT,
         POURCENTAGE_ACOMPTE_DEFAUT,
         lus,
         admis=pourcentage_acompte_valide,
     )
+
+
+def prix_jeh_defaut(db: Session, *, lus: Lus = None) -> float:
+    """Prix du JEH par défaut, en euros (450.0 = 450 €) — celui d'une phase dont le phasage ne
+    donne pas le prix (PHA-04) : strictement positif, au centime (`prix_jeh_valide`)."""
+    return _reel_regle(db, CLE_PRIX_JEH_DEFAUT, PRIX_JEH_DEFAUT, lus, admis=prix_jeh_valide)
 
 
 def _entier_regle(

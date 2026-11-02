@@ -5,9 +5,11 @@ transformer un `ExtractionPhasage` (ce que l'IA a rendu — `schemas/extraction_
 trois choses, à partir de la transaction et de ses contacts que l'appelant lui passe :
 
 1. un **complément** de ce qu'un phasage n'écrit pas (amendement du 2026-10-05) : le prix du
-   JEH, tiré de la transaction quand le document ne le donne pas, et les intervenants de chaque
-   phase avec leurs JEH, pris parmi les contacts « Intervenant.e » de la transaction — tous les
-   JEH à l'unique intervenant, ou la répartition saisie par l'utilisateur s'ils sont plusieurs ;
+   JEH par défaut des paramètres (ADM-04), pour les phases dont le document ne donne pas le
+   prix — le phasage alimente la transaction, il n'en tire pas son prix —, et les intervenants
+   de chaque phase avec leurs JEH, pris parmi les contacts « Intervenant.e » de la transaction —
+   tous les JEH à l'unique intervenant, ou la répartition saisie par l'utilisateur s'ils sont
+   plusieurs ;
 2. les **blocs de provenance phasage** du JSON d'étude (§5.4) — synthèse, phases, livrables,
    éléments client — prêts à être fusionnés dans un payload ;
 3. les **écarts** avec la transaction, qui mettent l'analyse en attente (PHA-04).
@@ -32,11 +34,7 @@ from typing import Any, Final, Protocol
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.core.constants import (
-    ECART_AUCUN_INTERVENANT,
-    ECART_PRIX_JEH_INDETERMINE,
-    ECART_REPARTITION_A_SAISIR,
-)
+from app.core.constants import ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAISIR
 from app.core.errors import champ_refuse
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.corrections import PhaseCorrigeeIn
@@ -76,10 +74,11 @@ _ADAPTATEUR_REPARTITION: Final[TypeAdapter[Repartition]] = TypeAdapter(Repartiti
 
 @dataclass(frozen=True, slots=True)
 class Complement:
-    """Ce que l'analyse ajoute au document, depuis la transaction (PHA-04).
+    """Ce que l'analyse ajoute au document, depuis les paramètres et la transaction (PHA-04).
 
-    `prix_jeh` : prix unitaire tiré de la transaction (`None` s'il ne s'en déduit pas) — il ne
-    sert qu'aux phases dont le document ne donne pas le prix. `intervenants` : les contacts
+    `prix_jeh` : le prix du JEH par défaut lu au contrôle (`parametres.prix_jeh_defaut`) — il ne
+    sert qu'aux phases dont le résultat ne donne pas le prix (`prix_par_defaut`) ; `None` dans
+    un complément rangé sans prix, relu tel quel. `intervenants` : les contacts
     « Intervenant.e » au moment du contrôle, dans l'ordre des associations — de quoi proposer
     la saisie de la répartition sans relire HubSpot. `repartition` : celle qui sera écrite,
     `None` tant qu'elle n'est pas établie.
@@ -311,14 +310,17 @@ def _ecart(code: str, etic_docs: Any = None, hubspot: Any = None) -> dict[str, A
 
 def completer(
     extraction: ExtractionPhasage,
-    proprietes: Mapping[str, Any],
     contacts: Sequence[ContactAssocie],
     saisie: Repartition | None,
+    *,
+    prix_jeh_defaut: float,
 ) -> tuple[Complement, list[dict[str, Any]]]:
-    """Complète le résultat depuis la transaction, et dit ce qui l'empêche (PHA-04).
+    """Complète le résultat depuis les paramètres et la transaction, et dit ce qui l'empêche
+    (PHA-04).
 
-    - **Prix du JEH** : celui de la transaction (`coherence_json.prix_jeh_transaction`) pour
-      les phases dont le document ne donne pas le prix ; indéterminable, c'est un écart.
+    - **Prix du JEH** : `prix_jeh_defaut`, le réglage des paramètres (ADM-04), pour les phases
+      dont le résultat ne donne pas le prix — jamais un écart : l'analyse le signale
+      (`prix_par_defaut`), et l'aperçu le corrige phase par phase.
     - **Intervenants** : les contacts « Intervenant.e » de la transaction. Aucun, c'est un
       écart ; un seul, il réalise tous les JEH ; plusieurs, la répartition saisie s'applique si
       elle est juste, cite chacun d'eux et ne donne de JEH qu'à eux
@@ -327,12 +329,7 @@ def completer(
       retire d'une répartition juste (`etude_json.v5.intervenants_ecrits`).
     """
     intervenants = tuple(coherence_json.identifiants_par_role(contacts)["intervenants"])
-    prix_jeh = coherence_json.prix_jeh_transaction(proprietes)
     ecarts: list[dict[str, Any]] = []
-
-    if prix_jeh is None and any(phase.prix_jeh is None for phase in extraction.phases):
-        manquantes = coherence_json.proprietes_prix_jeh_manquantes(proprietes)
-        ecarts.append(_ecart(ECART_PRIX_JEH_INDETERMINE, hubspot=manquantes))
 
     repartition: Repartition | None = None
     if not intervenants:
@@ -348,7 +345,31 @@ def completer(
     else:
         repartition = saisie
 
-    return Complement(prix_jeh, intervenants, repartition), ecarts
+    return Complement(prix_jeh_defaut, intervenants, repartition), ecarts
+
+
+@dataclass(frozen=True, slots=True)
+class PrixParDefaut:
+    """Le prix du JEH par défaut du complément, et les numéros des phases qui le reçoivent."""
+
+    prix_jeh: float
+    phases: list[int]
+
+
+def prix_par_defaut(
+    extraction: ExtractionPhasage, complement: Complement | None
+) -> PrixParDefaut | None:
+    """Le prix du JEH par défaut et les phases qui le reçoivent — celles dont le résultat ne
+    donne pas le prix —, ou `None` s'il n'y en a pas (PHA-04).
+
+    L'avertissement que l'admin et la carte affichent avec l'analyse : non bloquant, il dit d'où
+    vient le prix des phases que le commercial n'a pas chiffrées. Une phase dont le prix est
+    corrigé dans l'aperçu (`extraction_corrigee`) en sort.
+    """
+    if complement is None or complement.prix_jeh is None:
+        return None
+    phases = [phase.numero for phase in extraction.phases if phase.prix_jeh is None]
+    return PrixParDefaut(complement.prix_jeh, phases) if phases else None
 
 
 # --- Blocs (PHA-06) -----------------------------------------------------------------------
@@ -398,16 +419,20 @@ def blocs_phasage(extraction: ExtractionPhasage, complement: Complement) -> dict
 
 # --- Correction des phases et des livrables (PHA-06, GEN-17) -------------------------------
 
-#: Champs d'une phase que l'éditeur corrige : ceux de `PhaseCorrigeeIn`, hors `origine`, qui
-#: désigne la phase sans en être un champ. Les autres — numéro, prix du JEH, dates — restent
-#: ceux de la phase en place : le prix vient de la transaction (PHA-04), les dates se calculent
-#: depuis la signature (MET-06).
+#: Champ d'une phase que seul l'aperçu d'une analyse corrige (`extraction_corrigee`) : le prix
+#: du JEH, `null` pour le prix par défaut (PHA-04). La fenêtre de génération ne le corrige pas.
+CHAMP_PRIX_JEH: Final[str] = "prix_jeh"
+
+#: Champs d'une phase que l'éditeur corrige partout : ceux de `PhaseCorrigeeIn`, hors `origine`,
+#: qui désigne la phase sans en être un champ, et hors `CHAMP_PRIX_JEH`. Les autres — numéro,
+#: dates — restent ceux de la phase en place : les dates se calculent depuis la signature
+#: (MET-06).
 CHAMPS_PHASE_CORRIGES: Final[tuple[str, ...]] = tuple(
-    champ for champ in PhaseCorrigeeIn.model_fields if champ != "origine"
+    champ for champ in PhaseCorrigeeIn.model_fields if champ not in ("origine", CHAMP_PRIX_JEH)
 )
 
-#: Ce qu'une phase ajoutée à un résultat d'analyse porte hors des champs corrigés : ni prix du
-#: JEH, que la transaction donne (PHA-04), ni dates, que le document ne donne pas.
+#: Ce qu'une phase ajoutée à un résultat d'analyse porte hors des champs corrigés : le prix du
+#: JEH par défaut (PHA-04), sauf correction, et pas de dates, que le document ne donne pas.
 _PHASE_AJOUTEE: Final[Mapping[str, Any]] = {"prix_jeh": None, "date_debut": None, "date_fin": None}
 
 MESSAGE_AUCUNE_PHASE: Final[str] = "Gardez au moins une phase."
@@ -521,6 +546,10 @@ def extraction_corrigee(
     client s'y corrigent tels quels, phases comprises (GEN-16). Les manques déclarés par le
     document restent ceux du document.
 
+    Le **prix du JEH** se corrige ici seulement (PHA-04) : une phase envoyée avec `prix_jeh` le
+    prend — `None`, le prix par défaut des paramètres —, une phase envoyée sans garde celui en
+    place (l'appelant ne met la clé que si le client l'a écrite).
+
     `phases_modulables` (décision du 2026-10-27) : les phases envoyées portent leur `origine`,
     même nulle — l'appelant le lit sur ce que le client a écrit, pas sur la valeur ; elles
     s'ajoutent et se retirent (`_phases_reconstruites`). Sinon, elles se corrigent à leur place,
@@ -542,6 +571,10 @@ def extraction_corrigee(
         elements_client=elements_client,
         dates_calculees=False,
     )
+    if phases is not None:
+        for phase, envoyee in zip(donnees["phases"], phases, strict=True):
+            if CHAMP_PRIX_JEH in envoyee:
+                phase[CHAMP_PRIX_JEH] = envoyee[CHAMP_PRIX_JEH]
     for liste, corrigee in (("phases", phases), ("livrables", livrables)):
         if corrigee is not None:
             donnees[liste] = _hors_extraction(donnees[liste])

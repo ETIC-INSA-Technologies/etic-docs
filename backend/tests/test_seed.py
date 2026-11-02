@@ -185,6 +185,9 @@ def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Sessi
     # Génération composée (GEN-13, GEN-18) : 30 % d'acompte, 2 semaines de recette.
     assert parametres.pourcentage_acompte_defaut(db) == parametres.POURCENTAGE_ACOMPTE_DEFAUT
     assert db.get(Parametre, parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT).valeur == 30
+    # Phasage (PHA-04) : 450 € le JEH d'une phase dont le phasage ne donne pas le prix.
+    assert parametres.prix_jeh_defaut(db) == parametres.PRIX_JEH_DEFAUT
+    assert db.get(Parametre, parametres.CLE_PRIX_JEH_DEFAUT).valeur == 450
     assert parametres.duree_recette_intermediaire_semaines(db) == (
         parametres.DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT
     )
@@ -205,6 +208,7 @@ def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Sessi
         parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
         parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
         parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT,
+        parametres.CLE_PRIX_JEH_DEFAUT,
         parametres.CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES,
         parametres.CLE_DUREE_RECETTE_FINALE_SEMAINES,
         parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS,

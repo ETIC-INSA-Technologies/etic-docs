@@ -157,7 +157,7 @@ describe("contenu d'une étude", () => {
     const montant = await screen.findByText("Montant de la transaction");
     expect(montant.parentElement?.textContent).toMatch(/13\s790/);
     expect(screen.getByText("Prix total des phases").parentElement?.textContent).toMatch(/0,00/);
-    expect(screen.getByText("Total signé sans frais").parentElement?.textContent).toMatch(/12\s300/);
+    expect(screen.getByText("Montant total sans frais").parentElement?.textContent).toMatch(/12\s300/);
   });
 
   it("présente les frais de gestion et l'éco-participation en MONTANTS, jamais en taux", async () => {

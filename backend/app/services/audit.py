@@ -122,6 +122,8 @@ ACTION_PHASAGE_REPARTITION: Final[str] = "phasage.repartition"
 #: Phases ou livrables d'une analyse prête corrigés dans son aperçu (PHA-06, GEN-17).
 ACTION_PHASAGE_CORRECTION: Final[str] = "phasage.correction"
 ACTION_PHASAGE_APPLICATION: Final[str] = "phasage.application"
+#: Montants écrits dans HubSpot après l'application d'un phasage (§15.39).
+ACTION_PHASAGE_MONTANTS: Final[str] = "phasage.montants"
 ACTION_PHASAGE_ABANDON: Final[str] = "phasage.abandon"
 
 #: Extension du vocabulaire (`DATABASE.md` §4.7 se termine par « … » : la liste est ouverte).
@@ -174,6 +176,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_PHASAGE_REPARTITION,
     ACTION_PHASAGE_CORRECTION,
     ACTION_PHASAGE_APPLICATION,
+    ACTION_PHASAGE_MONTANTS,
     ACTION_PHASAGE_ABANDON,
     ACTION_DOCUMENT_SIGNATURE_ENVOI,
     ACTION_DOCUMENT_SIGNATURE_ANNULATION,

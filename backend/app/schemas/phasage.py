@@ -23,6 +23,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import libelles
+from app.core.constants import ECARTS_PHASAGE
 from app.integrations.drive import lien_fichier
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
@@ -41,7 +42,6 @@ EtatAnalyse = Literal[
 CodeEcart = Literal[
     "aucun_intervenant",
     "repartition_a_saisir",
-    "prix_jeh_indetermine",
     "total_jeh",
     "repartition_jeh_phase",
     "prix_total",
@@ -80,6 +80,20 @@ class EcartOut(BaseModel):
     ecart_libelle: str
     comparaison: list[LigneComparaison]
     consigne: str
+
+
+class PrixJehDefautOut(BaseModel):
+    """Le prix du JEH par défaut appliqué aux phases dont le résultat ne donne pas le prix
+    (PHA-04, ADM-04) — un avertissement, pas un écart : rien n'attend.
+
+    `message` le dit en une phrase (`redaction_incoherences.rediger_prix_jeh_defaut`), prête à
+    afficher ; `phases`, leurs numéros, pour que l'éditeur de l'aperçu laisse vide le prix de
+    ces phases ; `prix_jeh`, en euros.
+    """
+
+    prix_jeh: float
+    phases: list[int]
+    message: str
 
 
 class ErreurAnalyseOut(BaseModel):
@@ -188,6 +202,9 @@ class AnalyseBaseOut(BaseModel):
     #: mettent en avant (`redaction_incoherences.issues_analyse`). Vide hors des états
     #: `incomplete` et `en_attente`.
     issues: list[IssueAnalyse] = Field(default_factory=list)
+    #: Prix du JEH par défaut appliqué à des phases, quand il l'est — en attente, prête ou
+    #: appliquée (`phasage_resultat.prix_par_defaut`) ; `null` sinon.
+    prix_jeh_defaut: PrixJehDefautOut | None = None
     #: Ce qui bloque, quand quelque chose bloque : panne du fournisseur, CRM injoignable.
     erreur: ErreurAnalyseOut | None = None
     contextes: list[ContexteOut] = Field(default_factory=list)
@@ -201,6 +218,9 @@ class AnalyseBaseOut(BaseModel):
     #: résultat : il n'y a pas de résultat dont dire le temps (`analyse_phasage.duree_analyse_s`).
     duree_analyse_s: float | None = None
     applique_le: datetime | None = None
+    #: Rendu par l'application seule (§15.39) : le phasage est appliqué, mais l'écriture de ses
+    #: montants dans HubSpot n'a pas abouti. `None` partout ailleurs.
+    avertissement: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -289,16 +309,29 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
     Import local : le service d'analyse importe les schémas de l'API pour ses réponses, et
     l'inverse au niveau du module ferait un cycle.
     """
-    from app.services import analyse_phasage
-    from app.services.redaction_incoherences import issues_analyse, rediger_ecart
+    from app.services import analyse_phasage, phasage_resultat
+    from app.services.redaction_incoherences import (
+        issues_analyse,
+        rediger_ecart,
+        rediger_prix_jeh_defaut,
+    )
 
     extraction = analyse_phasage.resultat_valide(analyse)
+    complement = analyse_phasage.complement_conserve(analyse)
+    # Un écart retiré du contrat qu'une analyse en attente porterait encore n'est pas servi :
+    # sans écart, l'issue est de revérifier, ce qui le recalcule.
     redactions = [
         (brut["ecart"], rediger_ecart(brut["ecart"], brut["valeurs"]))
         for brut in analyse.ecarts or []
+        if brut["ecart"] in ECARTS_PHASAGE
     ]
+    defaut = (
+        phasage_resultat.prix_par_defaut(extraction, complement)
+        if extraction is not None and analyse.etat in analyse_phasage.ETATS_COMPLEMENT_COURANT
+        else None
+    )
     repartition = _repartition_out(
-        analyse_phasage.repartition_proposee(analyse, extraction), extraction
+        analyse_phasage.repartition_proposee(analyse, extraction, complement), extraction
     )
     return {
         "id": analyse.id,
@@ -321,6 +354,13 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
             analyse.etat,
             [redaction for _, redaction in redactions],
             repartition_possible=repartition is not None,
+        ),
+        "prix_jeh_defaut": None
+        if defaut is None
+        else PrixJehDefautOut(
+            prix_jeh=defaut.prix_jeh,
+            phases=defaut.phases,
+            message=rediger_prix_jeh_defaut(defaut.prix_jeh, defaut.phases),
         ),
         "erreur": ErreurAnalyseOut.model_validate(analyse.erreur) if analyse.erreur else None,
         "contextes": [_contexte_out(contexte) for contexte in analyse.contextes or []],

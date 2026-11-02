@@ -1,8 +1,11 @@
-import { Tag } from '@hubspot/ui-extensions';
+import { Alert, Tag } from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it } from 'vitest';
 
-import type { ApercuPhasage as Apercu } from '../../api/types.ts';
+import type {
+  ApercuPhasage as Apercu,
+  PrixJehDefaut,
+} from '../../api/types.ts';
 import { ApercuPhasage } from './ApercuPhasage.tsx';
 
 const LIVRABLE = {
@@ -14,7 +17,10 @@ const LIVRABLE = {
   phase: 1,
 };
 
-function rendre(livrables: Apercu['livrables']) {
+function rendre(
+  livrables: Apercu['livrables'],
+  prixJehDefaut: PrixJehDefaut | null = null,
+) {
   const apercu: Apercu = {
     synthese: { description: null, objectifs: null, limites: null },
     phases: [],
@@ -24,7 +30,12 @@ function rendre(livrables: Apercu['livrables']) {
   };
   const rendu = createRenderer('crm.record.tab');
   rendu.render(
-    <ApercuPhasage apercu={apercu} portalId={1} nomsIntervenants={new Map()} />,
+    <ApercuPhasage
+      apercu={apercu}
+      prixJehDefaut={prixJehDefaut}
+      portalId={1}
+      nomsIntervenants={new Map()}
+    />,
   );
   return rendu;
 }
@@ -41,5 +52,26 @@ describe('ApercuPhasage — phasage sans livrable', () => {
     expect(etiquettes(rendre([LIVRABLE]))).not.toContain(
       'Sans livrable client',
     );
+  });
+});
+
+describe('ApercuPhasage — prix du JEH par défaut (PHA-04)', () => {
+  const MESSAGE =
+    'Prix du JEH par défaut (450,00 €) appliqué aux phases 2 et 3, dont le phasage ne donne pas le prix.';
+
+  it('dit le message du serveur en tête de l’aperçu', () => {
+    const rendu = rendre([LIVRABLE], {
+      prix_jeh: 450,
+      phases: [2, 3],
+      message: MESSAGE,
+    });
+
+    const avis = rendu.find(Alert);
+    expect(avis.props.title).toBe('Prix du JEH par défaut');
+    expect(avis.text).toBe(MESSAGE);
+  });
+
+  it('ne dit rien quand toutes les phases ont leur prix', () => {
+    expect(rendre([LIVRABLE]).maybeFind(Alert)).toBeNull();
   });
 });

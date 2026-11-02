@@ -8,7 +8,8 @@
  *   intervenant porte la répartition de ses JEH — celle de `RepartitionJeh`, intégrée à la phase,
  *   avec la même ligne « Reste N JEH à répartir. ». Avec `phasesModulables` (l'aperçu d'une
  *   analyse, 2026-10-27) : « Retirer la phase », « Ajouter une phase » — les rattachements suivent
- *   la renumérotation.
+ *   la renumérotation. Avec `prixJeh` (l'aperçu d'une analyse, PHA-04) : le prix du JEH de la
+ *   phase, vide pour le prix par défaut.
  * - **Livrables** : nom, format, fonctionnalités, utilisation, ressources, phase de rattachement ;
  *   « Monter », « Descendre », « Retirer », « Ajouter un livrable » (le SDK n'a pas de glisser-
  *   déposer). L'identifiant d'un livrable n'est jamais affiché : il repart tel quel.
@@ -49,10 +50,12 @@ import {
   entierOuNul,
   erreursLivrable,
   erreursPhase,
+  montantOuNul,
   nouveauLivrable,
   nouvelElementClient,
   nouvellePhase,
   phasesCochees,
+  PRIX_JEH_MAXIMUM,
   renumeroter,
   resteARepartir,
   saisiesInitiales,
@@ -62,10 +65,11 @@ import {
   type LivrableServi,
   type PhaseSaisie,
   type PhaseServie,
+  type PrixJehCorrigeable,
   type StatutPhase,
 } from '../../corrections.ts';
 import type { CorrectionsEnvoyees } from '../../api/client.ts';
-import { nomIntervenant } from '../../format.ts';
+import { formaterMontant, nomIntervenant } from '../../format.ts';
 import { ESPACE_ENTRE_SECTIONS } from '../Section.tsx';
 
 interface ProprietesEditeur {
@@ -83,6 +87,9 @@ interface ProprietesEditeur {
   repartitionStricte: boolean;
   /** Les phases s'ajoutent et se retirent (l'aperçu d'une analyse) ; sinon, à leur place. */
   phasesModulables?: boolean;
+  /** Le prix du JEH se corrige (l'aperçu d'une analyse, PHA-04) : prix par défaut et phases qui
+   *  le reçoivent. Absent : pas de champ de prix. */
+  prixJeh?: PrixJehCorrigeable | null;
   /** L'avertissement bref qui précède l'écriture. */
   avertissement: string;
   libelleEnregistrer: string;
@@ -101,6 +108,7 @@ export function EditeurCorrections({
   nomsIntervenants,
   repartitionStricte,
   phasesModulables = false,
+  prixJeh = null,
   avertissement,
   libelleEnregistrer,
   enregistrement,
@@ -115,6 +123,7 @@ export function EditeurCorrections({
       elementsClient,
       intervenants,
       phasesModulables,
+      prixJeh,
     ),
   );
   const [saisiePhases, setSaisiePhases] = useState<PhaseSaisie[] | null>(
@@ -208,6 +217,7 @@ export function EditeurCorrections({
               intervenants={intervenants}
               nomsIntervenants={nomsIntervenants}
               repartitionStricte={repartitionStricte}
+              prix={prixJeh}
               occupe={occupe}
               onModifier={(champs) => {
                 modifierPhase(rang, champs);
@@ -361,6 +371,7 @@ export function EditeurCorrections({
                   saisieLivrables,
                   intervenants,
                   saisieElements,
+                  prixJeh !== null,
                 ),
               );
             }}
@@ -419,6 +430,7 @@ function PhaseEditee({
   intervenants,
   nomsIntervenants,
   repartitionStricte,
+  prix,
   occupe,
   onModifier,
   onRetirer,
@@ -427,6 +439,8 @@ function PhaseEditee({
   intervenants: readonly string[];
   nomsIntervenants: ReadonlyMap<string, string>;
   repartitionStricte: boolean;
+  /** Le prix du JEH, quand il se corrige ; `null` : pas de champ de prix. */
+  prix: PrixJehCorrigeable | null;
   occupe: boolean;
   onModifier: (champs: Partial<PhaseSaisie>) => void;
   /** Absent : la phase ne se retire pas. */
@@ -498,6 +512,25 @@ function PhaseEditee({
             onModifier({ nbJeh: entierOuNul(valeur) });
           }}
         />
+        {prix !== null ? (
+          <NumberInput
+            label="Prix du JEH (€)"
+            name={`${nom}-prix`}
+            value={phase.prixJeh ?? undefined}
+            placeholder={
+              prix.defaut === null
+                ? 'Prix par défaut'
+                : `Par défaut : ${formaterMontant(prix.defaut)}`
+            }
+            min={0}
+            max={PRIX_JEH_MAXIMUM}
+            precision={2}
+            readOnly={occupe}
+            onChange={(valeur) => {
+              onModifier({ prixJeh: montantOuNul(valeur) });
+            }}
+          />
+        ) : null}
         <NumberInput
           label="Semaine de début"
           name={`${nom}-debut`}

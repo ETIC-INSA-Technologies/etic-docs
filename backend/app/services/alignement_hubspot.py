@@ -14,8 +14,8 @@ saisi dans ETIC Docs :
 
 Une troisième correction va dans l'autre sens, parce que HubSpot est le seul stockage des
 montants (§15.39) : **aligner les montants** reporte dans la transaction le prix et les JEH du
-phasage, et recalcule son montant (`services/montants_hubspot.py`). Elle n'est proposée que
-lorsque l'identité de l'étude concorde.
+phasage, recalcule les frais en pourcentage et le montant (`services/montants_hubspot.py`,
+§15.39). Elle n'est proposée que lorsque l'identité de l'étude concorde.
 
 Rien n'est jamais automatique : la resynchronisation continue de refuser une étude incohérente
 (MET-15), et seule une action explicite, journalisée, fait suivre l'étude.
@@ -61,7 +61,7 @@ from app.core.errors import (
 )
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import HubSpotClient
-from app.models import Document, Etude, Incoherence
+from app.models import Document, Etude, EtudeJson, Incoherence
 from app.services import (
     audit,
     creation_etude,
@@ -159,13 +159,18 @@ def _libelle_alignement(etude: Etude, numero: str, type_contrat: str) -> str:
 
 
 def proposer_correction(
-    db: Session, *, etude: Etude | None, ouvertes: Sequence[Incoherence]
+    db: Session,
+    *,
+    etude: Etude | None,
+    ligne_json: EtudeJson | None,
+    ouvertes: Sequence[Incoherence],
 ) -> Correction | None:
     """Correction à proposer sur la carte d'après les incohérences ouvertes, ou `None`.
 
     Lue dans les détails consignés à la dernière vérification : aucun appel à HubSpot. Une
     proposition n'engage rien, l'action revérifie tout ; mais un refus déjà certain (identifiant
-    pris, bons de commande encadrés) n'est pas proposé.
+    pris, bons de commande encadrés) n'est pas proposé. `ligne_json` : le JSON de l'étude, déjà
+    lu par l'appelant, d'où se rédige l'alignement des montants.
     """
     par_nature = {inc.nature: inc for inc in ouvertes if inc.levee_at is None}
 
@@ -183,7 +188,7 @@ def proposer_correction(
     constats = [inc.details or {} for inc in (divergence, contradiction) if inc is not None]
     if not constats:
         # L'identité concorde : reste, le cas échéant, à reporter les montants dans HubSpot.
-        libelle = montants_hubspot.libelle_alignement(ouvertes)
+        libelle = montants_hubspot.libelle_alignement(db, ligne_json, ouvertes)
         return None if libelle is None else Correction(ACTION_MONTANTS, libelle)
     # `raison` : le nom ou le type ne dérivent aucun identifiant — c'est HubSpot qui est faux.
     if any(details.get("raison") for details in constats):

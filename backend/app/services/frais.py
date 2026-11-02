@@ -1,14 +1,15 @@
 """Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (HUB-11).
 
 Les frais sont des **montants** en euros, portés par la transaction HubSpot comme les autres
-montants de l'étude (§15.39) : un pourcentage n'est qu'une façon de les saisir. Le commercial dit
-« 15 % du prix total signé » ou « 2 000 € » pour chacun des deux frais ; ce module les traduit
-en euros **au moment de la saisie**, puis les **écrit dans HubSpot** avec le montant de la
-transaction recalculé (`services/montants_hubspot.py`). ETIC Docs n'en garde aucune copie : le
-JSON d'étude les relit à la resynchronisation qui suit l'écriture.
+montants de l'étude (§15.39). Ce que le commercial fixe dans l'onglet Trésorerie, c'est leur
+**règle** (§15.39) : « 15 % du montant total » ou « 2 000 € », pour chacun des deux frais. La
+règle est enregistrée dans le JSON d'étude (`regles_frais`, sans montant), puis le calcul
+unique des montants (`services/montants_hubspot.py`) écrit dans HubSpot les frais, le montant
+total sans frais tiré du phasage et le montant total. Le même calcul s'applique ensuite de
+lui-même à chaque import du phasage.
 
-Les pourcentages par défaut des Paramètres (ADM-04) ne font que **pré-remplir** la saisie d'un
-frais que la transaction ne porte pas encore : ils ne s'appliquent jamais d'eux-mêmes.
+Sans règle enregistrée, la règle effective d'un frais est le montant de HubSpot s'il le porte,
+sinon le pourcentage par défaut des Paramètres (`montants_hubspot.regles_effectives`).
 
 Comme la confirmation de la rétribution (GEN-08), la lecture et l'écriture sont précédées d'une
 resynchronisation (MET-10) : le prix sur lequel porte un pourcentage est celui du CRM à l'instant
@@ -19,7 +20,7 @@ incohérent, que la fixation des frais répare.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import Any
 
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -27,45 +28,57 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core.errors import AppError, champ_refuse
 from app.integrations.hubspot import HubSpotClient
-from app.schemas.etude_json import EtudeJsonV5
-from app.schemas.frais import FraisOut, LigneFraisOut, SaisieFraisIn
-from app.services import audit, coherence_json, montants_hubspot, parametres, synchronisation_action
+from app.schemas.etude_json import EtudeJsonV5, RegleFrais, ReglesFrais
+from app.schemas.frais import (
+    FraisOut,
+    LigneFraisOut,
+    MontantsHubSpotOut,
+    RegleFraisOut,
+    SaisieFraisIn,
+)
+from app.services import (
+    audit,
+    coherence_json,
+    etudes_json,
+    montants_hubspot,
+    synchronisation_action,
+)
 from app.services.acompte import prix_sans_frais
 
-#: Champ du corps de la requête → champ du bloc `transaction`.
-CHAMPS_SAISIE: Final[dict[str, str]] = {
-    "frais_gestion": "montant_frais_gestion",
-    "eco_participation": "montant_eco_participation",
-}
 
-
-def montants_saisis(modele: EtudeJsonV5, saisies: Mapping[str, SaisieFraisIn]) -> dict[str, float]:
-    """Montants en euros des frais saisis, par champ du bloc `transaction` — ou `422`.
+def regles_saisies(
+    modele: EtudeJsonV5, saisies: Mapping[str, SaisieFraisIn]
+) -> tuple[dict[str, RegleFrais], dict[str, float]]:
+    """Règles des frais saisis, et montants en euros de ceux saisis en montant — ou `422`.
 
     Refus : les pourcentages atteignent 100 % ensemble (le total n'a pas de solution), ou un
-    pourcentage est demandé alors que le prix de l'étude n'est pas connu.
+    pourcentage est demandé alors que le montant total sans frais n'est pas connu.
     """
+    regles: dict[str, RegleFrais] = {}
     fixes: dict[str, float] = {}
-    pourcentages: dict[str, float] = {}
-    for nom, saisie in saisies.items():
-        champ = CHAMPS_SAISIE[nom]
-        (pourcentages if saisie.mode == "pourcentage" else fixes)[champ] = saisie.valeur
-    if sum(pourcentages.values()) >= 100:
+    somme_pourcentages = 0.0
+    for cle, saisie in saisies.items():
+        if saisie.mode == "pourcentage":
+            regles[cle] = RegleFrais(mode="pourcentage", valeur=saisie.valeur)
+            somme_pourcentages += saisie.valeur
+        else:
+            regles[cle] = RegleFrais(mode="montant")
+            fixes[cle] = saisie.valeur
+    if somme_pourcentages >= 100:
         raise champ_refuse(
             "frais_gestion",
-            "Ensemble, les frais en pourcentage doivent rester sous 100 % du prix total.",
+            "Ensemble, les frais en pourcentage doivent rester sous 100 % du montant total.",
             type_="pourcentages_excessifs",
         )
-    base = prix_sans_frais(modele)
-    if pourcentages and base is None:
+    # Un frais qui n'est pas fixé en euros l'est en pourcentage.
+    if len(fixes) < len(regles) and prix_sans_frais(modele) is None:
         raise champ_refuse(
             "frais_gestion",
-            "Le prix de l'étude n'est pas encore connu : saisissez les frais en euros, ou "
-            "renseignez le total signé sans frais dans HubSpot.",
+            "Le montant total sans frais n'est pas encore connu : importez le phasage dans "
+            "l'onglet Phasage, ou saisissez les frais en euros.",
             type_="prix_inconnu",
         )
-    montants = coherence_json.montants_frais(base, fixes=fixes, pourcentages=pourcentages)
-    return {champ: montant for champ, montant in montants.items() if montant is not None}
+    return regles, fixes
 
 
 async def lire(
@@ -90,10 +103,16 @@ async def fixer(
     principal: Principal,
     request: Any = None,
 ) -> EtudeJsonV5:
-    """Traduit les frais saisis en euros, les écrit dans HubSpot avec le montant recalculé,
-    resynchronise et journalise (NFR-04).
+    """Enregistre la saisie comme règle des frais, écrit dans HubSpot les montants qu'elle
+    donne (`montants_hubspot.proprietes_cibles`), resynchronise et journalise (NFR-04).
 
-    Refus : `502` / `409` de MET-10 ; `422` de `montants_saisis` ; `502` si HubSpot refuse
+    La règle est écrite dans la transaction de la base qui précède l'écriture dans HubSpot, et
+    validée avec son audit une fois HubSpot écrit : une panne de HubSpot ne laisse ni règle ni
+    montant. Seul le bloc `regles_frais` change (`etudes_json.appliquer_regles_frais`) : la
+    resynchronisation qui suit l'écriture dans HubSpot le reprend de la ligne, et sans
+    changement dans HubSpot, le JSON est déjà à jour.
+
+    Refus : `502` / `409` de MET-10 ; `422` de `regles_saisies` ; `502` si HubSpot refuse
     l'écriture — rien n'est alors écrit. La resynchronisation qui précède un refus est validée,
     comme pour la rétribution : elle n'a rien de faux.
     """
@@ -106,58 +125,76 @@ async def fixer(
         hubspot=client,
         request=request,
     )
+    modele = resynchronisation.modele
     try:
-        montants = montants_saisis(resynchronisation.modele, saisies)
+        regles, fixes = regles_saisies(modele, saisies)
     except AppError:
         await run_in_threadpool(db.commit)
         raise
+    avec_regles = await run_in_threadpool(
+        lambda: etudes_json.appliquer_regles_frais(
+            db,
+            ligne=resynchronisation.ligne,
+            modele=modele,
+            regles=ReglesFrais.model_validate(regles),
+        )
+    )
     ecrite = await montants_hubspot.ecrire(
         db,
         client,
         etude_id=etude_id,
-        proprietes=montants_hubspot.ecriture_frais(resynchronisation.modele, montants),
+        proprietes=montants_hubspot.proprietes_cibles(
+            montants_hubspot.montants_cibles(modele, regles, fixes=fixes)
+        ),
         action=audit.ACTION_FRAIS_FIXATION,
         # « 15 % » et « 182,93 € » ne disent pas la même intention : la saisie est gardée.
         details={"saisies": {nom: saisie.model_dump() for nom, saisie in saisies.items()}},
         principal=principal,
         request=request,
+        journaliser_sans_changement=avec_regles is not None,
     )
-    return ecrite.modele
+    if ecrite is not None:
+        return ecrite.modele
+    return avec_regles or modele
 
 
-def pourcentages_defauts(db: Session) -> dict[str, float]:
-    """Pourcentages par défaut des frais (ADM-04), en % du prix total signé : ils pré-remplissent
-    la saisie d'un frais que la transaction ne porte pas. Indexés par champ du bloc."""
-    lus = parametres.valeurs(
-        db,
-        (
-            parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
-            parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
-        ),
-    )
-    return {
-        "montant_frais_gestion": parametres.pourcentage_frais_gestion_defaut(db, lus=lus),
-        "montant_eco_participation": parametres.pourcentage_eco_participation_defaut(db, lus=lus),
-    }
+def montants_hubspot_out(db: Session, modele: EtudeJsonV5) -> MontantsHubSpotOut:
+    """Ce que l'application d'un phasage, dont `modele` est l'aperçu, changera dans HubSpot —
+    le calcul unique, sur ses règles effectives —, rédigé."""
+    regles = montants_hubspot.regles_etude(db, modele)
+    return MontantsHubSpotOut(message=montants_hubspot.message_montants(modele, regles))
 
 
 def frais_out(db: Session, modele: EtudeJsonV5) -> FraisOut:
-    """Frais servis à la carte : ceux de la transaction, la base du calcul, le montant de la
-    transaction et les défauts qui pré-remplissent un frais absent.
+    """Frais servis à la carte : ceux de la transaction, leur règle effective et sa provenance,
+    la base du calcul et sa provenance, le montant de la transaction.
 
-    La part du prix total signé que représente chaque frais n'est pas servie : la carte la
+    La part du montant total que représente chaque frais n'est pas servie : la carte la
     recalcule à chaque saisie, avec la même formule (`montants_frais`).
     """
-    defauts = pourcentages_defauts(db)
+    defauts = montants_hubspot.pourcentages_defauts(db)
+    effectives = montants_hubspot.regles_effectives(modele, defauts)
+    cibles = montants_hubspot.montants_cibles(
+        modele, {cle: effective.regle for cle, effective in effectives.items()}
+    )
+
+    def ligne(cle: str) -> LigneFraisOut:
+        effective = effectives[cle]
+        return LigneFraisOut(
+            montant=getattr(modele.transaction, coherence_json.FRAIS[cle]),
+            pourcentage_defaut=defauts[cle],
+            regle=RegleFraisOut(
+                mode=effective.regle.mode,
+                valeur=effective.regle.valeur,
+                provenance=effective.provenance,
+            ),
+        )
+
     return FraisOut(
-        prix_sans_frais=prix_sans_frais(modele),
+        prix_sans_frais=cibles.sans_frais,
+        source_prix_sans_frais=cibles.provenance_sans_frais,
         montant_transaction=modele.transaction.montant,
-        frais_gestion=LigneFraisOut(
-            montant=modele.transaction.montant_frais_gestion,
-            pourcentage_defaut=defauts["montant_frais_gestion"],
-        ),
-        eco_participation=LigneFraisOut(
-            montant=modele.transaction.montant_eco_participation,
-            pourcentage_defaut=defauts["montant_eco_participation"],
-        ),
+        regles_enregistrees=modele.regles_frais is not None,
+        frais_gestion=ligne("frais_gestion"),
+        eco_participation=ligne("eco_participation"),
     )

@@ -2,13 +2,14 @@
  * Onglet « Trésorerie » de la carte d'étude (HUB-02, HUB-11) : les frais de l'étude, saisis en
  * place, puis les documents de trésorerie (FA, FI, FS…).
  *
- * Frais de gestion et éco-participation : chacun en % du prix total signé ou en euros, avec son
- * équivalent dans l'autre unité pendant la saisie (§5.4.4). HubSpot est leur seul stockage : lus
- * dans la transaction à l'affichage de l'onglet (`EtudeMilieu`), après une synchronisation côté
- * serveur, ils y sont écrits en euros à l'enregistrement, avec le montant de la transaction
- * recalculé. Un frais absent de HubSpot est pré-rempli avec le pourcentage par défaut, sans rien
- * écrire. L'enregistrement fait relire le contexte : le bandeau des incohérences suit. Une
- * écriture : rien n'en est rendu à qui ne peut pas écrire.
+ * Frais de gestion et éco-participation : la **règle** de chacun (§15.39), en % du montant total
+ * ou en euros, avec son équivalent dans l'autre unité pendant la saisie (§5.4.4). HubSpot est le
+ * seul stockage des montants : lus dans la transaction à l'affichage de l'onglet (`EtudeMilieu`),
+ * après une synchronisation côté serveur, ils y sont écrits en euros à l'enregistrement — frais,
+ * montant total sans frais tiré du phasage, montant total —, et la règle enregistrée s'applique
+ * d'elle-même à chaque import du phasage. La saisie part de la règle effective servie.
+ * L'enregistrement fait relire le contexte : le bandeau des incohérences suit. Une écriture :
+ * rien n'en est rendu à qui ne peut pas écrire.
  *
  * Aucune génération de facture, et il n'y en aura pas : Pennylane les produit (§6.5, INT-07).
  */
@@ -41,7 +42,7 @@ import { AlerteExport } from '../Communs.tsx';
 import { TableauDocuments } from '../documents/TableauDocuments.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
 
-const LIBELLES: Record<CleFrais, string> = {
+export const LIBELLES: Record<CleFrais, string> = {
   frais_gestion: 'Frais de gestion',
   eco_participation: 'Éco-participation',
 };
@@ -63,16 +64,17 @@ function SaisieFrais({ cle, frais }: { cle: CleFrais; frais: EtatFrais }) {
     equivalent =
       montant === null ? undefined : `Soit ${formaterMontant(montant)}`;
   } else if (montant !== null && total) {
-    equivalent = `Soit ${formaterPourcentage((montant / total) * 100)} du prix total`;
+    equivalent = `Soit ${formaterPourcentage((montant / total) * 100)} du montant total`;
   }
   const occupe = frais.actionEnCours !== null;
   const servi = frais.frais?.[cle];
-  // Absent de HubSpot : la saisie part du pourcentage par défaut des Paramètres.
-  const preRempli =
-    servi !== undefined &&
-    servi.montant === null &&
-    saisie.mode === 'pourcentage' &&
-    saisie.valeur === servi.pourcentage_defaut;
+  // Sans règle enregistrée, d'où vient celle qui s'applique : la provenance servie.
+  let origine: string | null = null;
+  if (servi?.regle.provenance === 'hubspot') {
+    origine = 'Montant saisi dans HubSpot, gardé tel quel.';
+  } else if (servi?.regle.provenance === 'defaut') {
+    origine = `Défaut des Paramètres (${formaterPourcentage(servi.pourcentage_defaut)}).`;
+  }
   const surValeur = (valeur: number) => {
     frais.changerValeur(cle, Number.isFinite(valeur) ? valeur : null);
   };
@@ -92,7 +94,7 @@ function SaisieFrais({ cle, frais }: { cle: CleFrais; frais: EtatFrais }) {
       />
       {saisie.mode === 'pourcentage' ? (
         <NumberInput
-          label="En % du prix total"
+          label="En % du montant total"
           name={`pourcentage-${cle}`}
           testId={`frais-${cle}`}
           value={saisie.valeur ?? undefined}
@@ -117,11 +119,9 @@ function SaisieFrais({ cle, frais }: { cle: CleFrais; frais: EtatFrais }) {
           onChange={surValeur}
         />
       )}
-      {servi !== undefined && servi.montant === null ? (
-        <Text variant="microcopy" testId={`absent-${cle}`}>
-          {preRempli
-            ? `Absent de HubSpot : pré-rempli à ${formaterPourcentage(servi.pourcentage_defaut)} (défaut des Paramètres), rien n’est écrit avant l’enregistrement.`
-            : 'Absent de HubSpot : rien n’est écrit avant l’enregistrement.'}
+      {origine ? (
+        <Text variant="microcopy" testId={`origine-${cle}`}>
+          {origine}
         </Text>
       ) : null}
     </Flex>
@@ -158,28 +158,43 @@ function FraisEtude({
 
       {servis && frais.apercu ? (
         <Flex direction="column" gap="small">
-          <Text variant="microcopy">
-            L’enregistrement écrit dans la transaction HubSpot les deux frais et
-            son montant recalculé (prix sans frais + frais).
+          <Text variant="microcopy" testId="regles-frais">
+            Ces règles s’appliquent automatiquement à chaque import du phasage :
+            ETIC Docs écrit alors dans HubSpot le montant total sans frais, les
+            frais et le montant total. « Enregistrer » les y écrit tout de
+            suite.
           </Text>
-          <Text variant="microcopy" testId="montants-frais">
+          <Text testId="montant-sans-frais">
             {servis.prix_sans_frais === null
-              ? 'Prix de l’étude inconnu (frais à saisir en euros)'
-              : `Prix sans frais : ${formaterMontant(servis.prix_sans_frais)}`}
-            {` · montant actuel dans HubSpot : ${
-              servis.montant_transaction === null
-                ? 'non renseigné'
-                : formaterMontant(servis.montant_transaction)
-            }`}
-            {frais.apercu.prixTotal === null
-              ? ''
-              : ` · montant à écrire : ${formaterMontant(frais.apercu.prixTotal)} (prix total signé)`}
+              ? 'Montant total sans frais inconnu : importez le phasage, ou saisissez les frais en euros.'
+              : `Montant total sans frais : ${formaterMontant(servis.prix_sans_frais)} (${
+                  servis.source_prix_sans_frais === 'phasage'
+                    ? 'tiré du phasage'
+                    : 'saisi dans HubSpot'
+                })`}
           </Text>
           <Flex direction="row" gap="large" wrap="wrap">
             {CLES_FRAIS.map((cle) => (
               <SaisieFrais key={cle} cle={cle} frais={frais} />
             ))}
           </Flex>
+          <Text testId="montants-frais">
+            {`${CLES_FRAIS.map((cle) => {
+              const montant = frais.apercu?.montants[cle] ?? null;
+              return `${LIBELLES[cle]} : ${montant === null ? '—' : formaterMontant(montant)}`;
+            }).join(' · ')} · Montant total : ${
+              frais.apercu.prixTotal === null
+                ? '—'
+                : formaterMontant(frais.apercu.prixTotal)
+            }`}
+          </Text>
+          <Text variant="microcopy" testId="montant-hubspot">
+            {`Montant actuel dans HubSpot : ${
+              servis.montant_transaction === null
+                ? 'non renseigné'
+                : formaterMontant(servis.montant_transaction)
+            }`}
+          </Text>
           <Flex direction="row">
             <LoadingButton
               variant="primary"

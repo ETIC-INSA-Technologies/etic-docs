@@ -2,17 +2,18 @@
  * Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (§5.4.4).
  *
  * HubSpot est le seul stockage des montants : les frais se lisent dans la transaction et s'y
- * écrivent. Le commercial dit, pour chacun, « 15 % du prix total signé » ou « 2 000 € » ; le
- * serveur traduit en euros et écrit dans la transaction les deux frais et son montant recalculé
- * (prix sans frais + frais). L'onglet affiche, pendant la saisie, ce que chaque frais vaudra :
- * `apercuFrais` reproduit **exactement** le calcul du serveur (`coherence_json.montants_frais`),
- * qui reste seul juge à l'enregistrement.
+ * écrivent. Le commercial fixe, pour chacun, sa **règle** (§15.39) — « 15 % du montant total »
+ * ou « 2 000 € » ; le serveur l'enregistre, traduit en euros et écrit dans la transaction les
+ * frais, le montant total sans frais tiré du phasage et le montant total. La règle s'applique
+ * ensuite d'elle-même à chaque import du phasage. L'onglet affiche, pendant la saisie, ce que
+ * chaque frais vaudra : `apercuFrais` reproduit **exactement** le calcul du serveur
+ * (`coherence_json.montants_frais`), qui reste seul juge à l'enregistrement.
  *
- * Un frais que la transaction ne porte pas est pré-rempli avec le pourcentage par défaut des
- * Paramètres : rien n'est écrit tant qu'on n'enregistre pas.
+ * La saisie part de la règle effective servie : celle enregistrée, à défaut le montant que porte
+ * la transaction, sinon le pourcentage par défaut des Paramètres.
  *
- * Le prix total signé **inclut** les frais : un frais à `p` % vaut `p × T`, où
- * `T = (prix sans frais + Σ frais fixes) / (1 − Σ p)`.
+ * Le montant total **inclut** les frais : un frais à `p` % vaut `p × T`, où
+ * `T = (montant sans frais + Σ frais fixes) / (1 − Σ p)`.
  */
 
 import { logger } from '@hubspot/ui-extensions';
@@ -27,6 +28,7 @@ import {
 } from '../api/client.ts';
 import type { ModeFrais } from '../api/client.ts';
 import type { FraisEtude, LigneFrais } from '../api/types.ts';
+import { arrondirCentime } from '../format.ts';
 
 export type CleFrais = 'frais_gestion' | 'eco_participation';
 export const CLES_FRAIS: readonly CleFrais[] = [
@@ -48,8 +50,6 @@ export interface ApercuFrais {
   prixTotal: number | null;
 }
 
-const arrondir = (valeur: number): number => Math.round(valeur * 100) / 100;
-
 /** Copie de `coherence_json.montants_frais` : même formule, même arrondi au centime. */
 export function apercuFrais(
   prixSansFrais: number | null,
@@ -65,7 +65,7 @@ export function apercuFrais(
     const { mode, valeur } = saisies[cle];
     if (valeur === null) continue;
     if (mode === 'montant') {
-      montants[cle] = arrondir(valeur);
+      montants[cle] = arrondirCentime(valeur);
       fixes += valeur;
     } else {
       pourcentages += valeur;
@@ -76,25 +76,31 @@ export function apercuFrais(
     for (const cle of CLES_FRAIS) {
       const { mode, valeur } = saisies[cle];
       if (mode === 'pourcentage' && valeur !== null) {
-        montants[cle] = arrondir((total * valeur) / 100);
+        montants[cle] = arrondirCentime((total * valeur) / 100);
       }
     }
   }
   const connus = CLES_FRAIS.map((cle) => montants[cle]);
   const prixTotal =
     prixSansFrais !== null && connus.every((montant) => montant !== null)
-      ? arrondir(
+      ? arrondirCentime(
           prixSansFrais + connus.reduce<number>((a, b) => a + (b ?? 0), 0),
         )
       : null;
   return { montants, prixTotal };
 }
 
-/** Saisie de départ : le montant que porte HubSpot, à défaut le pourcentage par défaut. */
+/** Saisie de départ : la règle effective — son pourcentage, ou le montant que porte HubSpot. */
 function saisieInitiale(ligne: LigneFrais): SaisieEnCours {
-  return ligne.montant === null
-    ? { mode: 'pourcentage', valeur: ligne.pourcentage_defaut }
+  return ligne.regle.mode === 'pourcentage'
+    ? { mode: 'pourcentage', valeur: ligne.regle.valeur }
     : { mode: 'montant', valeur: ligne.montant };
+}
+
+/** La saisie diffère de la règle servie : l'enregistrer change la règle. */
+function regleChangee(ligne: LigneFrais, saisie: SaisieEnCours): boolean {
+  if (saisie.mode !== ligne.regle.mode) return true;
+  return saisie.mode === 'pourcentage' && saisie.valeur !== ligne.regle.valeur;
 }
 
 export type ActionFraisEnCours = 'lecture' | 'enregistrement';
@@ -107,7 +113,10 @@ export interface EtatFrais {
   erreur: ErreurApi | null;
   /** Le dernier refus tient à une incohérence de l'étude (MET-10) : relire le contexte. */
   refusIncoherence: boolean;
-  /** Saisies complètes, différentes de HubSpot et calculables : « Enregistrer » s'active. */
+  /**
+   * Saisies complètes et calculables, qui changent la règle ou un montant de HubSpot — ou une
+   * règle encore jamais enregistrée : « Enregistrer » s'active.
+   */
   enregistrable: boolean;
   /** Ouvre la fenêtre : relit les frais (le prix a pu changer dans HubSpot). */
   ouvrir: () => void;
@@ -182,7 +191,7 @@ export function useFrais(hubspotDealId: string): EtatFrais {
         if (mode === 'montant') {
           valeur = montant;
         } else if (montant !== null && total) {
-          valeur = arrondir((montant / total) * 100);
+          valeur = arrondirCentime((montant / total) * 100);
         }
         return { ...courantes, [cle]: { mode, valeur } };
       });
@@ -203,9 +212,14 @@ export function useFrais(hubspotDealId: string): EtatFrais {
     const calculables = CLES_FRAIS.every(
       (cle) => apercu.montants[cle] !== null,
     );
-    const modifies = CLES_FRAIS.some(
-      (cle) => apercu.montants[cle] !== frais[cle].montant,
-    );
+    const modifies =
+      !frais.regles_enregistrees ||
+      apercu.prixTotal !== frais.montant_transaction ||
+      CLES_FRAIS.some(
+        (cle) =>
+          apercu.montants[cle] !== frais[cle].montant ||
+          regleChangee(frais[cle], saisies[cle]),
+      );
     return calculables && modifies;
   }, [apercu, frais, saisies]);
 

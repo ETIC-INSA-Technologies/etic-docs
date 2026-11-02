@@ -34,6 +34,7 @@ from app.schemas.corrections import CorrectionsIn
 from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
 from app.schemas.etude_json import EtudeJsonV5
+from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
 from app.schemas.incoherence import ActionMet10, LigneComparaison
 from app.schemas.phasage import AnalyseBaseOut, RepartitionIn, champs_analyse
@@ -500,6 +501,9 @@ class ApercuCarteOut(BaseModel):
     livrables: list[LivrableCarteOut]
     elements_client: list[ElementClientCarteOut]
     totaux: TotauxCarteOut
+    #: Montants que l'application écrira dans la transaction HubSpot (§15.39), annoncés avant
+    #: de confirmer.
+    montants_hubspot: MontantsHubSpotOut | None = None
 
 
 class AnalyseCarteOut(AnalyseBaseOut):
@@ -536,9 +540,13 @@ class EtatPhasageCarteOut(BaseModel):
     depot_possible: bool = True
 
 
-def apercu_carte_out(modele: EtudeJsonV5) -> ApercuCarteOut:
-    """Aperçu servi à la carte, à partir du payload projeté (PHA-06)."""
+def apercu_carte_out(
+    modele: EtudeJsonV5, montants: MontantsHubSpotOut | None = None
+) -> ApercuCarteOut:
+    """Aperçu servi à la carte, à partir du payload projeté (PHA-06), et les montants que son
+    application écrira dans HubSpot."""
     return ApercuCarteOut(
+        montants_hubspot=montants,
         synthese=SyntheseCarteOut.model_validate(modele.synthese),
         phases=[PhaseCarteOut.model_validate(phase) for phase in modele.phases],
         livrables=[LivrableCarteOut.model_validate(livrable) for livrable in modele.livrables],

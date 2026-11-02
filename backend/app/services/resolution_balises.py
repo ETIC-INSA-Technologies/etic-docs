@@ -1233,26 +1233,37 @@ def _date_champ(libelle_champ: str, origine: str, extraire: Callable[[_Vue], Any
 #: n'est pas connue (`services/acompte.py::total_ht`).
 _ACOMPTE_SANS_TOTAL: Final[_Absence] = _Absence(
     ORIGINE_DONNEE_HUBSPOT,
-    "Le montant total de l'étude n'est pas connu : fixez les frais depuis l'onglet « Trésorerie » "
-    "de la carte — ils sont écrits dans HubSpot —, et renseignez le total signé sans frais dans "
-    "HubSpot ou appliquez le phasage technique, puis relancez la génération.",
+    "Le montant total de l'étude n'est pas connu : importez le phasage technique depuis "
+    "l'onglet « Phasage » de la carte — ETIC Docs écrit alors les montants dans HubSpot —, ou "
+    "fixez les frais dans son onglet « Trésorerie », puis relancez la génération.",
 )
 
-#: Un frais que la transaction ne porte pas (§15.39) : aucun défaut ne s'applique de lui-même.
+#: Un montant que la transaction ne porte pas (§15.39) : ETIC Docs les y écrit à l'import du
+#: phasage et à la fixation des frais — la consigne y renvoie, plutôt qu'à une saisie dans
+#: HubSpot.
+_MONTANT_ABSENT: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_HUBSPOT,
+    "Ce montant n'est pas encore dans la transaction : importez le phasage technique depuis "
+    "l'onglet « Phasage » de la carte, qui écrit les montants dans HubSpot, puis relancez la "
+    "génération.",
+)
+
+#: Un frais que la transaction ne porte pas (§15.39).
 _FRAIS_ABSENT: Final[_Absence] = _Absence(
     ORIGINE_DONNEE_HUBSPOT,
-    "Ce frais n'est pas renseigné dans la transaction : fixez-le depuis l'onglet « Trésorerie » "
-    "de la carte, qui l'écrit dans HubSpot, puis relancez la génération.",
+    "Ce frais n'est pas renseigné dans la transaction : fixez-le dans l'onglet « Trésorerie » "
+    "de la carte, ou importez le phasage technique — ETIC Docs l'écrit alors dans HubSpot —, "
+    "puis relancez la génération.",
 )
 
 
-def _frais(champ: str) -> Callable[[_Vue], Any]:
-    """Un frais du bloc `transaction`, ou la consigne qui dit où le fixer."""
+def _montant_transaction(champ: str, absence: _Absence) -> Callable[[_Vue], Any]:
+    """Un montant du bloc `transaction`, ou la consigne qui dit comment le faire écrire."""
     lire = _bloc("transaction", champ)
 
     def extraire(vue: _Vue) -> Any:
         valeur = lire(vue)
-        return _FRAIS_ABSENT if valeur is None and vue.payload is not None else valeur
+        return absence if valeur is None and vue.payload is not None else valeur
 
     return extraire
 
@@ -1582,18 +1593,24 @@ CHAMPS: Final[dict[str, _Champ]] = {
         lambda vue: libelle(libelles.TYPES_CONTRAT, vue.contexte.etude.type_contrat),
     ),
     "transaction.montant": _montant_champ(
-        "Montant de la transaction", ORIGINE_DONNEE_HUBSPOT, _bloc("transaction", "montant")
+        "Montant de la transaction",
+        ORIGINE_DONNEE_HUBSPOT,
+        _montant_transaction("montant", _MONTANT_ABSENT),
     ),
     "transaction.total_signe_sans_frais": _montant_champ(
-        "Total signé sans frais",
+        "Montant total sans frais",
         ORIGINE_DONNEE_HUBSPOT,
-        _bloc("transaction", "total_signe_sans_frais"),
+        _montant_transaction("total_signe_sans_frais", _MONTANT_ABSENT),
     ),
     "transaction.montant_frais_gestion": _montant_champ(
-        "Frais de gestion", ORIGINE_DONNEE_HUBSPOT, _frais("montant_frais_gestion")
+        "Frais de gestion",
+        ORIGINE_DONNEE_HUBSPOT,
+        _montant_transaction("montant_frais_gestion", _FRAIS_ABSENT),
     ),
     "transaction.montant_eco_participation": _montant_champ(
-        "Éco-participation", ORIGINE_DONNEE_HUBSPOT, _frais("montant_eco_participation")
+        "Éco-participation",
+        ORIGINE_DONNEE_HUBSPOT,
+        _montant_transaction("montant_eco_participation", _FRAIS_ABSENT),
     ),
     "dates.signature": _date_champ(
         "Date de signature", ORIGINE_DONNEE_HUBSPOT, _bloc("dates", "signature")

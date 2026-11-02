@@ -22,33 +22,34 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, get_args
 
+import httpx
 import pytest
 from sqlalchemy.orm import Session
 
 from app.core import constants
 from app.core.constants import (
-    CONTROLE_PRIX_TOTAL,
-    CONTROLE_TOTAL_JEH,
     ECART_AUCUN_INTERVENANT,
-    ECART_PRIX_JEH_INDETERMINE,
     ECART_REPARTITION_A_SAISIR,
 )
 from app.integrations.base import IntegrationError
 from app.integrations.ia.factice import FournisseurIAFactice
-from app.models import AnalysePhasage, Document, EtudeJson
+from app.models import AnalysePhasage, Document, EtudeJson, Incoherence, Parametre
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.schemas.phasage import CodeEcart, EtatAnalyse, IssueAnalyse
-from app.services import audit
+from app.services import audit, parametres
+from tests import HOTE_HUBSPOT
 from tests.aides import (
     erreur,
     evenements_audit,
     lectures_associations_contacts,
     lectures_transaction,
 )
+from tests.conftest import MOTIF_TRANSACTION_HUBSPOT
 from tests.phasage_exemples import (
     JEANNE,
     PAUL,
     PDF_PHASAGE,
+    PROPRIETES_CONCORDANTES,
     REPARTITION_JEANNE_PAUL,
     extraction_complete,
     extraction_lacunaire,
@@ -602,61 +603,63 @@ def test_pha04_un_seul_intervenant_realise_tous_les_jeh(
     ]
 
 
-def test_pha04_le_prix_du_jeh_absent_du_phasage_vient_de_la_transaction(
+def test_pha04_le_prix_du_jeh_absent_du_phasage_est_le_prix_par_defaut_signale(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """CA de PHA-04 : 7 140 € dont 700 € de frais de gestion et 140 € d'éco-participation pour
-    14 JEH → 450 €, faute de total signé sans frais."""
-    fiche = extraction_complete()
-    fiche["phases"][0]["nb_jeh"], fiche["phases"][1]["nb_jeh"] = 6, 8
-    hubspot(
-        proprietes={
-            "nombre_de_jeh": "14",
-            "total_signe_sans_frais": "",
-            "amount": "7140",
-            "frais_de_gestion": "700",
-            "eco_participation": "140",
-        }
-    )
-    ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
-
-    _deposer(client, entetes_manage, etude)
-
-    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
-    assert corps["etat"] == "prete"
-    phases = corps["apercu"]["json_etude"]["phases"]
-    assert [phase["prix_jeh"] for phase in phases] == [450.0, 450.0]
-    assert corps["apercu"]["json_etude"]["totaux"]["prix_total"] == 6300.0
-
-
-def test_pha04_un_prix_du_jeh_introuvable_est_un_ecart(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
-):
-    """Ni le phasage ni la transaction ne donnent le prix : en attente, rien n'est inventé."""
+    """PHA-04, ADM-04 : une phase sans prix prend le prix par défaut des paramètres, lu au
+    contrôle — pas celui de la transaction, que le phasage alimente —, et l'analyse le dit."""
+    db.add(Parametre(cle=parametres.CLE_PRIX_JEH_DEFAUT, valeur=400))
+    db.commit()
     hubspot(proprietes={"total_signe_sans_frais": "", "amount": ""})
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
 
     _deposer(client, entetes_manage, etude)
 
-    assert [ecart["ecart"] for ecart in _analyse(db, etude).ecarts] == [ECART_PRIX_JEH_INDETERMINE]
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+    assert corps["etat"] == "prete"
+    assert corps["ecarts"] == []
+    phases = corps["apercu"]["json_etude"]["phases"]
+    assert [phase["prix_jeh"] for phase in phases] == [400.0, 400.0]
+    assert corps["apercu"]["json_etude"]["totaux"]["prix_total"] == 8000.0
+    assert corps["prix_jeh_defaut"] == {
+        "prix_jeh": 400.0,
+        "phases": [1, 2],
+        "message": "Prix du JEH par défaut (400,00 €) appliqué aux phases 1 et 2, dont le "
+        "phasage ne donne pas le prix.",
+    }
 
 
-def test_pha04_un_total_de_jeh_different_met_l_analyse_en_attente(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+def test_pha04_un_prix_ecrit_par_le_phasage_n_est_pas_signale(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice
 ):
-    """CA de PHA-04 : la somme des JEH des phases doit égaler celle de la transaction.
-
-    Le prix du JEH se déduisant du nombre de JEH vendus, il est faux lui aussi : le prix des
-    phases ne retombe plus sur le total signé, et l'écran le dit."""
-    hubspot(proprietes={"nombre_de_jeh": "30"})
-    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    """Toutes les phases chiffrées par le document : aucun avertissement."""
+    hubspot()
+    ia_factice.programmer(_avec_prix_ecrit(450.0))
 
     _deposer(client, entetes_manage, etude)
 
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+    assert corps["etat"] == "prete"
+    assert corps["prix_jeh_defaut"] is None
+
+
+def test_pha04_un_ecart_retire_du_contrat_n_est_plus_servi(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Une analyse mise en attente faute de prix du JEH, avant le prix par défaut, garde son
+    écart en base : il n'est pas servi, et l'issue est de revérifier, qui le recalcule."""
+    hubspot(contacts=())
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
     ligne = _analyse(db, etude)
-    assert ligne.etat == "en_attente"
-    assert [ecart["ecart"] for ecart in ligne.ecarts] == [CONTROLE_TOTAL_JEH, CONTROLE_PRIX_TOTAL]
-    assert ligne.ecarts[0]["valeurs"] == {"etic_docs": 20, "hubspot": 30.0}
+    ligne.ecarts = [{"ecart": "prix_jeh_indetermine", "valeurs": {"etic_docs": None}}]
+    db.commit()
+
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+
+    assert corps["etat"] == "en_attente"
+    assert corps["ecarts"] == []
+    assert corps["issues"] == ["reverifier"]
 
 
 def _avec_prix_ecrit(prix: float) -> ExtractionPhasage:
@@ -667,36 +670,20 @@ def _avec_prix_ecrit(prix: float) -> ExtractionPhasage:
     return ExtractionPhasage.model_validate(fiche)
 
 
-def test_pha04_un_prix_ecrit_qui_ne_retombe_pas_sur_le_total_signe_met_en_attente(
+def test_15_40_le_prix_et_les_jeh_de_la_transaction_ne_retiennent_pas_l_analyse(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """CA de PHA-04 : le prix des phases se compare au **total signé sans frais** (§5.6) —
-    ce qui ne mord que sur un prix écrit par le phasage, celui de la transaction y retombant
-    par construction."""
-    hubspot(proprietes={"total_signe_sans_frais": "9000"})
+    """PHA-04 amendé (§15.39) : le phasage détermine le montant total sans frais et les JEH,
+    que son application écrit dans HubSpot — une transaction qui en porte d'autres ne met
+    pas l'analyse en attente."""
+    hubspot(proprietes={"total_signe_sans_frais": "7000", "nombre_de_jeh": "30"})
     ia_factice.programmer(_avec_prix_ecrit(320.0))
 
     _deposer(client, entetes_manage, etude)
 
-    assert [ecart["ecart"] for ecart in _analyse(db, etude).ecarts] == [CONTROLE_PRIX_TOTAL]
-
-
-@pytest.mark.parametrize(
-    ("total_signe", "etat"),
-    [("6400.1", "prete"), ("6390", "en_attente")],
-    ids=["arrondi_au_centime", "dix_euros_d_ecart"],
-)
-def test_pha04_la_tolerance_est_l_arrondi_au_centime_du_prix_du_jeh(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, total_signe, etat
-):
-    """§5.6, §15.39 : 20 JEH tolèrent 10 centimes — l'arrondi au centime du prix unitaire —, pas
-    10 € : le document imprimerait un budget qui ne s'additionne pas au total HT."""
-    hubspot(proprietes={"total_signe_sans_frais": total_signe})
-    ia_factice.programmer(_avec_prix_ecrit(320.0))
-
-    _deposer(client, entetes_manage, etude)
-
-    assert _analyse(db, etude).etat == etat
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "prete"
+    assert ligne.ecarts == []
 
 
 def test_pha04_hubspot_indisponible_conserve_le_resultat_en_attente(
@@ -1231,11 +1218,11 @@ def test_pha06_l_apercu_reflete_exactement_le_resultat(
     premiere = json_etude["phases"][0]
     assert premiere["intervenants"] == REPARTITION_JEANNE_PAUL[0]
     assert (premiere["semaine_debut"], premiere["semaine_fin"]) == (1, 4)
-    assert premiere["prix_jeh"] == 320.0
+    assert premiere["prix_jeh"] == parametres.PRIX_JEH_DEFAUT
     # Pas de signature sur la transaction : les semaines ne se datent pas encore (MET-06).
     assert (premiere["date_debut"], premiere["date_fin"]) == (None, None)
     assert json_etude["totaux"]["nb_jeh_total"] == 20
-    assert json_etude["totaux"]["prix_total"] == 6400.0
+    assert json_etude["totaux"]["prix_total"] == 9000.0
     assert {"hubspot_contact_id": "C-2", "nb_jeh": 15} in json_etude["totaux"][
         "jeh_par_intervenant"
     ]
@@ -1306,6 +1293,253 @@ def test_pha06_la_confirmation_ecrit_les_blocs_de_phasage_et_le_bloc_phasage(
     assert payload["phasage"]["analyse_id"] == str(_analyse(db, etude).id)
     assert payload["phasage"]["fichier"] == "0421 - Phasage - Transaction.pdf"
     assert payload["phasage"]["applique_le"] is not None
+    # Le phasage ne donne aucun prix : l'audit garde le prix par défaut et ses phases (PHA-04).
+    (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_APPLICATION)
+    assert entree.details["prix_jeh_par_defaut"] == {"prix_jeh": 450.0, "phases": [1, 2]}
+
+
+# --- §15.39 : l'application écrit les montants dans HubSpot ---------------------------------
+
+#: Une transaction neuve : le nombre de JEH et un total saisis d'avance, aucun frais.
+SANS_FRAIS = {
+    "total_signe_sans_frais": "9000",
+    "nombre_de_jeh": "30",
+    "amount": "",
+    "frais_de_gestion": "",
+    "eco_participation": "",
+}
+
+
+def _ouvertes(db: Session) -> set[str]:
+    db.expire_all()
+    return {i.nature for i in db.query(Incoherence).filter(Incoherence.levee_at.is_(None))}
+
+
+def test_15_40_l_application_ecrit_les_montants_en_un_seul_patch(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    transaction_hubspot_modifiable,
+    drive_simule,
+    ia_factice,
+    db: Session,
+):
+    """Le commercial n'a qu'à importer le phasage : le montant total sans frais et les JEH
+    viennent des phases, les frais des pourcentages par défaut — 15 % et 3 % du montant
+    total, frais compris —, et le montant est la somme. Un seul PATCH, journalisé."""
+    hubspot(proprietes=SANS_FRAIS)
+    ecritures = transaction_hubspot_modifiable({**PROPRIETES_CONCORDANTES, **SANS_FRAIS})
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etat"] == "appliquee"
+    assert reponse.json()["avertissement"] is None
+    # 6 400 / 0,82 = 7 804,88 € : 1 170,73 € et 234,15 €.
+    assert ecritures == [
+        {
+            "total_signe_sans_frais": "6400",
+            "nombre_de_jeh": "20",
+            "frais_de_gestion": "1170.73",
+            "eco_participation": "234.15",
+            "amount": "7804.88",
+        }
+    ]
+    assert _json_etude(db, etude)["transaction"]["montant"] == 7804.88
+    assert _ouvertes(db) == set()
+    (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
+    assert entree.details["hubspot_apres"]["amount"] == 7804.88
+
+
+def test_15_40_un_prix_different_de_hubspot_n_ouvre_aucune_incoherence(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    transaction_hubspot_modifiable,
+    drive_simule,
+    ia_factice,
+    db: Session,
+):
+    """L'analyse et l'application se contrôlent contre la transaction que l'écriture des
+    montants laissera : 20 JEH à 320 € contre 30 JEH pour 9 000 € dans HubSpot n'ouvrent pas
+    de `phasage_incoherent` — ni ouvert puis levé, ni consigné dans l'audit (PHA-04, MET-17)."""
+    hubspot(proprietes=SANS_FRAIS)
+    transaction_hubspot_modifiable({**PROPRIETES_CONCORDANTES, **SANS_FRAIS})
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    assert [(i.nature, i.details) for i in db.query(Incoherence)] == []
+    assert evenements_audit(db, action=audit.ACTION_INCOHERENCE_DETECTION) == []
+    assert evenements_audit(db, action=audit.ACTION_INCOHERENCE_LEVEE) == []
+
+
+def test_15_40_une_etude_ancienne_garde_ses_frais_a_l_application(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    transaction_hubspot_modifiable,
+    drive_simule,
+    ia_factice,
+):
+    """Des frais que HubSpot porte déjà — 0 compris — ne sont pas écrasés par les défauts."""
+    proprietes = {**PROPRIETES_CONCORDANTES, "total_signe_sans_frais": "9000", "amount": "9000"}
+    hubspot(proprietes=proprietes)
+    ecritures = transaction_hubspot_modifiable(proprietes)
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert ecritures == [{"total_signe_sans_frais": "6400", "amount": "6400"}]
+
+
+def test_15_40_une_panne_de_hubspot_ne_defait_pas_le_phasage_applique(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    drive_simule,
+    ia_factice,
+    respx_router,
+    db: Session,
+):
+    """Le phasage est validé avant l'écriture des montants : HubSpot qui la refuse ne le
+    défait pas. La réponse le dit, et le phasage incohérent qui reste ouvert se répare par
+    « aligner les montants »."""
+    hubspot(proprietes=SANS_FRAIS)
+    respx_router.route(
+        method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
+    ).mock(return_value=httpx.Response(403, json={"message": "scope manquant"}))
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etat"] == "appliquee"
+    assert "n'ont pas pu être écrits dans HubSpot" in reponse.json()["avertissement"]
+    assert len(_json_etude(db, etude)["phases"]) == 2
+    assert _analyse(db, etude).etat == "appliquee"
+    assert _ouvertes(db) == {"phasage_incoherent"}
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS) == []
+
+
+def test_15_40_un_echec_du_retablissement_des_incoherences_ne_fait_pas_echouer(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    drive_simule,
+    ia_factice,
+    respx_router,
+    db: Session,
+    monkeypatch,
+):
+    """HubSpot refuse l'écriture, puis le rétablissement des incohérences échoue à son tour :
+    le phasage, déjà validé, reste appliqué, et la réponse garde son avertissement."""
+    from app.services import etudes_json
+
+    hubspot(proprietes=SANS_FRAIS)
+    respx_router.route(
+        method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
+    ).mock(return_value=httpx.Response(403, json={"message": "scope manquant"}))
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+
+    def _en_panne(*_args, **_kwargs):
+        raise RuntimeError("base indisponible")
+
+    monkeypatch.setattr(etudes_json, "obtenir", _en_panne)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etat"] == "appliquee"
+    assert "n'ont pas pu être écrits dans HubSpot" in reponse.json()["avertissement"]
+    assert _analyse(db, etude).etat == "appliquee"
+
+
+def test_15_40_une_resynchronisation_en_echec_apres_l_ecriture_n_est_pas_un_refus(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    transaction_hubspot_modifiable,
+    drive_simule,
+    ia_factice,
+    db: Session,
+    monkeypatch,
+):
+    """HubSpot accepte les montants, puis la resynchronisation qui suit échoue : ils sont
+    écrits — et journalisés —, l'avertissement ne dit pas le contraire, et aucune incohérence
+    n'est rétablie sur l'ancienne transaction. Le JSON a une synchronisation de retard."""
+    from app.services import etudes_json
+
+    hubspot(proprietes=SANS_FRAIS)
+    ecritures = transaction_hubspot_modifiable({**PROPRIETES_CONCORDANTES, **SANS_FRAIS})
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+    resynchroniser = etudes_json.resynchroniser
+
+    async def _en_panne_apres_ecriture(*args, **kwargs):
+        if kwargs.get("transaction") is not None:
+            raise IntegrationError("hubspot", "http_503", "Indisponible.", 503)
+        return await resynchroniser(*args, **kwargs)
+
+    monkeypatch.setattr(etudes_json, "resynchroniser", _en_panne_apres_ecriture)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etat"] == "appliquee"
+    avertissement = reponse.json()["avertissement"]
+    assert "n'ont pas pu être écrits" not in avertissement
+    assert "écrits dans HubSpot" in avertissement
+    assert len(ecritures) == 1
+    assert len(evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)) == 1
+    assert _ouvertes(db) == set()
+
+
+def test_15_40_l_application_garde_le_prix_par_defaut_de_l_apercu_confirme(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    transaction_hubspot_modifiable,
+    drive_simule,
+    ia_factice,
+    db: Session,
+):
+    """Le prix du JEH par défaut change dans les Paramètres entre l'aperçu et la
+    confirmation : l'application écrit — dans le JSON et dans HubSpot — le prix montré, pas
+    le nouveau (PHA-04, PHA-06)."""
+    proprietes = {**SANS_FRAIS, "total_signe_sans_frais": "7000"}
+    hubspot(proprietes=proprietes)
+    ecritures = transaction_hubspot_modifiable({**PROPRIETES_CONCORDANTES, **proprietes})
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+    assert _analyse(db, etude).etat == "prete"
+    db.add(Parametre(cle=parametres.CLE_PRIX_JEH_DEFAUT, valeur=500))
+    db.commit()
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert {phase["prix_jeh"] for phase in _json_etude(db, etude)["phases"]} == {450.0}
+    # 20 JEH à 450 € : 9 000 € sans frais, comme l'aperçu l'a montré.
+    assert ecritures[0]["total_signe_sans_frais"] == "9000"
+    (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_APPLICATION)
+    assert entree.details["prix_jeh_par_defaut"]["prix_jeh"] == 450.0
 
 
 @pytest.mark.parametrize("action", ["reverifier", "appliquer"])
@@ -1337,7 +1571,7 @@ def test_pha06_une_confirmation_remplace_integralement_les_blocs_de_phasage(
     allegee["phases"][0]["nb_jeh"] = 20
     allegee["livrables"] = []
     ia_factice.programmer(ExtractionPhasage.model_validate(allegee))
-    hubspot(proprietes={"total_signe_sans_frais": "6400"})
+    hubspot(proprietes={"total_signe_sans_frais": "9000"})
     _deposer(client, entetes_manage, etude, nom="phasage-v2.pdf")
     client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 

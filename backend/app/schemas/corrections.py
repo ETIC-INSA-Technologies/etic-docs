@@ -9,8 +9,9 @@ serveur sert à l'éditeur (`…Out`) et ce que l'éditeur renvoie (`…In`).
 **Phases** : dans la fenêtre de génération, corrigées **à leur place** — elle n'en ajoute ni
 n'en retire, une phase vient du phasage technique. L'aperçu d'une analyse, lui, en ajoute et en
 retire (décision de Lino du 2026-10-27) : chaque phase dit alors de quelle phase en place elle
-vient (`origine`). Le prix du JEH et les dates ne s'y corrigent pas : le premier vient de la
-transaction (PHA-04), les secondes se calculent depuis la signature (MET-06). La répartition des
+vient (`origine`), et le prix du JEH de chacune s'y corrige (`prix_jeh`, vide pour le prix par
+défaut des paramètres, PHA-04) ; la fenêtre de génération ne le corrige pas. Les dates ne se
+corrigent nulle part : elles se calculent depuis la signature (MET-06). La répartition des
 JEH entre les intervenants (PHA-05) fait partie de la phase : l'éditeur la porte avec elle.
 
 **Livrables** : la liste entière, dans son nouvel ordre ; un livrable ajouté n'a pas
@@ -37,6 +38,7 @@ from app.schemas.etude_json.v5 import (
     LONGUEUR_MAX_COURTE,
     LONGUEUR_MAX_TEXTE,
     MOTIF_ID_LIVRABLE,
+    PrixJeh,
     verifier_phase,
 )
 
@@ -164,6 +166,10 @@ class PhaseCorrigeeIn(BaseModel):
     offerte: bool = False
     optionnelle: bool = False
     nb_jeh: int = Field(ge=0)
+    #: Prix du JEH de la phase, en euros, au centime — sur l'aperçu d'une analyse seulement
+    #: (PHA-04). `null` : le prix par défaut des paramètres ; omis : le prix en place. La
+    #: fenêtre de génération l'ignore.
+    prix_jeh: PrixJeh | None = None
     semaine_debut: int | None = Field(default=None, ge=1)
     semaine_fin: int | None = Field(default=None, ge=1)
     #: Répartition des JEH de la phase (PHA-05). Une somme qui ne tombe pas juste est annoncée

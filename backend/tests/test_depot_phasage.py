@@ -506,7 +506,19 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
     ).json()["analyse"]["apercu"]
     # L'aperçu de la carte ne porte que les blocs que la confirmation écrit (PHA-06) : le reste
     # du JSON d'étude ne change pas, et n'a donc rien à faire dans une réponse de carte.
-    assert set(apercu) == {"synthese", "phases", "livrables", "elements_client", "totaux"}
+    # Et les montants que l'application écrira dans HubSpot (§15.39), annoncés avant de
+    # confirmer : les frais à 0 que porte la transaction sont gardés.
+    assert set(apercu) == {
+        "synthese",
+        "phases",
+        "livrables",
+        "elements_client",
+        "totaux",
+        "montants_hubspot",
+    }
+    # Rien ne change dans HubSpot : le prix, les JEH et les frais y sont déjà — le JSON reflète
+    # les JEH de la transaction, et un texte qui les annoncerait mentirait.
+    assert apercu["montants_hubspot"] == {"message": None}
     assert apercu["totaux"]["nb_jeh_total"] == 20
     assert apercu["phases"][0]["semaine_debut"] == 1
 

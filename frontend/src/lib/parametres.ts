@@ -56,11 +56,13 @@ export const CLE_DUREE_RECETTE_INTERMEDIAIRE = "duree_recette_intermediaire_sema
 export const CLE_DUREE_RECETTE_FINALE = "duree_recette_finale_semaines";
 export const CLE_DELAI_VALIDITE_PROPOSITION = "delai_validite_proposition_jours";
 export const CLE_SIGNATURE_ADRESSE_PRESIDENT = "signature.adresse_president";
+export const CLE_PRIX_JEH_DEFAUT = "montant.prix_jeh_defaut";
 
 export const CLES_REGLAGES: readonly string[] = [
   CLE_SIGNATURE_ADRESSE_PRESIDENT,
   CLE_POURCENTAGE_FRAIS_GESTION,
   CLE_POURCENTAGE_ECO_PARTICIPATION,
+  CLE_PRIX_JEH_DEFAUT,
   CLE_IA_CLE_API,
   CLE_IA_MODELE,
   CLE_IA_EFFORT,
@@ -177,12 +179,12 @@ export const EFFORTS_IA: readonly { valeur: string; libelle: string }[] = [
 export const EFFORT_IA_DEFAUT = "low";
 
 /**
- * Frais par défaut : saisis et stockés en POURCENTAGE du prix total signé
+ * Frais par défaut : saisis et stockés en POURCENTAGE du montant total
  * de l'étude, frais compris (ADM-04, §5.4.4) — 15 pour 15 %.
  *
- * Le JSON d'étude porte, lui, des montants en euros, que le serveur calcule
- * depuis ce réglage quand ni la carte ni la transaction n'en fixent un
- * (décision du 2026-10-04). Le serveur exige un nombre fini, de 0 inclus à
+ * La transaction HubSpot porte, elle, des montants en euros, qu'ETIC Docs y
+ * écrit depuis ce réglage à l'import du phasage, pour un frais sans règle fixée
+ * dans la carte que la transaction ne porte pas (§15.39). Le serveur exige un nombre fini, de 0 inclus à
  * 100 exclu (`pourcentage_valide`) — ce que ce module reproduit à l'identique.
  */
 const DECIMALES_POURCENTAGE = 2;
@@ -199,19 +201,36 @@ export function pourcentageAcompteValide(pourcentage: number): boolean {
   return Number.isFinite(pourcentage) && pourcentage >= 1 && pourcentage <= 99;
 }
 
-/** Pourcentage à envoyer au serveur : arrondi au centième, pour qu'une décimale
- *  flottante parasite ne rallume pas « Enregistrer » sur une valeur enregistrée. */
-export function pourcentageArrondi(pourcentage: number): number {
-  return Number(pourcentage.toFixed(DECIMALES_POURCENTAGE));
+/** Pourcentage ou prix à envoyer au serveur : arrondi au centième, pour qu'une
+ *  décimale flottante parasite ne rallume pas « Enregistrer » sur une valeur
+ *  enregistrée. */
+export function arrondiAuCentieme(nombre: number): number {
+  return Number(nombre.toFixed(DECIMALES_POURCENTAGE));
 }
 
-/** Pourcentage à afficher pour une valeur enregistrée : 15 → « 15 », 2.5 → « 2,5 ».
- *  Chaîne vide si la valeur stockée n'est pas un nombre — champ laissé vide
- *  plutôt qu'un « NaN » présenté comme un réglage. */
-export function pourcentageDepuisValeur(valeur: unknown): string {
+/** Pourcentage ou prix à afficher pour une valeur enregistrée : 15 → « 15 »,
+ *  2.5 → « 2,5 ». Chaîne vide si la valeur stockée n'est pas un nombre — champ
+ *  laissé vide plutôt qu'un « NaN » présenté comme un réglage. */
+export function nombreAuCentieme(valeur: unknown): string {
   if (typeof valeur !== "number" || !Number.isFinite(valeur)) return "";
   return valeur.toLocaleString("fr-FR", {
     maximumFractionDigits: DECIMALES_POURCENTAGE,
     useGrouping: false,
   });
+}
+
+/**
+ * Prix du JEH par défaut (ADM-04, PHA-04), en euros : celui d'une phase dont
+ * le phasage technique ne donne pas le prix. Copie de `prix_jeh_valide` :
+ * strictement positif, au centime, au plus `PRIX_JEH_MAXIMUM`
+ * (`backend/app/core/constants.py`) — la saisie est arrondie au centime avant
+ * l'envoi.
+ */
+export const PRIX_JEH_MAXIMUM = 5000;
+
+/** Vrai si le serveur acceptera ce prix une fois arrondi au centime. */
+export function prixJehValide(prix: number): boolean {
+  if (!Number.isFinite(prix)) return false;
+  const envoye = arrondiAuCentieme(prix);
+  return envoye > 0 && envoye <= PRIX_JEH_MAXIMUM;
 }

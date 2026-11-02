@@ -12,8 +12,9 @@ import httpx
 import pytest
 from sqlalchemy.orm import Session
 
-from app.models import Incoherence
-from app.services import audit, coherence_json
+from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
+from app.models import EtudeJson, Incoherence
+from app.services import audit, coherence_json, etudes_json
 from tests import HOTE_HUBSPOT
 from tests.aides import erreur, evenements_audit
 from tests.conftest import MOTIF_TRANSACTION_HUBSPOT
@@ -102,9 +103,44 @@ def test_la_carte_lit_les_frais_leur_base_et_les_defauts(
     assert reponse.status_code == 200, reponse.text
     assert reponse.json() == {
         "prix_sans_frais": 1000.0,
+        "source_prix_sans_frais": "hubspot",
         "montant_transaction": None,
-        "frais_gestion": {"montant": None, "pourcentage_defaut": 15.0},
-        "eco_participation": {"montant": None, "pourcentage_defaut": 3.0},
+        "regles_enregistrees": False,
+        "frais_gestion": {
+            "montant": None,
+            "pourcentage_defaut": 15.0,
+            "regle": {"mode": "pourcentage", "valeur": 15.0, "provenance": "defaut"},
+        },
+        "eco_participation": {
+            "montant": None,
+            "pourcentage_defaut": 3.0,
+            "regle": {"mode": "pourcentage", "valeur": 3.0, "provenance": "defaut"},
+        },
+    }
+
+
+def test_une_etude_ancienne_garde_les_frais_que_porte_hubspot(
+    requete_carte, liaison_carte, entetes_write, etude, hubspot
+):
+    """§15.39 — sans règle enregistrée, un frais que la transaction porte (0 compris) a pour
+    règle son montant : rien ne change en silence sur une étude ancienne."""
+    hubspot(frais_de_gestion="0", amount="1000")
+
+    reponse = requete_carte(
+        CHEMIN_LECTURE,
+        corps={"hubspot_deal_id": etude.hubspot_deal_id},
+        entetes_droits=entetes_write,
+    )
+
+    assert reponse.json()["frais_gestion"]["regle"] == {
+        "mode": "montant",
+        "valeur": None,
+        "provenance": "hubspot",
+    }
+    assert reponse.json()["eco_participation"]["regle"] == {
+        "mode": "pourcentage",
+        "valeur": 3.0,
+        "provenance": "defaut",
     }
 
 
@@ -157,7 +193,14 @@ def test_les_frais_et_le_montant_sont_ecrits_dans_hubspot(
         "total_signe_sans_frais": 1000.0,
         "montant_frais_gestion": 564.71,
         "montant_eco_participation": 2200.0,
+        "nombre_de_jeh": None,
     }
+    # La saisie devient la règle (§15.39) — sans montant : HubSpot seul les porte.
+    assert payload["regles_frais"] == {
+        "frais_gestion": {"mode": "pourcentage", "valeur": 15.0},
+        "eco_participation": {"mode": "montant", "valeur": None},
+    }
+    assert reponse.json()["regles_enregistrees"] is True
 
     (entree,) = evenements_audit(db, action=audit.ACTION_FRAIS_FIXATION)
     assert entree.details["saisies"]["frais_gestion"] == {"mode": "pourcentage", "valeur": 15.0}
@@ -198,15 +241,19 @@ def test_une_ecriture_acceptee_reste_journalisee_si_la_relecture_echoue(
     transaction_hubspot,
     contacts_hubspot,
     respx_router,
+    monkeypatch,
     db: Session,
 ):
-    """NFR-04 : HubSpot a accepté l'écriture — sa trace ne disparaît pas avec la relecture qui
-    échoue ensuite."""
+    """NFR-04 : HubSpot a accepté l'écriture — sa trace ne disparaît pas avec la
+    resynchronisation qui échoue ensuite."""
     transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1000"})
     contacts_hubspot()
 
+    async def _panne(*_args, **_kwargs):
+        raise IntegrationError(SERVICE_HUBSPOT, "http_500", "panne après l'écriture", 500)
+
     def _ecrire(requete: httpx.Request) -> httpx.Response:
-        transaction_hubspot(statut_http=400)
+        monkeypatch.setattr(etudes_json, "resynchroniser", _panne)
         return httpx.Response(200, json={"id": "DEAL-0421", "properties": {}})
 
     respx_router.route(
@@ -259,11 +306,11 @@ def test_une_modification_dans_hubspot_est_reprise_telle_quelle(
     assert reponse.json()["prix_sans_frais"] == 5000.0
 
 
-def test_les_pourcentages_par_defaut_ne_s_appliquent_jamais_d_eux_memes(
+def test_la_lecture_n_ecrit_pas_les_pourcentages_par_defaut(
     client, entetes_manage, requete_carte, liaison_carte, entetes_write, etude, hubspot
 ):
-    """Changer les défauts dans les Paramètres ne change aucune étude : ils pré-remplissent la
-    saisie, rien de plus."""
+    """Lire les frais n'écrit rien : les défauts des Paramètres sont la règle effective d'un
+    frais absent, appliquée à l'import du phasage ou à l'enregistrement, pas à la lecture."""
     hubspot()
     client.put(
         "/api/v1/parametres/pourcentage.frais_gestion_defaut",
@@ -277,7 +324,12 @@ def test_les_pourcentages_par_defaut_ne_s_appliquent_jamais_d_eux_memes(
         entetes_droits=entetes_write,
     )
 
-    assert reponse.json()["frais_gestion"] == {"montant": None, "pourcentage_defaut": 10.0}
+    assert reponse.json()["frais_gestion"] == {
+        "montant": None,
+        "pourcentage_defaut": 10.0,
+        "regle": {"mode": "pourcentage", "valeur": 10.0, "provenance": "defaut"},
+    }
+    assert reponse.json()["montant_transaction"] is None
 
 
 def test_hubspot_qui_refuse_l_ecriture_ne_laisse_rien_dans_etic_docs(
@@ -306,6 +358,9 @@ def test_hubspot_qui_refuse_l_ecriture_ne_laisse_rien_dans_etic_docs(
 
     assert reponse.status_code == 502, reponse.text
     assert evenements_audit(db, action=audit.ACTION_FRAIS_FIXATION) == []
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one_or_none()
+    assert ligne is None or "regles_frais" not in ligne.payload
 
 
 def test_des_pourcentages_qui_atteignent_100_sont_refuses(
@@ -391,3 +446,25 @@ def test_15_37_fixer_les_frais_leve_le_montant_incoherent(
     assert juste.status_code == 200, juste.text
     assert juste.json()["montant_transaction"] == 1200.0
     assert ouvertes() == set()
+
+
+def test_une_regle_changee_sans_montant_change_est_journalisee(
+    client, entetes_manage, requete_carte, liaison_carte, entetes_write, etude, hubspot, db: Session
+):
+    """Passer de 182,93 € à « 15 % » ne change aucun montant : rien ne part dans HubSpot, mais
+    la règle est enregistrée et la fixation journalisée."""
+    ecritures = hubspot()
+    eco = {"mode": "pourcentage", "valeur": 3}
+    _fixer(requete_carte, entetes_write, etude, {"mode": "montant", "valeur": 182.93}, eco)
+
+    reponse = _fixer(
+        requete_carte, entetes_write, etude, {"mode": "pourcentage", "valeur": 15}, eco
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert len(ecritures) == 1
+    assert len(evenements_audit(db, action=audit.ACTION_FRAIS_FIXATION)) == 2
+    payload = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()[
+        "payload"
+    ]
+    assert payload["regles_frais"]["frais_gestion"] == {"mode": "pourcentage", "valeur": 15.0}

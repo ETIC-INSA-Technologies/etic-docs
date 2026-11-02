@@ -28,8 +28,10 @@ import {
   CLE_POURCENTAGE_ACOMPTE,
   CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_POURCENTAGE_FRAIS_GESTION,
+  CLE_PRIX_JEH_DEFAUT,
   CLE_SIGNATURE_ADRESSE_PRESIDENT,
   DELAI_VALIDITE_MAX_JOURS,
+  PRIX_JEH_MAXIMUM,
   type AdressePresident,
   adressePresidentDepuisValeur,
   emailValide,
@@ -40,16 +42,17 @@ import {
   LONGUEUR_MAX_CLE_PARAMETRE,
   analyserNombre,
   apercuSecret,
+  arrondiAuCentieme,
   cleApiValide,
   cleParametreValide,
   delaiValiditeValide,
   dureeRecetteValide,
   formeCanonique,
   modeleIaValide,
-  pourcentageArrondi,
-  pourcentageDepuisValeur,
+  nombreAuCentieme,
   pourcentageAcompteValide,
   pourcentageValide,
+  prixJehValide,
   secretARessaisir,
 } from "../lib/parametres";
 import type { Parametre } from "../types/api";
@@ -109,7 +112,7 @@ export function ParametresPage() {
           <Card>
             <CardHeader
               titre="Frais par défaut"
-              description="Part du prix total signé de l'étude, frais compris. S'applique quand ni la carte ni la transaction HubSpot ne fixent le montant."
+              description="Part du montant total de l'étude, frais compris. S'applique à chaque import du phasage aux frais qui n'ont pas de règle fixée dans la carte et que la transaction HubSpot ne porte pas."
             />
             <CardBody className="grid gap-4 sm:grid-cols-2">
               <ReglageNombre
@@ -125,6 +128,22 @@ export function ParametresPage() {
                 usuel={3}
                 parametre={parCle.get(CLE_POURCENTAGE_ECO_PARTICIPATION)}
                 config={REGLAGE_POURCENTAGE}
+              />
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              titre="Prix du JEH par défaut"
+              description="Prix d'une phase dont le phasage technique ne donne pas le prix du JEH. L'analyse du phasage dit quelles phases l'ont reçu ; le commercial peut le corriger phase par phase."
+            />
+            <CardBody className="grid gap-4 sm:grid-cols-2">
+              <ReglageNombre
+                cle={CLE_PRIX_JEH_DEFAUT}
+                libelle="Prix du JEH"
+                usuel={450}
+                parametre={parCle.get(CLE_PRIX_JEH_DEFAUT)}
+                config={REGLAGE_PRIX_JEH}
               />
             </CardBody>
           </Card>
@@ -235,7 +254,7 @@ export function ParametresPage() {
 
 /**
  * Pourcentage par défaut de frais de gestion ou d'éco-participation (§5.4.4), en
- * % du prix total signé de l'étude, frais compris.
+ * % du montant total de l'étude, frais compris.
  *
  * Décision du 2026-10-04 : les frais tournent autour de 15 % et 3 % du prix de
  * l'étude. Le JSON d'étude porte des montants en euros, que le serveur calcule
@@ -348,8 +367,8 @@ const REGLAGE_POURCENTAGE: ConfigNombre = {
   classeSaisie: "pr-8",
   analyser: (texte) => analyserNombre(texte, true),
   valide: pourcentageValide,
-  arrondir: pourcentageArrondi,
-  depuis: pourcentageDepuisValeur,
+  arrondir: arrondiAuCentieme,
+  depuis: nombreAuCentieme,
   inexploitable: (valeur) => typeof valeur !== "number",
   indiceInexploitable:
     "La valeur enregistrée n'est pas un pourcentage : elle est ignorée tant qu'elle n'est pas corrigée ici.",
@@ -365,6 +384,27 @@ const REGLAGE_ACOMPTE: ConfigNombre = {
   valide: pourcentageAcompteValide,
   inexploitable: (valeur) => !(typeof valeur === "number" && pourcentageAcompteValide(valeur)),
   messageHorsBornes: "De 1 % à 99 %, au centième.",
+};
+
+/**
+ * Prix du JEH par défaut, en euros au centime (PHA-04) : de plus de 0 à
+ * `PRIX_JEH_MAXIMUM`. Même conduite que les pourcentages : un champ vidé
+ * n'efface rien, le serveur se replie sur 450 €.
+ */
+const REGLAGE_PRIX_JEH: ConfigNombre = {
+  unite: "€",
+  inputMode: "decimal",
+  classeSaisie: "pr-8",
+  analyser: (texte) => analyserNombre(texte.replace(/€\s*$/, "")),
+  valide: prixJehValide,
+  arrondir: arrondiAuCentieme,
+  depuis: nombreAuCentieme,
+  inexploitable: (valeur) => !(typeof valeur === "number" && prixJehValide(valeur)),
+  indiceInexploitable:
+    "La valeur enregistrée n'est pas un prix admis : elle est ignorée tant qu'elle n'est pas corrigée ici.",
+  messageNonNombre: "Le prix du JEH s'écrit en chiffres : 450 pour 450 €.",
+  messageHorsBornes: `Le prix du JEH va de plus de 0 à ${PRIX_JEH_MAXIMUM} €, au centime.`,
+  libelleEnregistrer: () => "Enregistrer le prix du JEH par défaut",
 };
 
 /**

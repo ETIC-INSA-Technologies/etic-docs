@@ -41,7 +41,9 @@ logger = logging.getLogger("eticdocs.seed")
 #:   eux aussi replis du code (`services/parametres.py::MODELE_IA_DEFAUT`, `EFFORT_IA_DEFAUT`) ;
 #: - `pourcentage.frais_gestion_defaut` et `pourcentage.eco_participation_defaut` portent les
 #:   frais par défaut, en % du prix total signé (§5.4.4) : 15 % et 3 %, replis du code
-#:   (`services/parametres.py::POURCENTAGE_*_DEFAUT`).
+#:   (`services/parametres.py::POURCENTAGE_*_DEFAUT`) ;
+#: - `montant.prix_jeh_defaut` porte le prix du JEH d'une phase dont le phasage ne donne pas le
+#:   prix (PHA-04) : 450 €, repli du code (`services/parametres.py::PRIX_JEH_DEFAUT`).
 #:
 #: Dans tous les cas, le seed rend le réglage **visible et modifiable** sans en changer
 #: l'effet. À l'inverse, la **clé API** du fournisseur d'IA n'est pas semée : un secret ne
@@ -59,6 +61,7 @@ PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
     ("pourcentage.frais_gestion_defaut", 15.0),
     ("pourcentage.eco_participation_defaut", 3.0),
     ("pourcentage.acompte_defaut", 30.0),
+    ("montant.prix_jeh_defaut", 450.0),
     ("duree_recette_intermediaire_semaines", 1),
     ("duree_recette_finale_semaines", 2),
     ("delai_validite_proposition_jours", 30),

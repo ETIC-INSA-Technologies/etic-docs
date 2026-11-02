@@ -85,6 +85,7 @@ from app.schemas.etude_json import (
     MESSAGE_JSON_INVALIDE,
     SCHEMA_VERSION_COURANTE,
     EtudeJsonV5,
+    ReglesFrais,
     erreur_schema,
     payload_normalise,
     valider_payload,
@@ -1143,8 +1144,11 @@ def appliquer_phasage(
     phasage: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
+    details: Mapping[str, Any] | None = None,
 ) -> tuple[EtudeJson, EtudeJsonV5]:
     """Écrit les blocs de provenance phasage d'une analyse confirmée (PHA-06) et journalise.
+
+    `details` complète l'entrée d'audit : le prix du JEH par défaut appliqué (PHA-04).
 
     Synchrone : l'appelant l'a déjà fait précéder de la resynchronisation (MET-10) et du
     contrôle de cohérence (PHA-04), qui sont, eux, asynchrones. Rien n'est demandé à HubSpot
@@ -1168,6 +1172,7 @@ def appliquer_phasage(
             "analyse_id": phasage.get("analyse_id"),
             "fichier": phasage.get("fichier"),
             **_empreinte(ecriture.modele),
+            **dict(details or {}),
         },
         request=request,
     )
@@ -1566,6 +1571,34 @@ def appliquer_acompte(
         request=request,
     )
     return ligne, ecriture.modele
+
+
+# --- Règles des frais fixées dans l'onglet Trésorerie (§15.39) -----------------------------
+
+
+def appliquer_regles_frais(
+    db: Session, *, ligne: EtudeJson, modele: EtudeJsonV5, regles: ReglesFrais
+) -> EtudeJsonV5 | None:
+    """Écrit les règles des frais dans le bloc `regles_frais` ; rend le modèle qui les porte, ou
+    `None` si elles ne changent pas.
+
+    `ligne` et `modele` : ceux que la resynchronisation qui précède vient d'écrire et de
+    valider. Écriture chirurgicale, comme l'acompte, par le chemin d'écriture unique
+    (`_preparer`, `_ecrire`) : le bloc est remplacé, rien d'autre. Sa seule provenance est la
+    fixation des frais (HUB-11) : une resynchronisation le conserve — celle qui suit
+    l'écriture dans HubSpot le reprend de la ligne —, une application de phasage aussi. **Ni
+    validation de la transaction, ni audit** : la fixation des frais (`services/frais.py`)
+    l'écrit dans la transaction de la base qui précède l'écriture dans HubSpot, et ne la
+    valide — journalisée — qu'une fois HubSpot écrit.
+    """
+    if modele.regles_frais == regles:
+        return None
+    etude = etudes.obtenir(db, ligne.etude_id)
+    charge = {**ligne.payload, "regles_frais": regles.model_dump(mode="json")}
+    # L'enregistrement conserve la fraîcheur HubSpot de la ligne (MET-08).
+    ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
+    _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+    return ecriture.modele
 
 
 # --- Type de client choisi à la génération (GEN-14) ---------------------------------------

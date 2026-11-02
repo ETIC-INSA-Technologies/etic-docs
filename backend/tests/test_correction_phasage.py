@@ -7,7 +7,7 @@ Contrairement à la fenêtre de génération, une correction que la transaction 
 refusée sans rien enregistrer : c'est le garde-fou de l'analyse (PHA-04).
 
 Mêmes doubles que `test_analyse_phasage.py` : fournisseur d'IA factice, Drive simulé, HubSpot au
-niveau HTTP. La transaction vend 20 JEH (8 + 12) pour 6 400 €.
+niveau HTTP. La transaction vend 20 JEH (8 + 12) pour 9 000 €, au prix du JEH par défaut.
 """
 
 from __future__ import annotations
@@ -109,6 +109,57 @@ def _livrable(livrable: dict[str, Any], **champs: Any) -> dict[str, Any]:
 
 def _corriger(client, entetes, etude, **corps: Any):
     return client.post(f"{RACINE}/{etude.id}/corriger", headers=entetes, json=corps)
+
+
+def test_pha04_le_prix_du_jeh_se_corrige_dans_l_apercu(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice
+):
+    """PHA-04, PHA-06 : le prix d'une phase se corrige sans réimporter le document — saisi, la
+    phase sort de l'avertissement ; vide (`null`), elle reprend le prix par défaut ; omis, elle
+    garde le sien. Transaction sans montant : rien ne s'y compare."""
+    hubspot(proprietes={"total_signe_sans_frais": "", "amount": ""})
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+    cadrage, integration = _apercu(client, entetes_manage, etude)["phases"]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        etude,
+        phases=[_phase(cadrage, prix_jeh=500), _phase(integration)],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert [p["prix_jeh"] for p in corps["apercu"]["json_etude"]["phases"]] == [500.0, 450.0]
+    assert corps["prix_jeh_defaut"]["phases"] == [2]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        etude,
+        phases=[_phase(cadrage, prix_jeh=None), _phase(integration, prix_jeh=480.5)],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert [p["prix_jeh"] for p in corps["apercu"]["json_etude"]["phases"]] == [450.0, 480.5]
+    assert corps["prix_jeh_defaut"]["phases"] == [1]
+
+
+@pytest.mark.parametrize("prix", [0, -1, 450.001, 5000.01])
+def test_pha04_un_prix_du_jeh_corrige_hors_bornes_est_refuse(client, entetes_manage, prete, prix):
+    """Un prix nul, négatif, au-delà du maximum ou au millième est refusé au bord (422)."""
+    cadrage, integration = _apercu(client, entetes_manage, prete)["phases"]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        prete,
+        phases=[_phase(cadrage, prix_jeh=prix), _phase(integration)],
+    )
+
+    assert reponse.status_code == 422, reponse.text
 
 
 def test_pha06_l_apercu_corrige_puis_confirme_ecrit_la_correction(
@@ -410,11 +461,11 @@ def test_pha06_des_phases_modulables_mal_formees_sont_refusees(
     assert _analyse(db, prete).resultat == avant
 
 
-def test_pha04_une_correction_que_la_transaction_contredit_est_refusee_sans_rien_garder(
+def test_15_40_une_correction_des_jeh_vendus_n_est_pas_contredite_par_la_transaction(
     client, entetes_manage, prete, db: Session
 ):
-    """25 JEH contre 20 vendus : refus qui nomme l'écart, l'analyse reste prête et inchangée."""
-    avant = _analyse(db, prete).resultat
+    """25 JEH contre 20 vendus : le phasage détermine les JEH et le prix, que son application
+    écrira dans HubSpot (§15.39) — la transaction ne refuse plus la correction."""
     apercu = _apercu(client, entetes_manage, prete)
 
     reponse = _corriger(
@@ -424,14 +475,10 @@ def test_pha04_une_correction_que_la_transaction_contredit_est_refusee_sans_rien
         phases=[_phase(apercu["phases"][0], nb_jeh=13), _phase(apercu["phases"][1])],
     )
 
-    assert reponse.status_code == 409
-    corps = erreur(reponse)
-    assert corps["details"]["raison"] == "correction_incoherente"
-    assert corps["details"]["ecarts"]
-    analyse = _analyse(db, prete)
-    assert analyse.etat == "prete"
-    assert analyse.resultat == avant
-    assert evenements_audit(db, action=audit.ACTION_PHASAGE_CORRECTION) == []
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etat"] == "prete"
+    assert reponse.json()["apercu"]["json_etude"]["totaux"]["nb_jeh_factures"] == 25
+    assert len(evenements_audit(db, action=audit.ACTION_PHASAGE_CORRECTION)) == 1
 
 
 def test_pha05_avec_deux_intervenants_la_correction_porte_la_repartition(

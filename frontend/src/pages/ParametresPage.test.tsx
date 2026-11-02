@@ -471,6 +471,24 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(ecritures[0]).toEqual({ cle: "delai_validite_proposition_jours", valeur: 45 });
   });
 
+  it("règle le prix du JEH par défaut, en euros au centime (PHA-04)", async () => {
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const prix = (await screen.findByLabelText("Prix du JEH")) as HTMLInputElement;
+    expect(prix.placeholder).toBe("450");
+
+    fireEvent.change(prix, { target: { value: "0" } });
+    expect(screen.getByText(/de plus de 0 à 5000 €/)).toBeDefined();
+    fireEvent.change(prix, { target: { value: "412,5" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enregistrer le prix du JEH par défaut" }),
+    );
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({ cle: "montant.prix_jeh_defaut", valeur: 412.5 });
+  });
+
   it("propose la valeur usuelle de chaque frais quand rien n'est réglé", async () => {
     simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");

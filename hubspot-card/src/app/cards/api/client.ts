@@ -652,6 +652,9 @@ export interface PhaseCorrigee {
   offerte: boolean;
   optionnelle: boolean;
   nb_jeh: number;
+  /** Prix du JEH, sur l'apercu d'une analyse seulement (PHA-04) : `null`, le prix par defaut des
+   *  parametres ; omis, le prix en place. La fenetre de generation ne l'envoie pas. */
+  prix_jeh?: number | null;
   semaine_debut: number | null;
   semaine_fin: number | null;
   intervenants: JehIntervenant[];
@@ -810,7 +813,7 @@ export function confirmerRetribution(
   });
 }
 
-/** Facon de saisir un frais : en % du prix total signe (frais compris), ou en euros. */
+/** Regle d'un frais : en % du montant total (frais compris), ou en euros (§15.39). */
 export type ModeFrais = 'pourcentage' | 'montant';
 
 /** Un frais tel que la carte l'envoie (`SaisieFraisIn`) : 15 pour 15 %, ou 2000 pour 2 000 €. */
@@ -831,7 +834,7 @@ export function lireFrais(hubspotDealId: string): Promise<FraisEtude> {
 }
 
 /**
- * Fixe les deux frais de l'etude, chacun en % du prix total signe ou en euros : le serveur les
+ * Fixe les deux frais de l'etude, chacun en % du montant total ou en euros : le serveur les
  * traduit en euros et les ecrit dans la transaction HubSpot, avec son montant recalcule. Les deux
  * partent ensemble, parce qu'un pourcentage se calcule sur un total qui contient l'autre frais.
  */

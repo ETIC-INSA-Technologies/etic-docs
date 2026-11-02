@@ -215,7 +215,7 @@ def _valeurs_enregistrees(db: Session) -> dict[str, Any]:
 def _en_vigueur(enregistrees: Mapping[str, Any]) -> dict[str, str]:
     """Valeur en vigueur de chaque entrée : la valeur enregistrée si elle est admise, sinon le
     défaut. Une valeur non admise n'a pu être écrite que hors de l'API : ignorée et journalisée,
-    comme un pourcentage par défaut illisible (`parametres._pourcentage_defaut`). Une catégorie
+    comme un pourcentage par défaut illisible (`parametres._reel_regle`). Une catégorie
     dont deux noms coïncident retombe entièrement sur ses défauts : la traduire serait deviner.
     """
     valeurs: dict[str, str] = {}

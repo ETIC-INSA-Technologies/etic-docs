@@ -15,7 +15,20 @@ from app.services.redaction_incoherences import (
     issues_analyse,
     rediger,
     rediger_ecart,
+    rediger_prix_jeh_defaut,
 )
+
+
+@pytest.mark.parametrize(
+    ("phases", "cible"),
+    [([2], "à la phase 2"), ([2, 3], "aux phases 2 et 3"), ([1, 2, 4], "aux phases 1, 2 et 4")],
+)
+def test_le_prix_par_defaut_se_dit_avec_son_montant_et_ses_phases(phases, cible) -> None:
+    """PHA-04 : l'avertissement nomme le prix appliqué et les phases qui l'ont reçu."""
+    assert rediger_prix_jeh_defaut(450.0, phases) == (
+        f"Prix du JEH par défaut ({montant_francais(450)}) appliqué {cible}, dont le phasage ne "
+        "donne pas le prix."
+    )
 
 
 def _lignes(nature: str, details: dict[str, Any], **kwargs: Any) -> list[tuple[str, str, str]]:
@@ -140,9 +153,9 @@ def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> Non
     }
 
     assert rediger("phasage_incoherent", details).message == (
-        "2 contacts cités dans les phases ne sont pas associés à la transaction. Corrigez "
-        "« Nombre de JEH » de la transaction dans HubSpot — la carte propose d'y reporter le "
-        "phasage — et associez à la transaction les "
+        "2 contacts cités dans les phases ne sont pas associés à la transaction. Réécrivez "
+        "« Nombre de JEH » de la transaction depuis la carte (« Écrire dans HubSpot ») et "
+        "associez à la transaction les "
         "contacts cités dans les phases, avec le libellé « Intervenant.e », ou reprenez le "
         "phasage de l'étude."
     )
@@ -226,9 +239,9 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
 
     assert _lignes("phasage_incoherent", details) == [("Nombre total de JEH", "12", "13")]
     assert rediger("phasage_incoherent", details).message == (
-        "Répartition des JEH d'une phase incohérente. Corrigez « Nombre de JEH » de la "
-        "transaction dans HubSpot — la carte propose d'y reporter le phasage —, ou reprenez le "
-        "phasage de l'étude."
+        "Répartition des JEH d'une phase incohérente. Réécrivez « Nombre de JEH » de la "
+        "transaction depuis la carte (« Écrire dans HubSpot »), ou reprenez le phasage de "
+        "l'étude."
     )
 
 
@@ -277,24 +290,6 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
             ("repartir",),
         ),
         (
-            "prix_jeh_indetermine",
-            {"etic_docs": None, "hubspot": ["nombre_de_jeh"]},
-            "Prix du JEH introuvable",
-            "Le phasage ne donne pas le prix du JEH, et la transaction ne permet pas de le "
-            "calculer : renseignez ou corrigez « Nombre de JEH » dans HubSpot, puis revérifiez.",
-            ("reverifier", "completer"),
-        ),
-        (
-            # Une analyse mise en attente avant qu'on consigne les propriétés manquantes.
-            "prix_jeh_indetermine",
-            {"etic_docs": None, "hubspot": None},
-            "Prix du JEH introuvable",
-            "Le phasage ne donne pas le prix du JEH, et la transaction ne permet pas de le "
-            "calculer : renseignez ou corrigez « Nombre de JEH » et « Total signé sans frais » "
-            "dans HubSpot, puis revérifiez.",
-            ("reverifier", "completer"),
-        ),
-        (
             "repartition_jeh_phase",
             {
                 "etic_docs": ["Phase 1 : 8 JEH répartis sur 10"],
@@ -339,14 +334,14 @@ def test_un_ecart_sans_deux_valeurs_se_dit_sans_tableau(
             {"etic_docs": 4000, "hubspot": 4800.0},
             (montant_francais(4000), montant_francais(4800)),
             f"Les phases totalisent {montant_francais(800)} de moins que la transaction : "
-            "corrigez « Total signé sans frais » dans HubSpot puis revérifiez, ou complétez "
+            "corrigez « Montant total sans frais » dans HubSpot puis revérifiez, ou complétez "
             "l'analyse si le document a été mal lu.",
         ),
         (
             "prix_total",
             {"etic_docs": 4000, "hubspot": None},
             (montant_francais(4000), "Non renseigné"),
-            "Corrigez « Total signé sans frais » dans HubSpot puis revérifiez, ou complétez "
+            "Corrigez « Montant total sans frais » dans HubSpot puis revérifiez, ou complétez "
             "l'analyse si le document a été mal lu.",
         ),
     ],

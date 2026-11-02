@@ -33,7 +33,10 @@ import {
   type AnalysePhasage,
 } from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
-import { ApercuPhasage } from '../../components/phasage/ApercuPhasage.tsx';
+import {
+  ApercuPhasage,
+  AvisPrixJehDefaut,
+} from '../../components/phasage/ApercuPhasage.tsx';
 import { BoutonReprise } from '../../components/phasage/BoutonReprise.tsx';
 import { ContexteAnalyse } from '../../components/phasage/ContexteAnalyse.tsx';
 import { CorrectionApercu } from '../../components/phasage/CorrectionApercu.tsx';
@@ -108,6 +111,12 @@ function DetailAnalyse({
         </Alert>
       ) : null}
 
+      {analyse.etat === ETAT_ANALYSE_APPLIQUEE && analyse.avertissement ? (
+        <Alert title="Montants non écrits dans HubSpot" variant="warning">
+          {analyse.avertissement}
+        </Alert>
+      ) : null}
+
       {analyse.etat === ETAT_ANALYSE_EN_COURS ? (
         <Flex direction="column" gap="extra-small">
           <LoadingSpinner
@@ -128,13 +137,18 @@ function DetailAnalyse({
       ) : null}
 
       {analyse.etat === ETAT_ANALYSE_EN_ATTENTE ? (
-        <EcartsPhasage ecarts={analyse.ecarts} erreur={erreurAnalyse} />
+        <>
+          <EcartsPhasage ecarts={analyse.ecarts} erreur={erreurAnalyse} />
+          {/* Un prix total qui ne retombe pas peut venir du prix par défaut : le dire ici aussi. */}
+          <AvisPrixJehDefaut prixJehDefaut={analyse.prix_jeh_defaut} />
+        </>
       ) : null}
 
       {analyse.etat === ETAT_ANALYSE_PRETE ? (
         analyse.apercu ? (
           <ApercuPhasage
             apercu={analyse.apercu}
+            prixJehDefaut={analyse.prix_jeh_defaut}
             portalId={portalId}
             nomsIntervenants={nomsIntervenants}
           />
@@ -201,6 +215,12 @@ function DetailAnalyse({
             titre="Appliquer le phasage"
             description="Remplace la synthèse, les phases, les livrables et les éléments client de l’étude."
           >
+            {/* Ce que l'application change dans HubSpot (§15.39), rédigé par le serveur. */}
+            {analyse.apercu?.montants_hubspot?.message ? (
+              <Text testId="montants-application">
+                {analyse.apercu.montants_hubspot.message}
+              </Text>
+            ) : null}
             <Flex direction="row" gap="small" wrap="wrap">
               <LoadingButton
                 variant="primary"

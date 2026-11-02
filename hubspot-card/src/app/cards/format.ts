@@ -60,6 +60,11 @@ function formaterNombre(valeur: number): string {
   }
 }
 
+/** Arrondi au centime, celui du serveur (`arrondir_montant`) : montants et pourcentages saisis. */
+export function arrondirCentime(valeur: number): number {
+  return Math.round(valeur * 100) / 100;
+}
+
 /** Montant en euros — les prix du JSON d'étude sont tous en euros (§5.4.1). */
 export function formaterMontant(valeur: number): string {
   return `${formaterNombre(valeur)} €`;

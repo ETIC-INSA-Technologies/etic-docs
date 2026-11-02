@@ -40,6 +40,7 @@ import {
   CODE_CONFLICT,
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
   CODE_FORBIDDEN,
+  ETAT_ANALYSE_APPLIQUEE,
   ETAT_ANALYSE_EN_COURS,
   ETAT_ANALYSE_INCOMPLETE,
   type ActionMet10,
@@ -56,6 +57,7 @@ import {
   type TypeGenerable,
 } from './api/types.ts';
 import { CarteEtude } from './CarteEtude.tsx';
+import { LIBELLES } from './milieu/onglets/OngletTresorerie.tsx';
 import {
   contexteCarte,
   contexteSansEtude,
@@ -176,9 +178,19 @@ function fenetreRetribution(taux: number, inhabituel: boolean) {
 
 const FRAIS: FraisEtude = {
   prix_sans_frais: 1000,
+  source_prix_sans_frais: 'phasage',
   montant_transaction: 1000,
-  frais_gestion: { montant: null, pourcentage_defaut: 15 },
-  eco_participation: { montant: null, pourcentage_defaut: 3 },
+  regles_enregistrees: false,
+  frais_gestion: {
+    montant: null,
+    pourcentage_defaut: 15,
+    regle: { mode: 'pourcentage', valeur: 15, provenance: 'defaut' },
+  },
+  eco_participation: {
+    montant: null,
+    pourcentage_defaut: 3,
+    regle: { mode: 'pourcentage', valeur: 3, provenance: 'defaut' },
+  },
 };
 
 const INDISPONIBLE = erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE, {
@@ -214,6 +226,7 @@ const ANALYSE_EN_COURS: AnalysePhasage = {
   manques: [],
   ecarts: [],
   issues: [],
+  prix_jeh_defaut: null,
   erreur: null,
   contextes: [],
   repartition: null,
@@ -482,6 +495,27 @@ describe('carte d’étude', () => {
     });
   });
 
+  it('dit quand les montants du phasage appliqué n’ont pas été écrits (§15.39)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerPhasage).mockResolvedValue({
+      ...etatPhasageVide(),
+      analyse: {
+        ...ANALYSE_EN_COURS,
+        etat: ETAT_ANALYSE_APPLIQUEE,
+        etat_libelle: 'Appliquée',
+        applique_le: '2026-11-02T10:00:00Z',
+        avertissement: 'Le phasage est appliqué, mais ses montants…',
+      },
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'phasage');
+
+    await rendu.waitFor(() =>
+      rendu.find(Alert, { title: 'Montants non écrits dans HubSpot' }),
+    );
+  });
+
   it('n’a pas d’onglet Phasage pour une convention cadre (§5.6)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({ phasage_attendu: false }),
@@ -699,10 +733,19 @@ describe('réglages en place', () => {
       .mockResolvedValue(contexteCarte());
     vi.mocked(lireFrais).mockResolvedValue(FRAIS);
     vi.mocked(fixerFrais).mockResolvedValue({
-      prix_sans_frais: 1000,
+      ...FRAIS,
       montant_transaction: 1219.52,
-      frais_gestion: { montant: 182.93, pourcentage_defaut: 15 },
-      eco_participation: { montant: 36.59, pourcentage_defaut: 3 },
+      regles_enregistrees: true,
+      frais_gestion: {
+        ...FRAIS.frais_gestion,
+        montant: 182.93,
+        regle: { mode: 'pourcentage', valeur: 15, provenance: 'enregistree' },
+      },
+      eco_participation: {
+        ...FRAIS.eco_participation,
+        montant: 36.59,
+        regle: { mode: 'pourcentage', valeur: 3, provenance: 'enregistree' },
+      },
     });
 
     const rendu = await rendreEtude();
@@ -714,17 +757,29 @@ describe('réglages en place', () => {
     expect(
       rendu.findByTestId(NumberInput, 'frais-frais_gestion').props.description,
     ).toBe('Soit 182,93 €');
-    // Le montant actuel de la transaction, et celui que l'enregistrement y écrira.
-    expect(rendu.findByTestId(Text, 'montants-frais').text).toBe(
-      // Séparateur des milliers : espace fine insécable (U+202F), comme `formaterMontant`.
-      'Prix sans frais : 1 000 € · montant actuel dans HubSpot : 1 000 € · ' +
-        'montant à écrire : 1 219,52 € (prix total signé)',
+    // §15.39 — les règles s'appliquent d'elles-mêmes à chaque import du phasage.
+    expect(rendu.findByTestId(Text, 'regles-frais').text).toContain(
+      'automatiquement à chaque import du phasage',
     );
-    // Absents de HubSpot, les frais partent du défaut des Paramètres, sans rien écrire.
-    expect(rendu.findByTestId(Text, 'absent-frais_gestion').text).toBe(
-      'Absent de HubSpot : pré-rempli à 15 % (défaut des Paramètres), ' +
-        'rien n’est écrit avant l’enregistrement.',
+    // Séparateurs : espace fine insécable (U+202F) des milliers, insécable (U+00A0) devant €,
+    // comme `formaterMontant`.
+    const espaces = (texte: string | null | undefined) =>
+      texte?.replace(/[\u202f\u00a0]/g, ' ');
+    expect(espaces(rendu.findByTestId(Text, 'montant-sans-frais').text)).toBe(
+      'Montant total sans frais : 1 000 € (tiré du phasage)',
     );
+    // Les frais et le montant total que l'enregistrement écrira, et le montant actuel.
+    expect(espaces(rendu.findByTestId(Text, 'montants-frais').text)).toBe(
+      `${LIBELLES.frais_gestion} : 182,93 € · ${LIBELLES.eco_participation} : 36,59 € · ` +
+        'Montant total : 1 219,52 €',
+    );
+    expect(espaces(rendu.findByTestId(Text, 'montant-hubspot').text)).toBe(
+      'Montant actuel dans HubSpot : 1 000 €',
+    );
+    // Sans règle enregistrée, la saisie part des défauts des Paramètres.
+    expect(
+      espaces(rendu.findByTestId(Text, 'origine-frais_gestion').text),
+    ).toBe('Défaut des Paramètres (15 %).');
     const bouton = rendu.findByTestId(LoadingButton, 'enregistrer-frais');
     expect(bouton.text).toBe('Enregistrer dans HubSpot');
     bouton.trigger('onClick');
@@ -743,7 +798,8 @@ describe('réglages en place', () => {
         rendu.maybeFind(Text, avecTexte(montantIncoherent.message)),
       ).toBeNull(),
     );
-    expect(rendu.maybeFindByTestId(Text, 'absent-frais_gestion')).toBeNull();
+    // Enregistrées, les règles ne disent plus d'où elles viennent.
+    expect(rendu.maybeFindByTestId(Text, 'origine-frais_gestion')).toBeNull();
   });
 
   it('ne relit pas le contexte quand l’écriture des frais est refusée', async () => {

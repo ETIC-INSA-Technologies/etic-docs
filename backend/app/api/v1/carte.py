@@ -406,10 +406,13 @@ def _correction_proposable(principal: Principal, ouvertes: Sequence[Incoherence]
 
 
 def _correction_out(
-    db: Session, etude: Etude | None, ouvertes: Sequence[Incoherence]
+    db: Session, lecture: _LectureContexte, ouvertes: Sequence[Incoherence]
 ) -> CorrectionOut | None:
-    """Correction proposée, lue en base. Sans garde : l'appelant teste `_correction_proposable`."""
-    correction = alignement_hubspot.proposer_correction(db, etude=etude, ouvertes=ouvertes)
+    """Correction proposée, sur l'étude et le JSON déjà lus. Sans garde : l'appelant teste
+    `_correction_proposable`."""
+    correction = alignement_hubspot.proposer_correction(
+        db, etude=lecture.etude, ligne_json=lecture.ligne_json, ouvertes=ouvertes
+    )
     return None if correction is None else CorrectionOut(libelle=correction.libelle)
 
 
@@ -418,6 +421,8 @@ class _LectureContexte:
     """Ce que le contexte de la carte lit en base, incohérences et correction exceptées."""
 
     etude: Etude | None
+    #: JSON de l'étude : il sert aussi à la correction proposée (alignement des montants).
+    ligne_json: EtudeJson | None = None
     fraicheur: FraicheurCarteOut | None = None
     intervenants: list[IntervenantCarteOut] = field(default_factory=list)
     livrables: list[LivrableSectionCarteOut] = field(default_factory=list)
@@ -447,6 +452,7 @@ def _lire_contexte(db: Session, hubspot_deal_id: str) -> _LectureContexte:
     livrables = _livrables_out(payload, documents_livrable, sortir)
     return _LectureContexte(
         etude=etude,
+        ligne_json=ligne,
         fraicheur=_fraicheur_out(ligne),
         intervenants=intervenants,
         livrables=livrables,
@@ -497,7 +503,7 @@ def _contexte_apres_ecriture(
     lecture = _lire_contexte(db, hubspot_deal_id)
     ouvertes = incoherences.ouvertes_pour_transaction(db, hubspot_deal_id)
     correction = (
-        _correction_out(db, lecture.etude, ouvertes)
+        _correction_out(db, lecture, ouvertes)
         if _correction_proposable(principal, ouvertes)
         else None
     )
@@ -581,7 +587,7 @@ async def contexte(
     correction = None
     if _correction_proposable(principal, ouvertes):
         with chronometrage.mesurer(request, "correction"):
-            correction = await run_in_threadpool(_correction_out, db, lecture.etude, ouvertes)
+            correction = await run_in_threadpool(_correction_out, db, lecture, ouvertes)
     sortie = _contexte_out(principal, lecture, ouvertes, correction, noms)
     chronometrage.publier(request, response, route="contexte")
     return sortie
@@ -749,7 +755,7 @@ async def corriger(
       transaction qui la portait ne la désigne plus. Refusé tant que l'autre transaction
       revendique l'étude : c'est alors à HubSpot de trancher ;
     - **aligner les montants** : seul sens inverse, HubSpot étant le seul stockage des montants
-      (§15.39) — le prix et les JEH des phases facturées sont écrits dans la transaction, et son
+      (§15.39) — le prix et les JEH des phases facturées, les frais en pourcentage et le
       montant recalculé.
 
     Sans correction à proposer (étude déjà alignée, correction devenue impossible), `conflict`.
@@ -785,7 +791,10 @@ def _correction_proposee(
     """Étude de la transaction et correction que le serveur lui propose ; sinon `conflict`."""
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
     correction = alignement_hubspot.proposer_correction(
-        db, etude=etude, ouvertes=incoherences.ouvertes_pour_transaction(db, hubspot_deal_id)
+        db,
+        etude=etude,
+        ligne_json=None if etude is None else etudes_json.chercher(db, etude.id),
+        ouvertes=incoherences.ouvertes_pour_transaction(db, hubspot_deal_id),
     )
     if correction is None:
         raise conflict(MESSAGE_SANS_CORRECTION, hubspot_deal_id=hubspot_deal_id)
@@ -928,13 +937,16 @@ async def phasage_appliquer(
 
     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas prête, ou si un écart est apparu
     depuis : l'analyse retourne `en_attente`, `details.ecarts` les nomme, et rien n'est écrit.
+    Les montants du phasage sont ensuite écrits dans HubSpot (§15.39) ; si cette écriture
+    échoue, le phasage reste appliqué et `avertissement` le dit.
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
-    ligne, _ = await analyse_phasage.appliquer(
+    application = await analyse_phasage.appliquer(
         db, etude_id=etude.id, principal=principal, request=request
     )
-    return await run_in_threadpool(analyse_carte_out, ligne)
+    sortie = await run_in_threadpool(analyse_carte_out, application.ligne)
+    return sortie.model_copy(update={"avertissement": application.avertissement})
 
 
 @router.post("/phasage/abandonner", summary="Abandonne l'analyse ouverte (PHA-03)")
@@ -1200,7 +1212,7 @@ async def retribution_confirmation(
 async def frais_lecture(
     db: SessionDb, principal: CarteAction, request: Request, donnees: FraisCarteLectureIn
 ) -> FraisOut:
-    """Frais de l'étude en euros, et la part du prix total signé que chacun représente.
+    """Frais de l'étude en euros, leur règle effective (§15.39) et la base de leur calcul.
 
     Précédée d'une resynchronisation (MET-10) : le prix sur lequel la carte calcule un
     pourcentage est celui du CRM. Refus : `502` / `409` de MET-10.
@@ -1215,12 +1227,14 @@ async def frais_lecture(
 async def frais_fixation(
     db: SessionDb, principal: CarteAction, request: Request, donnees: FraisCarteIn
 ) -> FraisOut:
-    """Chaque frais saisi en % du prix total signé ou en euros, écrit en euros dans HubSpot.
+    """Chaque frais saisi en % du montant total ou en euros devient sa règle (§15.39), et les
+    montants qu'elle donne sont écrits dans HubSpot.
 
-    Le prix total signé **inclut** les frais : 15 % de frais de gestion sur une étude de
-    1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Les deux frais et le
-    montant de la transaction recalculé sont écrits dans la transaction, seul stockage des
-    montants (§15.39), puis relus.
+    Le montant total **inclut** les frais : 15 % de frais de gestion sur une étude de
+    1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Les frais, le montant
+    total sans frais tiré du phasage et le montant total sont écrits dans la transaction, seul
+    stockage des montants (§15.39), puis relus ; la règle s'applique ensuite à chaque import
+    du phasage.
 
     Refus : `502` / `409` de MET-10 ; `422` si les pourcentages atteignent 100 % ensemble
     (`pourcentages_excessifs`) ou si un pourcentage porte sur un prix inconnu (`prix_inconnu`) ;

@@ -345,7 +345,7 @@ export interface paths {
          *       transaction qui la portait ne la désigne plus. Refusé tant que l'autre transaction
          *       revendique l'étude : c'est alors à HubSpot de trancher ;
          *     - **aligner les montants** : seul sens inverse, HubSpot étant le seul stockage des montants
-         *       (§15.39) — le prix et les JEH des phases facturées sont écrits dans la transaction, et son
+         *       (§15.39) — le prix et les JEH des phases facturées, les frais en pourcentage et le
          *       montant recalculé.
          *
          *     Sans correction à proposer (étude déjà alignée, correction devenue impossible), `conflict`.
@@ -558,12 +558,14 @@ export interface paths {
         put?: never;
         /**
          * Fixe les frais de gestion et l'éco-participation de l'étude
-         * @description Chaque frais saisi en % du prix total signé ou en euros, écrit en euros dans HubSpot.
+         * @description Chaque frais saisi en % du montant total ou en euros devient sa règle (§15.39), et les
+         *     montants qu'elle donne sont écrits dans HubSpot.
          *
-         *     Le prix total signé **inclut** les frais : 15 % de frais de gestion sur une étude de
-         *     1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Les deux frais et le
-         *     montant de la transaction recalculé sont écrits dans la transaction, seul stockage des
-         *     montants (§15.39), puis relus.
+         *     Le montant total **inclut** les frais : 15 % de frais de gestion sur une étude de
+         *     1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Les frais, le montant
+         *     total sans frais tiré du phasage et le montant total sont écrits dans la transaction, seul
+         *     stockage des montants (§15.39), puis relus ; la règle s'applique ensuite à chaque import
+         *     du phasage.
          *
          *     Refus : `502` / `409` de MET-10 ; `422` si les pourcentages atteignent 100 % ensemble
          *     (`pourcentages_excessifs`) ou si un pourcentage porte sur un prix inconnu (`prix_inconnu`) ;
@@ -587,7 +589,7 @@ export interface paths {
         put?: never;
         /**
          * Frais de gestion et éco-participation de l'étude
-         * @description Frais de l'étude en euros, et la part du prix total signé que chacun représente.
+         * @description Frais de l'étude en euros, leur règle effective (§15.39) et la base de leur calcul.
          *
          *     Précédée d'une resynchronisation (MET-10) : le prix sur lequel la carte calcule un
          *     pourcentage est celui du CRM. Refus : `502` / `409` de MET-10.
@@ -830,6 +832,8 @@ export interface paths {
          *
          *     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas prête, ou si un écart est apparu
          *     depuis : l'analyse retourne `en_attente`, `details.ecarts` les nomme, et rien n'est écrit.
+         *     Les montants du phasage sont ensuite écrits dans HubSpot (§15.39) ; si cette écriture
+         *     échoue, le phasage reste appliqué et `avertissement` le dit.
          */
         post: operations["phasage_appliquer_api_v1_carte_phasage_appliquer_post"];
         delete?: never;
@@ -1850,7 +1854,7 @@ export interface paths {
          *     journalisé avec l'ancienne et la nouvelle valeur (NFR-04) — sauf celle d'un secret, qui
          *     n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé connue
          *     (`seuil.fraicheur_heures`, `pourcentage.frais_gestion_defaut`,
-         *     `pourcentage.eco_participation_defaut`,
+         *     `pourcentage.eco_participation_defaut`, `montant.prix_jeh_defaut`,
          *     `ia.cle_api`, `ia.modele`) : 422.
          *
          *     La clé API du fournisseur d'IA est en **écriture seule** : enregistrée chiffrée, elle
@@ -1998,7 +2002,9 @@ export interface paths {
          *
          *     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas `prete`, ou si un écart est
          *     apparu depuis : l'analyse retourne alors `en_attente` et rien n'est écrit. La
-         *     resynchronisation préalable suit MET-10.
+         *     resynchronisation préalable suit MET-10. Les montants du phasage sont ensuite écrits dans
+         *     HubSpot (§15.39) ; si cette écriture échoue, le phasage reste appliqué et `avertissement`
+         *     le dit.
          */
         post: operations["appliquer_api_v1_phasage__etude_id__appliquer_post"];
         delete?: never;
@@ -2446,6 +2452,8 @@ export interface components {
             apercu: components["schemas"]["ApercuCarteOut"] | null;
             /** Applique Le */
             applique_le: string | null;
+            /** Avertissement */
+            avertissement: string | null;
             /** Contextes */
             contextes: components["schemas"]["ContexteOut"][];
             /**
@@ -2477,6 +2485,7 @@ export interface components {
             lien_drive: string;
             /** Manques */
             manques: components["schemas"]["ManqueOut"][];
+            prix_jeh_defaut: components["schemas"]["PrixJehDefautOut"] | null;
             repartition: components["schemas"]["RepartitionOut"] | null;
             /**
              * Updated At
@@ -2499,6 +2508,8 @@ export interface components {
             apercu: components["schemas"]["ApercuOut"] | null;
             /** Applique Le */
             applique_le: string | null;
+            /** Avertissement */
+            avertissement: string | null;
             /** Contextes */
             contextes: components["schemas"]["ContexteOut"][];
             /**
@@ -2537,6 +2548,7 @@ export interface components {
              * @default 0
              */
             nb_appels_ia: number;
+            prix_jeh_defaut: components["schemas"]["PrixJehDefautOut"] | null;
             repartition: components["schemas"]["RepartitionOut"] | null;
             /**
              * Updated At
@@ -2560,6 +2572,7 @@ export interface components {
             elements_client: components["schemas"]["ElementClientCarteOut"][];
             /** Livrables */
             livrables: components["schemas"]["LivrableCarteOut"][];
+            montants_hubspot?: components["schemas"]["MontantsHubSpotOut"] | null;
             /** Phases */
             phases: components["schemas"]["PhaseCarteOut"][];
             synthese: components["schemas"]["SyntheseCarteOut"];
@@ -3747,7 +3760,7 @@ export interface components {
              * Ecart
              * @enum {string}
              */
-            ecart: "aucun_intervenant" | "repartition_a_saisir" | "prix_jeh_indetermine" | "total_jeh" | "repartition_jeh_phase" | "prix_total";
+            ecart: "aucun_intervenant" | "repartition_a_saisir" | "total_jeh" | "repartition_jeh_phase" | "prix_total";
             /** Ecart Libelle */
             ecart_libelle: string;
         };
@@ -4048,6 +4061,7 @@ export interface components {
             phasage?: components["schemas"]["Phasage"];
             /** Phases */
             phases?: components["schemas"]["Phase"][];
+            regles_frais?: components["schemas"]["ReglesFrais"] | null;
             /**
              * Schema Version
              * @default 5
@@ -4364,6 +4378,13 @@ export interface components {
             montant_transaction: number | null;
             /** Prix Sans Frais */
             prix_sans_frais: number | null;
+            /** Regles Enregistrees */
+            regles_enregistrees: boolean;
+            /**
+             * Source Prix Sans Frais
+             * @enum {string}
+             */
+            source_prix_sans_frais: "phasage" | "hubspot";
         };
         /**
          * GenerationCarteIn
@@ -4692,13 +4713,14 @@ export interface components {
         };
         /**
          * LigneFraisOut
-         * @description Un frais de l'étude, tel que la transaction HubSpot le porte.
+         * @description Un frais de l'étude, tel que la transaction HubSpot le porte, et sa règle.
          */
         LigneFraisOut: {
             /** Montant */
             montant: number | null;
             /** Pourcentage Defaut */
             pourcentage_defaut: number;
+            regle: components["schemas"]["RegleFraisOut"];
         };
         /**
          * Livrable
@@ -4890,6 +4912,14 @@ export interface components {
             solde_ttc: number;
             /** Total Ht */
             total_ht: number;
+        };
+        /**
+         * MontantsHubSpotOut
+         * @description Montants que l'application du phasage écrira dans la transaction HubSpot (§15.39).
+         */
+        MontantsHubSpotOut: {
+            /** Message */
+            message: string | null;
         };
         /**
          * Officier
@@ -5258,6 +5288,8 @@ export interface components {
             optionnelle: boolean;
             /** Origine */
             origine?: number | null;
+            /** Prix Jeh */
+            prix_jeh?: number | null;
             /** Semaine Debut */
             semaine_debut?: number | null;
             /** Semaine Fin */
@@ -5297,6 +5329,23 @@ export interface components {
             libelle: string;
             /** Membre Du Ca */
             membre_du_ca: boolean;
+        };
+        /**
+         * PrixJehDefautOut
+         * @description Le prix du JEH par défaut appliqué aux phases dont le résultat ne donne pas le prix
+         *     (PHA-04, ADM-04) — un avertissement, pas un écart : rien n'attend.
+         *
+         *     `message` le dit en une phrase (`redaction_incoherences.rediger_prix_jeh_defaut`), prête à
+         *     afficher ; `phases`, leurs numéros, pour que l'éditeur de l'aperçu laisse vide le prix de
+         *     ces phases ; `prix_jeh`, en euros.
+         */
+        PrixJehDefautOut: {
+            /** Message */
+            message: string;
+            /** Phases */
+            phases: number[];
+            /** Prix Jeh */
+            prix_jeh: number;
         };
         /**
          * ProprieteHubSpotOut
@@ -5351,6 +5400,49 @@ export interface components {
             issue: "remplacement" | "confirmation";
             /** Message */
             message: string;
+        };
+        /**
+         * RegleFrais
+         * @description Règle d'un frais de l'étude (§15.39) — **jamais un montant** : HubSpot seul les porte.
+         *
+         *     `pourcentage` : le frais vaut `valeur` % du montant total, frais compris
+         *     (`coherence_json.montants_frais`), recalculé à chaque écriture des montants ; `montant` :
+         *     le frais est celui de la transaction HubSpot, tel quel — aucune valeur n'est gardée ici.
+         */
+        RegleFrais: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "pourcentage" | "montant";
+            /** Valeur */
+            valeur?: number | null;
+        };
+        /**
+         * RegleFraisOut
+         * @description Règle effective d'un frais (§15.39) : `valeur` est le pourcentage, `None` en montant.
+         */
+        RegleFraisOut: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "pourcentage" | "montant";
+            /**
+             * Provenance
+             * @enum {string}
+             */
+            provenance: "enregistree" | "hubspot" | "defaut";
+            /** Valeur */
+            valeur: number | null;
+        };
+        /**
+         * ReglesFrais
+         * @description Règles des deux frais (§15.39), écrites par la seule fixation des frais (HUB-11).
+         */
+        ReglesFrais: {
+            eco_participation: components["schemas"]["RegleFrais"];
+            frais_gestion: components["schemas"]["RegleFrais"];
         };
         /**
          * RepartitionCarteIn
@@ -5795,10 +5887,10 @@ export interface components {
          *     justement ce qu'il faut pouvoir constater.
          *
          *     Frais de gestion et éco-participation sont des **montants** en euros, lus dans la
-         *     transaction comme le reste (§15.39) : la carte les fixe en les écrivant dans HubSpot, et
-         *     aucun pourcentage par défaut ne s'applique de lui-même. Une propriété vide laisse le champ à
-         *     `None` : rien n'est inventé ici, et c'est la génération qui refuse une donnée manquante
-         *     (GEN-04).
+         *     transaction comme le reste (§15.39) : ETIC Docs les écrit dans HubSpot selon leur règle
+         *     (`regles_frais`, §15.39), à l'import du phasage et à leur fixation. Une propriété vide laisse
+         *     le champ à `None` : rien n'est inventé ici, et c'est la génération qui refuse une donnée
+         *     manquante (GEN-04).
          *
          *     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
          *     bloquer la synchronisation des autres blocs. `None` quand la valeur n'existe nulle part —
@@ -5811,6 +5903,8 @@ export interface components {
             montant_eco_participation?: number | null;
             /** Montant Frais Gestion */
             montant_frais_gestion?: number | null;
+            /** Nombre De Jeh */
+            nombre_de_jeh?: number | null;
             /** Total Signe Sans Frais */
             total_signe_sans_frais?: number | null;
         };

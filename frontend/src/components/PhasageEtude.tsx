@@ -235,8 +235,10 @@ function Confirmation({ etudeId, saisieEnCours }: { etudeId: string; saisieEnCou
       <p className="mt-1 max-w-prose text-sm text-ink">
         Confirmer remplace intégralement, dans le JSON d'étude, la synthèse, les phases et leurs
         intervenants, les livrables et les éléments à fournir par le client par ce qui est
-        affiché ci-dessus. Le reste du JSON — identité de l'étude, montants, dates, personnes —
-        n'est pas touché, et les documents déjà générés ne sont pas modifiés.
+        affiché ci-dessus. Le reste du JSON — identité de l'étude, dates, personnes — n'est pas
+        touché, et les documents déjà générés ne sont pas modifiés. Les montants sont ensuite
+        écrits dans la transaction HubSpot : le montant total sans frais et les JEH des phases
+        facturées, les frais selon leur règle, et le montant total.
       </p>
       <p className="mt-1 max-w-prose text-xs text-muted">
         Une correction faite à la main sur ces blocs sera donc remplacée.

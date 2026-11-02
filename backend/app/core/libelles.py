@@ -202,9 +202,10 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
 CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "transaction.montant": "Montant de la transaction",
-        "transaction.total_signe_sans_frais": "Total signé sans frais",
+        "transaction.total_signe_sans_frais": "Montant total sans frais",
         "transaction.montant_frais_gestion": "Frais de gestion",
         "transaction.montant_eco_participation": "Éco-participation",
+        "transaction.nombre_de_jeh": "Nombre de JEH",
         "dates.signature": "Date de signature",
         "dates.fin_etude": "Date de fin d'étude",
         "personnes.intervenants": "Intervenants",
@@ -218,7 +219,7 @@ CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
 PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
     {
         "type_de_contrat": "Type de contrat",
-        "total_signe_sans_frais": "Total signé sans frais",
+        "total_signe_sans_frais": "Montant total sans frais",
         "frais_de_gestion": "Frais de gestion",
         "eco_participation": "Éco-participation",
         "nombre_de_jeh": "Nombre de JEH",
@@ -266,7 +267,6 @@ ECARTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "aucun_intervenant": "Aucun intervenant sur la transaction",
         "repartition_a_saisir": "Répartition des JEH à saisir",
-        "prix_jeh_indetermine": "Prix du JEH introuvable",
         "total_jeh": "Nombre total de JEH",
         "repartition_jeh_phase": "JEH mal répartis entre les intervenants",
         "prix_total": "Prix total",
@@ -382,6 +382,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "phasage.repartition": "Répartition des JEH d'une analyse",
         "phasage.correction": "Correction d'une analyse avant application",
         "phasage.application": "Application d'une analyse",
+        "phasage.montants": "Montants du phasage écrits dans HubSpot",
         "phasage.abandon": "Abandon d'une analyse",
         "document.signature_envoi": "Envoi en signature électronique",
         "document.signature_annulation": "Annulation d'un envoi en signature",

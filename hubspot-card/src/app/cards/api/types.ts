@@ -834,27 +834,48 @@ export interface FenetreRetribution {
 // Frais de l'etude (§5.4.4) — `POST /carte/frais/lecture` et `POST /carte/frais`.
 // --------------------------------------------------------------------------------------------
 
+/** Regle effective d'un frais (`RegleFraisOut`, §15.39) : `valeur` est le %, `null` en montant. */
+export interface RegleFrais {
+  mode: 'pourcentage' | 'montant';
+  valeur: number | null;
+  /**
+   * D'ou vient la regle : `enregistree` par la carte, a defaut `hubspot` (le montant que porte la
+   * transaction, garde tel quel) ou `defaut` (le pourcentage par defaut des Parametres).
+   */
+  provenance: 'enregistree' | 'hubspot' | 'defaut';
+}
+
 /**
- * Un frais de l'etude (`LigneFraisOut`), tel que la transaction HubSpot le porte. Sa part du prix
- * total signe n'est pas servie : l'onglet la recalcule a chaque saisie
+ * Un frais de l'etude (`LigneFraisOut`), tel que la transaction HubSpot le porte, et sa regle. Sa
+ * part du montant total n'est pas servie : l'onglet la recalcule a chaque saisie
  * (`hooks/useFrais.ts::apercuFrais`).
  */
 export interface LigneFrais {
   /** Montant en euros, `null` tant que la transaction HubSpot ne le porte pas. */
   montant: number | null;
   /**
-   * Pourcentage par defaut regle dans les Parametres de l'admin : il pre-remplit la saisie d'un
-   * frais absent de HubSpot, sans jamais s'appliquer de lui-meme.
+   * Pourcentage par defaut regle dans les Parametres de l'admin : la regle d'un frais sans regle
+   * enregistree que la transaction ne porte pas.
    */
   pourcentage_defaut: number;
+  /**
+   * Regle effective : enregistree par la carte, a defaut deduite de la transaction (le montant
+   * qu'elle porte) ou des Parametres. Elle pre-remplit la saisie et s'applique a chaque import du
+   * phasage.
+   */
+  regle: RegleFrais;
 }
 
 /** Frais de l'etude (`FraisOut`), lus dans la transaction HubSpot apres resynchronisation. */
 export interface FraisEtude {
-  /** Prix de l'etude sans les frais : base du calcul d'un pourcentage. */
+  /** Montant total sans frais : base du calcul d'un pourcentage. */
   prix_sans_frais: number | null;
+  /** Provenance : le prix des phases du phasage, ou, sans phases, la valeur saisie dans HubSpot. */
+  source_prix_sans_frais: 'phasage' | 'hubspot';
   /** Montant (`amount`) de la transaction HubSpot, frais compris : l'enregistrement le recalcule. */
   montant_transaction: number | null;
+  /** Vrai si les regles ont ete enregistrees depuis la carte. */
+  regles_enregistrees: boolean;
   frais_gestion: LigneFrais;
   eco_participation: LigneFrais;
 }
@@ -999,6 +1020,17 @@ export interface EcartPhasage {
   consigne: string;
 }
 
+/**
+ * Le prix du JEH par défaut appliqué aux phases dont le phasage ne donne pas le prix
+ * (`PrixJehDefautOut`, PHA-04) : un avertissement, pas un écart. `message` est déjà rédigé ;
+ * `phases` donne leurs numéros, pour que l'éditeur de l'aperçu laisse leur prix vide.
+ */
+export interface PrixJehDefaut {
+  prix_jeh: number;
+  phases: number[];
+  message: string;
+}
+
 /** Ce qui empêche l'analyse d'avancer (`ErreurAnalyseOut`) : message déjà rédigé (NFR-06). */
 export interface ErreurAnalyse {
   code: string;
@@ -1138,6 +1170,14 @@ export interface ApercuPhasage {
   livrables: LivrableApercu[];
   elements_client: ElementClientApercu[];
   totaux: TotauxApercu;
+  /** Montants que l'application écrira dans la transaction HubSpot (§15.39). */
+  montants_hubspot?: MontantsHubSpot | null;
+}
+
+/** Montants que l'application d'un phasage écrira dans HubSpot (`MontantsHubSpotOut`). */
+export interface MontantsHubSpot {
+  /** Ce qui change dans HubSpot, déjà rédigé ; `null` si rien ne change. Affiché tel quel. */
+  message: string | null;
 }
 
 /**
@@ -1167,6 +1207,8 @@ export interface AnalysePhasage {
    * hors des états `incomplete` et `en_attente`.
    */
   issues: IssueAnalyse[];
+  /** Prix du JEH par défaut appliqué à des phases, en attente, prête ou appliquée ; sinon `null`. */
+  prix_jeh_defaut: PrixJehDefaut | null;
   erreur: ErreurAnalyse | null;
   contextes: ContextePhasage[];
   /**
@@ -1181,6 +1223,11 @@ export interface AnalysePhasage {
    */
   duree_analyse_s: number | null;
   applique_le: string | null;
+  /**
+   * Rendu par l'application seule (§15.39) : le phasage est appliqué, mais ses montants n'ont pas
+   * pu être écrits dans HubSpot. `null` (ou absent) partout ailleurs.
+   */
+  avertissement?: string | null;
   created_at: string;
   updated_at: string;
   /** Renseigné **uniquement** dans l'état `prete` : ailleurs, il n'y a rien à appliquer. */

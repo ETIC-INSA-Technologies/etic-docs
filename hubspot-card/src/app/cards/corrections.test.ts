@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import {
   erreursPhase,
+  montantOuNul,
   nouvellePhase,
   phaseCorrigee,
+  phasesInitiales,
   renumeroter,
   type ElementClientSaisi,
   type LivrableSaisi,
   type PhaseSaisie,
+  type PhaseServie,
 } from './corrections.ts';
 
 const PHASE: PhaseSaisie = {
@@ -18,10 +21,60 @@ const PHASE: PhaseSaisie = {
   description: '',
   statut: 'facturee',
   nbJeh: 4,
+  prixJeh: null,
   semaineDebut: 1,
   semaineFin: 2,
   repartition: { '101': 4, '102': 0 },
 };
+
+describe('prix du JEH (aperçu d’une analyse, PHA-04)', () => {
+  const servie = (numero: number, prix: number): PhaseServie => ({
+    numero,
+    titre: `Phase ${numero}`,
+    description: null,
+    offerte: false,
+    optionnelle: false,
+    nb_jeh: 4,
+    prix_jeh: prix,
+    semaine_debut: 1,
+    semaine_fin: 2,
+    intervenants: [],
+  });
+
+  it('part vide pour une phase au prix par défaut, rempli sinon', () => {
+    const phases = phasesInitiales([servie(1, 500), servie(2, 450)], [], {
+      defaut: 450,
+      phases: [2],
+    });
+    expect(phases.map((phase) => phase.prixJeh)).toEqual([500, null]);
+  });
+
+  it('part vide partout quand le prix ne se corrige pas', () => {
+    const phases = phasesInitiales([servie(1, 500)], []);
+    expect(phases[0].prixJeh).toBeNull();
+  });
+
+  it('n’envoie le prix que sur l’aperçu d’une analyse, `null` pour le défaut', () => {
+    expect('prix_jeh' in phaseCorrigee(PHASE, [])).toBe(false);
+    expect(phaseCorrigee(PHASE, [], true).prix_jeh).toBeNull();
+    expect(phaseCorrigee({ ...PHASE, prixJeh: 480.5 }, [], true).prix_jeh).toBe(
+      480.5,
+    );
+  });
+
+  it('refuse un prix nul ou au-delà du maximum, pas un prix vide', () => {
+    expect(erreursPhase({ ...PHASE, prixJeh: 0 })).toHaveLength(1);
+    expect(erreursPhase({ ...PHASE, prixJeh: 5000.01 })).toHaveLength(1);
+    expect(erreursPhase({ ...PHASE, prixJeh: null })).toEqual([]);
+    expect(erreursPhase({ ...PHASE, prixJeh: 450 })).toEqual([]);
+  });
+
+  it('arrondit la saisie au centime, vide pour un champ effacé', () => {
+    expect(montantOuNul(450.123)).toBe(450.12);
+    expect(montantOuNul(undefined)).toBeNull();
+    expect(montantOuNul(Number.NaN)).toBeNull();
+  });
+});
 
 describe('phaseCorrigee', () => {
   it("envoie l'intervenant à 0 JEH : la correction cite chaque intervenant", () => {

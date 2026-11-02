@@ -87,6 +87,7 @@ CHAMPS_JSON_HUBSPOT: Final[tuple[str, ...]] = (
     "transaction.total_signe_sans_frais",
     "transaction.montant_frais_gestion",
     "transaction.montant_eco_participation",
+    "transaction.nombre_de_jeh",
     "dates.signature",
     "dates.fin_etude",
     "personnes.intervenants",
@@ -155,19 +156,18 @@ ETATS_ANALYSE_OUVERTS: Final[tuple[str, ...]] = (
 )
 
 # Ecarts entre un **resultat d'analyse** et la transaction (PHA-04), avant toute application.
-# Les trois premiers sont propres au complement que l'analyse est seule a faire (amende le
-# 2026-10-05) : prix du JEH tire de la transaction, intervenants pris parmi ses contacts
-# « Intervenant.e » et repartition de leurs JEH. Une fois les blocs appliques, c'est
+# Les deux premiers sont propres au complement que l'analyse est seule a faire (amende le
+# 2026-10-05) : intervenants pris parmi les contacts « Intervenant.e » de la transaction et
+# repartition de leurs JEH. Le prix du JEH, lui, ne manque jamais : une phase sans prix prend
+# le prix par defaut des parametres (ADM-04). Une fois les blocs appliques, c'est
 # `CONTROLE_INTERVENANT_NON_ASSOCIE` qui prend le relais (MET-17). Les trois suivants sont
 # litteralement les memes controles : le total de JEH, la repartition des JEH de chaque phase
 # entre ses intervenants et le prix total.
 ECART_AUCUN_INTERVENANT: Final[str] = "aucun_intervenant"
 ECART_REPARTITION_A_SAISIR: Final[str] = "repartition_a_saisir"
-ECART_PRIX_JEH_INDETERMINE: Final[str] = "prix_jeh_indetermine"
 ECARTS_PHASAGE: Final[tuple[str, ...]] = (
     ECART_AUCUN_INTERVENANT,
     ECART_REPARTITION_A_SAISIR,
-    ECART_PRIX_JEH_INDETERMINE,
     CONTROLE_TOTAL_JEH,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_PRIX_TOTAL,
@@ -382,6 +382,11 @@ PROPRIETE_CIVILITE_CONTACT: Final[str] = "civilite_contact"
 #: derniere phase non optionnelle de l'etude —, 2 semaines.
 DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT: Final[int] = 1
 DUREE_RECETTE_FINALE_SEMAINES_DEFAUT: Final[int] = 2
+
+#: Plus haut prix unitaire d'un JEH qu'un reglage ou une correction admet, en euros : bien
+#: au-dela des prix pratiques (450 EUR en mediane), assez bas pour qu'un zero de trop soit
+#: refuse plutot que facture.
+PRIX_JEH_MAXIMUM: Final[float] = 5000.0
 
 #: Delai de validite d'une proposition commerciale, en jours depuis sa generation : la balise
 #: `etude.date_validite_proposition` imprime la date de generation plus ce delai.

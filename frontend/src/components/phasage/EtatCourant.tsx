@@ -58,23 +58,30 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
           )}
           {ecarts.length > 0 && <Ecarts ecarts={ecarts} />}
           {manques.length > 0 && <Manques manques={manques} />}
+          <AvisPrixJehDefaut analyse={analyse} />
         </div>
       );
 
     case "prete":
       return (
-        <p className="max-w-prose text-sm text-ink">
-          Le résultat est complet et concorde avec la transaction. Vérifiez l'aperçu ci-dessous :
-          rien n'est écrit tant que vous ne confirmez pas.
-        </p>
+        <div className="space-y-3">
+          <p className="max-w-prose text-sm text-ink">
+            Le résultat est complet et concorde avec la transaction. Vérifiez l'aperçu ci-dessous :
+            rien n'est écrit tant que vous ne confirmez pas.
+          </p>
+          <AvisPrixJehDefaut analyse={analyse} />
+        </div>
       );
 
     case "appliquee":
       return (
-        <p className="max-w-prose text-sm text-ok">
-          Analyse appliquée le {formaterDateHeure(analyse.applique_le)}. Les documents déjà
-          générés n'ont pas été modifiés.
-        </p>
+        <div className="space-y-3">
+          <p className="max-w-prose text-sm text-ok">
+            Analyse appliquée le {formaterDateHeure(analyse.applique_le)}. Les documents déjà
+            générés n'ont pas été modifiés.
+          </p>
+          <AvisPrixJehDefaut analyse={analyse} />
+        </div>
       );
 
     case "abandonnee":
@@ -97,7 +104,19 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
   }
 }
 
-/* -- Manques et écarts ----------------------------------------------------- */
+/* -- Manques, écarts et avertissement ------------------------------------- */
+
+/** PHA-04 — le prix du JEH par défaut appliqué aux phases que le phasage ne
+ *  chiffre pas : un avertissement, pas un écart. Le message vient du serveur. */
+function AvisPrixJehDefaut({ analyse }: { analyse: AnalysePhasage }) {
+  const avis = analyse.prix_jeh_defaut;
+  if (!avis) return null;
+  return (
+    <div role="status" className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2">
+      <p className="max-w-prose text-sm text-ink">{avis.message}</p>
+    </div>
+  );
+}
 
 /** PHA-02 — ce que le document ne dit pas, groupé par ce que cela concerne.
  *  Le chemin brut du champ ne sort jamais : il n'a de sens que pour un développeur. */

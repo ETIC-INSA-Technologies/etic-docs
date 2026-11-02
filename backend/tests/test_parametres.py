@@ -429,6 +429,64 @@ def test_adm04_un_delai_de_validite_ecrit_hors_api_est_ignore(db: Session) -> No
     )
 
 
+# --- Prix du JEH par défaut (ADM-04, PHA-04) -----------------------------------------------
+
+_CLE_PRIX_JEH = parametres.CLE_PRIX_JEH_DEFAUT
+
+
+def test_adm04_le_prix_du_jeh_par_defaut_replie_sur_450_et_se_regle(
+    client, entetes_manage, db: Session
+):
+    """Sans réglage, 450 € ; réglé, relu tel quel."""
+    assert parametres.prix_jeh_defaut(db) == 450.0
+
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_PRIX_JEH}", json={"valeur": 412.5}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    assert parametres.prix_jeh_defaut(db) == 412.5
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    [0, -450, 450.001, 5000.01, "450", True, None, float("nan")],
+    ids=["zero", "negatif", "millieme", "au_dela", "texte", "bool", "null", "nan"],
+)
+def test_adm04_un_prix_du_jeh_par_defaut_hors_bornes_est_refuse(
+    client, entetes_manage, db: Session, valeur
+) -> None:
+    """Un prix nul ferait des phases gratuites sans le dire ; au-delà de 5000 €, c'est une
+    faute de frappe ; un prix s'écrit au centime."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_PRIX_JEH}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    assert "prix du JEH" in erreur(reponse)["message"]
+    assert parametres.chercher(db, _CLE_PRIX_JEH) is None
+
+
+@pytest.mark.parametrize("valeur", [0.01, 450, 5000])
+def test_adm04_un_prix_du_jeh_par_defaut_admis_est_accepte(client, entetes_manage, valeur):
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_PRIX_JEH}", json={"valeur": valeur}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+
+
+def test_adm04_un_prix_du_jeh_ecrit_hors_api_est_ignore(db: Session) -> None:
+    db.add(Parametre(cle=_CLE_PRIX_JEH, valeur=0))
+    db.flush()
+
+    assert parametres.prix_jeh_defaut(db) == parametres.PRIX_JEH_DEFAUT
+
+
 # --- Clé API du fournisseur d'IA : écriture seule et chiffrée (ADM-04, NFR-02, INT-09) ------
 
 _CLE_API = "sk-ant-api03-jeton-de-test-que-rien-ne-doit-restituer"

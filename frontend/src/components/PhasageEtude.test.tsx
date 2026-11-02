@@ -467,6 +467,24 @@ describe("phasage d'une étude", () => {
     expect(actions[0]?.url).toContain("/phasage/42/appliquer");
   });
 
+  it("dit le prix du JEH par défaut appliqué aux phases que le phasage ne chiffre pas", async () => {
+    const message =
+      "Prix du JEH par défaut (450,00 €) appliqué à la phase 1, dont le phasage ne donne pas le prix.";
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          apercu: APERCU,
+          prix_jeh_defaut: { prix_jeh: 450, phases: [1], message },
+        }),
+      }),
+    ]);
+    rendre();
+
+    expect(await screen.findByText(message)).toBeTruthy();
+  });
+
   it("rend lisible un refus d'application et relit l'état derrière", async () => {
     const { actions, lectures } = simulerPhasage(
       [

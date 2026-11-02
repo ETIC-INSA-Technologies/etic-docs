@@ -35,7 +35,7 @@ from app.schemas.carte import (
     apercu_carte_out,
 )
 from app.schemas.phasage import AnalyseOut, EtatPhasageOut, analyse_out, apercu_out
-from app.services import analyse_phasage, etudes
+from app.services import analyse_phasage, etudes, frais
 
 
 class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
@@ -51,6 +51,10 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
     ) -> None:
         self.analyse, self.apercu, self.etat = analyse, apercu, etat
 
+    def apercu_servi(self, db: Session, modele: Any) -> Any:
+        """Aperçu du payload projeté ; `db` ne sert qu'à la carte (`_SurfaceCarte`)."""
+        return self.apercu(modele)
+
     def analyse_servie(self, db: Session, ligne: AnalysePhasage) -> AnalyseT:
         """Sortie d'une ligne, aperçu compris si elle est `prete` (PHA-06).
 
@@ -59,7 +63,7 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
         applicable.
         """
         modele = None if ligne.etat != ETAT_ANALYSE_PRETE else analyse_phasage.apercu(db, ligne)
-        return self.analyse(ligne, None if modele is None else self.apercu(modele))
+        return self.analyse(ligne, None if modele is None else self.apercu_servi(db, modele))
 
     def etat_servi(self, db: Session, etude_id: int) -> EtatT:
         """État du phasage d'une étude — `analyse: null` si elle n'en a jamais eu (PHA-03).
@@ -94,11 +98,19 @@ def _etat_carte(
     return EtatPhasageCarteOut(analyse=analyse, depot_possible=depot_possible)
 
 
+class _SurfaceCarte(_Surface[AnalyseCarteOut, EtatPhasageCarteOut]):
+    """La carte : même état, aperçu restreint aux blocs de provenance phasage (HUB-07), et les
+    montants que l'application écrira."""
+
+    def apercu_servi(self, db: Session, modele: Any) -> Any:
+        """Aperçu de la carte, et les montants que l'application écrira dans HubSpot (§15.39) :
+        calculés sur le payload projeté — son bloc `transaction` reflète HubSpot à la dernière
+        synchronisation —, sans appel externe."""
+        return apercu_carte_out(modele, frais.montants_hubspot_out(db, modele))
+
+
 _ADMIN: _Surface[AnalyseOut, EtatPhasageOut] = _Surface(analyse_out, apercu_out, _etat_admin)
-#: La carte : même état, aperçu restreint aux blocs de provenance phasage (HUB-07).
-_CARTE: _Surface[AnalyseCarteOut, EtatPhasageCarteOut] = _Surface(
-    analyse_carte_out, apercu_carte_out, _etat_carte
-)
+_CARTE: _SurfaceCarte = _SurfaceCarte(analyse_carte_out, apercu_carte_out, _etat_carte)
 
 
 # Hors de la boucle d'événements : SQLAlchemy est synchrone, et la projection relit l'étude et

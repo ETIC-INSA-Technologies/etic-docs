@@ -43,7 +43,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -102,6 +102,7 @@ from app.services import (
     documents,
     etudes,
     etudes_json,
+    montants_hubspot,
     parametres,
     phasage_resultat,
     synchronisation_action,
@@ -347,6 +348,16 @@ def complement_conserve(ligne: AnalysePhasage) -> phasage_resultat.Complement | 
     return phasage_resultat.Complement.depuis_persiste(ligne.complement)
 
 
+#: États où le complément conservé décrit le résultat courant — il vient du contrôle de ce
+#: résultat : le prix du JEH par défaut qu'il porte est servi avec l'analyse (PHA-04), et une
+#: analyse appliquée en garde la trace.
+ETATS_COMPLEMENT_COURANT: Final[tuple[str, ...]] = (
+    ETAT_ANALYSE_EN_ATTENTE,
+    ETAT_ANALYSE_PRETE,
+    ETAT_ANALYSE_APPLIQUEE,
+)
+
+
 def repartition_saisie(ligne: AnalysePhasage) -> phasage_resultat.Repartition | None:
     """Répartition saisie par l'utilisateur (PHA-05), relue — ou `None`."""
     if ligne.repartition is None:
@@ -363,18 +374,20 @@ ETATS_REPARTITION_PROPOSEE: Final[tuple[str, ...]] = (
 
 
 def repartition_proposee(
-    ligne: AnalysePhasage, extraction: ExtractionPhasage | None
+    ligne: AnalysePhasage,
+    extraction: ExtractionPhasage | None,
+    complement: phasage_resultat.Complement | None,
 ) -> tuple[list[str], phasage_resultat.Repartition] | None:
     """De quoi saisir la répartition des JEH (PHA-05) : les intervenants du dernier contrôle, et
     pour chaque phase une valeur par intervenant, dans leur ordre — la saisie précédente, à
     défaut la répartition établie, sinon 0. Un contact qui n'est plus intervenant n'y figure pas.
 
+    `complement` : le complément conservé (`complement_conserve`), relu par l'appelant.
     `None` hors des états où la saisie a un sens, ou quand la transaction n'a pas plusieurs
     intervenants : un seul réalise tous les JEH, sans saisie. Lu sans HubSpot (NFR-10).
     """
     if ligne.etat not in ETATS_REPARTITION_PROPOSEE or extraction is None:
         return None
-    complement = complement_conserve(ligne)
     if complement is None or len(complement.intervenants) < 2:
         return None
     connue = repartition_saisie(ligne) or complement.repartition or []
@@ -1111,6 +1124,17 @@ class Controle:
 
     ecarts: list[dict[str, Any]]
     complement: phasage_resultat.Complement
+    #: La transaction telle que l'application la laissera, montants écrits
+    #: (`montants_hubspot.transaction_projetee`) ; `None` si le complément n'a pas abouti.
+    transaction: Mapping[str, Any] | None = None
+
+
+#: Réglages que lit le contrôle d'une analyse (ADM-04), en une fois : le prix du JEH par défaut,
+#: et les pourcentages par défaut des frais que l'application écrira.
+_CLES_PARAMETRES: Final[tuple[str, ...]] = (
+    parametres.CLE_PRIX_JEH_DEFAUT,
+    *montants_hubspot.CLES_POURCENTAGES_DEFAUTS.values(),
+)
 
 
 def controler(
@@ -1120,26 +1144,37 @@ def controler(
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
     *,
     saisie: phasage_resultat.Repartition | None = None,
+    lus: parametres.Lus = None,
+    prix_jeh: float | None = None,
 ) -> Controle:
     """Complète un résultat **complet** depuis la transaction, puis l'y confronte (PHA-04).
 
-    Deux familles, et une seule règle pour la seconde : le complément — prix du JEH,
-    intervenants et répartition —, propre à l'analyse (`services/phasage_resultat.py`), puis
-    les comparaisons de totaux de `services/coherence_json.py` — les mêmes, exactement, que
-    celles qui ouvriront une incohérence `phasage_incoherent` si le JSON s'en écarte plus tard
-    (MET-17). Elles sont appliquées au payload que l'application **produirait**, pas au payload
-    courant : c'est ce qui garantit qu'une analyse déclarée prête n'ouvre pas une incohérence
-    en étant appliquée.
+    Deux familles, et une seule règle pour la seconde : le complément — prix du JEH par défaut,
+    lu ici dans les paramètres (ADM-04), intervenants et répartition —, propre à l'analyse
+    (`services/phasage_resultat.py`), puis les comparaisons de totaux de
+    `services/coherence_json.py` — les mêmes, exactement, que celles qui ouvriront une
+    incohérence `phasage_incoherent` si le JSON s'en écarte plus tard (MET-17). Elles sont
+    appliquées au payload que l'application **produirait**, et à la transaction qu'elle
+    **laissera** — ses montants écrits (§15.39) —, pas aux courants : c'est ce qui garantit
+    qu'une analyse déclarée prête n'ouvre pas une incohérence en étant appliquée. Le prix et
+    les JEH que porte la transaction ne retiennent donc pas l'analyse : l'application les
+    remplace.
 
-    Un complément incomplet arrête là : sans prix ni intervenants, il n'y a pas de payload à
+    Un complément incomplet arrête là : sans intervenants, il n'y a pas de payload à
     projeter, et les totaux seraient comparés sur des phases amputées.
 
     `saisie` : une répartition qui n'est pas encore rangée sur la ligne — celle d'une correction
-    (`corriger`) — à la place de la saisie conservée.
+    (`corriger`) — à la place de la saisie conservée. `lus` : les réglages `_CLES_PARAMETRES`
+    déjà lus par l'appelant, sinon lus ici. `prix_jeh` : le prix du JEH par défaut à reprendre
+    à la place du réglage courant — celui de l'aperçu confirmé, à l'application.
     """
     proprietes, contacts = lecture
+    if lus is None:
+        lus = parametres.valeurs(db, _CLES_PARAMETRES)
+    if prix_jeh is None:
+        prix_jeh = parametres.prix_jeh_defaut(db, lus=lus)
     complement, ecarts = phasage_resultat.completer(
-        extraction, proprietes, contacts, saisie or repartition_saisie(ligne)
+        extraction, contacts, saisie or repartition_saisie(ligne), prix_jeh_defaut=prix_jeh
     )
     if ecarts:
         return Controle(ecarts=ecarts, complement=complement)
@@ -1148,10 +1183,15 @@ def controler(
     _, _, ecriture = etudes_json.projeter_phasage(
         db, etude_id=ligne.etude_id, blocs=blocs, phasage=_bloc_phasage(ligne)
     )
-    controles = coherence_json.controles_phasage_en_echec(ecriture.charge, proprietes, contacts)
+    regles = montants_hubspot.regles_etude(db, ecriture.modele, lus=lus)
+    projetee = montants_hubspot.transaction_projetee(
+        proprietes, montants_hubspot.montants_cibles(ecriture.modele, regles)
+    )
+    controles = coherence_json.controles_phasage_en_echec(ecriture.charge, projetee, contacts)
     return Controle(
         ecarts=[{"ecart": code, "valeurs": valeurs} for code, valeurs in controles.items()],
         complement=complement,
+        transaction=projetee,
     )
 
 
@@ -1529,7 +1569,7 @@ async def corriger(
     l'aperçu inchangé. C'est le garde-fou de l'analyse, plus strict que la fenêtre de
     génération, qui enregistre la correction puis refuse la génération (GEN-17).
     """
-    phases = None if corrections.phases is None else [p.model_dump() for p in corrections.phases]
+    phases = None if corrections.phases is None else _phases_envoyees(corrections.phases)
     livrables = (
         None
         if corrections.livrables is None
@@ -1594,6 +1634,20 @@ async def corriger(
 MESSAGE_ORIGINES_PARTIELLES: Final[str] = (
     "Chaque phase dit de quelle phase elle vient, ou aucune : rouvrez l'éditeur."
 )
+
+
+def _phases_envoyees(phases: Sequence[PhaseCorrigeeIn]) -> list[dict[str, Any]]:
+    """Les phases corrigées, avec `prix_jeh` seulement là où le client l'a écrit (PHA-04) : nul,
+    c'est le prix par défaut ; omis — un client qui ne corrige pas le prix —, la phase garde
+    celui du résultat (`phasage_resultat.extraction_corrigee`)."""
+    return [
+        phase.model_dump(
+            exclude=None
+            if phasage_resultat.CHAMP_PRIX_JEH in phase.model_fields_set
+            else {phasage_resultat.CHAMP_PRIX_JEH}
+        )
+        for phase in phases
+    ]
 
 
 def _phases_modulables(phases: Sequence[PhaseCorrigeeIn] | None) -> bool:
@@ -1832,7 +1886,7 @@ async def appliquer(
     principal: Principal,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
-) -> tuple[AnalysePhasage, Any]:
+) -> Application:
     """Écrit les blocs de provenance phasage du JSON d'étude (PHA-06) — après confirmation.
 
     Séquence, et ce que chaque étape empêche :
@@ -1845,12 +1899,21 @@ async def appliquer(
        prête et celui-ci, un intervenant a pu être désassocié dans HubSpot. Un écart renvoie
        l'analyse `en_attente` et refuse l'application (`409`) — rien n'est écrit ;
     4. l'écriture, par le chemin unique du JSON d'étude, et la clôture de l'analyse en
-       `appliquee`. Les incohérences du JSON sont rétablies sur le payload écrit : un phasage
-       incohérent que l'analyse corrige est levé. Les documents déjà générés ne sont pas
-       touchés : ils vivent sur le Drive et ne sont pas régénérés par une écriture du JSON.
+       `appliquee`. Les incohérences du JSON sont rétablies sur le payload écrit et la
+       transaction projetée — montants écrits : un phasage incohérent que l'analyse corrige
+       est levé, et aucun ne s'ouvre pour le prix ou les JEH qu'elle va écrire. Les documents
+       déjà générés ne sont pas touchés : ils vivent sur le Drive et ne sont pas régénérés par
+       une écriture du JSON ;
+    5. **les montants dans HubSpot** (§15.39), une fois le phasage validé : le montant total
+       sans frais et les JEH des phases facturées, les frais selon leur règle et le montant
+       total (`_ecrire_montants`). Une panne à cette écriture ne défait pas le phasage : elle
+       est rendue en avertissement, les incohérences sont rétablies sur la transaction lue, et
+       le `phasage_incoherent` qui s'ouvre alors se répare par « aligner les montants ».
 
-    Rend l'analyse close et le modèle écrit, pour que l'appelant serve l'un et l'autre sans
-    relire.
+    Les réglages des paramètres (prix du JEH, pourcentages des frais) sont lus une fois.
+
+    Rend l'analyse close, le modèle écrit et l'avertissement éventuel, pour que l'appelant
+    serve le tout sans relire.
     """
     ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
     if ligne.etat != ETAT_ANALYSE_PRETE:
@@ -1870,14 +1933,152 @@ async def appliquer(
     # client — rien ne l'a écrite depuis —, et sur les contacts relus avec leurs noms.
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     lecture = await _lire_transaction(etude, client)
-    return await run_in_threadpool(
+    lus = await run_in_threadpool(parametres.valeurs, db, _CLES_PARAMETRES)
+    ligne, modele = await run_in_threadpool(
         _ecrire_application,
         db,
         analyse_id=ligne.id,
         lecture=lecture,
+        lus=lus,
         principal=principal,
         request=request,
     )
+    avertissement = await _ecrire_montants(
+        db,
+        client,
+        ligne=ligne,
+        modele=modele,
+        lecture=lecture,
+        lus=lus,
+        principal=principal,
+        request=request,
+    )
+    return Application(ligne=ligne, modele=modele, avertissement=avertissement)
+
+
+@dataclass(frozen=True, slots=True)
+class Application:
+    """Issue d'une application (PHA-06) : l'analyse close, le modèle écrit, et l'avertissement
+    d'une écriture des montants dans HubSpot qui n'a pas abouti — `None` sinon."""
+
+    ligne: AnalysePhasage
+    modele: Any
+    avertissement: str | None = None
+
+
+#: Avertissement d'une application dont les montants n'ont pas pu être écrits dans HubSpot.
+AVERTISSEMENT_MONTANTS: Final[str] = (
+    "Le phasage est appliqué, mais ses montants n'ont pas pu être écrits dans HubSpot. "
+    "Utilisez « Écrire dans HubSpot » dans le bandeau des incohérences pour les y reporter."
+)
+
+#: Avertissement d'une application dont les montants sont écrits dans HubSpot, mais que la
+#: resynchronisation qui suit n'a pas reportés dans ETIC Docs.
+AVERTISSEMENT_MONTANTS_A_SYNCHRONISER: Final[str] = (
+    "Le phasage est appliqué et ses montants sont écrits dans HubSpot ; ETIC Docs les affichera "
+    "à la prochaine synchronisation."
+)
+
+
+async def _ecrire_montants(
+    db: Session,
+    client: HubSpotClient,
+    *,
+    ligne: AnalysePhasage,
+    modele: Any,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    lus: parametres.Lus,
+    principal: Principal,
+    request: Any,
+) -> str | None:
+    """Écrit dans la transaction les montants du phasage appliqué (§15.39) ; rend
+    l'avertissement d'une écriture qui n'a pas abouti, `None` sinon.
+
+    Sans changement dans HubSpot, rien n'est resynchronisé : l'application vient d'écrire le
+    JSON et ses incohérences. Le phasage est déjà validé : une panne ici ne le défait pas, et la
+    session est remise au propre (`rollback`), pour que la fin de requête ne valide rien d'une
+    écriture à demi faite. Deux pannes, deux suites :
+
+    - **à l'écriture** (`montants_hubspot.envoyer`) : HubSpot n'a rien reçu. Les incohérences,
+      établies sur la transaction projetée, sont rétablies sur `lecture`, la transaction lue
+      avant l'application : le `phasage_incoherent` qui s'ouvre propose « aligner les
+      montants ». Un échec de ce rétablissement est journalisé, sans défaire l'application ;
+    - **à la resynchronisation qui suit** une écriture acceptée — et auditée, l'audit est déjà
+      validé : HubSpot est juste, et les incohérences, établies sur la transaction projetée,
+      aussi. Seul le bloc `transaction` du JSON a une synchronisation de retard ; la suivante
+      le rattrape, et l'avertissement le dit.
+
+    Une convention cadre n'a pas de montant (§5.1.1) — ni de phasage : elle n'arrive jamais ici.
+    """
+    try:
+        regles = await run_in_threadpool(lambda: montants_hubspot.regles_etude(db, modele, lus=lus))
+        ecrite = await montants_hubspot.envoyer(
+            db,
+            client,
+            etude_id=ligne.etude_id,
+            proprietes=montants_hubspot.proprietes_cibles(
+                montants_hubspot.montants_cibles(modele, regles)
+            ),
+            action=audit.ACTION_PHASAGE_MONTANTS,
+            details={"analyse_id": ligne.id},
+            principal=principal,
+            request=request,
+        )
+    except (AppError, IntegrationError) as erreur:
+        await run_in_threadpool(db.rollback)
+        logger.warning(
+            "montants du phasage non écrits dans HubSpot",
+            extra={"etude_id": ligne.etude_id, "analyse_id": ligne.id, "erreur": repr(erreur)},
+        )
+        await run_in_threadpool(_coherence_sans_montants, db, ligne.etude_id, lecture, request)
+        return AVERTISSEMENT_MONTANTS
+    if ecrite is None:
+        return None
+    try:
+        await etudes_json.resynchroniser(
+            db,
+            etude_id=ligne.etude_id,
+            principal=principal,
+            hubspot=client,
+            transaction=ecrite,
+            request=request,
+        )
+    except Exception as erreur:
+        await run_in_threadpool(db.rollback)
+        logger.warning(
+            "montants du phasage écrits dans HubSpot, resynchronisation en échec",
+            extra={"etude_id": ligne.etude_id, "analyse_id": ligne.id, "erreur": repr(erreur)},
+        )
+        return AVERTISSEMENT_MONTANTS_A_SYNCHRONISER
+    return None
+
+
+def _coherence_sans_montants(
+    db: Session,
+    etude_id: int,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    request: Any,
+) -> None:
+    """Rétablit les incohérences du JSON appliqué sur la transaction lue, et valide.
+
+    Gardé : le phasage est déjà appliqué et validé, un échec ici ne doit pas le faire répondre
+    en erreur. Il est journalisé, et les incohérences restent établies sur la transaction
+    projetée jusqu'à la synchronisation suivante, qui les rétablit sur HubSpot."""
+    try:
+        etudes_json.synchroniser_coherence(
+            db,
+            etude=etudes.obtenir(db, etude_id),
+            charge=etudes_json.obtenir(db, etude_id).payload,
+            lecture=lecture,
+            request=request,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "incohérences non rétablies après l'échec de l'écriture des montants",
+            extra={"etude_id": etude_id},
+        )
 
 
 def _ecrire_application(
@@ -1885,6 +2086,7 @@ def _ecrire_application(
     *,
     analyse_id: int,
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    lus: parametres.Lus,
     principal: Principal,
     request: Any,
 ) -> tuple[AnalysePhasage, Any]:
@@ -1913,7 +2115,18 @@ def _ecrire_application(
         db.commit()
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
 
-    controle = controler(db, ligne, extraction, lecture)
+    # Le prix du JEH par défaut de l'aperçu confirmé, celui que garde le complément de la ligne
+    # `prete` : un réglage changé depuis ne doit pas faire appliquer — et écrire dans HubSpot —
+    # autre chose que ce qui a été montré. Le réglage courant ne sert qu'à défaut.
+    conserve = complement_conserve(ligne)
+    controle = controler(
+        db,
+        ligne,
+        extraction,
+        lecture,
+        lus=lus,
+        prix_jeh=None if conserve is None else conserve.prix_jeh,
+    )
     ligne.complement = controle.complement.persiste()
     if controle.ecarts:
         _poser(ligne, etat=ETAT_ANALYSE_EN_ATTENTE, ecarts=controle.ecarts)
@@ -1927,6 +2140,8 @@ def _ecrire_application(
 
     blocs = phasage_resultat.blocs_phasage(extraction, controle.complement)
     ligne.applique_le = datetime.now(UTC)
+    # Le prix du JEH par défaut appliqué, et à quelles phases (PHA-04) : l'audit en garde trace.
+    defaut = phasage_resultat.prix_par_defaut(extraction, controle.complement)
     ligne_json, modele = etudes_json.appliquer_phasage(
         db,
         etude_id=ligne.etude_id,
@@ -1934,12 +2149,20 @@ def _ecrire_application(
         phasage=_bloc_phasage(ligne),
         principal=principal,
         request=request,
+        details={"prix_jeh_par_defaut": None if defaut is None else asdict(defaut)},
     )
+    # Contre la transaction projetée, et le JSON tel que la resynchronisation qui suivra son
+    # écriture le laissera — son bloc `transaction`, reflet de la projetée : les montants que
+    # `_ecrire_montants` va écrire n'ouvrent pas d'incohérence.
+    projetee = controle.transaction or lecture[0]
     etudes_json.synchroniser_coherence(
         db,
         etude=etudes.obtenir(db, ligne.etude_id),
-        charge=ligne_json.payload,
-        lecture=lecture,
+        charge={
+            **ligne_json.payload,
+            "transaction": coherence_json.transaction_hubspot(projetee),
+        },
+        lecture=(projetee, lecture[1]),
         request=request,
     )
     _poser(ligne, etat=ETAT_ANALYSE_APPLIQUEE)

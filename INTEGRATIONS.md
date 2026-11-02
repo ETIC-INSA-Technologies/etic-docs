@@ -68,7 +68,7 @@ autre propriété de la transaction, et ne génère aucune facture (cahier §6.5
 | Scope | Pourquoi il est nécessaire |
 |---|---|
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** (`POST /crm/objects/2026-09/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/objects/2026-09/deals/batch/read`, lecture elle aussi), qui vérifie que la transaction de chaque étude existe encore puis lit à la génération les propriétés que désignent les balises (§1.5). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
-| `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `total_signe_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par deux gestes : la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation. Une panne de HubSpot à l'écriture n'écrit rien dans ETIC Docs (`502`). Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39). |
+| `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `total_signe_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par un calcul unique (cahier MET-19, §15.39) et trois gestes : l'application du phasage (PHA-06), la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`phasage.montants`, `frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation sur la transaction écrite ; sans propriété qui change, rien n'est envoyé ni resynchronisé. Une panne de HubSpot à l'écriture n'écrit rien dans HubSpot ; la fixation et l'alignement répondent `502`, l'application garde le phasage appliqué et le signale (`avertissement`). Une panne de la resynchronisation qui suit une écriture acceptée laisse HubSpot juste et le JSON en retard d'une synchronisation, que la suivante rattrape ; l'application le dit dans son `avertissement`, sans tenir les montants pour non écrits. Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39), et le commercial les saisir à la main alors que le phasage les détermine (§15.39). |
 | `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03). Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07) et celles que désignent les balises — client, signataire, payeur, intervenant —, par lecture groupée (`POST /crm/objects/2026-09/contacts/batch/read`, §1.5). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée (raison sociale, coordonnées de facturation) ; lire les **définitions** des propriétés d'entreprise (`GET /crm/properties/2026-09/companies`) — liste proposée à l'admin pour une balise, vérification à l'enregistrement, libellé d'une option — et, à la génération, les propriétés d'entreprise que désignent les balises (`POST /crm/objects/2026-09/companies/batch/read`). |
 | `crm.objects.owners.read` | **Contacts ETIC** (GEN-19). `charge_de_qualite` et `responsable_ua` contiennent un **identifiant de propriétaire** HubSpot, pas un identifiant d'utilisateur, alors que l'annuaire ETIC Members retrouve un membre par son identifiant d'utilisateur (`hubspot_id`). La conversion passe par `GET /crm/owners/2026-09/{ownerId}`, qui sert le `userId` (§1.5). Refusé (`403`) : la génération qui emploie une balise de contact ETIC est refusée avec une donnée manquante qui renvoie à un administrateur. |
@@ -305,32 +305,35 @@ seule.**
   **Montants, frais de gestion et éco-participation** : HubSpot est leur **seul stockage**
   (cahier MET-19, §15.39). Le bloc `transaction` du JSON les reflète tels que la transaction les
   porte, sans repli ni calcul : un frais absent reste vide et la génération le refuse, avec une
-  consigne qui renvoie à l'onglet « Trésorerie » de la carte. Les pourcentages par défaut des
-  Paramètres pré-remplissent la saisie de la carte, jamais la donnée. Un `frais_de_gestion` à `0`
-  est un montant négocié à zéro, pas une absence. Ce que la carte change, elle l'**écrit dans
-  HubSpot** (§1.2, `services/montants_hubspot.py`) puis resynchronise.
+  consigne qui renvoie à l'import du phasage et à l'onglet « Trésorerie » de la carte. Un
+  `frais_de_gestion` à `0` est un montant négocié à zéro, pas une absence. ETIC Docs **écrit les
+  montants dans HubSpot** (§1.2, `services/montants_hubspot.py`) puis resynchronise : le montant
+  total sans frais et les JEH des phases facturées, chaque frais selon sa règle (pourcentage du
+  montant total, ou montant que porte HubSpot ; à défaut de règle enregistrée, le montant porté
+  s'il existe, sinon le pourcentage par défaut des Paramètres) et le montant total (cahier
+  MET-19, §15.39).
 
   **Relation entre les montants** (vérifiée sur huit transactions du portail, dont la 1850 : 2945,
   2740, 200, 5) : `amount = total_signe_sans_frais + frais_de_gestion + eco_participation`.
-  `total_signe_sans_frais` vaut nombre de JEH × prix du JEH, donc **le prix des phases** : c'est à
+  `total_signe_sans_frais` (le « montant total sans frais ») vaut **le prix des phases** : c'est à
   lui, et non à `amount`, que le contrôle de cohérence du phasage compare `totaux.prix_total`
   (cahier §5.6, PHA-04). L'écart admis est l'arrondi au centime du prix unitaire du JEH :
   **0,005 € par JEH facturé** (3 JEH à 333,33 € pour 1000 € passent ; 4 JEH à 338 € = 1352 €
   calculés contre 1350 € signés, transaction 1779, ne passent pas : un prix réellement différent).
   La relation elle-même est contrôlée, **au centime**, sur les quatre montants du bloc
   `transaction` du JSON, qui sont ceux de HubSpot : un montant qui s'en écarte ouvre l'incohérence
-  `montant_incoherent` (cahier §15.37). La carte la répare en écrivant le montant recalculé
-  (§1.2).
+  `montant_incoherent` (cahier §15.37). Ces deux contrôles signalent une saisie à la main dans
+  HubSpot après coup ; la carte les répare en réécrivant les montants (§1.2).
 
   | Propriété HubSpot | Sens | Écrite dans |
   |---|---|---|
   | `dealname` | nom de la transaction | identifiant d'étude et `etudes.titre` (dérivés, cahier §5.1.1), bloc `etude` du JSON |
   | `type_de_contrat` | `CE`, `CC` ou `BC` | `etudes.type_contrat`, bloc `etude` |
-  | `amount` | montant de la transaction (€), frais compris | `transaction.montant` ; avec les frais et `nombre_de_jeh`, le **prix du JEH** d'un phasage qui ne l'écrit pas, faute de `total_signe_sans_frais` (PHA-04). **Écrite par la carte** : montant recalculé (HUB-11, alignement des montants) |
-  | `total_signe_sans_frais` | total signé hors frais (€), soit le prix des phases | `transaction.total_signe_sans_frais` ; base du contrôle de cohérence du phasage. **Écrite par la carte** : prix des phases facturées, s'il manquait (HUB-11) ou s'il s'écarte du total signé (alignement) |
-  | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion`, tel quel : vide reste vide (MET-19). **Écrite par la carte** (HUB-11) |
-  | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation`, même règle. **Écrite par la carte** (HUB-11) |
-  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_factures`, les JEH des phases facturées (cahier §5.6), et diviseur du prix du JEH déduit de la transaction (PHA-04). Le total du JSON reste **calculé** depuis les phases (MET-06). **Écrite par la carte** : JEH des phases facturées (alignement des montants) |
+  | `amount` | montant de la transaction (€), frais compris | `transaction.montant`. **Écrite par ETIC Docs** : montant recalculé (application du phasage, HUB-11, alignement des montants) |
+  | `total_signe_sans_frais` | montant total sans frais (€), soit le prix des phases | `transaction.total_signe_sans_frais` ; base du contrôle de cohérence du phasage. **Écrite par ETIC Docs** : prix des phases facturées, dès que l'étude a des phases (application du phasage, HUB-11, alignement) |
+  | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion`, tel quel : vide reste vide (MET-19). **Écrite par ETIC Docs** selon sa règle (application du phasage, HUB-11, alignement) |
+  | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation`, même règle. **Écrite par ETIC Docs** selon sa règle (application du phasage, HUB-11, alignement) |
+  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_factures`, les JEH des phases facturées (cahier §5.6). Le prix du JEH d'un phasage qui ne l'écrit pas ne s'en déduit pas : c'est le prix par défaut des paramètres (PHA-04, ADM-04). Le total du JSON reste **calculé** depuis les phases (MET-06). **Écrite par ETIC Docs** : JEH des phases facturées (application du phasage, HUB-11 ; alignement des montants s'il est renseigné) |
   | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` ; base des dates des phases planifiées en semaines (MET-06) |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
   | `charge_de_qualite`, `responsable_ua` | propriétaire HubSpot du chef de projet et du responsable suivi d'étude | nulle part : traduits à la génération en contacts ETIC (GEN-19, ci-dessus) |

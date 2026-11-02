@@ -19,7 +19,9 @@ Ajouts facultatifs du 2026-10-19, restés dans la version 4 (règle du paquet) :
 de livrable (MET-20), total des **JEH facturés** et bloc **acompte** (GEN-18). Les éléments à
 fournir par le client ne prennent pas d'identifiant : ils ne dérivent plus de `Livrable`. Ajouts
 facultatifs du 2026-10-20 : les **phases** d'un élément à fournir par le client (GEN-16), le
-**type de client** (GEN-14).
+**type de client** (GEN-14). Ajouts facultatifs restés dans la version 5 : le bloc
+**regles_frais** (§15.39), qui ne porte aucun montant, et le **nombre de JEH** de la transaction
+au reflet `transaction` (`nombre_de_jeh`).
 Deux invariants de liste s'y ajoutent — numéros de phase et identifiants de livrable uniques — :
 un resserrement, admis sans nouvelle version parce que la base est remise à zéro au déploiement
 des types de référence (§15.19).
@@ -66,6 +68,8 @@ from typing import Annotated, Any, Final, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
+
+from app.core.constants import PRIX_JEH_MAXIMUM
 
 #: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
 #: la reprend, le paquet ne connaissant qu'une version relisible.
@@ -237,27 +241,32 @@ class Transaction(_Bloc):
     justement ce qu'il faut pouvoir constater.
 
     Frais de gestion et éco-participation sont des **montants** en euros, lus dans la
-    transaction comme le reste (§15.39) : la carte les fixe en les écrivant dans HubSpot, et
-    aucun pourcentage par défaut ne s'applique de lui-même. Une propriété vide laisse le champ à
-    `None` : rien n'est inventé ici, et c'est la génération qui refuse une donnée manquante
-    (GEN-04).
+    transaction comme le reste (§15.39) : ETIC Docs les écrit dans HubSpot selon leur règle
+    (`regles_frais`, §15.39), à l'import du phasage et à leur fixation. Une propriété vide laisse
+    le champ à `None` : rien n'est inventé ici, et c'est la génération qui refuse une donnée
+    manquante (GEN-04).
 
     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
     bloquer la synchronisation des autres blocs. `None` quand la valeur n'existe nulle part —
     une convention cadre n'a pas de montant (§5.1.1).
     """
 
-    #: Montant de la transaction (`amount`) = total signé sans frais + frais de gestion +
+    #: Montant de la transaction (`amount`) = montant total sans frais + frais de gestion +
     #: éco-participation (relevé du portail du 2026-09-23, vérifié sur huit transactions).
     montant: float | None = None
-    #: Total signé sans les frais (`total_signe_sans_frais`) = nombre de JEH × prix du JEH,
-    #: donc **le prix des phases** : c'est à lui, et non à `montant`, que se compare
-    #: `totaux.prix_total` (PHA-04, §5.6).
+    #: Montant total sans frais (`total_signe_sans_frais`) = **le prix des phases facturées**,
+    #: qu'y écrit l'application du phasage (§15.39) : c'est à lui, et non à `montant`, que se
+    #: compare `totaux.prix_total` (PHA-04, §5.6).
     total_signe_sans_frais: float | None = None
     #: Frais de gestion facturés, en euros (`frais_de_gestion`).
     montant_frais_gestion: float | None = None
     #: Éco-participation facturée, en euros (`eco_participation`).
     montant_eco_participation: float | None = None
+    #: Nombre de JEH vendus (`nombre_de_jeh`), que l'application du phasage écrit avec le montant
+    #: total sans frais (§15.39) : reflété pour que ce qui annonce une écriture des montants
+    #: sache, sans appel à HubSpot, si les JEH changent. Facultatif : absent d'un JSON écrit
+    #: avant son ajout, jusqu'à la resynchronisation suivante.
+    nombre_de_jeh: float | None = None
 
 
 class IntervenantPhase(_Bloc):
@@ -578,6 +587,27 @@ PourcentageAcompte = Annotated[
 ]
 
 
+def prix_jeh_admis(prix: float) -> bool:
+    """Vrai si le prix du JEH est strictement positif, au plus `PRIX_JEH_MAXIMUM`, au centime :
+    un prix nul ferait des phases gratuites sans le dire (une phase offerte se marque offerte,
+    GEN-16), un prix au-delà du maximum est une faute de frappe."""
+    return 0 < prix <= PRIX_JEH_MAXIMUM and au_centieme(prix)
+
+
+def _verifier_prix_jeh_au_centime(prix: float) -> float:
+    """Un prix s'écrit au centime : une décimale de plus serait arrondie sans le dire."""
+    if not au_centieme(prix):
+        raise ValueError("Le prix du JEH s'écrit au centime.")
+    return prix
+
+
+#: Prix du JEH saisi, en euros (`prix_jeh_admis`) : celui d'une phase corrigée dans l'aperçu
+#: d'une analyse, et le prix par défaut des Paramètres (ADM-04, PHA-04).
+PrixJeh = Annotated[
+    float, Field(gt=0, le=PRIX_JEH_MAXIMUM), AfterValidator(_verifier_prix_jeh_au_centime)
+]
+
+
 class Acompte(_Bloc):
     """Acompte d'une PC, CE ou BC (GEN-18) : le dernier choix confirmé dans la fenêtre
     d'acompte de leur génération, seule provenance du bloc (§5.4) — un seul bloc pour les
@@ -589,6 +619,36 @@ class Acompte(_Bloc):
 
     actif: bool
     pourcentage: PourcentageAcompte
+
+
+#: Façons de fixer un frais (HUB-11, §15.39) : en % du montant total, ou en euros.
+ModeFrais = Literal["pourcentage", "montant"]
+
+
+class RegleFrais(_Bloc):
+    """Règle d'un frais de l'étude (§15.39) — **jamais un montant** : HubSpot seul les porte.
+
+    `pourcentage` : le frais vaut `valeur` % du montant total, frais compris
+    (`coherence_json.montants_frais`), recalculé à chaque écriture des montants ; `montant` :
+    le frais est celui de la transaction HubSpot, tel quel — aucune valeur n'est gardée ici.
+    """
+
+    mode: ModeFrais
+    #: Pourcentage (15 pour 15 %), requis en mode `pourcentage`, absent en mode `montant`.
+    valeur: float | None = Field(default=None, ge=0, lt=100, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _valeur_selon_mode(self) -> RegleFrais:
+        if (self.mode == "pourcentage") != (self.valeur is not None):
+            raise ValueError("un pourcentage porte sa valeur, un montant n'en porte pas")
+        return self
+
+
+class ReglesFrais(_Bloc):
+    """Règles des deux frais (§15.39), écrites par la seule fixation des frais (HUB-11)."""
+
+    frais_gestion: RegleFrais
+    eco_participation: RegleFrais
 
 
 #: Type de client d'une étude (GEN-14) : les valeurs de `core/constants.TYPES_CLIENT`.
@@ -630,6 +690,10 @@ class EtudeJsonV5(_Bloc):
     #: Acompte choisi à la génération de la PC, CE ou BC (GEN-18) ; `None` tant qu'aucun choix
     #: n'a été confirmé.
     acompte: Acompte | None = None
+    #: Règles des frais fixées dans l'onglet Trésorerie (§15.39) ; `None` tant qu'aucune n'a été
+    #: enregistrée — la règle effective se déduit alors de la transaction
+    #: (`montants_hubspot.regles_effectives`).
+    regles_frais: ReglesFrais | None = None
     #: Type de client choisi dans la fenêtre de génération (GEN-14) ; `None` tant qu'aucun choix
     #: n'est enregistré — il se déduit alors de l'entreprise associée (`services/type_client`).
     type_client: TypeClient | None = None

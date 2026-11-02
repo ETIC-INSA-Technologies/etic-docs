@@ -24,13 +24,13 @@ PDF_PHASAGE: bytes = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
 JEANNE = ("C-1", ("Intervenant.e",), {"firstname": "Jeanne", "lastname": "Martin"})
 PAUL = ("C-2", ("Intervenant.e",), {"firstname": "Paul", "lastname": "Ferrand"})
 
-#: Totaux du phasage complet : 8 + 12 JEH, soit 20 JEH ; la transaction les vend 6400 €, d'où
-#: un prix du JEH de 320 € (PHA-04). Ce sont eux que la transaction doit porter pour que les
-#: contrôles passent — sans frais, `amount` vaut donc aussi 6400 € (§15.37).
+#: Totaux du phasage complet : 8 + 12 JEH, soit 20 JEH, au prix du JEH par défaut de 450 €
+#: (PHA-04, ADM-04), soit 9000 €. Ce sont eux que la transaction doit porter pour que les
+#: contrôles passent — sans frais, `amount` vaut donc aussi 9000 € (§15.37).
 PROPRIETES_CONCORDANTES = {
     "nombre_de_jeh": "20",
-    "total_signe_sans_frais": "6400",
-    "amount": "6400",
+    "total_signe_sans_frais": "9000",
+    "amount": "9000",
     "frais_de_gestion": "0",
     "eco_participation": "0",
 }

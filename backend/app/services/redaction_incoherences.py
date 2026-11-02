@@ -33,7 +33,6 @@ from app.core.constants import (
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
     ECART_AUCUN_INTERVENANT,
-    ECART_PRIX_JEH_INDETERMINE,
     ECART_REPARTITION_A_SAISIR,
     ETAT_ANALYSE_EN_ATTENTE,
     ETAT_ANALYSE_INCOMPLETE,
@@ -232,6 +231,8 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
                 hubspot_affiche += " (pas les mêmes)"
         elif chemin.startswith("dates."):
             docs_affiche, hubspot_affiche = _date(etic_docs), _date(hubspot)
+        elif chemin == "transaction.nombre_de_jeh":
+            docs_affiche, hubspot_affiche = _nombre(etic_docs), _nombre(hubspot)
         else:
             docs_affiche, hubspot_affiche = _montant(etic_docs), _montant(hubspot)
         comparaison.append(_ligne(libelle, docs_affiche, hubspot_affiche))
@@ -321,10 +322,11 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
                 sans_valeurs.append(libelle)
     actions = []
     if a_corriger:
-        # La carte propose de les y reporter depuis le phasage (`montants_hubspot`, §15.39).
+        # Le phasage fait foi (§15.39) : un écart est une saisie à la main dans HubSpot, que la
+        # carte répare en y écrivant les montants du phasage (`montants_hubspot`).
         actions.append(
-            f"corrigez {_et(a_corriger)} de la transaction dans HubSpot — la carte propose d'y "
-            "reporter le phasage —"
+            f"réécrivez {_et(a_corriger)} de la transaction depuis la carte (« Écrire dans "
+            "HubSpot »)"
         )
     if CONTROLE_INTERVENANT_NON_ASSOCIE in controles:
         actions.append(
@@ -360,15 +362,15 @@ _CONSIGNE_RATTACHEMENT: Final[str] = (
 #: Composantes du montant (`coherence_json.COMPOSANTES_MONTANT`), avec l'article que la phrase
 #: demande — d'où une table, et non les libellés de `libelles.CHAMPS_JSON_ETUDE`.
 _COMPOSANTES_MONTANT: Final[Mapping[str, str]] = {
-    "total_signe_sans_frais": "le total signé sans frais",
+    "total_signe_sans_frais": "le montant total sans frais",
     "montant_frais_gestion": "les frais de gestion",
     "montant_eco_participation": "l'éco-participation",
 }
-#: `amount` est une propriété standard de HubSpot, absente de `libelles.PROPRIETES_HUBSPOT`.
+#: Les montants sont écrits par ETIC Docs (§15.39) : un écart est une saisie à la main dans
+#: HubSpot, que la carte répare.
 _CONSIGNE_MONTANT: Final[str] = (
-    "Corrigez « Montant » ou « Total signé sans frais » de la transaction dans HubSpot — la "
-    "carte propose de recalculer le montant —, ou refixez les frais de l'étude depuis la carte "
-    "(onglet « Trésorerie »), qui les écrit dans HubSpot avec le montant."
+    "Recalculez le montant depuis la carte (« Écrire dans HubSpot »), ou refixez les frais de "
+    "l'étude dans son onglet « Trésorerie », qui écrit le montant avec eux."
 )
 
 
@@ -379,7 +381,9 @@ def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
     paire = _valeurs(details, CONTROLE_MONTANT_TRANSACTION) or {}
     composantes = paire.get("composantes")
     if not isinstance(composantes, Mapping):
-        constat = "Le montant de la transaction ne vaut pas le total signé plus les frais."
+        constat = (
+            "Le montant de la transaction ne vaut pas le montant total sans frais plus les frais."
+        )
         return Redaction([], f"{constat} {_CONSIGNE_MONTANT}")
     libelle = libelles.libelle(libelles.CHAMPS_JSON_ETUDE, "transaction.montant")
     ligne = _ligne(libelle, _montant(paire.get("etic_docs")), _montant(paire.get("hubspot")))
@@ -552,19 +556,15 @@ def _repartition_a_saisir(libelle: str, motif: object, intervenants: object) -> 
     return RedactionEcart(libelle, [], consigne, (ISSUE_REPARTIR,))
 
 
-def _prix_jeh_indetermine(libelle: str, manquantes: object) -> RedactionEcart:
-    """`manquantes` : les propriétés à renseigner (`coherence_json.proprietes_prix_jeh_
-    manquantes`). Absentes — une analyse mise en attente avant qu'on les consigne —, la
-    consigne cite les deux qui suffisent."""
-    noms = [str(nom) for nom in manquantes] if isinstance(manquantes, list) else []
-    citees = _et([_propriete(nom) for nom in noms or (PROPRIETE_NB_JEH, PROPRIETE_PRIX_TOTAL)])
-    return RedactionEcart(
-        libelle,
-        [],
-        # « ou corrigez » : un nombre de JEH à 0 est renseigné, mais ne divise rien.
-        "Le phasage ne donne pas le prix du JEH, et la transaction ne permet pas de le calculer : "
-        f"renseignez ou corrigez {citees} dans HubSpot, puis revérifiez.",
-        (ISSUE_REVERIFIER, ISSUE_COMPLETER),
+def rediger_prix_jeh_defaut(prix_jeh: float, phases: Sequence[int]) -> str:
+    """L'avertissement d'une analyse dont des phases ont reçu le prix du JEH par défaut (PHA-04,
+    ADM-04) : le prix et les phases, nommées par leur numéro. Non bloquant : il dit d'où vient
+    le prix, que l'aperçu corrige phase par phase."""
+    numeros = _et([str(numero) for numero in phases])
+    cible = f"aux phases {numeros}" if len(phases) > 1 else f"à la phase {numeros}"
+    prix = montant_francais(prix_jeh)
+    return (
+        f"Prix du JEH par défaut ({prix}) appliqué {cible}, dont le phasage ne donne pas le prix."
     )
 
 
@@ -610,8 +610,6 @@ def rediger_ecart(ecart: str, valeurs: Mapping[str, Any]) -> RedactionEcart:
         return _ecart_de_total(ecart, libelle, etic_docs, hubspot)
     if ecart == ECART_REPARTITION_A_SAISIR:
         return _repartition_a_saisir(libelle, etic_docs, hubspot)
-    if ecart == ECART_PRIX_JEH_INDETERMINE:
-        return _prix_jeh_indetermine(libelle, hubspot)
     if ecart == CONTROLE_REPARTITION_JEH_PHASE:
         # Même rédaction que l'incohérence qu'il ouvrirait : depuis le détail chiffré.
         consigne = " ".join([*_phrases_repartition(valeurs), "Reprenez la répartition des JEH."])

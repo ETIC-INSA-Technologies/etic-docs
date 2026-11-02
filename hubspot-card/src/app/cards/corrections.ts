@@ -11,6 +11,8 @@
  *   en place elle vient (`origine`), et les phases restent numérotées dans leur ordre,
  *   rattachements suivis (`renumeroter`). Une phase est facturée, offerte ou en option — jamais
  *   offerte et optionnelle à la fois (GEN-16) ;
+ * - sur l'aperçu d'une analyse seulement, le prix du JEH d'une phase se corrige (PHA-04) : vide,
+ *   c'est le prix par défaut des paramètres ;
  * - la répartition de ses JEH fait partie de la phase (PHA-05) : à plusieurs, chacun a son
  *   `StepperInput`, et seule cette saisie part ; un intervenant seul réalise tous les JEH, que le
  *   serveur lui donne. Une somme qui ne tombe pas juste est annoncée à la génération, refusée sur
@@ -29,6 +31,7 @@ import type {
   PhaseCorrigee,
 } from './api/client.ts';
 import type { JehIntervenant } from './api/types.ts';
+import { arrondirCentime } from './format.ts';
 
 export type StatutPhase = 'facturee' | 'offerte' | 'optionnelle';
 
@@ -46,10 +49,25 @@ export interface PhaseServie {
   offerte: boolean;
   optionnelle: boolean;
   nb_jeh: number;
+  /** Prix du JEH : servi par l'aperçu d'une analyse, pas par une demande de génération. */
+  prix_jeh?: number;
   semaine_debut: number | null;
   semaine_fin: number | null;
   intervenants: JehIntervenant[];
 }
+
+/**
+ * Le prix du JEH, quand l'éditeur le corrige (l'aperçu d'une analyse, PHA-04) : le prix par défaut
+ * des paramètres et les phases qui le reçoivent — leur champ part vide. `defaut` est `null` quand
+ * aucune phase ne le reçoit : le serveur ne le sert qu'avec son avertissement.
+ */
+export interface PrixJehCorrigeable {
+  defaut: number | null;
+  phases: readonly number[];
+}
+
+/** Copie de `PRIX_JEH_MAXIMUM` (`backend/app/core/constants.py`) : au-delà, le serveur refuse. */
+export const PRIX_JEH_MAXIMUM = 5000;
 
 /** Un livrable servi ; l'aperçu d'une analyse n'en sert pas l'identifiant. */
 export interface LivrableServi {
@@ -73,6 +91,8 @@ export interface PhaseSaisie {
   statut: StatutPhase;
   /** `null` : champ vidé, à remplir avant l'envoi. */
   nbJeh: number | null;
+  /** Prix du JEH saisi ; `null` : le prix par défaut. Envoyé seulement s'il est corrigeable. */
+  prixJeh: number | null;
   semaineDebut: number | null;
   semaineFin: number | null;
   /** JEH par intervenant, quand plusieurs se partagent la phase. */
@@ -128,9 +148,28 @@ export function entierOuNul(valeur: number | null | undefined): number | null {
     : null;
 }
 
+/** Un montant saisi ramené au centime ; `null` pour un champ vidé ou illisible. */
+export function montantOuNul(valeur: number | null | undefined): number | null {
+  return typeof valeur === 'number' && Number.isFinite(valeur)
+    ? arrondirCentime(valeur)
+    : null;
+}
+
+/** Le prix servi d'une phase, ou `null` quand c'est le prix par défaut : le champ part vide. */
+function prixInitial(
+  phase: PhaseServie,
+  prix: PrixJehCorrigeable | null,
+): number | null {
+  if (prix === null || prix.phases.includes(phase.numero)) {
+    return null;
+  }
+  return phase.prix_jeh ?? null;
+}
+
 export function phasesInitiales(
   phases: readonly PhaseServie[],
   intervenants: readonly string[],
+  prix: PrixJehCorrigeable | null = null,
 ): PhaseSaisie[] {
   return phases.map((phase) => {
     const repartition: Record<string, number> = {};
@@ -148,6 +187,7 @@ export function phasesInitiales(
       description: phase.description ?? '',
       statut: statutDe(phase),
       nbJeh: phase.nb_jeh,
+      prixJeh: prixInitial(phase, prix),
       semaineDebut: phase.semaine_debut,
       semaineFin: phase.semaine_fin,
       repartition,
@@ -186,6 +226,7 @@ export function nouvellePhase(
     description: '',
     statut: 'facturee',
     nbJeh: null,
+    prixJeh: null,
     semaineDebut: null,
     semaineFin: null,
     repartition: Object.fromEntries(
@@ -209,9 +250,11 @@ export function saisiesInitiales(
   elements: readonly ElementClientServi[] | null,
   intervenants: readonly string[],
   phasesModulables: boolean,
+  prix: PrixJehCorrigeable | null = null,
 ): Saisies {
   const saisies: Saisies = {
-    phases: phases === null ? null : phasesInitiales(phases, intervenants),
+    phases:
+      phases === null ? null : phasesInitiales(phases, intervenants, prix),
     livrables: livrables === null ? null : livrablesInitiaux(livrables),
     elements: elements === null ? null : elementsClientInitiaux(elements),
   };
@@ -352,6 +395,14 @@ export function erreursPhase(phase: PhaseSaisie): string[] {
   if (phase.nbJeh === null) {
     erreurs.push('Le nombre de JEH est un entier.');
   }
+  if (
+    phase.prixJeh !== null &&
+    (phase.prixJeh <= 0 || phase.prixJeh > PRIX_JEH_MAXIMUM)
+  ) {
+    erreurs.push(
+      `Le prix du JEH va de plus de 0 à ${PRIX_JEH_MAXIMUM} € ; vide, c’est le prix par défaut.`,
+    );
+  }
   const debut = phase.semaineDebut;
   const fin = phase.semaineFin;
   if (phase.origine === null && (debut === null || fin === null)) {
@@ -381,10 +432,12 @@ function texteOuNul(valeur: string): string | null {
 
 /** La phase telle que le serveur l'attend : la répartition saisie, chaque intervenant cité, 0 JEH
  *  compris — le serveur refuse une répartition qui en omet un —, quand plusieurs se partagent la
- *  phase ; vide sinon — le serveur donne alors tous les JEH à l'intervenant seul (PHA-05). */
+ *  phase ; vide sinon — le serveur donne alors tous les JEH à l'intervenant seul (PHA-05). Avec
+ *  `avecPrix` (l'aperçu d'une analyse), le prix du JEH saisi, `null` pour le prix par défaut. */
 export function phaseCorrigee(
   phase: PhaseSaisie,
   intervenants: readonly string[],
+  avecPrix = false,
 ): PhaseCorrigee {
   const repartition: JehIntervenant[] =
     intervenants.length < 2
@@ -400,6 +453,7 @@ export function phaseCorrigee(
     offerte: phase.statut === 'offerte',
     optionnelle: phase.statut === 'optionnelle',
     nb_jeh: phase.nbJeh ?? 0,
+    ...(avecPrix ? { prix_jeh: phase.prixJeh } : {}),
     semaine_debut: phase.semaineDebut,
     semaine_fin: phase.semaineFin,
     intervenants: repartition,
@@ -431,16 +485,20 @@ function elementClientCorrige(
   };
 }
 
-/** Le corps renvoyé : seules les listes que l'éditeur corrige (`null` : liste non éditée). */
+/** Le corps renvoyé : seules les listes que l'éditeur corrige (`null` : liste non éditée) ; le
+ *  prix du JEH des phases avec `avecPrix`. */
 export function corrections(
   phases: readonly PhaseSaisie[] | null,
   livrables: readonly LivrableSaisi[] | null,
   intervenants: readonly string[],
   elementsClient: readonly ElementClientSaisi[] | null = null,
+  avecPrix = false,
 ): CorrectionsEnvoyees {
   const corps: CorrectionsEnvoyees = {};
   if (phases !== null) {
-    corps.phases = phases.map((phase) => phaseCorrigee(phase, intervenants));
+    corps.phases = phases.map((phase) =>
+      phaseCorrigee(phase, intervenants, avecPrix),
+    );
   }
   if (livrables !== null) {
     corps.livrables = livrables.map(livrableCorrige);

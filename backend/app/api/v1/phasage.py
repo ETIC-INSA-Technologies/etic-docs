@@ -305,12 +305,15 @@ async def appliquer(
 
     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas `prete`, ou si un écart est
     apparu depuis : l'analyse retourne alors `en_attente` et rien n'est écrit. La
-    resynchronisation préalable suit MET-10.
+    resynchronisation préalable suit MET-10. Les montants du phasage sont ensuite écrits dans
+    HubSpot (§15.39) ; si cette écriture échoue, le phasage reste appliqué et `avertissement`
+    le dit.
     """
-    ligne, _ = await analyse_phasage.appliquer(
+    application = await analyse_phasage.appliquer(
         db, etude_id=etude_id, principal=principal, request=request
     )
-    return await run_in_threadpool(analyse_out, ligne)
+    sortie = await run_in_threadpool(analyse_out, application.ligne)
+    return sortie.model_copy(update={"avertissement": application.avertissement})
 
 
 @router.post("/{etude_id}/abandonner", summary="Abandonne l'analyse ouverte (PHA-03)")

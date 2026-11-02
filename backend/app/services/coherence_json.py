@@ -23,7 +23,7 @@ Quatre natures d'incohérence en sortent (§5.1.1) :
 - `livrables_a_rattacher` — un document de livrable désigne un livrable que le JSON ne porte
   plus (MET-20). Sans HubSpot, et **non bloquante** : elle ne refuse que la régénération de
   l'orphelin ;
-- `montant_incoherent` — le montant de la transaction ne vaut pas le total signé sans frais
+- `montant_incoherent` — le montant de la transaction ne vaut pas le montant total sans frais
   plus les frais (§15.37). Bloquante, sauf pour la fixation des frais qui la répare.
 
 Le module est **pur** : aucun accès base, aucune écriture.
@@ -75,14 +75,22 @@ PROPRIETES_MONTANTS: Final[dict[str, str]] = {
     "montant_eco_participation": "eco_participation",
 }
 
-#: Champs du bloc `transaction` qui portent des **frais** (§5.4.4) : des montants en euros, lus
-#: dans la transaction comme les autres (§15.39). La carte les fixe en écrivant dans HubSpot
-#: (`services/montants_hubspot.py`) ; les pourcentages par défaut des Paramètres (ADM-04) n'y
-#: font que pré-remplir sa saisie.
-CHAMPS_FRAIS: Final[tuple[str, ...]] = (
-    "montant_frais_gestion",
-    "montant_eco_participation",
-)
+#: Les **frais** (§5.4.4), seule table : clé d'un frais (corps de la fixation, bloc
+#: `regles_frais`, montants de `montants_frais`) → champ du bloc `transaction`, dont le libellé
+#: est celui de `core/libelles.CHAMPS_JSON_ETUDE`. Des montants en euros, lus dans la
+#: transaction comme les autres (§15.39) ; ETIC Docs les y écrit selon leur règle
+#: (`services/montants_hubspot.py`, §15.39).
+FRAIS: Final[dict[str, str]] = {
+    "frais_gestion": "montant_frais_gestion",
+    "eco_participation": "montant_eco_participation",
+}
+
+#: Champ du bloc `transaction` qui reflète le nombre de JEH de la transaction
+#: (`PROPRIETE_NB_JEH`) : un nombre, lu à côté des montants.
+CHAMP_NB_JEH: Final[str] = "nombre_de_jeh"
+
+#: Champs du bloc `transaction` qui portent des frais (`FRAIS`).
+CHAMPS_FRAIS: Final[tuple[str, ...]] = tuple(FRAIS.values())
 
 #: Champ du bloc `dates` → propriété HubSpot de la transaction.
 PROPRIETES_DATES: Final[dict[str, str]] = {
@@ -95,7 +103,7 @@ PROPRIETES_DATES: Final[dict[str, str]] = {
 # vivent dans `core/constants.py` : la rédaction des écarts les cite aussi.
 
 #: Écart toléré **par JEH** entre le prix des phases et le total signé (§5.6, §15.39) : le
-#: demi-centime de l'arrondi au centime du prix du JEH. Un prix déduit de la transaction
+#: demi-centime de l'arrondi au centime du prix du JEH. Un prix du JEH déduit d'un total
 #: (1000 € pour 3 JEH → 333,33 €) ne retombe pas toujours au centime sur le total signé ; tout
 #: écart plus grand est un prix réellement différent — 4 JEH à 338 € contre 1350 € signés — que
 #: les documents imprimeraient sans qu'il s'additionne au total HT.
@@ -146,56 +154,6 @@ def montant_hubspot(proprietes: Mapping[str, Any], nom: str) -> float | None:
     """Montant d'une propriété HubSpot, arrondi au centime, ou `None`."""
     valeur = _nombre_hubspot(proprietes, nom)
     return None if valeur is None else arrondir_montant(valeur)
-
-
-def prix_jeh_transaction(proprietes: Mapping[str, Any]) -> float | None:
-    """Prix unitaire du JEH vendu, déduit de la transaction (PHA-04, amendé le 2026-10-05).
-
-    Un phasage laisse ce prix au chargé d'affaires : c'est la transaction qui le porte, sous la
-    forme du prix des phases divisé par le nombre de JEH. Le prix des phases est
-    `total_signe_sans_frais` ; à défaut, `amount` moins les frais de gestion et
-    l'éco-participation — la relation vérifiée sur le portail (§5.4.1), un frais à `0` étant un
-    montant négocié, pas une absence. `None` quand il ne se déduit pas : une propriété manque,
-    le nombre de JEH est nul, ou le prix des phases serait négatif.
-    """
-    nb_jeh = _nb_jeh_diviseur(proprietes)
-    prix_phases = _prix_phases_transaction(proprietes)
-    if nb_jeh is None or prix_phases is None:
-        return None
-    return arrondir_montant(prix_phases / nb_jeh)
-
-
-def proprietes_prix_jeh_manquantes(proprietes: Mapping[str, Any]) -> list[str]:
-    """Propriétés à renseigner pour que `prix_jeh_transaction` aboutisse, dans l'ordre où une
-    consigne les cite : le nombre de JEH, puis le prix des phases — sous le nom de
-    `total_signe_sans_frais`, le plus direct à remplir, même quand `amount` et les frais
-    auraient suffi. Vide quand le prix se déduit."""
-    manquantes = []
-    if _nb_jeh_diviseur(proprietes) is None:
-        manquantes.append(PROPRIETE_NB_JEH)
-    if _prix_phases_transaction(proprietes) is None:
-        manquantes.append(PROPRIETE_PRIX_TOTAL)
-    return manquantes
-
-
-def _nb_jeh_diviseur(proprietes: Mapping[str, Any]) -> float | None:
-    """Nombre de JEH de la transaction, s'il peut diviser un prix (renseigné et positif)."""
-    nb_jeh = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
-    return nb_jeh if nb_jeh is not None and nb_jeh > 0 else None
-
-
-def _prix_phases_transaction(proprietes: Mapping[str, Any]) -> float | None:
-    """Prix des phases porté par la transaction (`prix_jeh_transaction`), ou `None`."""
-    prix_phases = montant_hubspot(proprietes, PROPRIETE_PRIX_TOTAL)
-    if prix_phases is None:
-        montant, frais_gestion, eco_participation = (
-            montant_hubspot(proprietes, PROPRIETES_MONTANTS[champ])
-            for champ in ("montant", "montant_frais_gestion", "montant_eco_participation")
-        )
-        if montant is None or frais_gestion is None or eco_participation is None:
-            return None
-        prix_phases = montant - frais_gestion - eco_participation
-    return None if prix_phases < 0 else prix_phases
 
 
 def texte_hubspot(proprietes: Mapping[str, Any], nom: str) -> str | None:
@@ -268,9 +226,9 @@ def montants_frais(
     fixes: Mapping[str, float],
     pourcentages: Mapping[str, float],
 ) -> dict[str, float | None]:
-    """Montant en euros de chaque frais, fixé ou exprimé en % du **prix total signé** (§5.4.4).
+    """Montant en euros de chaque frais, fixé ou en % du **montant total** (§5.4.4).
 
-    Le prix total signé **inclut** les frais : `T = S + Σ frais`, où `S` est le prix sans frais.
+    Le montant total **inclut** les frais : `T = S + Σ frais`, où `S` est le montant sans frais.
     Un frais à `p` % vaut `p × T`, donc `T = (S + Σ fixes) / (1 − Σ p)`. Avec S = 1000 €, 15 %
     de frais de gestion et 3 % d'éco-participation : T = 1219,51 €, soit 182,93 € et 36,59 €.
 
@@ -299,8 +257,12 @@ def transaction_hubspot(proprietes: Mapping[str, Any]) -> dict[str, float | None
     génération refuse la donnée manquante (GEN-04) en disant où la renseigner : rien n'est
     calculé ici à sa place — un défaut appliqué en silence changerait les montants d'une étude
     au gré des Paramètres. Un frais à `"0"` est un montant négocié à zéro, pas une absence.
+    S'y ajoute le nombre de JEH (`nombre_de_jeh`), un nombre et non un montant.
     """
-    return _bloc(proprietes, montant_hubspot, PROPRIETES_MONTANTS)
+    return {
+        **_bloc(proprietes, montant_hubspot, PROPRIETES_MONTANTS),
+        CHAMP_NB_JEH: _nombre_hubspot(proprietes, PROPRIETE_NB_JEH),
+    }
 
 
 def identifiants_par_role(contacts: Sequence[ContactAssocie]) -> dict[str, list[str]]:
@@ -455,14 +417,16 @@ def controles_phasage_en_echec(
 
     **Deux appelants, une seule règle** (PHA-04, MET-17). L'analyse de phasage
     (`services/analyse_phasage.py`) l'appelle sur le payload que l'application *produirait*,
-    avant d'écrire quoi que ce soit : un écart met l'analyse en attente. Le contrôle
-    d'incohérence l'appelle sur le payload déjà persisté, pour ouvrir ou lever
-    `phasage_incoherent`. Les deux comparent la même chose, au même arrondi près — c'est ce qui
+    et sur la transaction que l'écriture de ses montants laissera
+    (`montants_hubspot.transaction_projetee`, §15.39), avant d'écrire quoi que ce soit : un
+    écart met l'analyse en attente. Le contrôle d'incohérence l'appelle sur le payload déjà
+    persisté, pour ouvrir ou lever `phasage_incoherent` — à l'application, sur la même
+    transaction projetée. Les deux comparent la même chose, au même arrondi près — c'est ce qui
     fait qu'une analyse déclarée « prête » n'ouvre pas une incohérence dès qu'elle est
     appliquée.
 
-    Le complément d'un résultat d'extraction — prix du JEH, intervenants et répartition —,
-    lui, n'est pas ici : il n'a de sens qu'avant application. Il vit dans
+    Le complément d'un résultat d'extraction — prix du JEH par défaut, intervenants et
+    répartition —, lui, n'est pas ici : il n'a de sens qu'avant application. Il vit dans
     `services/phasage_resultat.py`, et ce qu'il produit est ensuite contrôlé ici, comme tout
     payload.
     """
@@ -887,6 +851,7 @@ def constats_crees(avant: Sequence[Constat], apres: Sequence[Constat]) -> list[C
 #: libellé sortirait sinon brut dans le message d'incohérence.
 CHAMPS_COMPARES: Final[tuple[str, ...]] = (
     *(f"transaction.{champ}" for champ in PROPRIETES_MONTANTS),
+    f"transaction.{CHAMP_NB_JEH}",
     *(f"dates.{champ}" for champ in PROPRIETES_DATES),
     "personnes.intervenants",
     "personnes.clients",

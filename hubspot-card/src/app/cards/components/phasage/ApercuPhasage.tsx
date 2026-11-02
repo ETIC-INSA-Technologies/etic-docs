@@ -14,6 +14,7 @@
 
 import {
   Accordion,
+  Alert,
   Divider,
   Flex,
   Link,
@@ -26,12 +27,34 @@ import type {
   ElementClientApercu,
   LivrableApercu,
   PhaseApercu,
+  PrixJehDefaut,
 } from '../../api/types.ts';
 import { lienFicheContact } from '../../config.ts';
 import { formaterDate, formaterMontant, nomIntervenant } from '../../format.ts';
 
+/**
+ * Le prix du JEH par défaut appliqué à des phases (PHA-04) : un avertissement, pas un blocage —
+ * le message du serveur, tel quel. Rien quand toutes les phases ont leur prix.
+ */
+export function AvisPrixJehDefaut({
+  prixJehDefaut,
+}: {
+  prixJehDefaut: PrixJehDefaut | null;
+}) {
+  if (prixJehDefaut === null) {
+    return null;
+  }
+  return (
+    <Alert title="Prix du JEH par défaut" variant="warning">
+      {prixJehDefaut.message}
+    </Alert>
+  );
+}
+
 interface ProprietesApercuPhasage {
   apercu: Apercu;
+  /** Le prix du JEH par défaut appliqué à des phases, dit en tête de l'aperçu. */
+  prixJehDefaut: PrixJehDefaut | null;
   /** Identifiant du portail, pour ouvrir la fiche de chaque intervenant (HUB-03). */
   portalId: number;
   /** Noms lus dans HubSpot, par identifiant de contact (HUB-03). */
@@ -136,6 +159,7 @@ function periodeDePhase(phase: PhaseApercu): string | null {
 
 export function ApercuPhasage({
   apercu,
+  prixJehDefaut,
   portalId,
   nomsIntervenants,
 }: ProprietesApercuPhasage) {
@@ -156,6 +180,7 @@ export function ApercuPhasage({
 
   return (
     <Flex direction="column" gap="extra-small">
+      <AvisPrixJehDefaut prixJehDefaut={prixJehDefaut} />
       {/* Ce qui se vérifie d'un coup d'œil : les totaux calculés à partir des phases (MET-06). */}
       <Flex direction="row" gap="extra-small" wrap="wrap">
         <Tag inline>

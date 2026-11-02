@@ -1,6 +1,7 @@
 /**
  * PHA-06 corrigeable (GEN-17) : l'aperçu d'une analyse prête se corrige **avant** sa confirmation,
- * avec l'éditeur de la fenêtre de génération — phases (et la répartition de leurs JEH, qui
+ * avec l'éditeur de la fenêtre de génération — phases (leur prix du JEH, vide pour le prix par
+ * défaut, et la répartition de leurs JEH, qui
  * remplace ici l'ancien « Modifier la répartition des JEH »), livrables, éléments client. Ici, les
  * phases s'ajoutent et se retirent aussi (2026-10-27) : le phasage n'est pas encore appliqué.
  *
@@ -72,6 +73,11 @@ export function CorrectionApercu({
       nomsIntervenants={nomsIntervenants}
       repartitionStricte
       phasesModulables
+      // Le prix du JEH se corrige ici seulement (PHA-04) : vide, le prix par défaut.
+      prixJeh={{
+        defaut: analyse.prix_jeh_defaut?.prix_jeh ?? null,
+        phases: analyse.prix_jeh_defaut?.phases ?? [],
+      }}
       avertissement="Rien n’est écrit au JSON d’étude avant la confirmation."
       libelleEnregistrer="Corriger l’aperçu"
       enregistrement={actionEnCours === 'correction'}

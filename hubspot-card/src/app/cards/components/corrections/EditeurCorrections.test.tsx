@@ -3,7 +3,13 @@
  * la saisie ; un bloc à corriger, ou ajouté, s'ouvre de lui-même.
  */
 
-import { Accordion, Button, MultiSelect } from '@hubspot/ui-extensions';
+import {
+  Accordion,
+  Button,
+  LoadingButton,
+  MultiSelect,
+  NumberInput,
+} from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -30,11 +36,15 @@ const LIVRABLE = {
   phase: 1,
 };
 
-function rendre() {
+function rendre(
+  prixJeh: { defaut: number | null; phases: number[] } | null = null,
+  onEnregistrer = vi.fn(),
+) {
   const rendu = createRenderer('crm.record.sidebar');
   rendu.render(
     <EditeurCorrections
-      phases={[PHASE]}
+      phases={[{ ...PHASE, prix_jeh: 450 }]}
+      prixJeh={prixJeh}
       livrables={[LIVRABLE, { ...LIVRABLE, nom: '', phase: null }]}
       elementsClient={[]}
       optionsPhases={[]}
@@ -45,7 +55,7 @@ function rendre() {
       libelleEnregistrer="Corriger l’aperçu"
       enregistrement={false}
       occupe={false}
-      onEnregistrer={vi.fn()}
+      onEnregistrer={onEnregistrer}
       onAnnuler={vi.fn()}
     />,
   );
@@ -87,6 +97,26 @@ describe('blocs repliables de l’éditeur de corrections', () => {
         'Élément 1 · sans nom · phase 1 · à corriger',
       ),
     );
+  });
+
+  it('ne propose le prix du JEH que s’il se corrige (aperçu d’une analyse)', () => {
+    expect(
+      rendre().maybeFind(NumberInput, { label: 'Prix du JEH (€)' }),
+    ).toBeNull();
+
+    const champ = rendre({ defaut: 450, phases: [1] }).find(NumberInput, {
+      label: 'Prix du JEH (€)',
+    });
+    // La phase reçoit le prix par défaut : le champ part vide, le défaut en indication.
+    expect(champ.props.value).toBeUndefined();
+    expect(champ.props.placeholder).toBe('Par défaut : 450 €');
+  });
+
+  it('envoie le prix saisi, et le défaut vide sous `null`', () => {
+    const onEnregistrer = vi.fn();
+    const rendu = rendre({ defaut: 450, phases: [1] }, onEnregistrer);
+    rendu.find(LoadingButton).trigger('onClick');
+    expect(onEnregistrer.mock.calls[0][0].phases[0].prix_jeh).toBeNull();
   });
 
   it('ouvre l’élément ajouté', async () => {
