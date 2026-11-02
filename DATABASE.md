@@ -452,7 +452,7 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | Repris dans le bloc `phasage` du JSON d'étude à l'application (§5.4.1) |
-| `etude_id` | `bigint` | `NOT NULL`, FK → `etudes(id)` `ON DELETE CASCADE` | |
+| `etude_id` | `bigint` | `NOT NULL`, `UNIQUE`, FK → `etudes(id)` `ON DELETE CASCADE` | Une seule analyse par étude (voir sous le tableau) |
 | `drive_file_id` | `text` | `NOT NULL` | PDF déposé dans le dossier Drive de l'étude (PHA-01), la source analysée. Le phasage n'est **pas un document d'étude** (cahier §15.11) : aucune ligne `documents` |
 | `etat` | `text` | `NOT NULL`, `CHECK` | `en_cours`, `incomplete`, `en_attente`, `prete`, `appliquee`, `abandonnee`, `echouee` (PHA-03) |
 | `resultat` | `jsonb` | `NULL` | Résultat d'extraction conservé (`schemas/extraction_phasage.py`, PHA-02), que « revérifier » recontrôle sans nouvel appel et que « compléter » renvoie au fournisseur (PHA-05). Une correction de l'aperçu (PHA-06, GEN-17) le **remplace** : le résultat brut du fournisseur n'est alors plus conservé |
@@ -461,7 +461,7 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 | `ecarts` | `jsonb` | `NOT NULL` | Écarts avec la transaction au dernier contrôle (PHA-04) : `[{"ecart": …, "valeurs": {"etic_docs": …, "hubspot": …}}]`, vide quand le résultat concorde. Pour `prix_jeh_indetermine`, `hubspot` liste les propriétés de la transaction à renseigner (`["nombre_de_jeh", …]`) ; une ligne qui y porte `null` est antérieure à cette forme, et la consigne cite alors les deux propriétés |
 | `contextes` | `jsonb` | `NOT NULL` | Contextes complémentaires rédigés par les utilisateurs, au dépôt (PHA-01) puis par « compléter » (PHA-05), dans l'ordre : `[{"texte": …, "membre_id": …, "ajoute_le": …}]` |
 | `erreur` | `jsonb` | `NULL` | Ce qui bloque, quand quelque chose bloque : `{"code": …, "message": …}`, message déjà rédigé pour l'utilisateur (NFR-06) |
-| `nom_fichier` | `text` | `NOT NULL` | Nom du PDF analysé, tel que déposé : texte du lien affiché, recopié dans le bloc `phasage` du JSON à l'application |
+| `nom_fichier` | `text` | `NOT NULL` | Nom du PDF sur le Drive, standardisé au dépôt (`<identifiant> - Phasage - <titre>.pdf`, cahier §15.40) : texte du lien affiché, recopié dans le bloc `phasage` du JSON à l'application |
 | `membre_id` | `text` | `NOT NULL` | Membre à l'origine du dépôt (`membre_id` d'ETIC Members, jamais un nom — NFR-05) |
 | `modele` | `text` | `NULL` | Modèle réellement servi au dernier appel au fournisseur (PHA-07) |
 | `nb_appels_ia` | `integer` | `NOT NULL` | Nombre d'appels au fournisseur pour cette analyse |
@@ -472,7 +472,7 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 | `applique_le` | `timestamptz` | `NULL` | Instant de l'application confirmée (PHA-06) |
 | `created_at` / `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-**Une seule analyse ouverte par étude** (PHA-03), et c'est la base qui le tient : l'index unique **partiel** `uq_analyses_phasage_ouverte` sur `etude_id`, restreint aux états ouverts (`en_cours`, `incomplete`, `en_attente`, `prete`). Un index partiel plutôt qu'une contrainte d'unicité : les états terminaux doivent pouvoir s'accumuler sans limite, les analyses closes étant conservées pour la traçabilité (§9.4 du cahier, PHA-07). Deux dépôts simultanés se départagent dessus, quel que soit le nombre de workers.
+**Une seule analyse par étude, quel que soit son état** (cahier §15.40), et c'est la base qui le tient : la contrainte `uq_analyses_phasage_etude_id`. Un dépôt supprime l'analyse précédente dans la transaction qui crée la nouvelle ; aucun historique n'est conservé, seul le journal d'audit garde la trace du dépôt remplacé (`phasage.depot`, `details.remplace`). Deux dépôts simultanés se départagent sur la contrainte, quel que soit le nombre de workers.
 
 **Redémarrage** : au `lifespan`, toute analyse restée `en_cours` passe à `echouee` — sa tâche de fond vivait dans un processus qui n'existe plus (PHA-03, NFR-06). C'est le seul état qui ne survit pas à un redémarrage, et l'étude n'en reste pas bloquée.
 
@@ -676,6 +676,7 @@ Ne sont pas semés les **types libres** — factures (FA, FI, FS, produites par 
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place, sans migration de données ;
   - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`) ;
   - la **dernière migration de version se joue sur des données** dans le job 5 de la CI et `scripts/tester-migration.sh` (étape `cycle-json` de `.github/scripts/migrations_postgres.py`) : payloads semés dans la version précédente (v4) juste avant la migration 0041, relus par le schéma courant (v5) après `upgrade head`, retrouvés après `downgrade`. Le semis suit la version courante : une migration de version qui s'y ajoute apporte son propre semis, sans quoi le contrôle refuse (version semée ≠ version précédente) ;
+  - la **migration 0042** (cahier §15.40) ne garde que la dernière analyse de phasage de chaque étude. Elle n'a pas accès au Drive : le PDF de chaque analyse supprimée est **journalisé** au niveau `WARNING` (étude, identifiant Drive), pour le mettre à la corbeille à la main. Son `downgrade` rétablit les index, pas les analyses ;
   - la **migration 0041** (v4 → v5, cahier §15.39) retire `frais_saisis` des payloads. Elle n'a pas accès à HubSpot : les frais qu'une étude avait fixés depuis la carte sont **journalisés** au niveau `WARNING`, étude par étude, et sont à refixer depuis la carte s'ils ne figurent pas dans HubSpot. Son `downgrade` repasse les payloads en v4 sans rétablir ces frais ;
   - **une seule version est relisible à la fois** : celle du paquet. Une version remplacée est convertie **une fois** par sa migration, puis plus aucun code ne la lit. Tant que la migration n'a pas tourné, une ligne restée dans l'ancienne version est refusée à la lecture (`json_schema_invalid`, « version de schéma inconnue ») : la migration est un **prérequis de mise en service**, pas une opération de fond différable ;
   - la **fonction de conversion vit dans la migration**, pas dans le paquet : placée dans le module de schéma, elle disparaîtrait au passage de version suivant et `alembic upgrade head` échouerait à l'import sur une base neuve. Elle est pure — aucun accès base, aucun import de `app.*` — et se teste en chargeant le module de migration par son chemin (`tests.aides.charger_module`), puis en revalidant sa sortie avec le schéma courant ;

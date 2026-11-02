@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.api.v1 import carte
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from app.integrations.drive import SOUS_DOSSIER_ETUDES
-from app.models import Document, EtudeJson
+from app.models import AnalysePhasage, Document, EtudeJson
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, requetes_sql
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESUME, CHEMIN_CARTE_RESYNC
@@ -946,8 +946,9 @@ def test_resume_documents_a_plat_plus_recents_d_abord_sans_tresorerie(
 
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
-    assert set(charge) == {"etude", "documents"}
+    assert set(charge) == {"etude", "documents", "lien_phasage"}
     assert charge["etude"] == {"numero": "0421"}
+    assert charge["lien_phasage"] is None
     # Désignés comme leur nom de fichier, qui n'est pas servi : le RM par le numéro de son
     # intervenant.
     assert [document["designation"] for document in charge["documents"]] == ["CE", "RM2", "PC"]
@@ -957,11 +958,39 @@ def test_resume_documents_a_plat_plus_recents_d_abord_sans_tresorerie(
     # Aucun appel sortant : ni HubSpot (cohérence, noms), ni ETIC Members (droits en en-têtes).
     assert not lecture_transaction.called
     assert respx_router.calls.call_count == 0
-    # Trois requêtes : liaison, étude, page des documents (type joint, trésorerie exclue dans la
-    # requête). Ni compte ni types d'avenant, que l'aperçu n'affiche pas ; sans avenant dans la
-    # page, la relation d'origine ne coûte rien. Le N+1 est gardé par le test suivant.
-    assert len(requetes) == 3, requetes
+    # Quatre requêtes : liaison, étude, page des documents (type joint, trésorerie exclue dans la
+    # requête), analyse de phasage. Ni compte ni types d'avenant, que l'aperçu n'affiche pas ;
+    # sans avenant dans la page, la relation d'origine ne coûte rien. Le N+1 est gardé par le
+    # test suivant.
+    assert len(requetes) == 4, requetes
     assert "server-timing" in reponse.headers
+
+
+def test_resume_donne_le_lien_du_phasage_technique(
+    requete_carte, entetes_read, make_liaison, make_etude, db
+) -> None:
+    """§7.1, §15.40 : le PDF de l'unique analyse de phasage, quel qu'en soit l'état."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    db.add(
+        AnalysePhasage(
+            etude_id=etude.id,
+            drive_file_id="PDF-1",
+            etat="abandonnee",
+            ecarts=[],
+            contextes=[],
+            nom_fichier="0421 - Phasage - Refonte.pdf",
+            membre_id="M-1",
+        )
+    )
+    db.commit()
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_RESUME, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["lien_phasage"] == "https://drive.google.com/open?id=PDF-1"
 
 
 def test_resume_cout_sql_independant_du_nombre_de_documents(
@@ -1019,7 +1048,7 @@ def test_resume_transaction_sans_etude_etat_vide(
         )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {"etude": None, "documents": []}
+    assert reponse.json() == {"etude": None, "documents": [], "lien_phasage": None}
     assert not [requete for requete in requetes if "FROM documents" in requete]
     assert respx_router.calls.call_count == 0
 

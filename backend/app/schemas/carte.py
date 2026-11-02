@@ -349,6 +349,11 @@ class ResumeCarteOut(BaseModel):
     #: (`api/v1/carte.py`). Vide sans étude.
     documents: list[DocumentResumeOut]
 
+    #: Lien Drive du PDF du phasage technique (§15.40) : celui de l'unique analyse de l'étude,
+    #: quel qu'en soit l'état, que l'aperçu ne dit pas. `null` sans étude, ou tant qu'aucun
+    #: phasage n'a été déposé.
+    lien_phasage: str | None = None
+
 
 class ContexteCarteIn(TransactionHubSpotIn):
     """Corps de « compléter » depuis la carte (PHA-05, HUB-07).

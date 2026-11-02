@@ -15,7 +15,6 @@ import pytest
 
 from app.core.constants import (
     ETATS_ANALYSE,
-    ETATS_ANALYSE_OUVERTS,
     FAMILLES_DOCUMENT,
     FORMATS_BALISE,
     NATURES_INCOHERENCE,
@@ -71,7 +70,6 @@ def test_une_contrainte_composee_n_est_pas_une_liste(controles: ModuleType) -> N
 def test_le_predicat_de_l_index_partiel_est_compare(controles: ModuleType) -> None:
     predicats = controles.predicats_partiels_du_modele(Base.metadata)
 
-    assert predicats["uq_analyses_phasage_ouverte"] == set(ETATS_ANALYSE_OUVERTS)
     assert predicats["uq_incoherences_ouverte"] == frozenset()
     assert predicats["uq_dossiers_signature_ouvert"] == {"envoye"}
 
@@ -185,10 +183,10 @@ def test_les_index_viennent_des_modeles(controles: ModuleType) -> None:
     index = controles.index_du_modele(Base.metadata)
 
     assert index["ix_documents_etude_id"] == (" ON public.documents ", "etude_id")
-    assert index["uq_analyses_phasage_ouverte"] == (
-        " ON public.analyses_phasage ",
+    assert index["uq_dossiers_signature_ouvert"] == (
+        " ON public.dossiers_signature ",
         "UNIQUE INDEX",
-        "etude_id",
+        "document_id",
     )
     assert not set(controles.INDEX_SQL_BRUT) & set(index)
 

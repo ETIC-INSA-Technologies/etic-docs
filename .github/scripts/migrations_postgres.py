@@ -437,8 +437,8 @@ def _ecrire_dans_les_tables_du_lot2(applicatif: psycopg.Connection, echecs: list
     """Le rôle applicatif écrit dans les tables du Lot 2, que rien n'a `GRANT`ées.
 
     Tout se passe dans une transaction annulée : la base de la CI ressort intacte. L'étude
-    créée pour l'occasion porte les clés étrangères ; l'index partiel est éprouvé au passage —
-    une seconde analyse **ouverte** sur la même étude est refusée, une analyse close acceptée.
+    créée pour l'occasion porte les clés étrangères ; l'unicité est éprouvée au passage — une
+    seconde analyse sur la même étude est refusée, même close (cahier §15.40).
     """
     from psycopg import errors
 
@@ -455,11 +455,10 @@ def _ecrire_dans_les_tables_du_lot2(applicatif: psycopg.Connection, echecs: list
         (analyse_id,) = applicatif.execute(analyse, (etude_id, "en_cours")).fetchone()
         try:
             with applicatif.transaction():
-                applicatif.execute(analyse, (etude_id, "prete"))
-            echecs.append("uq_analyses_phasage_ouverte admet deux analyses ouvertes")
+                applicatif.execute(analyse, (etude_id, "appliquee"))
+            echecs.append("uq_analyses_phasage_etude_id admet deux analyses pour une étude")
         except errors.UniqueViolation:
             pass
-        applicatif.execute(analyse, (etude_id, "appliquee"))
         applicatif.execute(
             "UPDATE analyses_phasage SET etat = 'abandonnee' WHERE id = %s", (analyse_id,)
         )

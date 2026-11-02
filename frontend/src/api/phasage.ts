@@ -111,7 +111,7 @@ export function appliquerPhasage(etudeId: string) {
 }
 
 /** Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une.
- *  Le résultat et le document sont conservés pour la traçabilité. */
+ *  Le résultat et le document restent jusqu'au dépôt suivant, qui les remplace (§15.40). */
 export function abandonnerPhasage(etudeId: string) {
   return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/abandonner`);
 }

@@ -607,8 +607,10 @@ Drive.
 | `files.update` | Renommer le dossier d'une étude alignée sur sa transaction (§1.5) ; **mettre un fichier ou le dossier d'une étude supprimée à la corbeille** (`trashed`) | Corbeille et non `files.delete` : voir ci-dessous |
 
 **Pas de `files.delete`.** Un brouillon régénéré (GEN-06), la compensation d'une génération
-interrompue (NFR-06) et la suppression d'une étude, quand l'administrateur le demande (tout le
-dossier de l'étude), mettent à la **corbeille** (`files.update trashed=true`). `files.delete` —
+interrompue (NFR-06), le PDF d'un phasage remplacé par un nouveau dépôt (cahier §15.40, après
+validation du dépôt ; un échec est journalisé sans défaire le dépôt) et la suppression d'une
+étude, quand l'administrateur le demande (tout le dossier de l'étude), mettent à la
+**corbeille** (`files.update trashed=true`). `files.delete` —
 suppression définitive — exige le rôle *organizer* sur le Drive partagé, que le compte de service
 n'a délibérément pas (§3.2) ; et une compensation irréversible serait un mauvais échange. Un
 fichier à la corbeille sort des listages (`trashed = false`) et reste récupérable 30 jours.

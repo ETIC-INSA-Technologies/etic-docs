@@ -3,9 +3,9 @@
  * (cahier §7.1, §15.31).
  *
  * Point d'entrée déclaré dans `etic-docs-card-hsmeta.json`. Une seule lecture, à l'ouverture
- * (`GET /carte/resume`, lue en base seule) ; aucune action, ni incohérence, ni phasage : tout se
- * fait dans la carte d'étude de la colonne du milieu. Seul « Réessayer », sur une erreur, relance
- * la lecture (NFR-06).
+ * (`GET /carte/resume`, lue en base seule) ; aucune action ni incohérence, et du phasage le seul
+ * lien de son PDF (§15.40) : tout se fait dans la carte d'étude de la colonne du milieu. Seul
+ * « Réessayer », sur une erreur, relance la lecture (NFR-06).
  *
  * Ce dossier n'importe ni les fenêtres d'action, ni le phasage, ni la carte du milieu : la règle
  * `no-restricted-imports` d'`eslint.config.js` le garantit.

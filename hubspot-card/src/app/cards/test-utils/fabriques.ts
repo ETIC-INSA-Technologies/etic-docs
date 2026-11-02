@@ -58,7 +58,12 @@ export function contexteSansEtude(
 export function resumeCarte(
   surcharges: Partial<ResumeCarte> = {},
 ): ResumeCarte {
-  return { etude: { numero: '3732' }, documents: [], ...surcharges };
+  return {
+    etude: { numero: '3732' },
+    documents: [],
+    lien_phasage: null,
+    ...surcharges,
+  };
 }
 
 /** Document importé, brouillon, sans PDF ni avenant possible. */

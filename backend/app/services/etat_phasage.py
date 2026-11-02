@@ -71,10 +71,9 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
         """
         etude = etudes.obtenir(db, etude_id)
         analyse_phasage.echouer_si_interrompue(db, etude_id)
-        ligne = analyse_phasage.derniere(db, etude_id)
+        ligne = analyse_phasage.de_l_etude(db, etude_id)
         return self.etat(
             None if ligne is None else self.analyse_servie(db, ligne),
-            # `derniere` rend l'analyse ouverte s'il y en a une : pas de seconde requête.
             ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS,
             analyse_phasage.attend_un_phasage(etude),
         )

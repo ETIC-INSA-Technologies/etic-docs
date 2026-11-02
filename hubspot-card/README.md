@@ -461,8 +461,9 @@ de signature, dans sa fenêtre de confirmation, qui reste ouverte. Verbes : « N
 « Rafraîchir la synchro » pour HubSpot. Un compte `read` ne voit pas la colonne des taux : leur
 lecture est une écriture côté serveur (`/retribution/lecture` exige `eticdocs.write`).
 
-**Carte de droite (`CarteResume.tsx`, barre latérale)** : un aperçu des documents de l'étude, en
-lecture seule, sans aucune action (`resume/ApercuDocuments.tsx`, `GET /carte/resume`).
+**Carte de droite (`CarteResume.tsx`, barre latérale)** : un aperçu des documents de l'étude et
+le lien du PDF de son phasage technique, en lecture seule, sans aucune action
+(`resume/ApercuDocuments.tsx`, `GET /carte/resume`).
 
 **Comportements non évidents**, par sujet :
 

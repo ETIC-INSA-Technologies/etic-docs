@@ -6,7 +6,7 @@ paquet pour peupler `target_metadata` ; un modèle non importé serait vu comme 
 supprimer).
 """
 
-from app.models.analyse_phasage import INDEX_ANALYSE_OUVERTE, AnalysePhasage
+from app.models.analyse_phasage import AnalysePhasage
 from app.models.balise import Balise
 from app.models.base import (
     NAMING_CONVENTION,
@@ -35,7 +35,6 @@ from app.models.type_document_balise import TypeDocumentBalise
 from app.models.type_document_template import TypeDocumentTemplate
 
 __all__ = [
-    "INDEX_ANALYSE_OUVERTE",
     "INDEX_DOSSIER_OUVERT",
     "METHODES_LIAISON",
     "NAMING_CONVENTION",

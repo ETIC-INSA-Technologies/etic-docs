@@ -1879,7 +1879,8 @@ export interface paths {
          *
          *     `reprise` est la « reprise de zéro » de PHA-05 : sans elle, un dépôt sur une étude qui a
          *     déjà une analyse ouverte est refusé (`409 analyse_deja_ouverte`) ; avec elle, l'analyse
-         *     ouverte est abandonnée et la nouvelle commence, dans la même transaction.
+         *     ouverte est supprimée et la nouvelle commence, dans la même transaction (§15.40). Une
+         *     analyse close est remplacée sans reprise.
          */
         post: operations["deposer_depuis_admin_api_v1_phasage_post"];
         delete?: never;
@@ -1973,7 +1974,7 @@ export interface paths {
          * Abandonne l'analyse ouverte (PHA-03)
          * @description Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une.
          *
-         *     Le résultat et le document sont conservés pour la traçabilité (§9.4, PHA-07).
+         *     Le résultat et le document restent jusqu'au dépôt suivant, qui les remplace (§15.40).
          */
         post: operations["abandonner_api_v1_phasage__etude_id__abandonner_post"];
         delete?: never;
@@ -2837,7 +2838,7 @@ export interface components {
             fichier: string;
             /**
              * Reprise
-             * @description Abandonne l'analyse ouverte et en commence une nouvelle (PHA-05).
+             * @description Remplace l'analyse ouverte par une nouvelle (PHA-05, §15.40).
              * @default false
              */
             reprise: boolean;
@@ -5400,6 +5401,8 @@ export interface components {
             /** Documents */
             documents: components["schemas"]["DocumentResumeOut"][];
             etude: components["schemas"]["EtudeCarteOut"] | null;
+            /** Lien Phasage */
+            lien_phasage: string | null;
         };
         /**
          * RetributionCarteIn

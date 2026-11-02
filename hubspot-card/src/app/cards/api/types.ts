@@ -298,6 +298,11 @@ export interface ResumeCarte {
    * tresorerie n'y sont pas. Vide sans etude.
    */
   documents: DocumentResume[];
+  /**
+   * Lien Drive du PDF du phasage technique, celui de l'unique analyse de l'etude quel qu'en soit
+   * l'etat ; `null` sans etude ou tant qu'aucun phasage n'a ete depose.
+   */
+  lien_phasage: string | null;
 }
 
 /**

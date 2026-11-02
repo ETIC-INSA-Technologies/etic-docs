@@ -33,6 +33,7 @@ from app.auth.deps import Gestion, Principal, resoudre_droits_carte
 from app.core.constants import PERMISSION_WRITE
 from app.core.db import SessionDb
 from app.core.errors import forbidden
+from app.integrations.drive import client_drive_partage
 from app.schemas.corrections import CorrectionsIn
 from app.schemas.phasage import (
     AnalyseOut,
@@ -42,6 +43,7 @@ from app.schemas.phasage import (
     analyse_out,
 )
 from app.services import analyse_phasage, etat_phasage
+from app.services.generation.ecriture import mettre_a_la_corbeille
 
 router = APIRouter(prefix="/phasage", tags=["phasage"])
 
@@ -124,7 +126,7 @@ async def deposer_depuis_admin(
     etude_id: Annotated[int, Form(ge=1, description="Étude qui reçoit le phasage.")],
     reprise: Annotated[
         bool,
-        Form(description="Abandonne l'analyse ouverte et en commence une nouvelle (PHA-05)."),
+        Form(description="Remplace l'analyse ouverte par une nouvelle (PHA-05, §15.40)."),
     ] = False,
     contexte: Annotated[str | None, Form(description=DESCRIPTION_CONTEXTE)] = None,
 ) -> AnalyseOut:
@@ -132,7 +134,8 @@ async def deposer_depuis_admin(
 
     `reprise` est la « reprise de zéro » de PHA-05 : sans elle, un dépôt sur une étude qui a
     déjà une analyse ouverte est refusé (`409 analyse_deja_ouverte`) ; avec elle, l'analyse
-    ouverte est abandonnée et la nouvelle commence, dans la même transaction.
+    ouverte est supprimée et la nouvelle commence, dans la même transaction (§15.40). Une
+    analyse close est remplacée sans reprise.
     """
     return await _deposer(
         db,
@@ -162,10 +165,11 @@ async def _deposer(
     Le contenu est lu **en mémoire** : PHA-01 borne sa taille, et le contrôler avant le dépôt
     suppose de l'avoir lu. La tâche de fond n'est ajoutée qu'une fois le dépôt réussi et la
     transaction validée — une analyse `en_cours` désigne toujours une tâche qui existe. Elle
-    reçoit le contenu déposé, qu'elle n'a pas à relire sur le Drive.
+    reçoit le contenu déposé, qu'elle n'a pas à relire sur le Drive. Le PDF de l'analyse
+    remplacée part à la corbeille au même moment, et pour la même raison (§15.40).
     """
     contenu = await fichier.read()
-    ligne = await analyse_phasage.deposer(
+    depot = await analyse_phasage.deposer(
         db,
         etude_id=etude_id,
         nom_fichier=fichier.filename,
@@ -176,8 +180,20 @@ async def _deposer(
         request=request,
     )
     await run_in_threadpool(db.commit)
+    ligne = depot.analyse
     await run_in_threadpool(db.refresh, ligne)
     taches.add_task(analyse_phasage.traiter, ligne.id, document=contenu)
+    # Après l'analyse, que les tâches enchaînées ne retardent pas : un Drive lent ferait vieillir
+    # l'analyse `en_cours` avant même son début (`echouer_si_interrompue`). Un échec est
+    # journalisé sans défaire le dépôt, déjà validé.
+    if depot.pdf_remplace is not None:
+        taches.add_task(
+            mettre_a_la_corbeille,
+            client_drive_partage(),
+            file_id=depot.pdf_remplace,
+            etude_id=etude_id,
+            raison="phasage remplacé",
+        )
     return await run_in_threadpool(analyse_out, ligne)
 
 
@@ -303,7 +319,7 @@ async def abandonner(
 ) -> AnalyseOut:
     """Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une.
 
-    Le résultat et le document sont conservés pour la traçabilité (§9.4, PHA-07).
+    Le résultat et le document restent jusqu'au dépôt suivant, qui les remplace (§15.40).
     """
     ligne = await analyse_phasage.abandonner(
         db, etude_id=etude_id, principal=principal, request=request

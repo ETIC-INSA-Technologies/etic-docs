@@ -130,6 +130,20 @@ describe('carte de la barre latérale : aperçu des documents', () => {
     await rendu.waitFor(() => rendu.find(Text, avecTexte(SANS_DOCUMENT)));
 
     rendu.find(Text, avecTexte('Étude 3732'));
+    expect(rendu.maybeFind(Link, avecTexte('Phasage technique'))).toBeNull();
+  });
+
+  it('ouvre le PDF du phasage technique sur le Drive', async () => {
+    vi.mocked(chargerResume).mockResolvedValue(
+      resumeCarte({ lien_phasage: 'https://drive.example/3732_phasage' }),
+    );
+
+    const rendu = rendre();
+    await rendu.waitFor(() => rendu.find(Link, avecTexte('Phasage technique')));
+
+    expect(rendu.find(Link, avecTexte('Phasage technique')).props.href).toEqual(
+      { url: 'https://drive.example/3732_phasage', external: true },
+    );
   });
 
   it('liste les documents, avenants sous leur origine, sans aucune action', async () => {

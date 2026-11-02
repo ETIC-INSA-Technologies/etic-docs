@@ -588,7 +588,8 @@ async def contexte(
 
 
 def _resume_out(db: Session, hubspot_deal_id: str) -> ResumeCarteOut:
-    """Aperçu des documents : l'étude, puis ses documents hors trésorerie, plus récents d'abord.
+    """Aperçu des documents : l'étude, ses documents hors trésorerie, plus récents d'abord, et
+    le PDF de son phasage technique (§15.40).
 
     La trésorerie est exclue dans la requête (`documents.plus_recents`) : la borne ne compte que
     ce qui s'affiche. Ni total ni types d'avenant, que l'aperçu n'affiche pas. Le JSON d'étude
@@ -619,9 +620,11 @@ def _resume_out(db: Session, hubspot_deal_id: str) -> ResumeCarteOut:
             rang_avenant=rang,
         )
 
+    pdf_phasage = analyse_phasage.pdf_de_l_etude(db, etude.id)
     return ResumeCarteOut(
         etude=EtudeCarteOut.model_validate(etude),
         documents=[_sortie(ligne) for ligne in lignes],
+        lien_phasage=None if pdf_phasage is None else lien_fichier(pdf_phasage),
     )
 
 

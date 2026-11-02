@@ -8,21 +8,11 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.constants import ETATS_ANALYSE, ETATS_ANALYSE_OUVERTS
+from app.core.constants import ETATS_ANALYSE
 from app.models.base import Base, JSONBType, TimestampMixin, bigint_pk, check_in
 
 if TYPE_CHECKING:
     from app.models.etude import Etude
-
-#: Nom de l'index unique partiel qui tient « une seule analyse ouverte par étude » (PHA-03).
-#: Cité tel quel dans le message de conflit : c'est lui que `conflit_si_doublon` rapporte.
-INDEX_ANALYSE_OUVERTE = "uq_analyses_phasage_ouverte"
-
-
-def _etats_ouverts_sql() -> str:
-    """Prédicat de l'index partiel, dérivé de la liste d'états — jamais recopié à la main."""
-    valeurs = ", ".join(f"'{etat}'" for etat in ETATS_ANALYSE_OUVERTS)
-    return f"etat IN ({valeurs})"
 
 
 class AnalysePhasage(TimestampMixin, Base):
@@ -32,13 +22,12 @@ class AnalysePhasage(TimestampMixin, Base):
     PDF (PHA-01), traitée en arrière-plan, et son état comme son résultat vivent ici. La carte
     et l'admin la suivent en relisant cette ligne — jamais en attendant le fournisseur d'IA.
 
-    **Une seule analyse ouverte par étude**, et c'est la base qui le tient : un index unique
-    **partiel** sur `etude_id` restreint aux états ouverts. Deux dépôts simultanés se
-    départagent dessus, quel que soit le nombre de workers (la fermeture des analyses
-    interrompues au démarrage, elle, suppose un processus unique) ; les états terminaux
-    (`appliquee`, `abandonnee`, `echouee`) en sortent, si bien qu'une étude accumule autant
-    d'analyses closes que son histoire en compte — elles sont conservées sans limite de durée
-    pour la traçabilité (§9.4, PHA-07).
+    **Une seule analyse par étude, quel que soit son état** (§15.40), et c'est la base qui le
+    tient : `etude_id` est unique. Un nouveau dépôt supprime la précédente dans la transaction
+    qui crée la nouvelle, et son PDF part à la corbeille du Drive : aucun historique n'est
+    gardé. Deux dépôts simultanés se départagent sur l'unicité, quel que soit le nombre de
+    workers (la fermeture des analyses interrompues au démarrage, elle, suppose un processus
+    unique).
 
     **Ce qui n'est pas ici : le PDF.** Le fichier vit sur le Drive (INT-04) et n'est désigné
     que par son `drive_file_id`. « Compléter » (PHA-05) le relit à ce moment-là plutôt que de
@@ -53,16 +42,10 @@ class AnalysePhasage(TimestampMixin, Base):
     __tablename__ = "analyses_phasage"
     __table_args__ = (
         sa.CheckConstraint(check_in("etat", ETATS_ANALYSE), name="etat"),
-        # Index unique **partiel** : l'unicité ne vaut que pour les états ouverts. Déclaré pour
-        # les deux dialectes — sans le `sqlite_where`, la suite de tests n'exercerait pas
-        # l'invariant qu'elle est censée garantir.
-        sa.Index(
-            INDEX_ANALYSE_OUVERTE,
-            "etude_id",
-            unique=True,
-            postgresql_where=sa.text(_etats_ouverts_sql()),
-            sqlite_where=sa.text(_etats_ouverts_sql()),
-        ),
+        # Sous SQLite, le `rowid` réattribuerait l'identifiant de l'analyse qu'un dépôt vient de
+        # supprimer : la tâche de fond de l'ancienne écrirait sur la nouvelle. PostgreSQL ne
+        # réutilise jamais une valeur d'identité ; la suite de tests doit faire de même.
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = bigint_pk()
@@ -72,7 +55,7 @@ class AnalysePhasage(TimestampMixin, Base):
         # Nom de la base, antérieur à la convention `fk_<table>_<colonne>`.
         sa.ForeignKey("etudes.id", ondelete="CASCADE", name="fk_analyses_phasage_etude_id_etudes"),
         nullable=False,
-        index=True,
+        unique=True,
     )
 
     #: PDF déposé dans le dossier Drive de l'étude (PHA-01) — la source analysée.
@@ -116,8 +99,9 @@ class AnalysePhasage(TimestampMixin, Base):
     #: pour l'utilisateur. `NULL` dans tout autre cas.
     erreur: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
 
-    #: Nom du fichier analysé, tel qu'il a été déposé — recopié dans le bloc Phasage du JSON
-    #: d'étude à l'application (§5.4.1), et texte du lien vers le PDF dans l'admin et la carte.
+    #: Nom du fichier sur le Drive, standardisé au dépôt (`analyse_phasage.nom_fichier_phasage`) —
+    #: recopié dans le bloc Phasage du JSON d'étude à l'application (§5.4.1), et texte du lien
+    #: vers le PDF dans l'admin et la carte.
     #: Gardé ici : le Drive n'est jamais lu pour afficher une analyse (NFR-10).
     nom_fichier: Mapped[str] = mapped_column(sa.Text, nullable=False)
 

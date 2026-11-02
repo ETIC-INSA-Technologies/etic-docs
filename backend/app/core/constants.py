@@ -144,10 +144,9 @@ ETATS_ANALYSE: Final[tuple[str, ...]] = (
     ETAT_ANALYSE_ECHOUEE,
 )
 
-# Etats d'une analyse **ouverte** : une etude n'en a qu'une a la fois (PHA-03). Porte par un
-# index unique partiel sur `analyses_phasage.etude_id` — c'est la base qui tranche, pas une
-# lecture prealable. Les trois autres etats sont terminaux : ils ferment l'analyse pour de bon,
-# et elle reste en base pour la tracabilite (§9.4).
+# Etats d'une analyse **ouverte** (PHA-03) : un depot sur une analyse ouverte n'est admis que sur
+# reprise de zero. Les trois autres etats sont terminaux : ils ferment l'analyse pour de bon, et
+# elle reste en base jusqu'au depot suivant, qui la remplace (§15.40).
 ETATS_ANALYSE_OUVERTS: Final[tuple[str, ...]] = (
     ETAT_ANALYSE_EN_COURS,
     ETAT_ANALYSE_INCOMPLETE,

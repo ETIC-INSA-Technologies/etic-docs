@@ -117,11 +117,12 @@ def test_pha01_un_pdf_depose_apparait_dans_le_drive_de_l_etude_et_lance_une_anal
     ]
     assert dossiers == ["Etudes", "0421 - CE"]
     depose = drive_simule.fichiers[-1]
-    assert depose["name"] == "phasage.pdf"
+    # Nom standardisé (§15.40) : numéro et titre de l'étude, pas le nom du fichier déposé.
+    assert depose["name"] == "0421 - Phasage - Transaction.pdf"
 
     assert db.query(Document).count() == 0
     analyse = _analyse(db, etude)
-    assert (analyse.drive_file_id, analyse.nom_fichier) == (depose["id"], "phasage.pdf")
+    assert (analyse.drive_file_id, analyse.nom_fichier) == (depose["id"], depose["name"])
     assert reponse.json()["lien_drive"] == f"https://drive.google.com/open?id={depose['id']}"
     (depot,) = evenements_audit(db, action="phasage.depot")
     assert depot.details["drive_file_id"] == depose["id"]
@@ -292,25 +293,119 @@ def test_pha03_une_seconde_analyse_n_est_pas_lancee_tant_qu_une_autre_est_ouvert
     assert db.query(AnalysePhasage).count() == 1
 
 
-def test_pha05_reprendre_de_zero_abandonne_l_analyse_precedente(
+def test_pha05_reprendre_de_zero_remplace_l_analyse_precedente_et_jette_son_pdf(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """CA de PHA-05 : « reprendre de zéro » abandonne l'analyse en cours et en commence une."""
+    """CA de PHA-05 et §15.40 : « reprendre de zéro » remplace l'analyse en cours.
+
+    Aucun historique : la précédente est supprimée et son PDF part à la corbeille du Drive ;
+    seule l'entrée d'audit du dépôt dit ce qu'il a remplacé.
+    """
     hubspot()
     ia_factice.programmer(
         ExtractionPhasage.model_validate(extraction_lacunaire()),
         ExtractionPhasage.model_validate(extraction_complete()),
     )
     _deposer(client, entetes_manage, etude)
-    premiere = _analyse(db, etude).id
+    premiere = _analyse(db, etude)
+    premiere_id, premier_pdf = premiere.id, premiere.drive_file_id
 
     reponse = _deposer(client, entetes_manage, etude, nom="phasage-v2.pdf", reprise="true")
 
     assert reponse.status_code == 200, reponse.text
-    db.expire_all()
-    etats = {ligne.id: ligne.etat for ligne in db.query(AnalysePhasage).all()}
-    assert etats[premiere] == "abandonnee"
-    assert etats[reponse.json()["id"]] == "prete"
+    nouvelle = _analyse(db, etude)
+    assert (nouvelle.id, nouvelle.etat) == (reponse.json()["id"], "prete")
+    assert drive_simule._fichier(premier_pdf)["trashed"] is True
+    assert not drive_simule._fichier(nouvelle.drive_file_id).get("trashed")
+    depot = evenements_audit(db, action="phasage.depot")[-1]
+    assert depot.details["fichier_depose"] == "phasage-v2.pdf"
+    assert depot.details["remplace"] == {
+        "analyse_id": premiere_id,
+        "etat": "incomplete",
+        "drive_file_id": premier_pdf,
+    }
+
+
+@pytest.mark.parametrize(
+    ("titre", "attendu"),
+    [
+        (
+            "Cartographie des exigences cyber IoT",
+            "2392 - Phasage - Cartographie des exigences cyber IoT.pdf",
+        ),
+        ("IoT/Cloud", "2392 - Phasage - IoT-Cloud.pdf"),
+        (None, "2392 - Phasage.pdf"),
+    ],
+)
+def test_le_nom_du_phasage_est_standardise(titre, attendu):
+    """§15.40 : `<numéro> - Phasage - <titre>.pdf` ; une barre oblique ne tronque pas le titre."""
+    from app.models import Etude
+    from app.services.analyse_phasage import nom_fichier_phasage
+
+    assert nom_fichier_phasage(Etude(numero="2392", titre=titre)) == attendu
+
+
+def test_un_depot_remplace_aussi_une_analyse_appliquee(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """§15.40 : une analyse close est remplacée sans reprise de zéro — une seule par étude."""
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_complete()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    premiere = _analyse(db, etude)
+    premiere.etat = "appliquee"
+    premier_pdf = premiere.drive_file_id
+    db.commit()
+
+    reponse = _deposer(client, entetes_manage, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    assert _analyse(db, etude).id == reponse.json()["id"]
+    assert drive_simule._fichier(premier_pdf)["trashed"] is True
+
+
+def test_un_echec_de_la_corbeille_ne_defait_pas_le_depot(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    drive_simule,
+    ia_factice,
+    db: Session,
+    caplog,
+    monkeypatch,
+):
+    """§15.40, NFR-06 : le PDF remplacé qui ne part pas à la corbeille est journalisé, et le
+    dépôt, déjà validé, reste acquis."""
+    from app.integrations.base import IntegrationError
+    from app.integrations.drive import DriveClient
+
+    async def panne(self, file_id: str) -> bool:
+        raise IntegrationError("drive", "http_503", "Panne simulée.", 503)
+
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_complete()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    premiere = _analyse(db, etude)
+    premiere.etat = "appliquee"
+    premier_pdf = premiere.drive_file_id
+    db.commit()
+    monkeypatch.setattr(DriveClient, "supprimer", panne)
+
+    with caplog.at_level(logging.ERROR, logger="app.services.generation.ecriture"):
+        reponse = _deposer(client, entetes_manage, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    assert _analyse(db, etude).id == reponse.json()["id"]
+    assert not drive_simule._fichier(premier_pdf).get("trashed")
+    (erreur,) = [e for e in caplog.records if e.levelno == logging.ERROR]
+    assert (erreur.drive_file_id, erreur.raison) == (premier_pdf, "phasage remplacé")
 
 
 def test_pha03_une_analyse_restee_en_cours_au_demarrage_passe_a_echouee_et_est_relancable(
@@ -1005,24 +1100,24 @@ def test_pha03_une_analyse_abandonnee_pendant_l_appel_n_est_pas_rouverte(
     assert _deposer(client, entetes_manage, etude, nom="relance.pdf").status_code == 200
 
 
-def test_pha05_une_reprise_de_zero_pendant_l_appel_laisse_la_precedente_abandonnee(
+def test_pha05_une_reprise_de_zero_pendant_l_appel_ne_trouble_pas_la_nouvelle(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """PHA-05 : l'analyse remplacée pendant son appel n'échoue pas et ne bloque pas la nouvelle.
+    """PHA-05 : l'analyse remplacée pendant son appel ne trouble pas la nouvelle.
 
-    Le second dépôt (reprise de zéro) a lieu pendant le premier appel : la tâche de la première
-    analyse, en aboutissant, ne la rouvre pas — ce qui heurterait l'unicité de l'analyse
-    ouverte — et ne la fait pas non plus passer `echouee`.
+    Le second dépôt (reprise de zéro) a lieu pendant le premier appel et supprime la première
+    analyse (§15.40) : sa tâche, en aboutissant, ne trouve plus de ligne, et n'écrit rien sur la
+    nouvelle.
     """
     from app.core.db import SessionLocal
     from app.models import Etude
 
     def reprendre_pendant_l_appel() -> None:
-        # La reprise de zéro, telle que `_ouvrir_analyse` l'écrit : abandon de l'ouverte et
+        # La reprise de zéro, telle que `_ouvrir_analyse` l'écrit : suppression de l'ouverte et
         # nouvelle ligne `en_cours`, dans une même transaction.
         with SessionLocal.begin() as autre:
             premiere = autre.query(AnalysePhasage).one()
-            premiere.etat = "abandonnee"
+            autre.delete(premiere)
             autre.flush()
             autre.add(
                 AnalysePhasage(
@@ -1043,9 +1138,9 @@ def test_pha05_une_reprise_de_zero_pendant_l_appel_laisse_la_precedente_abandonn
     assert _deposer(client, entetes_manage, etude).status_code == 200
 
     db.expire_all()
-    lignes = db.query(AnalysePhasage).order_by(AnalysePhasage.id).all()
-    assert [ligne.etat for ligne in lignes] == ["abandonnee", "en_cours"]
-    assert lignes[0].erreur is None
+    (ligne,) = db.query(AnalysePhasage).all()
+    assert (ligne.nom_fichier, ligne.etat, ligne.resultat) == ("phasage-v2.pdf", "en_cours", None)
+    assert ligne.nb_appels_ia == 0
 
 
 def test_pha07_une_reponse_rejetee_est_comptee_et_journalisee(
@@ -1209,7 +1304,7 @@ def test_pha06_la_confirmation_ecrit_les_blocs_de_phasage_et_le_bloc_phasage(
         {"hubspot_contact_id": "C-1", "nb_jeh": 20},
     ]
     assert payload["phasage"]["analyse_id"] == str(_analyse(db, etude).id)
-    assert payload["phasage"]["fichier"] == "phasage.pdf"
+    assert payload["phasage"]["fichier"] == "0421 - Phasage - Transaction.pdf"
     assert payload["phasage"]["applique_le"] is not None
 
 
@@ -1428,7 +1523,7 @@ def test_pha03_une_etude_sans_analyse_n_est_pas_une_erreur(client, entetes_manag
 def test_pha03_abandonner_ferme_l_analyse_sans_rien_ecrire(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """PHA-03 : l'analyse abandonnée est conservée (§9.4) et l'étude peut en recevoir une autre."""
+    """PHA-03 : l'analyse abandonnée reste jusqu'au dépôt suivant (§15.40), qui est admis."""
     _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
 
     reponse = client.post(f"{RACINE}/{etude.id}/abandonner", headers=entetes_manage)

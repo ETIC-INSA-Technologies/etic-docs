@@ -80,7 +80,9 @@ def bigint_pk() -> Mapped[int]:
     `sa.Identity()` n'est **pas** déclaré ici : SQLAlchemy émet alors une DDL invalide sur
     SQLite. Le `GENERATED ALWAYS AS IDENTITY` exigé par `DATABASE.md` §2 est déclaré
     explicitement dans la migration (`alembic/versions/0026_schema_de_depart.py`) ; côté SQLite, la
-    variante `Integer` déclenche l'`AUTOINCREMENT` implicite du `rowid`.
+    variante `Integer` fait de la clé l'alias du `rowid`, qui **réattribue** le plus grand
+    identifiant après sa suppression. Une table dont une tâche de fond peut viser une ligne
+    supprimée puis remplacée déclare `sqlite_autoincrement` (`analyse_phasage.py`).
     """
     return mapped_column(
         sa.BigInteger().with_variant(sa.Integer, "sqlite"),

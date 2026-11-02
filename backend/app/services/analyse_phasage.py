@@ -26,9 +26,12 @@ une tâche qui vivait dans un processus qui n'existe plus : au démarrage, elle 
 `echouee`, relançable. C'est le seul état qui ne survit pas à un redémarrage, et c'est
 précisément celui qui n'a plus personne pour l'achever.
 
-**Une seule analyse ouverte par étude** (PHA-03), et c'est la base qui tranche : l'index unique
-partiel de `analyses_phasage`. Un second dépôt sur une analyse ouverte est refusé, sauf reprise
-de zéro (PHA-05) — qui abandonne l'analyse en cours dans la même transaction que la nouvelle.
+**Une seule analyse par étude, quel que soit son état** (§15.40), et c'est la base qui tranche :
+`etude_id` est unique dans `analyses_phasage`. Un second dépôt sur une analyse ouverte est
+refusé, sauf reprise de zéro (PHA-05). Tout dépôt accepté **remplace** l'analyse précédente :
+elle est supprimée dans la transaction qui crée la nouvelle, et son PDF part à la corbeille du
+Drive une fois cette transaction validée. Aucun historique n'est gardé, ni en base ni sur le
+Drive ; le journal d'audit, lui, garde la trace du dépôt remplacé.
 
 **Traçabilité** (PHA-07) : dépôt, appel à l'IA, contexte complémentaire, revérification et
 application laissent chacun une entrée d'audit ; le socle IA consigne déjà modèle et
@@ -241,21 +244,21 @@ def _verrouiller(db: Session, analyse_id: int) -> AnalysePhasage | None:
     return db.get(AnalysePhasage, analyse_id, with_for_update=True, populate_existing=True)
 
 
-def derniere(db: Session, etude_id: int) -> AnalysePhasage | None:
-    """L'analyse ouverte, à défaut la dernière close — ce que l'écran affiche.
+def de_l_etude(db: Session, etude_id: int) -> AnalysePhasage | None:
+    """L'analyse de l'étude, ouverte ou close, ou `None` — au plus une (§15.40).
 
-    Une étude dont l'analyse a été appliquée n'a plus d'analyse ouverte, mais l'écran doit
-    pouvoir dire « appliquée le … » plutôt que « aucune analyse » : les analyses closes sont
-    conservées sans limite de durée (§9.4), et la plus récente est celle qui raconte l'étude.
+    C'est ce que l'écran affiche : une étude dont l'analyse a été appliquée n'a plus d'analyse
+    ouverte, mais doit pouvoir dire « appliquée le … » plutôt que « aucune analyse ».
     """
-    ligne = ouverte(db, etude_id)
-    if ligne is not None:
-        return ligne
     return db.execute(
-        select(AnalysePhasage)
-        .where(AnalysePhasage.etude_id == etude_id)
-        .order_by(AnalysePhasage.id.desc())
-        .limit(1)
+        select(AnalysePhasage).where(AnalysePhasage.etude_id == etude_id)
+    ).scalar_one_or_none()
+
+
+def pdf_de_l_etude(db: Session, etude_id: int) -> str | None:
+    """Identifiant Drive du PDF de phasage de l'étude, ou `None` — sans charger l'analyse."""
+    return db.execute(
+        select(AnalysePhasage.drive_file_id).where(AnalysePhasage.etude_id == etude_id)
     ).scalar_one_or_none()
 
 
@@ -423,6 +426,20 @@ def verifier_fichier(nom_fichier: str | None, contenu: bytes) -> None:
         )
 
 
+def nom_fichier_phasage(etude: Etude) -> str:
+    """Nom standardisé du PDF sur le Drive : `<numéro> - Phasage - <titre>.pdf` (§15.40).
+
+    Le nom déposé par l'utilisateur est écarté : seul ce nom désigne le phasage de l'étude
+    dans son dossier. Le titre est celui de la transaction, relu à la resynchronisation qui
+    précède le dépôt ; une barre oblique y devient un tiret, pour que `nom_fichier_sur` n'en
+    garde pas que la fin, et il est borné pour que la borne du nom n'emporte pas l'extension.
+    Sans titre : `<numéro> - Phasage.pdf`.
+    """
+    titre = (etude.titre or "").replace("/", "-").replace("\\", "-")[:200].strip()
+    base = f"{etude.numero} - Phasage" + (f" - {titre}" if titre else "")
+    return documents.nom_fichier_sur(base + EXTENSION_PDF)
+
+
 def _verifier_etude(db: Session, etude_id: int) -> Etude:
     """Étude éligible à une analyse de phasage — une CC n'en a pas (§5.6)."""
     etude = etudes.obtenir(db, etude_id)
@@ -444,40 +461,45 @@ def _ouvrir_analyse(
     membre_id: str,
     reprise: bool,
     contextes: list[dict[str, str]],
-    request: Any,
-) -> AnalysePhasage:
-    """Crée la ligne d'analyse, en abandonnant l'ouverte si c'est une reprise de zéro (PHA-05).
+) -> tuple[AnalysePhasage, AnalysePhasage | None]:
+    """Crée la ligne d'analyse en **supprimant la précédente** (§15.40) — et rend les deux.
 
-    L'abandon et la création sont dans la **même transaction** : une reprise n'a jamais deux
-    analyses ouvertes, ni zéro. L'index unique partiel tranche les dépôts concurrents — deux
+    La précédente, quel que soit son état, est verrouillée puis supprimée dans la **même
+    transaction** que la création : une étude n'a jamais deux analyses, ni zéro pendant un
+    remplacement. Une précédente ouverte n'est remplacée que sur reprise de zéro (PHA-05) :
+    `deposer` l'a contrôlé avant le Drive, et le revérifie ici sous verrou — elle a pu
+    s'ouvrir entre-temps. L'unicité de `etude_id` tranche les dépôts concurrents — deux
     utilisateurs qui déposent en même temps, et le second reçoit `409`, sans que rien de son
     fichier n'ait été référencé.
+
+    La ligne supprimée est rendue détachée : l'appelant met son PDF à la corbeille une fois la
+    transaction validée (`generation.ecriture.mettre_a_la_corbeille`).
     """
-    if reprise:
-        precedente = ouverte(db, etude.id, verrou=True)
+    precedente = db.execute(
+        select(AnalysePhasage)
+        .where(AnalysePhasage.etude_id == etude.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    try:
         if precedente is not None:
-            _poser(precedente, etat=ETAT_ANALYSE_ABANDONNEE)
-            audit.enregistrer_systeme(
-                db,
-                action=audit.ACTION_PHASAGE_ABANDON,
-                cible_type=audit.CIBLE_ANALYSE_PHASAGE,
-                cible_id=str(precedente.id),
-                details={"etude_id": etude.id, "raison": "reprise_de_zero"},
-                request=request,
-            )
+            if precedente.etat in ETATS_ANALYSE_OUVERTS and not reprise:
+                raise conflict(
+                    MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte", etat=precedente.etat
+                )
+            db.delete(precedente)
             db.flush()
 
-    ligne = AnalysePhasage(
-        etude_id=etude.id,
-        drive_file_id=drive_file_id,
-        etat=ETAT_ANALYSE_EN_COURS,
-        ecarts=[],
-        contextes=contextes,
-        nom_fichier=nom_fichier,
-        membre_id=membre_id,
-    )
-    db.add(ligne)
-    try:
+        ligne = AnalysePhasage(
+            etude_id=etude.id,
+            drive_file_id=drive_file_id,
+            etat=ETAT_ANALYSE_EN_COURS,
+            ecarts=[],
+            contextes=contextes,
+            nom_fichier=nom_fichier,
+            membre_id=membre_id,
+        )
+        db.add(ligne)
         with conflit_si_doublon(MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte"):
             db.flush()
     except AppError:
@@ -485,11 +507,11 @@ def _ouvrir_analyse(
         # analyse ouverte est contrôlée avant le dépôt — mais l'incident doit être retrouvable
         # (NFR-06), comme pour l'import.
         logger.error(
-            "fichier de phasage déposé sur le Drive sans analyse ouverte",
+            "fichier de phasage déposé sur le Drive sans analyse",
             extra={"etude_id": etude.id, "drive_file_id": drive_file_id, "service": "drive"},
         )
         raise
-    return ligne
+    return ligne, precedente
 
 
 async def deposer(
@@ -504,7 +526,7 @@ async def deposer(
     drive: DriveClient | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
-) -> AnalysePhasage:
+) -> DepotPhasage:
     """Dépose un phasage et ouvre l'analyse qu'il lance (PHA-01, PHA-03).
 
     Ordre des opérations, et ce qu'il garantit (NFR-06) :
@@ -516,11 +538,13 @@ async def deposer(
     3. **MET-10** : le JSON d'étude est resynchronisé, et le dépôt refusé si HubSpot est
        indisponible ou l'étude incohérente. Au titre d'une action de **phasage** : déposer un
        phasage, c'est reprendre le phasage, et un `phasage_incoherent` seul ne le refuse pas ;
-    4. le PDF est déposé dans le dossier Drive de l'étude (INT-03) — sans ligne `documents`,
-       le phasage n'étant pas un document d'étude (§15.11) ;
-    5. la ligne d'analyse naît `en_cours`, avec l'identifiant Drive du fichier et, s'il y en
-       a un, le contexte du dépôt, rangé comme ceux de « compléter » ; l'appelant lance la
-       tâche de fond sur son identifiant, une fois la transaction validée.
+    4. le PDF est déposé dans le dossier Drive de l'étude (INT-03) sous le nom standardisé de
+       `nom_fichier_phasage`, titre relu à l'étape 3 — sans ligne `documents`, le phasage
+       n'étant pas un document d'étude (§15.11) ;
+    5. la ligne d'analyse naît `en_cours`, à la place de la précédente, supprimée (§15.40),
+       avec l'identifiant Drive du fichier et, s'il y en a un, le contexte du dépôt, rangé
+       comme ceux de « compléter ». Une fois la transaction validée, l'appelant lance la
+       tâche de fond sur son identifiant, et met à la corbeille le PDF remplacé.
 
     `contexte` est facultatif (PHA-01, décision de Lino du 2026-10-28) : vide ou blanc, il
     est ignoré et le dépôt est celui d'avant ; au-delà de 4000 caractères, `422` sur le champ
@@ -528,7 +552,7 @@ async def deposer(
 
     Le contenu est reçu **en mémoire** et non en flux, contrairement à l'import : sa taille est
     bornée par PHA-01, et le contrôler avant le dépôt suppose de l'avoir lu. Nom et signature
-    du fichier sont contrôlés comme à l'import (`documents.nom_fichier_sur`,
+    du fichier déposé sont contrôlés comme à l'import (`documents.nom_fichier_sur`,
     `documents.type_mime_controle`) : un HTML renommé `.pdf` n'ira pas plus loin.
 
     Un dépôt réussi écrit `phasage.depot`, avec la durée de chacune de ces étapes (NFR-10). La
@@ -541,9 +565,9 @@ async def deposer(
         texte_contexte = contexte_de_depot(contexte)
         etude = await run_in_threadpool(_verifier_etude, db, etude_id)
         verifier_fichier(nom_fichier, contenu)
-        nom = documents.nom_fichier_sur(nom_fichier)
+        nom_depose = documents.nom_fichier_sur(nom_fichier)
         flux = BytesIO(contenu)
-        type_mime = documents.type_mime_controle(nom, flux)
+        type_mime = documents.type_mime_controle(nom_depose, flux)
 
         # Avant le Drive : une clé absente ou illisible refuse le dépôt plutôt que de laisser
         # un fichier derrière une analyse qui échouerait aussitôt.
@@ -568,27 +592,29 @@ async def deposer(
 
     # Client **du processus**, comme l'import : son cache de dossiers et son verrou évitent que
     # deux dépôts simultanés créent deux dossiers d'étude homonymes.
+    nom = nom_fichier_phasage(etude)
     with chronometrage.mesurer_dans(etapes, "drive"):
         fichier = await (drive or client_drive_partage()).televerser_dans_etude(
             etude.numero, etude.type_contrat, nom=nom, flux=flux, mime_type=type_mime
         )
     with chronometrage.mesurer_dans(etapes, "referencement"):
-        ligne = await run_in_threadpool(
+        depot = await run_in_threadpool(
             _referencer_depot,
             db,
             etude=etude,
             drive_file_id=fichier.id,
             nom_fichier=fichier.nom or nom,
+            nom_depose=nom_depose,
             principal=principal,
             reprise=reprise,
             contexte=texte_contexte,
             request=request,
         )
-    ligne.analyse_lancee_le = lancee_le
+    depot.analyse.analyse_lancee_le = lancee_le
     logger.info(
         "phasage.depot",
         extra={
-            "analyse_id": ligne.id,
+            "analyse_id": depot.analyse.id,
             "etude_id": etude.id,
             "taille_octets": len(contenu),
             "longueur_contexte": len(texte_contexte or ""),
@@ -596,7 +622,16 @@ async def deposer(
             "duree_ms": chronometrage.duree_ms(debut),
         },
     )
-    return ligne
+    return depot
+
+
+@dataclass(frozen=True)
+class DepotPhasage:
+    """Ce que rend un dépôt : l'analyse ouverte, et le PDF de celle qu'elle remplace (§15.40)."""
+
+    analyse: AnalysePhasage
+    #: À mettre à la corbeille une fois la transaction validée ; `None` sans analyse remplacée.
+    pdf_remplace: str | None
 
 
 def _referencer_depot(
@@ -605,17 +640,21 @@ def _referencer_depot(
     etude: Etude,
     drive_file_id: str,
     nom_fichier: str,
+    nom_depose: str,
     principal: Principal,
     reprise: bool,
     contexte: str | None,
     request: Any,
-) -> AnalysePhasage:
+) -> DepotPhasage:
     """Ouvre l'analyse et journalise le dépôt (PHA-07) — synchrone, dans la transaction.
 
-    Un contexte de dépôt laisse en outre sa propre entrée `phasage.contexte`, comme un
-    « compléter » : l'audit d'une analyse dit de même tout contexte qu'elle a reçu.
+    L'entrée `phasage.depot` dit le nom du fichier tel que déposé (`fichier_depose`), que le
+    nom standardisé remplace partout ailleurs, et l'analyse remplacée (`remplace`), seule
+    trace qui en reste (§15.40). Un contexte de dépôt laisse en outre sa propre entrée
+    `phasage.contexte`, comme un « compléter » : l'audit d'une analyse dit de même tout
+    contexte qu'elle a reçu.
     """
-    ligne = _ouvrir_analyse(
+    ligne, precedente = _ouvrir_analyse(
         db,
         etude=etude,
         drive_file_id=drive_file_id,
@@ -623,7 +662,15 @@ def _referencer_depot(
         membre_id=principal.membre_id,
         reprise=reprise,
         contextes=[] if contexte is None else [_entree_contexte(contexte, principal)],
-        request=request,
+    )
+    remplace = (
+        None
+        if precedente is None
+        else {
+            "analyse_id": precedente.id,
+            "etat": precedente.etat,
+            "drive_file_id": precedente.drive_file_id,
+        }
     )
     audit.enregistrer_membre(
         db,
@@ -636,7 +683,9 @@ def _referencer_depot(
             "numero": etude.numero,
             "drive_file_id": drive_file_id,
             "fichier": nom_fichier,
+            "fichier_depose": nom_depose,
             "reprise": reprise,
+            "remplace": remplace,
         },
         request=request,
     )
@@ -650,7 +699,9 @@ def _referencer_depot(
             details={"longueur_contexte": len(contexte), "au_depot": True},
             request=request,
         )
-    return ligne
+    return DepotPhasage(
+        analyse=ligne, pdf_remplace=None if precedente is None else precedente.drive_file_id
+    )
 
 
 # --- Analyse en arrière-plan (PHA-02, PHA-03) --------------------------------------------
@@ -812,11 +863,14 @@ def _consigner_resultat(analyse_id: int, resultat: ResultatAnalyse[ExtractionPha
 
     Rend `False` si l'analyse n'est plus `en_cours` (abandonnée ou remplacée pendant l'appel) :
     son résultat n'est alors **pas retenu**, comme l'écran l'a promis à qui l'a abandonnée.
-    L'appel, lui, a été facturé : il est compté et journalisé dans tous les cas.
+    L'appel, lui, a été facturé : il est compté et journalisé, sauf si l'analyse a été
+    supprimée par un nouveau dépôt (§15.40) — les logs du socle IA le consignent encore.
     """
     with SessionLocal.begin() as db:
         ligne = _verrouiller(db, analyse_id)
-        if ligne is None:  # pragma: no cover - l'étude aurait été supprimée entre-temps
+        if ligne is None:
+            # Remplacée par un nouveau dépôt pendant l'appel (§15.40), ou l'étude supprimée :
+            # rien où compter l'appel, dont les logs du socle IA gardent la consommation.
             return False
         retenu = ligne.etat == ETAT_ANALYSE_EN_COURS
         if retenu:
@@ -1148,7 +1202,7 @@ def _echouer(
     """
     with SessionLocal.begin() as db:
         ligne = _verrouiller(db, analyse_id)
-        if ligne is None:  # pragma: no cover
+        if ligne is None:  # remplacée par un nouveau dépôt pendant l'appel (§15.40)
             return None
         if rejet is not None:
             _compter_appel(
@@ -1741,9 +1795,9 @@ async def abandonner(
 ) -> AnalysePhasage:
     """Abandonne l'analyse ouverte : l'étude n'en a plus, rien n'est écrit au JSON (PHA-03).
 
-    Le résultat reste en base et le PDF sur le Drive — les analyses abandonnées sont
-    conservées pour la traçabilité (§9.4, PHA-07). Aucune resynchronisation : abandonner ne
-    lit ni n'écrit le JSON d'étude, MET-10 ne s'y applique pas.
+    Le résultat reste en base et le PDF sur le Drive jusqu'au dépôt suivant, qui les remplace
+    (§15.40). Aucune resynchronisation : abandonner ne lit ni n'écrit le JSON d'étude, MET-10
+    ne s'y applique pas.
     """
     return await run_in_threadpool(
         _abandonner, db, etude_id=etude_id, principal=principal, request=request

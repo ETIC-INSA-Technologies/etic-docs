@@ -232,7 +232,7 @@ class EtatPhasageOut(BaseModel):
     analyse: AnalyseOut | None = None
     #: Vrai si l'étude peut recevoir un phasage : une convention cadre n'en a pas (§5.6).
     phasage_attendu: bool = True
-    #: Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre.
+    #: Vrai si un dépôt est admis sans reprise de zéro : aucune analyse ouverte (§15.40).
     depot_possible: bool = True
 
 
