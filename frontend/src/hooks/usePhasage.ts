@@ -8,12 +8,14 @@ import {
   deposerAvecJeton,
   deposerDepuisAdmin,
   getEtatPhasage,
+  lireContexteDepot,
   repartirPhasage,
   reverifierPhasage,
 } from "../api/phasage";
 import { invaliderCles } from "../lib/queryClient";
 import type {
   AnalysePhasage,
+  ContexteDepot,
   CorrectionsEcriture,
   EtatPhasage,
   RepartitionEcriture,
@@ -156,4 +158,19 @@ export function useAbandonnerPhasage(etudeId: string) {
  */
 export function useDeposerAvecJeton() {
   return useMutation<AnalysePhasage, ApiError, FormData>({ mutationFn: deposerAvecJeton });
+}
+
+/**
+ * AUTH-09 — le contexte de l'étude du lien, lu une fois à l'ouverture de la page pour
+ * pré-remplir son champ, sans consommer le jeton. Pas de rejeu automatique : un lien refusé
+ * le restera, et l'écran propose de réessayer.
+ */
+export function useContexteDepot(jeton: string) {
+  return useQuery<ContexteDepot, ApiError>({
+    // Le jeton dans la clé : un autre lien, une autre étude, jamais le contexte en cache.
+    queryKey: ["phasage", "depot-contexte", jeton],
+    queryFn: ({ signal }) => lireContexteDepot(jeton, signal),
+    retry: false,
+    staleTime: Infinity,
+  });
 }

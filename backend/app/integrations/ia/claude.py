@@ -9,12 +9,11 @@ modèles accessibles à la clé, pour le réglage du modèle dans l'admin (ADM-0
 ici, et nulle part ailleurs :
 
 1. le PDF du phasage, encodé en base64 dans un bloc `document` ;
-2. la consigne d'analyse et le prompt système en vigueur (`DemandeAnalyse.consignes` : ceux de
-   `prompt.py`, ou ceux qu'un administrateur a réglés) ;
-3. les contextes complémentaires, quand des utilisateurs en ont rédigé (PHA-05) — tous, dans
-   l'ordre ;
-4. le résultat précédent, quand il y en a un — un objet du schéma d'extraction, qui ne peut
-   porter ni identifiant de contact ni donnée d'annuaire (`extra="forbid"`) ;
+2. le prompt système en vigueur (`DemandeAnalyse.consignes` : celui de `prompt.py`, ou celui
+   qu'un administrateur a réglé) et la consigne d'analyse de `prompt.py` ;
+3. le contexte complémentaire de l'étude, quand des utilisateurs en ont rédigé un (PHA-05) ;
+4. la fiche de base, quand on complète une analyse — un objet du schéma d'extraction, qui ne
+   peut porter ni identifiant de contact ni donnée d'annuaire (`extra="forbid"`) ;
 5. le schéma attendu, dérivé du modèle Pydantic.
 
 Aucune donnée HubSpot, aucune donnée de l'annuaire, aucun identifiant d'étude ni de
@@ -88,7 +87,11 @@ from app.integrations.ia.base import (
     ReponseRejeteeError,
     ResultatAnalyse,
 )
-from app.integrations.ia.prompt import consigne_contexte, consigne_resultat_precedent
+from app.integrations.ia.prompt import (
+    CONSIGNE_ANALYSE,
+    consigne_contexte,
+    consigne_fiche_de_base,
+)
 from app.schemas.extraction_phasage import ResultatExtraction
 
 logger = logging.getLogger(__name__)
@@ -298,12 +301,11 @@ class FournisseurIAClaude:
 
     @staticmethod
     def _contenu_requete(demande: DemandeAnalyse[Any]) -> list[dict[str, Any]]:
-        """Les blocs de la requête, dans l'ordre : document, consigne, contextes, brouillon.
+        """Les blocs de la requête, dans l'ordre : document, consigne, contexte, fiche de base.
 
         Le document vient **en premier** : c'est la source d'autorité, et la documentation
         Anthropic recommande de placer le bloc `document` avant le texte qui l'accompagne.
         """
-        consignes = demande.consignes
         contenu: list[dict[str, Any]] = [
             {
                 "type": "document",
@@ -313,18 +315,12 @@ class FournisseurIAClaude:
                     "data": base64.standard_b64encode(demande.document.contenu).decode("ascii"),
                 },
             },
-            {"type": "text", "text": consignes.analyse},
+            {"type": "text", "text": CONSIGNE_ANALYSE},
         ]
-        if demande.contextes:
-            texte = consigne_contexte(
-                demande.contextes, introduction=consignes.introduction_contextes
-            )
-            contenu.append({"type": "text", "text": texte})
+        if demande.contexte is not None:
+            contenu.append({"type": "text", "text": consigne_contexte(demande.contexte)})
         if demande.resultat_precedent is not None:
-            texte = consigne_resultat_precedent(
-                demande.resultat_precedent.model_dump_json(),
-                introduction=consignes.introduction_fiche_precedente,
-            )
+            texte = consigne_fiche_de_base(demande.resultat_precedent.model_dump_json())
             contenu.append({"type": "text", "text": texte})
         return contenu
 

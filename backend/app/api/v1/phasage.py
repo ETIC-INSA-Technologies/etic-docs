@@ -4,7 +4,8 @@ Deux surfaces dans un seul routeur, parce qu'elles servent le même parcours :
 
 - **la page de dépôt** (`POST /phasage/depot`), authentifiée par le **seul jeton de dépôt**
   (AUTH-09). Ni session admin, ni signature HubSpot : le lien est sa seule preuve, et il ne
-  donne accès à rien d'autre — pas de lecture d'étude, pas d'autre action ;
+  donne accès à rien d'autre — aucune autre action, et de l'étude, son seul contexte commun
+  (`POST /phasage/depot/contexte`, qui ne consomme pas le jeton) ;
 - **l'admin** (le reste), gardée par `eticdocs.manage`, qui dispose des mêmes actions que la
   carte (ADM-06). Les actions de la carte, elles, vivent dans `api/v1/carte.py` : leur garde
   est la signature v3 et l'anti-rejeu, pas la session.
@@ -37,8 +38,10 @@ from app.integrations.drive import client_drive_partage
 from app.schemas.corrections import CorrectionsIn
 from app.schemas.phasage import (
     AnalyseOut,
+    ContexteDepotOut,
     ContexteIn,
     EtatPhasageOut,
+    JetonDepotIn,
     RepartitionIn,
     analyse_out,
 )
@@ -49,11 +52,11 @@ router = APIRouter(prefix="/phasage", tags=["phasage"])
 
 IdEtude = Annotated[int, Path(ge=1, description="Identifiant de l'étude.")]
 
-#: Champ `contexte` des deux dépôts. Sans borne déclarée au formulaire : vide ou blanc, il est
-#: ignoré, et sa longueur se juge sans les blancs — `analyse_phasage.contexte_de_depot`.
+#: Champ `contexte` des deux dépôts. Sans borne déclarée au formulaire : vide ou blanc, il
+#: efface le contexte, et sa longueur se juge sans les blancs — `analyse_phasage.contexte_de_depot`.
 DESCRIPTION_CONTEXTE = (
-    "Contexte facultatif transmis à la première analyse (PHA-01), 4000 caractères au plus. "
-    "Vide ou blanc, il est ignoré."
+    "Contexte commun de l'étude (PHA-01), 4000 caractères au plus : il remplace le contexte "
+    "de l'analyse remplacée et accompagne la première analyse. Vide ou blanc, il l'efface."
 )
 
 
@@ -99,12 +102,7 @@ async def deposer_depuis_lien(
     # Garde seule : le service, qui reçoit le texte brut comme depuis l'admin, le normalise.
     analyse_phasage.contexte_de_depot(contexte)
     autorisation = await run_in_threadpool(depot_phasage.consommer_jeton, jeton)
-    permissions, is_superadmin = await resoudre_droits_carte(autorisation.membre_id)
-    principal = replace(
-        autorisation.principal, permissions=permissions, is_superadmin=is_superadmin
-    )
-    if not principal.a_permission(PERMISSION_WRITE):
-        raise forbidden(required_permission=PERMISSION_WRITE)
+    principal = await _principal_du_lien(autorisation)
     return await _deposer(
         db,
         request=request,
@@ -114,6 +112,36 @@ async def deposer_depuis_lien(
         principal=principal,
         contexte=contexte,
     )
+
+
+@router.post(
+    "/depot/contexte", summary="Contexte de l'étude pour la page de dépôt (PHA-01, AUTH-09)"
+)
+async def contexte_du_lien(
+    db: SessionDb, corps: Annotated[JetonDepotIn, Body()]
+) -> ContexteDepotOut:
+    """Rend le contexte commun de l'étude du lien, pour pré-remplir le dépôt (PHA-01).
+
+    Le jeton est **vérifié sans être consommé** : le lien sert encore au dépôt. Mêmes refus que
+    le dépôt, avant toute lecture d'étude : `401` (lien illisible, inconnu, échu ou déjà
+    utilisé), `403` (droit `write` retiré depuis l'émission, compte `disabled` ou `alumni`),
+    `502` (ETIC Members indisponible). Le contexte est la seule donnée d'étude servie à la page.
+    """
+    autorisation = await run_in_threadpool(depot_phasage.lire_jeton, corps.jeton)
+    await _principal_du_lien(autorisation)
+    contexte = await run_in_threadpool(analyse_phasage.contexte_commun, db, autorisation.etude_id)
+    return ContexteDepotOut(contexte=contexte)
+
+
+async def _principal_du_lien(autorisation: depot_phasage.DepotAutorise) -> Principal:
+    """L'identité du lien, droits **relus** dans ETIC Members ; `403` sans `eticdocs.write`."""
+    permissions, is_superadmin = await resoudre_droits_carte(autorisation.membre_id)
+    principal = replace(
+        autorisation.principal, permissions=permissions, is_superadmin=is_superadmin
+    )
+    if not principal.a_permission(PERMISSION_WRITE):
+        raise forbidden(required_permission=PERMISSION_WRITE)
+    return principal
 
 
 @router.post("", summary="Dépose un phasage depuis l'admin (PHA-01, ADM-06)")
@@ -285,8 +313,9 @@ async def completer(
 ) -> AnalyseOut:
     """Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
 
-    Le contexte est limité à 4000 caractères : au-delà, `422` sur le champ `contexte`, avant
-    tout traitement. L'analyse repasse `en_cours` et la tâche de fond reprend.
+    Le contexte remplace celui de l'étude. Il est limité à 4000 caractères : au-delà, `422`
+    sur le champ `contexte`, avant tout traitement. L'analyse repasse `en_cours` et la tâche de
+    fond reprend.
     """
     ligne = await analyse_phasage.completer(
         db, etude_id=etude_id, contexte=corps.contexte, principal=principal, request=request

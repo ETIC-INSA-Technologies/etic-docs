@@ -456,9 +456,9 @@ def _ecrire_dans_les_tables_du_lot2(applicatif: psycopg.Connection, echecs: list
             "VALUES ('9999', 'CE', 'ci-migrations') RETURNING id"
         ).fetchone()
         analyse = (
-            "INSERT INTO analyses_phasage (etude_id, etat, ecarts, contextes, drive_file_id, "
+            "INSERT INTO analyses_phasage (etude_id, etat, ecarts, drive_file_id, "
             "nom_fichier, membre_id, nb_appels_ia, consommation_entree, consommation_sortie) "
-            "VALUES (%s, %s, '[]', '[]', 'ci', 'ci.pdf', 'ci', 0, 0, 0) RETURNING id"
+            "VALUES (%s, %s, '[]', 'ci', 'ci.pdf', 'ci', 0, 0, 0) RETURNING id"
         )
         (analyse_id,) = applicatif.execute(analyse, (etude_id, "en_cours")).fetchone()
         try:

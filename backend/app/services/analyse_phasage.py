@@ -475,7 +475,7 @@ def _ouvrir_analyse(
     nom_fichier: str,
     membre_id: str,
     reprise: bool,
-    contextes: list[dict[str, str]],
+    contexte: str | None,
 ) -> tuple[AnalysePhasage, AnalysePhasage | None]:
     """Crée la ligne d'analyse en **supprimant la précédente** (§15.40) — et rend les deux.
 
@@ -510,7 +510,7 @@ def _ouvrir_analyse(
             drive_file_id=drive_file_id,
             etat=ETAT_ANALYSE_EN_COURS,
             ecarts=[],
-            contextes=contextes,
+            contexte=contexte,
             nom_fichier=nom_fichier,
             membre_id=membre_id,
         )
@@ -557,13 +557,14 @@ async def deposer(
        `nom_fichier_phasage`, titre relu à l'étape 3 — sans ligne `documents`, le phasage
        n'étant pas un document d'étude (§15.11) ;
     5. la ligne d'analyse naît `en_cours`, à la place de la précédente, supprimée (§15.40),
-       avec l'identifiant Drive du fichier et, s'il y en a un, le contexte du dépôt, rangé
-       comme ceux de « compléter ». Une fois la transaction validée, l'appelant lance la
-       tâche de fond sur son identifiant, et met à la corbeille le PDF remplacé.
+       avec l'identifiant Drive du fichier et le contexte du dépôt. Une fois la transaction
+       validée, l'appelant lance la tâche de fond sur son identifiant, et met à la corbeille
+       le PDF remplacé.
 
-    `contexte` est facultatif (PHA-01, décision de Lino du 2026-10-28) : vide ou blanc, il
-    est ignoré et le dépôt est celui d'avant ; au-delà de 4000 caractères, `422` sur le champ
-    (`contexte_de_depot`). La première analyse le reçoit, sans résultat précédent à corriger.
+    `contexte` est le **contexte commun de l'étude** (PHA-01) tel que le dépôt l'envoie : les
+    écrans le pré-remplissent avec celui de l'analyse remplacée, et ce qui est envoyé le
+    remplace — vide ou blanc, il est effacé ; au-delà de 4000 caractères, `422` sur le champ
+    (`contexte_de_depot`). La première analyse le reçoit, sans fiche de base.
 
     Le contenu est reçu **en mémoire** et non en flux, contrairement à l'import : sa taille est
     bornée par PHA-01, et le contrôler avant le dépôt suppose de l'avoir lu. Nom et signature
@@ -665,9 +666,9 @@ def _referencer_depot(
 
     L'entrée `phasage.depot` dit le nom du fichier tel que déposé (`fichier_depose`), que le
     nom standardisé remplace partout ailleurs, et l'analyse remplacée (`remplace`), seule
-    trace qui en reste (§15.40). Un contexte de dépôt laisse en outre sa propre entrée
-    `phasage.contexte`, comme un « compléter » : l'audit d'une analyse dit de même tout
-    contexte qu'elle a reçu.
+    trace qui en reste (§15.40). Un dépôt qui écrit, réécrit ou efface le contexte de l'étude
+    laisse en outre sa propre entrée `phasage.contexte`, comme un « compléter » ; longueur
+    nulle pour un contexte effacé.
     """
     ligne, precedente = _ouvrir_analyse(
         db,
@@ -676,8 +677,9 @@ def _referencer_depot(
         nom_fichier=nom_fichier,
         membre_id=principal.membre_id,
         reprise=reprise,
-        contextes=[] if contexte is None else [_entree_contexte(contexte, principal)],
+        contexte=contexte,
     )
+    contexte_avant = None if precedente is None else precedente.contexte
     remplace = (
         None
         if precedente is None
@@ -704,14 +706,14 @@ def _referencer_depot(
         },
         request=request,
     )
-    if contexte is not None:
+    if contexte != contexte_avant:
         _journaliser_action(
             db,
             ligne,
             principal=principal,
             action=audit.ACTION_PHASAGE_CONTEXTE,
             # Comme pour « compléter » : la longueur, pas le texte (NFR-04, §11.3).
-            details={"longueur_contexte": len(contexte), "au_depot": True},
+            details={"longueur_contexte": len(contexte or ""), "au_depot": True},
             request=request,
         )
     return DepotPhasage(
@@ -738,10 +740,10 @@ async def traiter(analyse_id: int, *, document: bytes | None = None) -> None:
     Ne lève jamais — une tâche de fond qui échoue n'a personne à qui répondre, et son échec doit
     se lire dans l'état de l'analyse, pas dans une trace que nul ne relit (NFR-06).
 
-    Les contextes de la ligne sont relus, **tous**, et joints à la demande — celui du dépôt
-    (PHA-01) comme ceux de « compléter » (PHA-05). Quand un résultat est conservé, c'est une
-    reprise : il est joint aussi, pour que le fournisseur le reprenne au lieu de repartir de
-    zéro. Au premier appel, il n'y en a pas : le contexte du dépôt accompagne le document.
+    Le contexte de la ligne est relu et joint à la demande — tel que le dépôt (PHA-01) ou le
+    dernier « compléter » (PHA-05) l'a écrit. Quand un résultat est conservé, c'est un
+    « compléter » : il est joint comme fiche de base, que le fournisseur modifie selon le
+    contexte au lieu de repartir de zéro. Au premier appel d'un dépôt, il n'y en a pas.
 
     `document` est le contenu que le dépôt vient de téléverser : il est analysé tel quel, sans
     le relire sur le Drive. Sans lui (« compléter »), le document est relu sur le Drive.
@@ -782,7 +784,7 @@ class _Preparation:
     etude_id: int
     nom_fichier: str
     drive_file_id: str
-    contextes: tuple[str, ...]
+    contexte: str | None
     resultat_precedent: ExtractionPhasage | None
     consignes: Consignes
 
@@ -816,8 +818,10 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
     demande: DemandeAnalyse[ExtractionPhasage] = DemandeAnalyse(
         document=DocumentAAnalyser(nom=preparation.nom_fichier, contenu=contenu),
         schema=ExtractionPhasage,
-        contextes=preparation.contextes,
-        resultat_precedent=preparation.resultat_precedent if preparation.contextes else None,
+        contexte=preparation.contexte,
+        # La fiche de base n'a de sens qu'avec un contexte qui la modifie : « compléter » en
+        # pose toujours un, et sans lui l'appel rendrait la même fiche.
+        resultat_precedent=preparation.resultat_precedent if preparation.contexte else None,
         consignes=preparation.consignes,
     )
     logger.info(
@@ -825,7 +829,8 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
         extra={
             "analyse_id": analyse_id,
             "etude_id": preparation.etude_id,
-            "nb_contextes": len(preparation.contextes),
+            "longueur_contexte": len(preparation.contexte or ""),
+            "fiche_de_base": preparation.resultat_precedent is not None,
         },
     )
     try:
@@ -848,7 +853,7 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
 
 
 def _preparer_appel(analyse_id: int) -> _Preparation | None:
-    """Fournisseur, document, contextes et résultat conservé — ou `None` si rien à faire.
+    """Fournisseur, document, contexte et résultat conservé — ou `None` si rien à faire.
 
     Les chemins qui planifient la tâche (dépôt, « compléter ») ont posé `en_cours` : une
     analyse dans un autre état a été close entre-temps, et il n'y a plus rien à analyser.
@@ -866,11 +871,7 @@ def _preparer_appel(analyse_id: int) -> _Preparation | None:
             etude_id=ligne.etude_id,
             nom_fichier=ligne.nom_fichier,
             drive_file_id=ligne.drive_file_id,
-            contextes=tuple(
-                str(contexte["texte"])
-                for contexte in ligne.contextes or []
-                if isinstance(contexte, dict) and contexte.get("texte")
-            ),
+            contexte=ligne.contexte,
             resultat_precedent=resultat_valide(ligne),
             consignes=prompts_ia.consignes(db, prompts_ia.ANALYSE_PHASAGE),
         )
@@ -1439,16 +1440,18 @@ async def completer(
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> AnalysePhasage:
-    """Repart du résultat conservé, à la lumière d'un contexte complémentaire (PHA-05).
+    """Repart du résultat conservé, à la lumière du contexte de l'étude (PHA-05).
 
-    Le contexte est validé **au bord** : vide ou de plus de 4000 caractères, la requête est
-    refusée en `422` avant tout traitement. L'abstraction le borne aussi, mais elle le fait en
-    `ValueError` — une erreur de programmation, pas une saisie d'utilisateur à rapporter.
+    `contexte` **remplace** le contexte commun de l'étude : les écrans le pré-remplissent avec
+    l'actuel, que l'utilisateur modifie. Il est validé **au bord** : vide ou de plus de 4000
+    caractères, la requête est refusée en `422` avant tout traitement. L'abstraction le borne
+    aussi, mais elle le fait en `ValueError` — une erreur de programmation, pas une saisie
+    d'utilisateur à rapporter.
 
     L'analyse repasse `en_cours` et la tâche de fond reprend, cette fois avec le résultat
-    précédent et **tous** les contextes de la ligne joints à la demande : le fournisseur corrige
-    au lieu de recommencer, sans perdre ce qu'un contexte antérieur avait apporté. La durée
-    affichée de cette nouvelle analyse court depuis l'entrée ici (`analyse_lancee_le`).
+    conservé — corrections de l'aperçu comprises — comme fiche de base, et le contexte : le
+    fournisseur modifie la fiche au lieu de recommencer. La durée affichée de cette nouvelle
+    analyse court depuis l'entrée ici (`analyse_lancee_le`).
     """
     lancee_le = maintenant()
     texte = verifier_contexte(contexte)
@@ -1800,8 +1803,14 @@ def verifier_contexte(contexte: str) -> str:
     return texte
 
 
+def contexte_commun(db: Session, etude_id: int) -> str | None:
+    """Contexte commun de l'étude (PHA-01) : celui de son analyse, quel qu'en soit l'état, ou
+    `None` si elle n'en a pas — de quoi pré-remplir le dépôt suivant."""
+    return db.scalar(select(AnalysePhasage.contexte).where(AnalysePhasage.etude_id == etude_id))
+
+
 def contexte_de_depot(contexte: str | None) -> str | None:
-    """Contexte facultatif d'un dépôt (PHA-01) : `None` s'il est absent, vide ou blanc.
+    """Contexte d'un dépôt (PHA-01) : `None` — contexte effacé — s'il est absent, vide ou blanc.
 
     Présent, il passe par `verifier_contexte` — même borne, même refus `422` sur le champ
     `contexte` que pour « compléter ».
@@ -1809,15 +1818,6 @@ def contexte_de_depot(contexte: str | None) -> str | None:
     if contexte is None or not contexte.strip():
         return None
     return verifier_contexte(contexte)
-
-
-def _entree_contexte(texte: str, principal: Principal) -> dict[str, str]:
-    """Un contexte tel que la ligne d'analyse le range (`contextes`), au dépôt comme après."""
-    return {
-        "texte": texte,
-        "membre_id": principal.membre_id,
-        "ajoute_le": maintenant().isoformat(),
-    }
 
 
 def _consigner_contexte(
@@ -1830,15 +1830,15 @@ def _consigner_contexte(
     — un seul appel au fournisseur — et le contexte du premier n'est pas écrasé.
     """
     ligne = _relire_reprenable(db, ligne.id)
-    ligne.contextes = [*(ligne.contextes or []), _entree_contexte(texte, principal)]
+    ligne.contexte = texte
     _poser(ligne, etat=ETAT_ANALYSE_EN_COURS)
     _journaliser_action(
         db,
         ligne,
         principal=principal,
         action=audit.ACTION_PHASAGE_CONTEXTE,
-        # Le texte n'entre pas dans l'audit : il est déjà sur la ligne d'analyse, et le
-        # journal d'audit est lisible par tout `manage` (NFR-04, §11.3).
+        # Le texte n'entre pas dans l'audit : le journal d'audit est lisible par tout
+        # `manage` (NFR-04, §11.3).
         details={"longueur_contexte": len(texte)},
         request=request,
     )

@@ -6,7 +6,7 @@ Ce que ces tests prouvent :
   qu'elle n'a pas été taillée pour Anthropic, et qu'ajouter OpenAI au Lot 3 (§6.6) n'est
   qu'une classe de plus ;
 - la suite de tests **s'exécute sur l'implémentation factice, sans appel réseau** (INT-08) ;
-- la demande porte le PDF, les contextes complémentaires et le résultat précédent, **et rien
+- la demande porte le PDF, le contexte complémentaire et le résultat précédent, **et rien
   d'autre** (NFR-05, INT-09).
 """
 
@@ -152,27 +152,22 @@ async def test_le_factice_est_deterministe(fournisseur: FournisseurIAFactice) ->
 # --- Ce qui part chez le fournisseur (NFR-05) -----------------------------------------------
 
 
-async def test_nfr05_la_demande_ne_porte_que_le_document_les_contextes_et_le_precedent(
+async def test_nfr05_la_demande_ne_porte_que_le_document_le_contexte_et_le_precedent(
     fournisseur: FournisseurIAFactice,
 ) -> None:
     """NFR-05, INT-09 : la structure d'entrée n'a **pas de place** pour une donnée du CRM."""
     champs = set(DemandeAnalyse.__dataclass_fields__)
-    assert champs == {"document", "schema", "contextes", "resultat_precedent", "consignes"}
+    assert champs == {"document", "schema", "contexte", "resultat_precedent", "consignes"}
     assert set(DocumentAAnalyser.__dataclass_fields__) == {"nom", "contenu", "mime_type"}
-    # Les consignes ne sont que les textes réglés dans l'admin, sans rien de l'étude.
-    assert set(Consignes.__dataclass_fields__) == {
-        "systeme",
-        "analyse",
-        "introduction_contextes",
-        "introduction_fiche_precedente",
-    }
+    # Les consignes ne sont que le prompt système réglé dans l'admin, sans rien de l'étude.
+    assert set(Consignes.__dataclass_fields__) == {"systeme"}
 
     fournisseur.programmer(ExtractionPhasage.model_validate(extraction_complete()))
-    await fournisseur.analyser(_demande(contextes=("Jeanne Martin fait 5 JEH.",)))
+    await fournisseur.analyser(_demande(contexte="Jeanne Martin fait 5 JEH."))
 
     (recue,) = fournisseur.appels
     assert recue.document.contenu == PDF_PHASAGE
-    assert recue.contextes == ("Jeanne Martin fait 5 JEH.",)
+    assert recue.contexte == "Jeanne Martin fait 5 JEH."
     assert recue.resultat_precedent is None
 
 
@@ -213,10 +208,12 @@ def test_pha01_un_fichier_qui_n_est_pas_un_pdf_est_refuse() -> None:
 
 
 def test_pha05_un_contexte_de_4001_caracteres_est_refuse() -> None:
-    """PHA-05 : chaque contexte complémentaire est borné à 4000 caractères."""
-    _demande(contextes=("a" * TAILLE_MAX_CONTEXTE, "b" * TAILLE_MAX_CONTEXTE))
+    """PHA-05 : le contexte complémentaire est borné à 4000 caractères, et jamais vide."""
+    _demande(contexte="a" * TAILLE_MAX_CONTEXTE)
     with pytest.raises(ValueError, match="contexte"):
-        _demande(contextes=("court", "a" * (TAILLE_MAX_CONTEXTE + 1)))
+        _demande(contexte="a" * (TAILLE_MAX_CONTEXTE + 1))
+    with pytest.raises(ValueError, match="contexte"):
+        _demande(contexte="  ")
 
 
 def test_un_resultat_precedent_d_un_autre_schema_est_refuse() -> None:

@@ -20,14 +20,12 @@
  * sont des écritures (AUTH-06) : un `eticdocs.read` ne voit pas ce bloc, et une incohérence
  * ouverte le désactive (§5.1.1).
  *
- * Le texte déjà envoyé n'est pas perdu : les contextes précédents sont relus au-dessus du champ,
- * pour qu'on sache ce qui a déjà été demandé (PHA-07).
+ * Le texte déjà envoyé n'est pas perdu : le champ est pré-rempli avec le contexte de l'étude.
  */
 
 import { Flex, LoadingButton } from '@hubspot/ui-extensions';
 
 import type {
-  ContextePhasage,
   IssueAnalyse,
   JehIntervenant,
   RepartitionPhasage,
@@ -41,7 +39,8 @@ import { RepartitionJeh } from './RepartitionJeh.tsx';
 interface ProprietesIssuesAttente {
   /** Issues qui lèvent l'attente, la principale d'abord — choisies par le serveur. */
   issues: IssueAnalyse[];
-  contextes: ContextePhasage[];
+  /** Le contexte de l'étude ; `null` sans contexte. */
+  contexte: string | null;
   /** Saisie de la répartition des JEH ; `null` : un seul intervenant, rien à saisir. */
   repartition: RepartitionPhasage | null;
   /** Version de l'analyse servie : une nouvelle version remet la saisie à son pré-remplissage. */
@@ -57,7 +56,7 @@ interface ProprietesIssuesAttente {
 
 export function IssuesAttente({
   issues,
-  contextes,
+  contexte,
   repartition,
   versionAnalyse,
   nomsIntervenants,
@@ -67,9 +66,9 @@ export function IssuesAttente({
   onCompleter,
   onReprendre,
 }: ProprietesIssuesAttente) {
-  // Le champ s'ouvre de lui-même quand le document est en cause, ou pour relire un contexte
-  // déjà transmis.
-  const contexteOuvert = contextes.length > 0 || issues.includes('completer');
+  // Le champ s'ouvre de lui-même quand le document est en cause, ou pour relire le contexte de
+  // l'étude.
+  const contexteOuvert = contexte !== null || issues.includes('completer');
   // Une action en vol fige les autres : elles porteraient sur un état en train de changer.
   const occupe = actionEnCours !== null;
   const principale = issues[0];
@@ -105,7 +104,7 @@ export function IssuesAttente({
         </Flex>
 
         <ContexteAnalyse
-          contextes={contextes}
+          contexteEtude={contexte}
           actionEnCours={actionEnCours}
           principale={principale === 'completer'}
           replie={

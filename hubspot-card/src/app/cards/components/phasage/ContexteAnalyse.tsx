@@ -1,12 +1,12 @@
 /**
- * Un contexte rédigé en langage naturel, avec lequel l'analyse est relancée (PHA-05) : le
- * fournisseur d'IA reprend le résultat conservé, corrections comprises, et le document à sa
- * lumière. Sert l'attente (`IssuesAttente` : ce que le document ne dit pas) comme l'aperçu d'une
- * analyse prête (ce qu'il faut y changer, plutôt que de tout reprendre champ par champ).
+ * Le contexte de l'étude, en langage naturel, avec lequel l'analyse est relancée (PHA-05) : le
+ * fournisseur d'IA part de la fiche actuelle, corrections comprises, et la modifie à sa lumière.
+ * Sert l'attente (`IssuesAttente` : ce que le document ne dit pas) comme l'aperçu d'une analyse
+ * prête (ce qu'il faut y changer, plutôt que de tout reprendre champ par champ).
  *
- * Les contextes déjà transmis sont relus au-dessus du champ, pour qu'on sache ce qui a déjà été
- * demandé (PHA-07). Un texte écrit et pas encore envoyé retient « Appliquer le phasage » : il
- * serait perdu sans un mot.
+ * Un seul contexte, commun à tous : le champ est pré-rempli avec celui de l'étude, repart de lui
+ * quand il change, et ce qui est envoyé le remplace. Une modification pas encore envoyée retient
+ * « Appliquer le phasage » : elle serait perdue sans un mot.
  */
 
 import {
@@ -18,8 +18,7 @@ import {
 } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
-import { TAILLE_MAX_CONTEXTE, type ContextePhasage } from '../../api/types.ts';
-import { formaterHorodatage } from '../../format.ts';
+import { TAILLE_MAX_CONTEXTE } from '../../api/types.ts';
 import type { ActionPhasage } from '../../hooks/usePhasage.ts';
 import {
   MOTIF_SAISIE_EN_COURS,
@@ -27,7 +26,8 @@ import {
 } from '../../hooks/useSaisies.ts';
 
 interface ProprietesContexteAnalyse {
-  contextes: ContextePhasage[];
+  /** Le contexte de l'étude, qui pré-remplit le champ ; `null` sans contexte. */
+  contexteEtude: string | null;
   actionEnCours: ActionPhasage | null;
   /** L'issue que le serveur met en avant : son bouton est le seul en primaire. */
   principale: boolean;
@@ -40,7 +40,7 @@ interface ProprietesContexteAnalyse {
 }
 
 export function ContexteAnalyse({
-  contextes,
+  contexteEtude,
   actionEnCours,
   principale,
   replie,
@@ -48,10 +48,18 @@ export function ContexteAnalyse({
   retenu = false,
   onCompleter,
 }: ProprietesContexteAnalyse) {
-  const [texte, setTexte] = useState('');
+  const enregistre = contexteEtude ?? '';
+  const [texte, setTexte] = useState(enregistre);
+  // Le contexte enregistré a changé (envoyé ici ou ailleurs) : le champ repart de lui. Une
+  // saisie en cours survit à toute autre évolution de l'analyse.
+  const [base, setBase] = useState(enregistre);
+  if (base !== enregistre) {
+    setBase(enregistre);
+    setTexte(enregistre);
+  }
   const [deplie, setDeplie] = useState(false);
   const contexte = texte.trim();
-  useSaisieSignalee('contexte', contexte !== '');
+  useSaisieSignalee('contexte', contexte !== enregistre.trim());
 
   const longueur = texte.length;
   const envoyable = contexte !== '' && longueur <= TAILLE_MAX_CONTEXTE;
@@ -79,28 +87,10 @@ export function ContexteAnalyse({
 
   return (
     <Flex direction="column" gap="extra-small">
-      {contextes.length > 0 ? (
-        <Flex direction="column" gap="flush">
-          <Text variant="microcopy" format={{ fontWeight: 'demibold' }}>
-            Déjà transmis à l’analyse
-          </Text>
-          {/* Un contexte peut compter quelques paragraphes : `Text` ne rend pas les sauts de
-              ligne, d'où un `Text` par paragraphe, la date sur le premier. */}
-          {contextes.flatMap((contexte, rang) =>
-            contexte.texte.split(/\n\s*\n/).map((paragraphe, numero) => (
-              <Text key={`${rang}-${numero}`} variant="microcopy">
-                {numero === 0
-                  ? `${formaterHorodatage(contexte.ajoute_le)} — ${paragraphe}`
-                  : paragraphe}
-              </Text>
-            )),
-          )}
-        </Flex>
-      ) : null}
-
       <TextArea
-        label="Contexte complémentaire"
+        label="Contexte de l’étude"
         name="contexte-phasage"
+        value={texte}
         rows={4}
         resize="vertical"
         maxLength={TAILLE_MAX_CONTEXTE}

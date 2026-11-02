@@ -106,7 +106,7 @@ export const ANALYSE = {
   issues: [],
   prix_jeh_defaut: null,
   erreur: null,
-  contextes: [],
+  contexte: null,
   repartition: null,
   modele: null,
   nb_appels_ia: 0,

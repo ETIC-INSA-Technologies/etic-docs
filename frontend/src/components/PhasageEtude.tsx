@@ -7,7 +7,7 @@ import {
 import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../hooks/useSaisies";
 import { analyseEnAttenteDUneIssue, analyseFermee, tonEtatAnalyse } from "../lib/phasage";
 import { formaterDateHeure, formaterDuree } from "../lib/format";
-import type { AnalysePhasage, ContextePhasage } from "../types/api";
+import type { AnalysePhasage } from "../types/api";
 import { ApercuPhasage } from "./ApercuPhasage";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
@@ -96,7 +96,7 @@ function PremiereAnalyse({ etudeId }: { etudeId: string }) {
         <p className="mb-4 max-w-prose text-sm text-muted">
           Aucune analyse n'a encore eu lieu pour cette étude.
         </p>
-        <FormulaireDepot etudeId={etudeId} libelleBouton="Déposer et lancer l'analyse" />
+        <FormulaireDepot etudeId={etudeId} contexte={null} libelleBouton="Déposer et lancer l'analyse" />
       </CardBody>
     </Card>
   );
@@ -174,7 +174,11 @@ function SuiviAnalyse({
               analyse={analyse}
               apercu={analyse.apercu}
             />
-            <PreciserAClaude etudeId={etudeId} retenu={saisies.cles.has("correction")} />
+            <PreciserAClaude
+              etudeId={etudeId}
+              analyse={analyse}
+              retenu={saisies.cles.has("correction")}
+            />
           </SaisiesContext>
           <Confirmation etudeId={etudeId} saisieEnCours={saisies.enCours} />
         </>
@@ -184,7 +188,11 @@ function SuiviAnalyse({
         <Card>
           <CardHeader titre="Nouvelle analyse" />
           <CardBody>
-            <FormulaireDepot etudeId={etudeId} libelleBouton="Déposer et lancer une analyse" />
+            <FormulaireDepot
+              etudeId={etudeId}
+              contexte={analyse.contexte}
+              libelleBouton="Déposer et lancer une analyse"
+            />
           </CardBody>
         </Card>
       )}
@@ -199,16 +207,25 @@ function SuiviAnalyse({
  * en langage naturel ce qui est à changer. Il repart du résultat affiché, corrections
  * comprises, et l'analyse repasse par le contrôle avant un nouvel aperçu.
  */
-function PreciserAClaude({ etudeId, retenu }: { etudeId: string; retenu: boolean }) {
+function PreciserAClaude({
+  etudeId,
+  analyse,
+  retenu,
+}: {
+  etudeId: string;
+  analyse: AnalysePhasage;
+  retenu: boolean;
+}) {
   return (
     <Card>
       <CardHeader
         titre="Préciser à Claude"
-        description="Ce qu'il faut changer, dit simplement : une phase à scinder ou à fusionner, un livrable oublié, un élément mal compris. L'analyse est relancée avec ce contexte, à partir du résultat affiché."
+        description="Ce qu'il faut changer, dit simplement : une phase à scinder ou à fusionner, un livrable oublié, un élément mal compris. Le contexte de l'étude, commun à tous, est remplacé par ce texte, et l'analyse relancée à partir du résultat affiché."
       />
       <CardBody>
         <FormulaireContexte
           etudeId={etudeId}
+          contexteEtude={analyse.contexte}
           principale={false}
           retenu={retenu}
           exemple="Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
@@ -307,44 +324,33 @@ function Abandon({ etudeId, enCours }: { etudeId: string; enCours: boolean }) {
   );
 }
 
-/** La trace visible : dernière évolution et contextes fournis. Le modèle et le
+/** La trace visible : dernière évolution et contexte de l'étude. Le modèle et le
  *  nombre d'appels restent dans les journaux (PHA-07), comme sur la carte. */
 function Suivi({ analyse }: { analyse: AnalysePhasage }) {
-  const contextes = analyse.contextes;
   return (
     <Card>
       <CardHeader titre="Suivi de l'analyse" />
       <dl className="grid grid-cols-2 gap-4 px-4 py-4">
         <Donnee libelle="Dernière évolution">{formaterDateHeure(analyse.updated_at)}</Donnee>
-        <Donnee libelle="Contextes fournis">{contextes.length}</Donnee>
+        <Donnee libelle="Contexte de l'étude">{analyse.contexte ? "Fourni" : "Aucun"}</Donnee>
       </dl>
-      {contextes.length > 0 && (
+      {analyse.contexte && (
         <CardBody className="border-t border-line">
-          <ContextesDeja contextes={contextes} />
+          <ContexteEtude contexte={analyse.contexte} />
         </CardBody>
       )}
     </Card>
   );
 }
 
-/** Les contextes déjà fournis, sous « Suivi de l'analyse » : sans eux, on redemande à l'IA
- *  ce qu'on lui a déjà dit, sans savoir qu'elle ne l'a pas retenu. */
-function ContextesDeja({ contextes }: { contextes: ContextePhasage[] }) {
-  if (contextes.length === 0) return null;
+/** Le contexte de l'étude, sous « Suivi de l'analyse » : commun à tous, il accompagne chaque
+ *  analyse et pré-remplit le dépôt suivant comme « compléter ». */
+function ContexteEtude({ contexte }: { contexte: string }) {
   return (
     <div className="rounded-md border border-line bg-canvas/60 px-3 py-2">
-      <p className="text-xs font-medium text-muted">
-        {contextes.length === 1 ? "Contexte déjà fourni" : "Contextes déjà fournis"}
-      </p>
-      <ul className="mt-1 space-y-1">
-        {contextes.map((contexte, index) => (
-          <li key={index} className="text-sm text-ink">
-            {/* Quelques paragraphes possibles : les sauts de ligne saisis restent lisibles. */}
-            <span className="whitespace-pre-line text-pretty">{contexte.texte}</span>
-            <span className="ml-2 text-xs text-muted">{formaterDateHeure(contexte.ajoute_le)}</span>
-          </li>
-        ))}
-      </ul>
+      <p className="text-xs font-medium text-muted">Contexte de l'étude</p>
+      {/* Quelques paragraphes possibles : les sauts de ligne saisis restent lisibles. */}
+      <p className="mt-1 whitespace-pre-line text-pretty text-sm text-ink">{contexte}</p>
     </div>
   );
 }

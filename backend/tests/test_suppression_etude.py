@@ -83,7 +83,7 @@ def test_un_phasage_depose_n_est_pas_un_document_a_confirmer(
             drive_file_id="drive-phasage",
             etat="appliquee",
             ecarts=[],
-            contextes=[],
+            contexte=None,
             nom_fichier="phasage.pdf",
             membre_id="M-1",
         )

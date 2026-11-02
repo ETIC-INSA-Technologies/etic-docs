@@ -881,8 +881,8 @@ export interface paths {
          * Relance l'analyse avec un contexte (PHA-05)
          * @description Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
          *
-         *     4000 caractères au plus (PHA-05) : au-delà, `422` sur le champ `contexte`, avant tout
-         *     traitement et sans le moindre appel sortant.
+         *     Le contexte remplace celui de l'étude. 4000 caractères au plus (PHA-05) : au-delà, `422`
+         *     sur le champ `contexte`, avant tout traitement et sans le moindre appel sortant.
          */
         post: operations["phasage_completer_api_v1_carte_phasage_completer_post"];
         delete?: never;
@@ -1989,6 +1989,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/phasage/depot/contexte": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Contexte de l'étude pour la page de dépôt (PHA-01, AUTH-09)
+         * @description Rend le contexte commun de l'étude du lien, pour pré-remplir le dépôt (PHA-01).
+         *
+         *     Le jeton est **vérifié sans être consommé** : le lien sert encore au dépôt. Mêmes refus que
+         *     le dépôt, avant toute lecture d'étude : `401` (lien illisible, inconnu, échu ou déjà
+         *     utilisé), `403` (droit `write` retiré depuis l'émission, compte `disabled` ou `alumni`),
+         *     `502` (ETIC Members indisponible). Le contexte est la seule donnée d'étude servie à la page.
+         */
+        post: operations["contexte_du_lien_api_v1_phasage_depot_contexte_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/phasage/{etude_id}": {
         parameters: {
             query?: never;
@@ -2075,8 +2100,9 @@ export interface paths {
          * Relance l'analyse avec un contexte (PHA-05)
          * @description Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
          *
-         *     Le contexte est limité à 4000 caractères : au-delà, `422` sur le champ `contexte`, avant
-         *     tout traitement. L'analyse repasse `en_cours` et la tâche de fond reprend.
+         *     Le contexte remplace celui de l'étude. Il est limité à 4000 caractères : au-delà, `422`
+         *     sur le champ `contexte`, avant tout traitement. L'analyse repasse `en_cours` et la tâche de
+         *     fond reprend.
          */
         post: operations["completer_api_v1_phasage__etude_id__completer_post"];
         delete?: never;
@@ -2546,8 +2572,8 @@ export interface components {
             applique_le: string | null;
             /** Avertissement */
             avertissement: string | null;
-            /** Contextes */
-            contextes: components["schemas"]["ContexteOut"][];
+            /** Contexte */
+            contexte: string | null;
             /**
              * Created At
              * Format: date-time
@@ -2602,8 +2628,8 @@ export interface components {
             applique_le: string | null;
             /** Avertissement */
             avertissement: string | null;
-            /** Contextes */
-            contextes: components["schemas"]["ContexteOut"][];
+            /** Contexte */
+            contexte: string | null;
             /**
              * Created At
              * Format: date-time
@@ -2923,7 +2949,7 @@ export interface components {
         Body_deposer_depuis_admin_api_v1_phasage_post: {
             /**
              * Contexte
-             * @description Contexte facultatif transmis à la première analyse (PHA-01), 4000 caractères au plus. Vide ou blanc, il est ignoré.
+             * @description Contexte commun de l'étude (PHA-01), 4000 caractères au plus : il remplace le contexte de l'analyse remplacée et accompagne la première analyse. Vide ou blanc, il l'efface.
              */
             contexte?: string | null;
             /**
@@ -2947,7 +2973,7 @@ export interface components {
         Body_deposer_depuis_lien_api_v1_phasage_depot_post: {
             /**
              * Contexte
-             * @description Contexte facultatif transmis à la première analyse (PHA-01), 4000 caractères au plus. Vide ou blanc, il est ignoré.
+             * @description Contexte commun de l'étude (PHA-01), 4000 caractères au plus : il remplace le contexte de l'analyse remplacée et accompagne la première analyse. Vide ou blanc, il l'efface.
              */
             contexte?: string | null;
             /**
@@ -3137,7 +3163,7 @@ export interface components {
          * @description Corps de « compléter » depuis la carte (PHA-05, HUB-07).
          *
          *     `TransactionHubSpotIn` plus le contexte complémentaire : la carte ne connaît que
-         *     l'identifiant de transaction, jamais celui de l'étude ETIC Docs. La borne de 1000
+         *     l'identifiant de transaction, jamais celui de l'étude ETIC Docs. La borne de 4000
          *     caractères est la même que celle de l'admin et que celle de l'abstraction d'IA —
          *     déclarée une fois, dans `integrations/ia/base.py`.
          */
@@ -3146,6 +3172,15 @@ export interface components {
             contexte: string;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
+        };
+        /**
+         * ContexteDepotOut
+         * @description Ce que la page de dépôt lit de l'étude : son seul contexte commun (PHA-01), pour
+         *     pré-remplir son champ. `null` sans contexte.
+         */
+        ContexteDepotOut: {
+            /** Contexte */
+            contexte: string | null;
         };
         /**
          * ContexteEtude
@@ -3183,22 +3218,6 @@ export interface components {
         ContexteIn: {
             /** Contexte */
             contexte: string;
-        };
-        /**
-         * ContexteOut
-         * @description Un contexte complémentaire déjà pris en compte (PHA-05, PHA-07).
-         *
-         *     Le texte est rendu : il a été écrit par un utilisateur pour être relu, et l'écran doit
-         *     pouvoir montrer ce qui a été demandé au fournisseur d'un appel à l'autre.
-         */
-        ContexteOut: {
-            /**
-             * Ajoute Le
-             * Format: date-time
-             */
-            ajoute_le: string;
-            /** Texte */
-            texte: string;
         };
         /**
          * CorrectionGenerationCarteIn
@@ -4813,6 +4832,15 @@ export interface components {
             hubspot_contact_id: string;
             /** Nb Jeh */
             nb_jeh: number;
+        };
+        /**
+         * JetonDepotIn
+         * @description Le jeton du lien de dépôt, présenté sans être consommé (AUTH-09) — dans le corps, et
+         *     non dans l'URL, pour qu'il n'entre dans aucun journal d'accès.
+         */
+        JetonDepotIn: {
+            /** Jeton */
+            jeton: string;
         };
         /**
          * LienDepotOut
@@ -13509,6 +13537,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    contexte_du_lien_api_v1_phasage_depot_contexte_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JetonDepotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContexteDepotOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

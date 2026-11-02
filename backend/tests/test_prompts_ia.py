@@ -36,6 +36,15 @@ def test_sans_reglage_les_textes_par_defaut_sont_en_vigueur(client, entetes_mana
     assert systeme["groupe"] == "Analyse du phasage"
 
 
+def test_seul_le_prompt_systeme_se_regle(client, entetes_manage) -> None:
+    """§15.42 : consigne d'analyse et introductions structurent la requête, et restent au code."""
+    assert [entree.cle for entree in prompts_ia.PROMPTS] == [CLE]
+    for champ in ("analyse", "introduction_contextes", "introduction_fiche_precedente"):
+        cle = prompts_ia.cle(prompts_ia.ANALYSE_PHASAGE, champ)
+        reponse = client.put(f"{CHEMIN}/{cle}", json={"texte": "x"}, headers=entetes_manage)
+        assert reponse.status_code == 404
+
+
 def test_les_prompts_sont_reserves_a_manage(client, entetes_read) -> None:
     assert client.get(CHEMIN, headers=entetes_read).status_code == 403
     reponse = client.put(f"{CHEMIN}/{CLE}", json={"texte": "x"}, headers=entetes_read)

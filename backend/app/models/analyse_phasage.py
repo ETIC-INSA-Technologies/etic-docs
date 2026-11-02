@@ -89,10 +89,10 @@ class AnalysePhasage(TimestampMixin, Base):
     #: qu'`en_attente` : chaque transition remplace les écarts du contrôle précédent.
     ecarts: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
 
-    #: Contextes complémentaires rédigés par les utilisateurs (PHA-05), dans l'ordre :
-    #: `{"texte": …, "membre_id": …, "ajoute_le": …}`. Conservés pour la traçabilité (PHA-07) :
-    #: ils expliquent pourquoi un résultat a changé d'un appel à l'autre.
-    contextes: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
+    #: Contexte complémentaire de l'étude (PHA-01, PHA-05) : un seul texte, commun à tous, que
+    #: le dépôt et « compléter » réécrivent. Il survit au remplacement de l'analyse parce que
+    #: les écrans pré-remplissent le dépôt suivant avec lui. `NULL` : aucun contexte.
+    contexte: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
     #: Cause d'un échec (`etat = 'echouee'`), ou d'une attente sans contrôle possible
     #: (`en_attente`, HubSpot indisponible) : `{"code": …, "message": …}`, message déjà rédigé

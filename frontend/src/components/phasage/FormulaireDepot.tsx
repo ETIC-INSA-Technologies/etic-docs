@@ -8,8 +8,9 @@ import { ErrorState } from "../ErrorState";
 import { ChampContexte } from "./ChampContexte";
 
 /**
- * Dépôt d'un PDF, avec ou sans reprise de zéro, et un contexte facultatif que la première
- * analyse reçoit avec le document (PHA-01).
+ * Dépôt d'un PDF, avec ou sans reprise de zéro, et le contexte de l'étude — pré-rempli, commun
+ * à tous — que la première analyse reçoit avec le document (PHA-01). Ce qui est envoyé le
+ * remplace ; un champ vidé l'efface.
  *
  * Les contrôles de forme sont faits AVANT l'envoi — un fichier qui n'est pas un
  * PDF ou qui dépasse la taille admise ne part pas. Ici, aucun lien n'est en jeu ;
@@ -17,15 +18,18 @@ import { ChampContexte } from "./ChampContexte";
  */
 export function FormulaireDepot({
   etudeId,
+  contexte,
   reprise = false,
   libelleBouton,
 }: {
   etudeId: string;
+  /** Le contexte de l'étude, qui pré-remplit le champ ; `null` sans contexte. */
+  contexte: string | null;
   reprise?: boolean;
   libelleBouton: string;
 }) {
   const depot = useDeposerPhasage(etudeId);
-  const pdf = useFichierPhasage();
+  const pdf = useFichierPhasage(contexte ?? "");
 
   async function envoyer() {
     const fichier = await pdf.controler();
@@ -47,7 +51,7 @@ export function FormulaireDepot({
         onChoisir={pdf.choisir}
       />
       <ChampContexte
-        libelle="Contexte (facultatif)"
+        libelle="Contexte de l'étude (facultatif)"
         valeur={pdf.contexte}
         onChange={pdf.setContexte}
         exemple={EXEMPLE_CONTEXTE_DEPOT}

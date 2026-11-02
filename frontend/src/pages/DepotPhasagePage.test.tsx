@@ -5,7 +5,9 @@
  *   • il ne connaît AUCUNE session : pas d'appel à `/auth/me`, pas de
  *     redirection vers le SSO quand le serveur répond 401, aucun lien vers
  *     l'admin — le jeton du lien fait toute l'authentification ;
- *   • il n'affiche RIEN de l'étude, parce que le serveur ne lui en dit rien ;
+ *   • il n'affiche de l'étude que son contexte commun, lu sans consommer le lien
+ *     pour pré-remplir le champ — et pas de formulaire tant qu'il n'est pas lu :
+ *     un champ vide, envoyé, l'effacerait ;
  *   • le jeton est consommé DÈS QU'IL EST PRÉSENTÉ : un refus du serveur le perd,
  *     et l'écran doit le dire, là où un refus prononcé avant l'envoi le préserve ;
  *   • un fichier manifestement non conforme n'est pas envoyé du tout : le lien
@@ -27,10 +29,19 @@ function pdf(nom = "phasage.pdf") {
   return new File(["%PDF-1.7 contenu"], nom, { type: "application/pdf" });
 }
 
+const CHEMIN_CONTEXTE = "/api/v1/phasage/depot/contexte";
+
+/** Lecture du contexte de l'étude, sans consommer le lien. Avant la route du dépôt : la
+ *  simulation retient la première route dont le fragment figure dans l'URL. */
+function routeContexte(contexte: string | null): [string, () => Response] {
+  return [CHEMIN_CONTEXTE, () => reponseJson({ contexte })];
+}
+
 /** Serveur simulé du dépôt. `me` à `null` : aucune session, comme en vrai. */
-function simulerDepot(reponse: (init?: RequestInit) => Response) {
+function simulerDepot(reponse: (init?: RequestInit) => Response, contexte: string | null = null) {
   const corps: FormData[] = [];
   const { appels } = simulerApi(null, [
+    routeContexte(contexte),
     [
       "/api/v1/phasage/depot",
       (_url, init) => {
@@ -42,8 +53,11 @@ function simulerDepot(reponse: (init?: RequestInit) => Response) {
   return { appels, corps };
 }
 
-function choisirFichier(fichier: File) {
-  fireEvent.change(screen.getByLabelText(/Phasage technique/), { target: { files: [fichier] } });
+/** Le formulaire n'apparaît qu'une fois le contexte de l'étude lu. */
+async function choisirFichier(fichier: File) {
+  fireEvent.change(await screen.findByLabelText(/Phasage technique/), {
+    target: { files: [fichier] },
+  });
 }
 
 function deposer() {
@@ -65,7 +79,7 @@ describe("page de dépôt du phasage", () => {
     const { appels, corps } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    choisirFichier(pdf());
+    await choisirFichier(pdf());
     deposer();
 
     await screen.findByText("Phasage déposé, analyse lancée");
@@ -75,7 +89,7 @@ describe("page de dépôt du phasage", () => {
     const envoye = corps[0] as FormData;
     expect(envoye.get("jeton")).toBe(JETON);
     expect((envoye.get("fichier") as File).name).toBe("phasage.pdf");
-    // Sans contexte saisi, le champ facultatif ne part pas : le dépôt est celui d'avant.
+    // Sans contexte (ni dans l'étude, ni saisi), le champ ne part pas.
     expect(envoye.has("contexte")).toBe(false);
 
     // Le nom du document déposé est rendu ; l'identifiant de l'étude, jamais.
@@ -89,12 +103,63 @@ describe("page de dépôt du phasage", () => {
     expect(appels.length).toBe(apresDepot);
   });
 
-  it("envoie le contexte facultatif dans la même requête que le fichier", async () => {
+  it("pré-remplit le contexte de l'étude, lu sans consommer le lien, et l'envoie", async () => {
+    const { appels, corps } = simulerDepot(
+      () => reponseJson(ANALYSE),
+      "La phase 2 est offerte.",
+    );
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await choisirFichier(pdf());
+    const champ = screen.getByLabelText<HTMLTextAreaElement>("Contexte de l'étude (facultatif)");
+    expect(champ.value).toBe("La phase 2 est offerte.");
+    const lecture = appels.find((appel) => appel.url.includes(CHEMIN_CONTEXTE));
+    expect(lecture?.methode).toBe("POST");
+    deposer();
+
+    await screen.findByText("Phasage déposé, analyse lancée");
+    expect((corps[0] as FormData).get("contexte")).toBe("La phase 2 est offerte.");
+  });
+
+  it("n'envoie pas de contexte quand le champ pré-rempli est vidé : il s'efface", async () => {
+    const { corps } = simulerDepot(() => reponseJson(ANALYSE), "Ancien contexte.");
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await choisirFichier(pdf());
+    fireEvent.change(screen.getByLabelText("Contexte de l'étude (facultatif)"), {
+      target: { value: "   " },
+    });
+    deposer();
+
+    await screen.findByText("Phasage déposé, analyse lancée");
+    expect((corps[0] as FormData).has("contexte")).toBe(false);
+  });
+
+  it("n'offre pas le dépôt quand le lien est refusé à la lecture du contexte", async () => {
+    simulerApi(null, [
+      [
+        CHEMIN_CONTEXTE,
+        () =>
+          reponseErreur("unauthenticated", 401, {
+            raison: "jeton_depot_expire",
+          }),
+      ],
+    ]);
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await screen.findByText("Lien expiré");
+    expect(screen.getByText(/rouvrez le dépôt depuis la carte/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Réessayer/ })).toBeNull();
+    expect(screen.queryByLabelText(/Phasage technique/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Déposer/ })).toBeNull();
+  });
+
+  it("envoie le contexte saisi dans la même requête que le fichier", async () => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    choisirFichier(pdf());
-    fireEvent.change(screen.getByLabelText("Contexte (facultatif)"), {
+    await choisirFichier(pdf());
+    fireEvent.change(screen.getByLabelText("Contexte de l'étude (facultatif)"), {
       target: { value: "  La phase 3 est offerte.  " },
     });
     // Le compteur suit la longueur que le champ borne, blancs compris.
@@ -114,8 +179,8 @@ describe("page de dépôt du phasage", () => {
     );
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    choisirFichier(pdf());
-    fireEvent.change(screen.getByLabelText("Contexte (facultatif)"), {
+    await choisirFichier(pdf());
+    fireEvent.change(screen.getByLabelText("Contexte de l'étude (facultatif)"), {
       target: { value: "Contexte." },
     });
     deposer();
@@ -129,7 +194,7 @@ describe("page de dépôt du phasage", () => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    choisirFichier(new File(["texte"], "phasage.docx", { type: "application/msword" }));
+    await choisirFichier(new File(["texte"], "phasage.docx", { type: "application/msword" }));
     deposer();
 
     await screen.findByText("Fichier non conforme");
@@ -141,7 +206,7 @@ describe("page de dépôt du phasage", () => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    choisirFichier(new File(["PK\u0003\u0004 archive"], "phasage.pdf", { type: "application/pdf" }));
+    await choisirFichier(new File(["PK\u0003\u0004 archive"], "phasage.pdf", { type: "application/pdf" }));
     deposer();
 
     await screen.findByText("Fichier non conforme");
@@ -152,7 +217,7 @@ describe("page de dépôt du phasage", () => {
     simulerDepot(() => reponseErreur("unauthenticated", 401, { raison: "jeton_depot_expire" }));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    choisirFichier(pdf());
+    await choisirFichier(pdf());
     deposer();
 
     await screen.findByText("Lien expiré");
@@ -180,7 +245,7 @@ describe("page de dépôt du phasage", () => {
       simulerDepot(() => reponseErreur(code, statut, { raison }));
       const { unmount } = rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-      choisirFichier(pdf());
+      await choisirFichier(pdf());
       deposer();
 
       await screen.findByText(titre);
@@ -192,7 +257,7 @@ describe("page de dépôt du phasage", () => {
     simulerDepot(() => reponseErreur("external_service_unavailable", 502, { service: "hubspot" }));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    choisirFichier(pdf());
+    await choisirFichier(pdf());
     deposer();
 
     await screen.findByText("Service externe indisponible");
@@ -201,6 +266,7 @@ describe("page de dépôt du phasage", () => {
 
   it("n'affirme pas que le lien est perdu quand le serveur n'a pas répondu", async () => {
     simulerApi(null, [
+      routeContexte(null),
       [
         "/api/v1/phasage/depot",
         () => {
@@ -210,7 +276,7 @@ describe("page de dépôt du phasage", () => {
     ]);
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    choisirFichier(pdf());
+    await choisirFichier(pdf());
     deposer();
 
     await screen.findByText("Serveur injoignable");
@@ -228,7 +294,7 @@ describe("page de dépôt du phasage", () => {
     // Remplacement, pas navigation : aucune entrée d'historique ne garde le jeton.
     expect(router.state.historyAction).toBe("REPLACE");
 
-    choisirFichier(pdf());
+    await choisirFichier(pdf());
     deposer();
     await screen.findByText("Phasage déposé, analyse lancée");
     expect((corps[0] as FormData).get("jeton")).toBe(JETON);
@@ -245,7 +311,7 @@ describe("page de dépôt du phasage", () => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, chemin, "/phasage/depot");
 
-    choisirFichier(pdf());
+    await choisirFichier(pdf());
     deposer();
     await screen.findByText("Phasage déposé, analyse lancée");
     expect((corps[0] as FormData).get("jeton")).toBe(JETON);

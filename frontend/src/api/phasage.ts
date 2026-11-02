@@ -5,17 +5,20 @@
  * (`AnalysePhasage`, `EtatPhasage`). Un écran qui sait afficher l'état après un
  * dépôt sait l'afficher après une revérification, sans second aller-retour.
  *
- * ⚠️ `deposerAvecJeton` est le SEUL appel de tout le front qui ne s'appuie pas
- * sur la session : le jeton du lien porte à lui seul l'authentification, et le
- * serveur ne rend rien d'autre que l'analyse qu'il vient d'ouvrir — ni le nom de
- * l'étude, ni son identifiant d'étude. La page de dépôt n'a donc rien à afficher
- * de l'étude, et ce n'est pas un oubli.
+ * ⚠️ `lireContexteDepot` et `deposerAvecJeton` sont les SEULS appels de tout le
+ * front qui ne s'appuient pas sur la session : le jeton du lien porte à lui seul
+ * l'authentification, et le serveur ne rend rien d'autre que le contexte de
+ * l'étude et l'analyse qu'il vient d'ouvrir — ni le nom de l'étude, ni son
+ * identifiant d'étude. La page de dépôt n'a rien d'autre à afficher de l'étude,
+ * et ce n'est pas un oubli.
  */
 import type {
   AnalysePhasage,
+  ContexteDepot,
   ContexteEcriture,
   CorrectionsEcriture,
   EtatPhasage,
+  JetonDepotEcriture,
   RepartitionEcriture,
 } from "../types/api";
 import { api } from "./client";
@@ -54,9 +57,19 @@ export function deposerAvecJeton(formulaire: FormData) {
 }
 
 /**
+ * `POST /api/v1/phasage/depot/contexte` — le contexte de l'étude du lien, pour pré-remplir la
+ * page de dépôt (PHA-01). Le jeton est vérifié SANS être consommé : le lien sert encore au
+ * dépôt. C'est la seule donnée d'étude que la page reçoit.
+ */
+export function lireContexteDepot(jeton: string, signal?: AbortSignal) {
+  const corps: JetonDepotEcriture = { jeton };
+  return api.post<ContexteDepot>("/api/v1/phasage/depot/contexte", corps, { signal });
+}
+
+/**
  * `POST /api/v1/phasage` — dépôt depuis l'admin (ADM-06), multipart
- * `fichier` + `etude_id` + `reprise`, et `contexte` facultatif (PHA-01) que la
- * première analyse reçoit — comme sur la page de dépôt.
+ * `fichier` + `etude_id` + `reprise`, et `contexte` (PHA-01) : le contexte de l'étude, que
+ * la première analyse reçoit et qui remplace le précédent — comme sur la page de dépôt.
  *
  * `reprise: true` est la « reprise de zéro » de PHA-05 : sans elle, un dépôt sur
  * une étude qui a déjà une analyse ouverte revient en 409 `analyse_deja_ouverte`.

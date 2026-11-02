@@ -232,7 +232,7 @@ const ANALYSE_EN_COURS: AnalysePhasage = {
   issues: [],
   prix_jeh_defaut: null,
   erreur: null,
-  contextes: [],
+  contexte: null,
   repartition: null,
   duree_analyse_s: null,
   applique_le: null,

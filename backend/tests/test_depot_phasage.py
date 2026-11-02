@@ -40,6 +40,7 @@ from tests.phasage_exemples import (
 
 CHEMIN_LIEN = "/api/v1/carte/phasage/lien-depot"
 CHEMIN_DEPOT = "/api/v1/phasage/depot"
+CHEMIN_CONTEXTE = "/api/v1/phasage/depot/contexte"
 CHEMIN_CARTE_PHASAGE = "/api/v1/carte/phasage"
 
 
@@ -82,6 +83,22 @@ def _demander_lien(requete_carte, entetes_droits, etude) -> Any:
 def _jeton_de(url: str) -> str:
     """Jeton du lien : il voyage dans le fragment (`#jeton=…`), jamais en query string."""
     return url.rsplit("#jeton=", 1)[-1]
+
+
+def _analyse_appliquee(db: Session, etude, *, contexte: str) -> None:
+    """Une analyse close de l'étude, porteuse de son contexte commun."""
+    db.add(
+        AnalysePhasage(
+            etude_id=etude.id,
+            drive_file_id="PDF-1",
+            etat="appliquee",
+            ecarts=[],
+            contexte=contexte,
+            nom_fichier="0421 - Phasage - Refonte.pdf",
+            membre_id="M-1",
+        )
+    )
+    db.commit()
 
 
 def _deposer(
@@ -211,9 +228,68 @@ def test_pha01_le_contexte_du_depot_par_le_lien_part_avec_la_premiere_analyse(
     reponse = _deposer(client, jeton, contexte="Les livrables sont remis en phase 3.")
 
     assert reponse.status_code == 200, reponse.text
-    assert ia_factice.appels[0].contextes == ("Les livrables sont remis en phase 3.",)
-    (contexte,) = db.query(AnalysePhasage).one().contextes
-    assert contexte["membre_id"] == "M-1"
+    assert ia_factice.appels[0].contexte == "Les livrables sont remis en phase 3."
+    assert db.query(AnalysePhasage).one().contexte == "Les livrables sont remis en phase 3."
+
+
+def test_pha01_la_page_lit_le_contexte_de_l_etude_sans_consommer_le_lien(
+    client, requete_carte, entetes_write, etude, db: Session
+):
+    """La page pré-remplit son champ avec le contexte commun de l'étude ; le lien sert encore."""
+    _analyse_appliquee(db, etude, contexte="La phase 2 est offerte.")
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+
+    reponse = client.post(CHEMIN_CONTEXTE, json={"jeton": jeton})
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() == {"contexte": "La phase 2 est offerte."}
+    assert db.query(JetonDepot).one().consomme_at is None
+
+
+def test_pha01_une_etude_sans_analyse_n_a_pas_de_contexte(
+    client, requete_carte, entetes_write, etude
+):
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+
+    reponse = client.post(CHEMIN_CONTEXTE, json={"jeton": jeton})
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() == {"contexte": None}
+
+
+def test_auth09_la_lecture_du_contexte_refuse_un_lien_deja_utilise(
+    client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice
+):
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+    assert _deposer(client, jeton).status_code == 200
+
+    reponse = client.post(CHEMIN_CONTEXTE, json={"jeton": jeton})
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "jeton_depot_deja_utilise"
+
+
+def test_auth09_la_lecture_du_contexte_relit_les_droits(
+    client, requete_carte, entetes_write, etude, droits_carte, db: Session
+):
+    """Comme le dépôt : un droit `write` retiré depuis l'émission du lien ne lit rien."""
+    _analyse_appliquee(db, etude, contexte="Secret de l'étude.")
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+    droits_carte("M-1", permissions=(PERMISSION_READ,))
+
+    reponse = client.post(CHEMIN_CONTEXTE, json={"jeton": jeton})
+
+    assert reponse.status_code == 403
+    assert "Secret" not in reponse.text
+
+
+def test_auth09_la_lecture_du_contexte_refuse_un_lien_altere(client) -> None:
+    reponse = client.post(CHEMIN_CONTEXTE, json={"jeton": "A" * 43})
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "jeton_depot_invalide"
 
 
 def test_pha01_un_contexte_trop_long_ne_consomme_pas_le_lien(

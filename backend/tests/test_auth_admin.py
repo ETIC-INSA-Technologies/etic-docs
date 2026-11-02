@@ -229,6 +229,8 @@ def test_auth01_callback_refuse_un_state_absent(client) -> None:
 PREFIXES_HORS_ADMIN = ("/api/v1/auth", "/api/v1/carte")
 ROUTES_HORS_ADMIN = (
     "/api/v1/phasage/depot",
+    # Sa lecture préalable : le seul contexte de l'étude du lien, sans consommer le jeton.
+    "/api/v1/phasage/depot/contexte",
     # Rappel du prestataire de signature (SIG-05) : anonyme, il ne fait que déclencher la
     # relecture du statut chez le prestataire, jamais une écriture sur sa parole.
     "/api/v1/signature/retour/{jeton}",

@@ -160,7 +160,7 @@ function DetailAnalyse({
       {phasageOuvert && bloquee ? (
         <IssuesAttente
           issues={analyse.issues}
-          contextes={analyse.contextes}
+          contexte={analyse.contexte}
           repartition={analyse.repartition}
           versionAnalyse={versionAnalyse}
           nomsIntervenants={nomsIntervenants}
@@ -198,11 +198,11 @@ function DetailAnalyse({
                 de tout reprendre champ par champ ; il repart du résultat affiché. */}
             <Section
               titre="Préciser à Claude"
-              description="Dites en quelques phrases ce qui est à changer : l’analyse est relancée à partir du résultat affiché."
+              description="Complétez ou corrigez le contexte de l’étude, commun à tous : l’analyse est relancée à partir du résultat affiché."
             >
               <ContexteAnalyse
                 key={`contexte-${versionAnalyse}`}
-                contextes={analyse.contextes}
+                contexteEtude={analyse.contexte}
                 actionEnCours={phasage.actionEnCours}
                 principale={false}
                 retenu={saisies.cles.has('correction')}

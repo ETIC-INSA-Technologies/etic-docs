@@ -145,11 +145,7 @@ class JetonUsageUnique:
             valeurs["expire_at"] = quand + timedelta(seconds=prolonger_secondes)
         return db.execute(
             update(self.modele)
-            .where(
-                self.modele.nonce_hash == empreinte_sha256(jeton),
-                self.modele.consomme_at.is_(None),
-                self.modele.expire_at > quand,
-            )
+            .where(*self._vivant(jeton, quand))
             .values(**valeurs)
             .returning(*colonnes)
             .execution_options(synchronize_session=False)
@@ -167,10 +163,7 @@ class JetonUsageUnique:
         Dire « échu » ou « déjà utilisé » ne renseigne que le détenteur d'un jeton qui a
         existé : l'empreinte ne se trouve qu'à partir du jeton lui-même.
         """
-        if not isinstance(jeton, str) or not _MOTIF_JETON.fullmatch(jeton):
-            self._journaliser_illisible(jeton)
-            raise self.refus(CAS_ILLISIBLE)
-
+        self._exiger_lisible(jeton)
         cas = CAS_INVALIDE
         with SessionLocal.begin() as db:
             ligne = self.reclamer(db, jeton, *colonnes, prolonger_secondes=prolonger_secondes)
@@ -179,9 +172,48 @@ class JetonUsageUnique:
             self.purger(db)
 
         if ligne is None:
-            logger.warning(f"{self.libelle} refusé", extra={"service": "hubspot", "raison": cas})
-            raise self.refus(cas)
+            raise self._refus_journalise(cas)
         return ligne
+
+    def lire(self, jeton: str, *colonnes: Any) -> Row[Any]:
+        """Vérifie le jeton **sans le réclamer** : rend `colonnes` de sa ligne, sinon le refus.
+
+        Mêmes refus que `consommer` — illisible, inconnu, échu, déjà utilisé —, mais la ligne
+        reste utilisable : de quoi préparer l'usage du lien (la page de dépôt pré-remplit son
+        formulaire) sans le brûler. Seul `consommer` fait l'usage unique.
+        """
+        self._exiger_lisible(jeton)
+        cas = CAS_INVALIDE
+        with SessionLocal() as db:
+            ligne = db.execute(
+                select(*colonnes).where(*self._vivant(jeton, instant()))
+            ).one_or_none()
+            if ligne is None:
+                cas = self._cas_du_refus(db, jeton)
+
+        if ligne is None:
+            raise self._refus_journalise(cas)
+        return ligne
+
+    def _vivant(self, jeton: str, quand: datetime) -> tuple[Any, ...]:
+        """La ligne de `jeton`, ni réclamée ni échue à `quand` — critère unique de `reclamer` et
+        de `lire`, pour qu'un lien lisible soit toujours un lien consommable."""
+        return (
+            self.modele.nonce_hash == empreinte_sha256(jeton),
+            self.modele.consomme_at.is_(None),
+            self.modele.expire_at > quand,
+        )
+
+    def _exiger_lisible(self, jeton: object) -> None:
+        """Refuse un jeton qui n'a pas la forme d'un jeton, en journalisant cette forme."""
+        if not isinstance(jeton, str) or not _MOTIF_JETON.fullmatch(jeton):
+            self._journaliser_illisible(jeton)
+            raise self.refus(CAS_ILLISIBLE)
+
+    def _refus_journalise(self, cas: str) -> AppError:
+        """Le refus de `cas`, journalisé."""
+        logger.warning(f"{self.libelle} refusé", extra={"service": "hubspot", "raison": cas})
+        return self.refus(cas)
 
     def _journaliser_illisible(self, jeton: object) -> None:
         """Journalise la **forme** d'un jeton illisible — longueur, caractères hors alphabet —,

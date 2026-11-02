@@ -196,8 +196,10 @@ export type ManquePhasage = S["ManqueOut"];
 /** Écart avec la transaction : code, libellé et les deux valeurs comparées
  *  (`etic_docs`, `hubspot`), rédigés par le serveur. */
 export type EcartPhasage = S["EcartOut"];
-/** Contexte complémentaire déjà pris en compte, tel qu'il a été écrit. */
-export type ContextePhasage = S["ContexteOut"];
+/** Le contexte de l'étude du lien de dépôt, lu sans consommer le jeton (PHA-01). */
+export type ContexteDepot = S["ContexteDepotOut"];
+/** Corps de cette lecture : le seul jeton du lien. */
+export type JetonDepotEcriture = S["JetonDepotIn"];
 /** Corps de « compléter » : le contexte seul, 1 à 4000 caractères (PHA-05). */
 export type ContexteEcriture = S["ContexteIn"];
 /** L'aperçu d'une analyse prête : le payload que l'application écrirait. Les intervenants

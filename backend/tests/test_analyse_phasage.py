@@ -18,9 +18,11 @@ Deux invariants traversent tout le fichier :
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, get_args
 
 import httpx
@@ -33,7 +35,6 @@ from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
 )
 from app.integrations.base import IntegrationError
-from app.integrations.ia import prompt
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.models import AnalysePhasage, Document, EtudeJson, Incoherence, Parametre
 from app.schemas.extraction_phasage import ExtractionPhasage
@@ -41,6 +42,7 @@ from app.schemas.phasage import CodeEcart, EtatAnalyse, IssueAnalyse
 from app.services import audit, parametres, prompts_ia
 from tests import HOTE_HUBSPOT
 from tests.aides import (
+    charger_module,
     erreur,
     evenements_audit,
     lectures_associations_contacts,
@@ -872,7 +874,8 @@ def test_pha05_completer_reprend_le_resultat_conserve_et_le_document(
     assert reponse.status_code == 200, reponse.text
     assert _analyse(db, etude).etat == "prete"
     demande = ia_factice.appels[-1]
-    assert demande.contextes[-1].startswith("Les phases courent")
+    assert demande.contexte is not None
+    assert demande.contexte.startswith("Les phases courent")
     assert demande.resultat_precedent is not None
     # Le document n'est plus en mémoire : « compléter » le relit sur le Drive.
     assert demande.document.contenu == PDF_PHASAGE
@@ -906,7 +909,7 @@ def test_pha05_un_contexte_de_4001_caracteres_est_refuse(
 def test_pha05_le_contexte_complementaire_est_conserve_et_servi(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """PHA-07 : le contexte rédigé se relit — il explique pourquoi le résultat a changé."""
+    """Le contexte de l'étude est servi : l'écran pré-remplit le suivant avec lui."""
     hubspot()
     ia_factice.programmer(
         ExtractionPhasage.model_validate(extraction_lacunaire()),
@@ -921,19 +924,15 @@ def test_pha05_le_contexte_complementaire_est_conserve_et_servi(
 
     corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
 
-    assert [contexte["texte"] for contexte in corps["contextes"]] == [
-        "Jeanne fait 5 JEH sur la phase 1."
-    ]
+    assert corps["contexte"] == "Jeanne fait 5 JEH sur la phase 1."
 
 
-def test_pha05_un_second_completer_transmet_aussi_le_premier_contexte(
+def test_pha05_un_second_completer_remplace_le_contexte(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """PHA-05 : ce qu'un premier contexte a apporté n'est pas perdu au « compléter » suivant.
-
-    Ne transmettre que le dernier contexte ferait retirer au fournisseur une valeur que seul le
-    premier établissait — l'utilisateur tournerait en rond, un appel payé par tour.
-    """
+    """Un seul contexte, commun : le second « compléter » le remplace — l'écran l'a
+    pré-rempli avec le premier, que l'utilisateur a gardé, modifié ou retiré. Ce que le premier
+    avait apporté reste dans la fiche de base, jointe à chaque « compléter »."""
     hubspot()
     ia_factice.programmer(
         ExtractionPhasage.model_validate(extraction_lacunaire()),
@@ -947,13 +946,38 @@ def test_pha05_un_second_completer_transmet_aussi_le_premier_contexte(
         )
         assert reponse.status_code == 200, reponse.text
 
-    assert ia_factice.appels[0].contextes == ()
+    assert ia_factice.appels[0].contexte is None
     assert ia_factice.appels[0].resultat_precedent is None
-    assert ia_factice.appels[-1].contextes == (
-        "Les phases courent du 5 octobre au 18 décembre.",
-        "Jeanne fait 5 JEH.",
-    )
+    assert ia_factice.appels[-1].contexte == "Jeanne fait 5 JEH."
+    assert ia_factice.appels[-1].resultat_precedent is not None
+    assert _analyse(db, etude).contexte == "Jeanne fait 5 JEH."
     assert _analyse(db, etude).etat == "prete"
+
+
+def test_pha05_completer_part_de_la_fiche_corrigee(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """La fiche de base est la fiche **actuelle** : corrections de l'aperçu comprises."""
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    ligne = _analyse(db, etude)
+    corrigee = copy.deepcopy(ligne.resultat or {})
+    corrigee["phases"][0]["titre"] = "Titre corrigé à la main"
+    ligne.resultat = corrigee
+    db.commit()
+
+    reponse = client.post(
+        f"{RACINE}/{etude.id}/completer", headers=entetes_manage, json={"contexte": "Précision."}
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    base = ia_factice.appels[-1].resultat_precedent
+    assert base is not None
+    assert base.phases[0].titre == "Titre corrigé à la main"
 
 
 # --- PHA-01 : contexte au dépôt (décision de Lino du 2026-10-28) ---------------------------
@@ -962,7 +986,7 @@ def test_pha05_un_second_completer_transmet_aussi_le_premier_contexte(
 def test_pha01_le_contexte_du_depot_est_range_et_transmis_a_la_premiere_analyse(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """Le contexte du dépôt part avec le premier appel, sans résultat précédent à corriger."""
+    """Le contexte du dépôt part avec le premier appel, sans fiche de base."""
     hubspot()
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
 
@@ -972,14 +996,11 @@ def test_pha01_le_contexte_du_depot_est_range_et_transmis_a_la_premiere_analyse(
 
     assert reponse.status_code == 200, reponse.text
     demande = ia_factice.appels[0]
-    assert demande.contextes == ("La phase 2 est offerte au client.",)
+    assert demande.contexte == "La phase 2 est offerte au client."
     assert demande.resultat_precedent is None
-    (contexte,) = _analyse(db, etude).contextes
-    assert contexte["texte"] == "La phase 2 est offerte au client."
-    assert contexte["membre_id"] == "membre-gestionnaire"
-    assert contexte["ajoute_le"]
+    assert _analyse(db, etude).contexte == "La phase 2 est offerte au client."
     corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
-    assert [c["texte"] for c in corps["contextes"]] == ["La phase 2 est offerte au client."]
+    assert corps["contexte"] == "La phase 2 est offerte au client."
     # Journalisé comme un « compléter » : la longueur, jamais le texte (NFR-04).
     evenement = evenements_audit(db, action=audit.ACTION_PHASAGE_CONTEXTE)[0]
     assert evenement.details["longueur_contexte"] == len("La phase 2 est offerte au client.")
@@ -990,7 +1011,7 @@ def test_pha01_le_contexte_du_depot_est_range_et_transmis_a_la_premiere_analyse(
 def test_adm04_l_analyse_part_avec_les_prompts_regles(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """Un prompt réglé dans l'admin vaut pour la prochaine analyse ; les autres, leur défaut."""
+    """Le prompt système réglé dans l'admin vaut pour la prochaine analyse."""
     db.add(
         Parametre(
             cle=prompts_ia.cle(prompts_ia.ANALYSE_PHASAGE, "systeme"), valeur="Système réglé."
@@ -1003,46 +1024,56 @@ def test_adm04_l_analyse_part_avec_les_prompts_regles(
     reponse = _deposer(client, entetes_manage, etude)
 
     assert reponse.status_code == 200, reponse.text
-    consignes = ia_factice.appels[0].consignes
-    assert consignes.systeme == "Système réglé."
-    assert consignes.analyse == prompt.CONSIGNE_ANALYSE
+    assert ia_factice.appels[0].consignes.systeme == "Système réglé."
 
 
-def test_pha01_le_contexte_du_depot_est_rejoue_par_un_completer(
+def test_pha01_le_contexte_survit_au_depot_suivant_qui_le_renvoie(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """PHA-05 : un « compléter » transmet aussi le contexte donné au dépôt, en premier."""
+    """Le contexte est celui de l'étude : un nouveau dépôt qui le renvoie — l'écran l'a
+    pré-rempli — le garde, et le transmet à la nouvelle analyse."""
     hubspot()
     ia_factice.programmer(
-        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
         ExtractionPhasage.model_validate(extraction_complete()),
     )
-    _deposer(client, entetes_manage, etude, contexte="Contexte du dépôt.")
-    reponse = client.post(
-        f"{RACINE}/{etude.id}/completer",
-        headers=entetes_manage,
-        json={"contexte": "Jeanne fait 5 JEH."},
+    _deposer(client, entetes_manage, etude, contexte="La phase 2 est offerte.")
+
+    reponse = _deposer(
+        client, entetes_manage, etude, contexte="La phase 2 est offerte.", reprise="true"
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert ia_factice.appels[-1].contextes == ("Contexte du dépôt.", "Jeanne fait 5 JEH.")
-    assert ia_factice.appels[-1].resultat_precedent is not None
+    assert ia_factice.appels[-1].contexte == "La phase 2 est offerte."
+    assert ia_factice.appels[-1].resultat_precedent is None
+    assert _analyse(db, etude).contexte == "La phase 2 est offerte."
+    # Inchangé : aucune entrée `phasage.contexte` pour le second dépôt.
+    assert len(evenements_audit(db, action=audit.ACTION_PHASAGE_CONTEXTE)) == 1
 
 
 @pytest.mark.parametrize("contexte", ["", "   \n  "])
-def test_pha01_un_contexte_de_depot_vide_est_ignore(
+def test_pha01_un_contexte_de_depot_vide_efface_celui_de_l_etude(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, contexte
 ):
-    """Champ facultatif : vide ou blanc, le dépôt est celui d'avant — ni 422, ni contexte."""
+    """Vide ou blanc, le champ efface le contexte de l'étude — ni 422, ni contexte transmis —
+    et l'effacement est journalisé (longueur nulle)."""
     hubspot()
-    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_complete()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude, contexte="Ancien contexte.")
 
-    reponse = _deposer(client, entetes_manage, etude, contexte=contexte)
+    reponse = _deposer(client, entetes_manage, etude, contexte=contexte, reprise="true")
 
     assert reponse.status_code == 200, reponse.text
-    assert ia_factice.appels[0].contextes == ()
-    assert _analyse(db, etude).contextes == []
-    assert evenements_audit(db, action=audit.ACTION_PHASAGE_CONTEXTE) == []
+    assert ia_factice.appels[-1].contexte is None
+    assert _analyse(db, etude).contexte is None
+    evenements = evenements_audit(db, action=audit.ACTION_PHASAGE_CONTEXTE)
+    assert [e.details["longueur_contexte"] for e in evenements] == [
+        len("Ancien contexte."),
+        0,
+    ]
 
 
 def test_pha01_les_fins_de_ligne_du_formulaire_ne_comptent_qu_une_fois(
@@ -1058,7 +1089,7 @@ def test_pha01_les_fins_de_ligne_du_formulaire_ne_comptent_qu_une_fois(
     reponse = _deposer(client, entetes_manage, etude, contexte=saisi.replace("\n", "\r\n"))
 
     assert reponse.status_code == 200, reponse.text
-    assert _analyse(db, etude).contextes[0]["texte"] == saisi
+    assert _analyse(db, etude).contexte == saisi
 
 
 def test_pha01_un_contexte_de_depot_trop_long_est_refuse_avant_tout_depot(
@@ -1135,7 +1166,7 @@ def test_pha05_une_reprise_de_zero_pendant_l_appel_ne_trouble_pas_la_nouvelle(
                     drive_file_id=premiere.drive_file_id,
                     etat="en_cours",
                     ecarts=[],
-                    contextes=[],
+                    contexte=None,
                     nom_fichier="phasage-v2.pdf",
                     membre_id=premiere.membre_id,
                 )
@@ -1213,7 +1244,7 @@ def test_pha05_un_completer_sur_une_ligne_perimee_est_refuse(
         second.rollback()
 
     assert refus.value.details["raison"] == "analyse_en_cours"
-    assert [contexte["texte"] for contexte in _analyse(db, etude).contextes] == ["Premier."]
+    assert _analyse(db, etude).contexte == "Premier."
 
 
 # --- PHA-06 : aperçu et confirmation -------------------------------------------------------
@@ -2045,3 +2076,23 @@ def test_les_codes_servis_sont_exactement_ceux_du_domaine(
     """Le `Literal` servi aux écrans et le domaine de la base décrivent la même liste : un état
     ajouté d'un seul côté ferait échouer la réponse (500) ou serait inconnu des écrans."""
     assert list(get_args(contrat)) == list(domaine)
+
+
+# --- Migration 0044 : un seul contexte par étude --------------------------------------------
+
+M0044 = charger_module(
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0044_contexte_phasage_commun.py"
+)
+
+
+def test_0044_les_contextes_d_une_analyse_sont_reunis_dans_l_ordre() -> None:
+    """Rien de ce qui a été écrit n'est perdu : les textes, dans l'ordre, une ligne vide entre."""
+    contextes = [
+        {"texte": "Premier.", "membre_id": "M-1", "ajoute_le": "2026-10-28T10:00:00+00:00"},
+        {"texte": "  ", "membre_id": "M-1", "ajoute_le": "2026-10-28T11:00:00+00:00"},
+        {"texte": "Second.", "membre_id": "M-2", "ajoute_le": "2026-10-29T10:00:00+00:00"},
+    ]
+
+    assert M0044.contexte_reuni(contextes) == "Premier.\n\nSecond."
+    assert M0044.contexte_reuni([]) is None
+    assert M0044.contexte_reuni(None) is None

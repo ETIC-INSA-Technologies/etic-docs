@@ -366,7 +366,7 @@ class ContexteCarteIn(TransactionHubSpotIn):
     """Corps de « compléter » depuis la carte (PHA-05, HUB-07).
 
     `TransactionHubSpotIn` plus le contexte complémentaire : la carte ne connaît que
-    l'identifiant de transaction, jamais celui de l'étude ETIC Docs. La borne de 1000
+    l'identifiant de transaction, jamais celui de l'étude ETIC Docs. La borne de 4000
     caractères est la même que celle de l'admin et que celle de l'abstraction d'IA —
     déclarée une fois, dans `integrations/ia/base.py`.
     """

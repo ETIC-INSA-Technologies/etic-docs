@@ -4,9 +4,10 @@ import { ApiError, CODE_RESEAU } from "../api/client";
 import { ACCEPT_PHASAGE, TAILLE_MAX_PHASAGE_LIBELLE } from "../api/phasage";
 import { Button } from "../components/Button";
 import { ChampFichier } from "../components/ChampFichier";
+import { EtatRequete } from "../components/EtatRequete";
 import { ChampContexte } from "../components/phasage/ChampContexte";
 import { useFichierPhasage } from "../hooks/useFichierPhasage";
-import { useDeposerAvecJeton } from "../hooks/usePhasage";
+import { useContexteDepot, useDeposerAvecJeton } from "../hooks/usePhasage";
 import { refusChamp } from "../lib/erreurs";
 import { EXEMPLE_CONTEXTE_DEPOT } from "../lib/phasage";
 
@@ -19,11 +20,12 @@ import { EXEMPLE_CONTEXTE_DEPOT } from "../lib/phasage";
  * jamais `GET /auth/me` — un 401 y ramènerait l'utilisateur vers le SSO, qu'il
  * n'a aucune raison de voir ici.
  *
- * Elle n'affiche RIEN de l'étude — ni son identifiant, ni son titre, ni son
- * numéro — et n'ouvre aucune navigation vers le reste de l'admin. Ce n'est pas
- * une omission d'interface : le backend ne lui sert rien d'autre que l'analyse
- * qu'elle vient d'ouvrir, et le titulaire du lien n'est pas forcément un
- * administrateur.
+ * Elle n'affiche de l'étude que son CONTEXTE COMMUN (PHA-01), lu à l'ouverture
+ * sans consommer le lien, pour pré-remplir le champ — ni son identifiant, ni son
+ * titre, ni son numéro — et n'ouvre aucune navigation vers le reste de l'admin.
+ * Ce n'est pas une omission d'interface : le backend ne lui sert rien d'autre
+ * que ce contexte et l'analyse qu'elle vient d'ouvrir, et le titulaire du lien
+ * n'est pas forcément un administrateur.
  *
  * La carte l'ouvre dans une FENÊTRE HubSpot (`openIframeModal`), et la page
  * doit s'y fondre : ni bandeau, ni carte encadrée, ni titre (la fenêtre porte
@@ -101,10 +103,31 @@ function LienIncomplet() {
   );
 }
 
+/** Le contexte de l'étude est lu d'abord, sans consommer le lien : le champ en part. Pas de
+ *  formulaire avant — un champ vide, envoyé, effacerait le contexte de l'étude. */
 function Formulaire({ jeton }: { jeton: string }) {
+  const lecture = useContexteDepot(jeton);
+  // Lien refusé (401) ou droits retirés (403) : réessayer n'y changerait rien, il faut un
+  // autre lien. Le reste — réseau, service indisponible — se réessaie.
+  if (lecture.error && [401, 403].includes(lecture.error.status)) {
+    return <LienRefuse erreur={lecture.error} />;
+  }
+  return (
+    <EtatRequete
+      chargement={lecture.isPending}
+      erreur={lecture.error}
+      onReessayer={() => void lecture.refetch()}
+      lignesSquelette={3}
+    >
+      {lecture.data && <FormulaireDepot jeton={jeton} contexte={lecture.data.contexte} />}
+    </EtatRequete>
+  );
+}
+
+function FormulaireDepot({ jeton, contexte }: { jeton: string; contexte: string | null }) {
   const depot = useDeposerAvecJeton();
   // Son refus est prononcé AVANT l'envoi : le lien n'a pas été présenté, il sert encore.
-  const pdf = useFichierPhasage();
+  const pdf = useFichierPhasage(contexte ?? "");
 
   if (depot.isSuccess) return <Depose nomFichier={depot.data.fichier} etat={depot.data.etat_libelle} />;
 
@@ -134,7 +157,7 @@ function Formulaire({ jeton }: { jeton: string }) {
         onChoisir={pdf.choisir}
       />
       <ChampContexte
-        libelle="Contexte (facultatif)"
+        libelle="Contexte de l'étude (facultatif)"
         valeur={pdf.contexte}
         onChange={pdf.setContexte}
         exemple={EXEMPLE_CONTEXTE_DEPOT}
@@ -273,6 +296,21 @@ function conduite(erreur: unknown): { titre: string; conduite: string; consomme:
   const raison = erreur.details?.["raison"];
   const connue = typeof raison === "string" ? CONDUITES[raison] : undefined;
   return { ...(connue ?? CONDUITE_GENERIQUE), consomme: true };
+}
+
+/** Lien refusé dès la lecture du contexte : rien n'a été présenté pour un dépôt, mais le lien
+ *  ne servira plus — il est échu, déjà utilisé ou invalide, ou les droits ont été retirés. */
+function LienRefuse({ erreur }: { erreur: ApiError }) {
+  const raison = erreur.details?.["raison"];
+  const { titre, conduite: suite } =
+    (typeof raison === "string" ? CONDUITES[raison] : undefined) ?? CONDUITE_GENERIQUE;
+  return (
+    <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">
+      <p className="text-sm font-semibold text-danger">{titre}</p>
+      <p className="mt-1 max-w-prose text-sm text-ink">{erreur.message}</p>
+      <p className="mt-2 max-w-prose text-sm text-muted">{suite}</p>
+    </div>
+  );
 }
 
 /**

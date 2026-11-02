@@ -145,7 +145,7 @@ class FournisseurIAFactice:
         """Les demandes reçues, dans l'ordre.
 
         C'est par là qu'un test vérifie **ce qui serait parti chez un fournisseur** : le
-        document, les contextes et le résultat précédent, et rien d'autre (NFR-05).
+        document, le contexte et le résultat précédent, et rien d'autre (NFR-05).
         """
         return tuple(self._appels)
 
@@ -162,9 +162,8 @@ def _consommation_entree(demande: DemandeAnalyse[Any]) -> int:
     Un nombre plausible et reproductible, pour que la ligne de journal de PHA-07 soit
     exerçable sans réseau — jamais une estimation de coût réel.
     """
-    contextes = sum(len(contexte) for contexte in demande.contextes)
     precedent = demande.resultat_precedent.model_dump_json() if demande.resultat_precedent else ""
-    soumis = len(demande.document.contenu) + contextes + len(precedent)
+    soumis = len(demande.document.contenu) + len(demande.contexte or "") + len(precedent)
     # Toujours strictement positif : un appel qui n'aurait rien consommé n'existe pas, et la
     # ligne de journal de PHA-07 doit rester exerçable même sur un PDF minuscule.
     return 1 + soumis // 4

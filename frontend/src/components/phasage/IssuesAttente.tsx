@@ -49,10 +49,14 @@ export function IssuesAttente({ etudeId, analyse }: { etudeId: string; analyse: 
           />
         </li>
         <li className="px-4 py-4">
-          <Completer etudeId={etudeId} principale={principale === "completer"} />
+          <Completer
+            etudeId={etudeId}
+            contexte={analyse.contexte}
+            principale={principale === "completer"}
+          />
         </li>
         <li className="px-4 py-4">
-          <ReprendreDeZero etudeId={etudeId} />
+          <ReprendreDeZero etudeId={etudeId} contexte={analyse.contexte} />
         </li>
       </ol>
     </Card>
@@ -104,14 +108,23 @@ function Reverifier({
   );
 }
 
-function Completer({ etudeId, principale }: { etudeId: string; principale: boolean }) {
+function Completer({
+  etudeId,
+  contexte,
+  principale,
+}: {
+  etudeId: string;
+  contexte: string | null;
+  principale: boolean;
+}) {
   return (
     <Issue
       titre="Compléter par un contexte"
-      description="Ce que le document ne dit pas, mais que vous savez : les semaines d'une phase, ses JEH, un livrable. L'analyse est relancée avec ce contexte."
+      description="Ce que le document ne dit pas, mais que vous savez : les semaines d'une phase, ses JEH, un livrable. Le contexte de l'étude, commun à tous, est remplacé par ce texte, et l'analyse relancée avec lui."
     >
       <FormulaireContexte
         etudeId={etudeId}
+        contexteEtude={contexte}
         principale={principale}
         exemple="La phase 2 couvre les semaines 3 à 6 et compte 8 JEH."
       />
@@ -119,13 +132,18 @@ function Completer({ etudeId, principale }: { etudeId: string; principale: boole
   );
 }
 
-function ReprendreDeZero({ etudeId }: { etudeId: string }) {
+function ReprendreDeZero({ etudeId, contexte }: { etudeId: string; contexte: string | null }) {
   return (
     <Issue
       titre="Reprendre de zéro avec un autre document"
       description="Le phasage lui-même était à corriger : l'analyse en cours est abandonnée, et une nouvelle commence sur le document déposé."
     >
-      <FormulaireDepot etudeId={etudeId} reprise libelleBouton="Abandonner et repartir de ce PDF" />
+      <FormulaireDepot
+        etudeId={etudeId}
+        contexte={contexte}
+        reprise
+        libelleBouton="Abandonner et repartir de ce PDF"
+      />
     </Issue>
   );
 }

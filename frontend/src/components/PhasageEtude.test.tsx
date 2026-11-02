@@ -224,7 +224,7 @@ describe("phasage d'une étude", () => {
 
     await screen.findByText(/Aucune analyse n'a encore eu lieu/);
     fireEvent.change(screen.getByLabelText(/Phasage technique/), { target: { files: [pdf()] } });
-    fireEvent.change(screen.getByLabelText("Contexte (facultatif)"), {
+    fireEvent.change(screen.getByLabelText("Contexte de l'étude (facultatif)"), {
       target: { value: "  La phase 3 est offerte au client.\n" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Déposer et lancer l'analyse" }));
@@ -415,7 +415,7 @@ describe("phasage d'une étude", () => {
     expect(actions[0]?.url).toContain("/phasage/42/reverifier");
 
     // 2 — compléter : le contexte part tel quel, borné à 4000 caractères.
-    const zone = screen.getByLabelText(/Contexte complémentaire/);
+    const zone = screen.getByLabelText("Contexte de l'étude");
     expect(zone.getAttribute("maxlength")).toBe("4000");
     const relance = screen.getByRole("button", { name: "Relancer avec ce contexte" });
     expect(relance.hasAttribute("disabled")).toBe(true);
@@ -865,7 +865,7 @@ describe("phasage d'une étude", () => {
     await screen.findByText("Préciser à Claude");
     const confirmer = () =>
       screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" });
-    const zone = screen.getByLabelText(/Contexte complémentaire/);
+    const zone = screen.getByLabelText("Contexte de l'étude");
     fireEvent.change(zone, { target: { value: "Scinde la phase 1 en deux." } });
     // Un contexte écrit et pas envoyé serait perdu par la confirmation.
     expect(confirmer().hasAttribute("disabled")).toBe(true);
@@ -885,6 +885,35 @@ describe("phasage d'une étude", () => {
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]?.url).toContain("/phasage/42/completer");
     expect(actions[0]?.corps).toEqual({ contexte: "Scinde la phase 1 en deux." });
+  });
+
+  it("pré-remplit le contexte de l'étude, sans le tenir pour une saisie en cours", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          apercu: APERCU,
+          contexte: "La phase 2 est offerte.",
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Préciser à Claude");
+    const zone = screen.getByLabelText<HTMLTextAreaElement>("Contexte de l'étude");
+    expect(zone.value).toBe("La phase 2 est offerte.");
+    // Inchangé, il ne retient pas la confirmation : rien ne serait perdu.
+    const confirmer = screen.getByRole("button", {
+      name: "Confirmer et appliquer au JSON d'étude",
+    });
+    expect(confirmer.hasAttribute("disabled")).toBe(false);
+    expect(screen.getByText("La phase 2 est offerte.", { selector: "p" })).toBeTruthy();
+
+    fireEvent.change(zone, { target: { value: "La phase 2 est offerte. Jeanne fait 5 JEH." } });
+    fireEvent.click(screen.getByRole("button", { name: "Relancer avec ce contexte" }));
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.corps).toEqual({ contexte: "La phase 2 est offerte. Jeanne fait 5 JEH." });
   });
 
   it("ne confirme pas sous une correction ouverte : elle serait perdue", async () => {

@@ -101,6 +101,9 @@ REGLES_DEBIT: Final[dict[str, RegleDebit]] = {
     # qui est son rôle — chaque requête est par ailleurs plafonnée à 20 Mo de fichier
     # (`main.py::ROUTES_IMPORT`), et un jeton ne se devine pas (256 bits).
     "/api/v1/phasage/depot": RegleDebit(par_ip=10, par_chemin=300),
+    # Sa lecture préalable (contexte de l'étude, sans consommer le jeton) : anonyme elle aussi,
+    # une fois par ouverture de la page. Mêmes plafonds, compteurs distincts.
+    "/api/v1/phasage/depot/contexte": RegleDebit(par_ip=10, par_chemin=300),
     # Rappel du prestataire de signature (SIG-05) : anonyme, un appel par changement d'état d'une
     # demande — quelques-uns par envoi. Un jeton connu, rejoué en rafale, déclencherait une
     # relecture chez le prestataire par appel : le global borne ce qu'il consommerait du quota.

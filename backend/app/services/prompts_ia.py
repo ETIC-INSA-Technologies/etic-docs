@@ -1,8 +1,9 @@
 """Prompts IA — textes donnés au fournisseur d'IA, réglables par un administrateur (ADM-04).
 
-Un **registre** (`PROMPTS`) déclare chaque texte que l'application envoie à une IA : l'analyse
-qui l'emploie, le champ de `Consignes` qu'il remplit, ce qu'il est, et son texte par défaut,
-celui du code (`integrations/ia/prompt.py`). Une analyse s'y inscrit par `_textes`, et lit ses
+Un **registre** (`PROMPTS`) déclare chaque texte réglable que l'application envoie à une IA —
+le seul prompt système de chaque analyse (§15.42) : l'analyse qui l'emploie, le champ de
+`Consignes` qu'il remplit, ce qu'il est, et son texte par défaut, celui du code
+(`integrations/ia/prompt.py`). Une analyse s'y inscrit par `_textes`, et lit ses
 consignes en vigueur par `consignes` ; l'admin les affiche toutes, sans rien connaître de chacune.
 
 - **stockage** dans `parametres`, une clé par texte (`ia.prompt.<analyse>.<champ>`) — aucune
@@ -92,17 +93,6 @@ PROMPTS: Final[tuple[PromptIA, ...]] = _textes(
             "Prompt système",
             "Règles permanentes de l'extraction : ce que l'IA doit recopier, ce qu'elle ne doit "
             "jamais déduire, et comment déclarer ce qui manque.",
-        ),
-        "analyse": ("Consigne d'analyse", "Message qui accompagne le PDF du phasage."),
-        "introduction_contextes": (
-            "Introduction des contextes complémentaires",
-            "Précède les contextes rédigés par les membres, quand il y en a. Chaque contexte est "
-            "ajouté à la suite, entre les marqueurs <<< et >>>.",
-        ),
-        "introduction_fiche_precedente": (
-            "Introduction de la fiche précédente",
-            "Précède le résultat de l'analyse précédente, quand on complète une analyse. La "
-            "fiche est ajoutée à la suite, entre les marqueurs <<< et >>>.",
         ),
     },
 )

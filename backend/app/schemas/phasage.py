@@ -108,17 +108,6 @@ class ErreurAnalyseOut(BaseModel):
     message: str
 
 
-class ContexteOut(BaseModel):
-    """Un contexte complémentaire déjà pris en compte (PHA-05, PHA-07).
-
-    Le texte est rendu : il a été écrit par un utilisateur pour être relu, et l'écran doit
-    pouvoir montrer ce qui a été demandé au fournisseur d'un appel à l'autre.
-    """
-
-    texte: str
-    ajoute_le: datetime
-
-
 class ApercuOut(BaseModel):
     """L'aperçu d'une analyse `prete` (PHA-06) — exactement ce qui serait écrit.
 
@@ -207,7 +196,9 @@ class AnalyseBaseOut(BaseModel):
     prix_jeh_defaut: PrixJehDefautOut | None = None
     #: Ce qui bloque, quand quelque chose bloque : panne du fournisseur, CRM injoignable.
     erreur: ErreurAnalyseOut | None = None
-    contextes: list[ContexteOut] = Field(default_factory=list)
+    #: Contexte complémentaire de l'étude (PHA-01, PHA-05), que l'écran pré-remplit au dépôt
+    #: suivant comme à « compléter » ; `null` sans contexte.
+    contexte: str | None = None
     #: Saisie de la répartition des JEH, quand la transaction a plusieurs intervenants (PHA-05).
     repartition: RepartitionOut | None = None
     #: Traçabilité des appels au fournisseur (PHA-07) ; `modele` est celui du dernier appel.
@@ -275,6 +266,22 @@ class ContexteIn(BaseModel):
     """
 
     contexte: Annotated[str, Field(min_length=1, max_length=TAILLE_MAX_CONTEXTE)]
+
+
+class JetonDepotIn(BaseModel):
+    """Le jeton du lien de dépôt, présenté sans être consommé (AUTH-09) — dans le corps, et
+    non dans l'URL, pour qu'il n'entre dans aucun journal d'accès."""
+
+    jeton: Annotated[str, Field(max_length=200)]
+
+
+class ContexteDepotOut(BaseModel):
+    """Ce que la page de dépôt lit de l'étude : son seul contexte commun (PHA-01), pour
+    pré-remplir son champ. `null` sans contexte."""
+
+    model_config = SORTIE_COMPLETE
+
+    contexte: str | None
 
 
 def _manques_out(extraction: Any) -> list[ManqueOut]:
@@ -363,7 +370,7 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
             message=rediger_prix_jeh_defaut(defaut.prix_jeh, defaut.phases),
         ),
         "erreur": ErreurAnalyseOut.model_validate(analyse.erreur) if analyse.erreur else None,
-        "contextes": [_contexte_out(contexte) for contexte in analyse.contextes or []],
+        "contexte": analyse.contexte,
         "repartition": repartition,
         "modele": analyse.modele,
         "nb_appels_ia": analyse.nb_appels_ia,
@@ -372,11 +379,6 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
         "created_at": analyse.created_at,
         "updated_at": analyse.updated_at,
     }
-
-
-def _contexte_out(brut: dict[str, Any]) -> ContexteOut:
-    """Un contexte tel que `ajouter_contexte` l'écrit : texte et date, toujours."""
-    return ContexteOut(texte=str(brut["texte"]), ajoute_le=brut["ajoute_le"])
 
 
 def apercu_out(modele: EtudeJsonV6) -> ApercuOut:

@@ -2,7 +2,7 @@
 
 Ce que le backend demande à une IA, et **rien de plus** : analyser un document PDF et en
 rendre un résultat conforme à un schéma imposé, accompagné de la liste de ce qui manque.
-Cinq entrées — le PDF, le schéma attendu, les contextes complémentaires éventuels, un
+Cinq entrées — le PDF, le schéma attendu, le contexte complémentaire éventuel, un
 résultat précédent éventuel (PHA-05), les consignes en vigueur — et une sortie :
 `ResultatAnalyse`.
 
@@ -15,8 +15,8 @@ Deux implémentations au Lot 2 : `claude.py` (API Anthropic, SDK officiel) et `f
 (déterministe, sans réseau — la suite de tests s'exécute dessus, INT-08).
 
 **Ce qui part chez le fournisseur (NFR-05, INT-09).** Tout ce qu'une implémentation transmet
-est construit à partir de cette `DemandeAnalyse` : le PDF déposé, les contextes complémentaires
-saisis par les utilisateurs, le résultat précédent et les consignes. Rien d'autre n'y entre —
+est construit à partir de cette `DemandeAnalyse` : le PDF déposé, le contexte complémentaire
+saisi par les utilisateurs, le résultat précédent et les consignes. Rien d'autre n'y entre —
 elle ne porte ni identifiant de transaction, ni contact HubSpot, ni membre de l'annuaire, et
 le schéma attendu (`ResultatExtraction`) interdit lui-même ces champs (`extra="forbid"`).
 
@@ -38,11 +38,10 @@ from typing import Protocol, runtime_checkable
 from app.integrations.base import IntegrationError
 from app.schemas.extraction_phasage import Manque, ResultatExtraction
 
-#: Longueur maximale **de chaque** contexte complémentaire rédigé par l'utilisateur (PHA-01,
-#: PHA-05) : quelques paragraphes (relevée de 1000 le 2026-10-28), pas de quoi redéfinir tout le
-#: phasage. Bornée ici **aussi** : l'API la refuse en `422` au bord, et l'abstraction garantit
-#: qu'aucun chemin — reprise, rejeu, test — n'envoie un contexte plus long au fournisseur. Le
-#: nombre de contextes d'une analyse, et donc leur total, n'est pas borné.
+#: Longueur maximale du contexte complémentaire de l'étude (PHA-01, PHA-05) : quelques
+#: paragraphes, pas de quoi redéfinir tout le phasage. Bornée ici **aussi** : l'API la refuse
+#: en `422` au bord, et l'abstraction garantit qu'aucun chemin — reprise, rejeu, test —
+#: n'envoie un contexte plus long au fournisseur.
 TAILLE_MAX_CONTEXTE: int = 4000
 
 #: Échéance d'un appel d'analyse entier, rejeux compris : au-delà, le fournisseur lève
@@ -97,18 +96,17 @@ class DocumentAAnalyser:
 
 @dataclass(frozen=True, slots=True)
 class Consignes:
-    """Les quatre textes en vigueur pour une analyse. Sans défaut : chaque analyse a les siens
-    (ceux du code dans `prompt.py`, ou ceux réglés par un administrateur), et une analyse qui
-    les oublierait ne partirait pas avec ceux d'une autre.
+    """Les textes réglables en vigueur pour une analyse — le seul prompt système (§15.42).
+    Sans défaut : chaque analyse a les siens (ceux du code dans `prompt.py`, ou ceux réglés par
+    un administrateur), et une analyse qui les oublierait ne partirait pas avec ceux d'une
+    autre. Les textes qui structurent la requête — consigne d'analyse, introductions du contexte
+    et de la fiche — ne se règlent pas : chaque fournisseur les prend dans `prompt.py`.
 
     Les noms des champs sont aussi les derniers segments des clés de réglage
     (`ia.prompt.<analyse>.<champ>`, `services/prompts_ia.py`).
     """
 
     systeme: str
-    analyse: str
-    introduction_contextes: str
-    introduction_fiche_precedente: str
 
     def __post_init__(self) -> None:
         for champ in fields(self):
@@ -123,30 +121,29 @@ class DemandeAnalyse[ResultatT: ResultatExtraction]:
     `schema` est le type Pydantic attendu en sortie : c'est lui qui est imposé au fournisseur
     par sa sortie structurée, **et** lui qui vérifie la réponse côté backend (PHA-02).
 
-    `contextes` sont les textes rédigés par les utilisateurs, au dépôt (PHA-01) ou pour lever un
-    manque (PHA-05), **tous**, du plus ancien au plus récent ; au premier appel, ils viennent
-    sans `resultat_precedent` : un second « compléter » ne doit pas faire perdre
-    ce que le premier avait apporté. `resultat_precedent` est le résultat conservé que le
-    fournisseur doit reprendre et corriger à la lumière de ces contextes — pas une source
-    d'information sur l'étude : le document et les contextes restent les seules autorités.
+    `contexte` est le contexte complémentaire de l'étude, rédigé par les utilisateurs (PHA-01,
+    PHA-05) : un seul texte, commun à tous, que chaque analyse reprend et peut réécrire.
+    `resultat_precedent` est la fiche conservée de cette analyse (« compléter ») : la **base**
+    que le fournisseur modifie selon le contexte, et dont il garde ce que le contexte ne touche
+    pas. Absent au premier appel d'un dépôt, qui part du seul document.
     """
 
     document: DocumentAAnalyser
     schema: type[ResultatT]
-    contextes: tuple[str, ...] = ()
+    contexte: str | None = None
     resultat_precedent: ResultatT | None = None
     #: Textes donnés au modèle, en vigueur pour cette analyse (`services/prompts_ia.py`).
     consignes: Consignes = field(kw_only=True)
 
     def __post_init__(self) -> None:
-        for contexte in self.contextes:
-            if not contexte.strip():
-                raise ValueError("Un contexte complémentaire vide ne se transmet pas.")
-            if len(contexte) > TAILLE_MAX_CONTEXTE:
-                raise ValueError(
-                    "Le contexte complémentaire dépasse "
-                    f"{TAILLE_MAX_CONTEXTE} caractères ({len(contexte)})."
-                )
+        contexte = self.contexte
+        if contexte is not None and not contexte.strip():
+            raise ValueError("Un contexte complémentaire vide ne se transmet pas.")
+        if contexte is not None and len(contexte) > TAILLE_MAX_CONTEXTE:
+            raise ValueError(
+                "Le contexte complémentaire dépasse "
+                f"{TAILLE_MAX_CONTEXTE} caractères ({len(contexte)})."
+            )
         if self.resultat_precedent is not None and not isinstance(
             self.resultat_precedent, self.schema
         ):

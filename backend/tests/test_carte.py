@@ -1061,7 +1061,7 @@ def test_resume_donne_le_lien_du_phasage_technique(
             drive_file_id="PDF-1",
             etat="abandonnee",
             ecarts=[],
-            contextes=[],
+            contexte=None,
             nom_fichier="0421 - Phasage - Refonte.pdf",
             membre_id="M-1",
         )

@@ -41,7 +41,13 @@ from app.integrations.ia.claude import (
     MAX_JETONS_REPONSE,
     FournisseurIAClaude,
 )
-from app.integrations.ia.prompt import CONSIGNE_ANALYSE, CONSIGNES_PHASAGE, PROMPT_SYSTEME
+from app.integrations.ia.prompt import (
+    CONSIGNE_ANALYSE,
+    CONSIGNES_PHASAGE,
+    INTRODUCTION_CONTEXTE,
+    INTRODUCTION_FICHE_DE_BASE,
+    PROMPT_SYSTEME,
+)
 from app.schemas.extraction_phasage import ExtractionPhasage
 from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
 
@@ -232,58 +238,59 @@ async def test_int09_la_requete_ne_porte_que_le_document_et_les_consignes(
 async def test_int09_le_contexte_et_le_precedent_sont_les_seuls_ajouts(
     fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
 ) -> None:
-    """PHA-05 : « compléter » ajoute exactement deux blocs — les contextes et le brouillon.
-
-    **Tous** les contextes, dans l'ordre : un second « compléter » ne fait pas perdre ce que le
-    premier avait apporté (M3 de l'audit du Lot 2).
-    """
+    """PHA-05 : « compléter » ajoute exactement deux blocs — le contexte et la fiche de base."""
     claude_simule.repondre_extraction(extraction_complete())
     precedent = ExtractionPhasage.model_validate(extraction_complete())
 
     await fournisseur.analyser(
         _demande(
-            contextes=(
-                "La phase 1 va du 2026-10-05 au 2026-10-30.",
-                "Jeanne Martin assure 5 JEH sur la phase 1.",
-            ),
+            contexte="La phase 1 va du 2026-10-05 au 2026-10-30.",
             resultat_precedent=precedent,
         )
     )
 
     blocs = claude_simule.corps["messages"][0]["content"]
     assert [bloc["type"] for bloc in blocs] == ["document", "text", "text", "text"]
-    contextes = blocs[2]["text"]
-    assert contextes.index("2026-10-05") < contextes.index("Jeanne Martin assure 5 JEH")
+    assert blocs[2]["text"] == (
+        f"{INTRODUCTION_CONTEXTE}\n<<<\nLa phase 1 va du 2026-10-05 au 2026-10-30.\n>>>"
+    )
+    assert blocs[3]["text"].startswith(f"{INTRODUCTION_FICHE_DE_BASE}\n<<<\n")
     assert "Refonte du site vitrine" in blocs[3]["text"]
+    assert blocs[3]["text"].endswith("\n>>>")
 
 
-async def test_adm04_les_consignes_reglees_remplacent_celles_du_code(
+def test_pha05_la_fiche_de_base_est_a_modifier_pas_a_refaire() -> None:
+    """La fiche jointe à « compléter » est la base que le contexte modifie : ce qu'elle porte
+    sans que le document l'écrive — une correction de l'aperçu — n'est pas à retirer."""
+    assert "FICHE DE BASE" in INTRODUCTION_FICHE_DE_BASE
+    assert "Reprends à l'identique" in INTRODUCTION_FICHE_DE_BASE
+    assert "même ce que le document n'écrit pas" in INTRODUCTION_FICHE_DE_BASE
+    # Le contexte persiste d'un tour à l'autre : ce que la fiche reflète déjà n'est pas rejoué.
+    assert "ne refais pas ce qui l'est déjà" in INTRODUCTION_FICHE_DE_BASE
+    assert "brouillon" not in INTRODUCTION_FICHE_DE_BASE
+
+
+async def test_adm04_seul_le_prompt_systeme_vient_de_la_demande(
     fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
 ) -> None:
-    """Les quatre textes viennent de la demande ; les marqueurs, eux, restent ceux du code."""
+    """Le prompt système réglé remplace celui du code ; le reste de la requête est du code."""
     claude_simule.repondre_extraction(extraction_complete())
     precedent = ExtractionPhasage.model_validate(extraction_complete())
 
     await fournisseur.analyser(
         _demande(
-            contextes=("La phase 1 est offerte.",),
+            contexte="La phase 1 est offerte.",
             resultat_precedent=precedent,
-            consignes=Consignes(
-                systeme="Système réglé.",
-                analyse="Analyse réglée.",
-                introduction_contextes="Contextes réglés.",
-                introduction_fiche_precedente="Fiche réglée.",
-            ),
+            consignes=Consignes(systeme="Système réglé."),
         )
     )
 
     corps = claude_simule.corps
     assert corps["system"] == "Système réglé."
     blocs = corps["messages"][0]["content"]
-    assert blocs[1]["text"] == "Analyse réglée."
-    assert blocs[2]["text"] == "Contextes réglés.\nContexte 1 :\n<<<\nLa phase 1 est offerte.\n>>>"
-    assert blocs[3]["text"].startswith("Fiche réglée.\n<<<\n")
-    assert blocs[3]["text"].endswith("\n>>>")
+    assert blocs[1]["text"] == CONSIGNE_ANALYSE
+    assert blocs[2]["text"].startswith(INTRODUCTION_CONTEXTE)
+    assert blocs[3]["text"].startswith(INTRODUCTION_FICHE_DE_BASE)
 
 
 def test_adm04_une_consigne_vide_est_refusee() -> None:

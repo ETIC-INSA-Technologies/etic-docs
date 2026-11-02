@@ -20,7 +20,8 @@ ni signature HubSpot (elle n'est pas servie par la carte). Le lien est sa seule 
    la ligne — usage unique, garanti par la base — et en tire l'étude et le membre.
 
 **Ce que le jeton porte, et ce qu'il ouvre.** Une étude, un membre, un dépôt. Rien d'autre :
-la page ne lit aucune donnée d'étude et ne déclenche aucune autre action. **Le jeton fixe
+la page ne lit de l'étude que son **contexte commun** (PHA-01), pour en pré-remplir le champ —
+`lire_jeton` le vérifie sans le réclamer — et ne déclenche aucune autre action. **Le jeton fixe
 l'étude ; la page n'en désigne aucune** : la route de dépôt ne reçoit aucun champ d'étude, il
 n'y a donc pas de jeton « présenté pour une autre étude ». La mécanique du jeton (aléa brut,
 empreinte en base, usage unique) est celle de `auth/jeton_usage_unique.py`, et sa durée de vie
@@ -115,6 +116,15 @@ def consommer_jeton(jeton: str) -> DepotAutorise:
     son identité est de nouveau établie par la signature.
     """
     ligne = JETONS.consommer(jeton, JetonDepot.etude_id, JetonDepot.membre_id)
+    return DepotAutorise(etude_id=ligne.etude_id, membre_id=ligne.membre_id)
+
+
+def lire_jeton(jeton: str) -> DepotAutorise:
+    """Vérifie le jeton **sans le réclamer** : l'étude et le membre, sinon `401` (AUTH-09).
+
+    Pour préparer le dépôt — pré-remplir le contexte de l'étude — sans brûler le lien.
+    """
+    ligne = JETONS.lire(jeton, JetonDepot.etude_id, JetonDepot.membre_id)
     return DepotAutorise(etude_id=ligne.etude_id, membre_id=ligne.membre_id)
 
 

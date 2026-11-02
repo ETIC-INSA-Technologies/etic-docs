@@ -1049,12 +1049,6 @@ export interface ErreurAnalyse {
   message: string;
 }
 
-/** Un contexte complémentaire déjà pris en compte (`ContexteOut`, PHA-05) : relu, pas ressaisi. */
-export interface ContextePhasage {
-  texte: string;
-  ajoute_le: string;
-}
-
 /**
  * Les JEH d'un intervenant sur une phase (`IntervenantPhase`) : proposés à la saisie de la
  * répartition, et renvoyés tels quels par `repartirPhasage`.
@@ -1222,7 +1216,8 @@ export interface AnalysePhasage {
   /** Prix du JEH par défaut appliqué à des phases, en attente, prête ou appliquée ; sinon `null`. */
   prix_jeh_defaut: PrixJehDefaut | null;
   erreur: ErreurAnalyse | null;
-  contextes: ContextePhasage[];
+  /** Contexte de l'étude (PHA-01, PHA-05), qui pré-remplit le champ de « compléter » ; `null` sans. */
+  contexte: string | null;
   /**
    * Saisie de la répartition des JEH (PHA-05) : non nulle seulement pour une analyse ouverte
    * dont la transaction a plusieurs intervenants.

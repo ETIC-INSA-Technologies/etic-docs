@@ -1110,8 +1110,9 @@ L'analyse du phasage technique (cahier §5.6) : extraction structurée d'un PDF,
 schéma imposé, avec **déclaration des manques plutôt qu'inférence** (PHA-02).
 
 Le backend ne connaît que l'interface neutre de `integrations/ia/base.py` — entrée : PDF, schéma
-attendu, contextes complémentaires éventuels (dès le premier appel quand le dépôt en porte) et
-résultat précédent éventuel ; sortie : résultat conforme au schéma et liste des manques. Deux
+attendu, contexte complémentaire de l'étude éventuel (dès le premier appel quand il y en a un) et
+fiche de base éventuelle (« compléter » : la fiche actuelle, que l'IA modifie selon le contexte) ;
+sortie : résultat conforme au schéma et liste des manques. Deux
 implémentations : la réelle et un double sans réseau. Un autre fournisseur s'ajoute comme une
 classe, sans toucher à l'appelant (cahier §3.4, §6.6).
 
@@ -1176,11 +1177,11 @@ trois premiers sur une étude de test, le dernier sur la page Paramètres :
   invitant un administrateur à la renseigner**. Une clé vide n'atteint jamais le SDK : il se
   rabattrait sinon sur la variable d'environnement `ANTHROPIC_API_KEY` ou sur un profil
   d'authentification local.
-- **Prompts** : le prompt système, la consigne d'analyse et les introductions des contextes et de
-  la fiche précédente se règlent un par un dans la sous-page « Prompts IA » des paramètres
-  (`DATABASE.md` §4.8, décision §15.42 du cahier), et se rétablissent un par un à leur texte par
-  défaut, celui de `integrations/ia/prompt.py`. Les marqueurs `<<< >>>` qui encadrent les
-  contextes et la fiche ne se règlent pas. Un texte modifié vaut pour la prochaine analyse.
+- **Prompts** : seul le prompt système se règle, dans la sous-page « Prompts IA » des paramètres
+  (`DATABASE.md` §4.8, décision §15.42 du cahier), et se rétablit à son texte par défaut, celui
+  de `integrations/ia/prompt.py`. La consigne d'analyse, les introductions du contexte et de la
+  fiche de base et les marqueurs `<<< >>>` qui les encadrent ne se règlent pas. Un texte modifié
+  vaut pour la prochaine analyse.
 - **Modèle** : repli sur `claude-sonnet-5-5` à défaut de réglage (deux fois plus rapide au banc
   que `claude-opus-5` pour une extraction équivalente, §6.2). Aucun alias « dernier Sonnet »
   n'existe chez le fournisseur ; la version reste donc figée, et passer à un modèle plus récent
@@ -1207,8 +1208,8 @@ trois premiers sur une étude de test, le dernier sur la page Paramètres :
 
 ### 6.4 Données transmises (NFR-05)
 
-Le PDF du phasage, les contextes complémentaires (du dépôt et de « compléter »), le résultat
-précédent, le prompt système et la consigne d'analyse (en vigueur, §6.3) — **et rien d'autre**. Aucune donnée issue
+Le PDF du phasage, le contexte complémentaire de l'étude, la fiche de base de « compléter », le
+prompt système en vigueur et la consigne d'analyse (§6.3) — **et rien d'autre**. Aucune donnée issue
 de HubSpot ni de l'annuaire. La lecture du catalogue des modèles (§6.2) n'envoie que la clé : une
 requête `GET` sans corps.
 
