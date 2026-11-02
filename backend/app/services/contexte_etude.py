@@ -69,7 +69,7 @@ from app.schemas.contexte import (
     TransactionHubSpot,
 )
 from app.schemas.etude import EtudeJsonOut, EtudeOut
-from app.schemas.etude_json import EtudeJsonV5
+from app.schemas.etude_json import EtudeJsonV6
 from app.services import (
     avenants,
     coherence_json,
@@ -615,7 +615,7 @@ class IntervenantLu:
 
 
 async def agreger_intervenant(
-    modele: EtudeJsonV5 | None,
+    modele: EtudeJsonV6 | None,
     *,
     hubspot_contact_id: str,
     hubspot: HubSpotClient | None = None,

@@ -1,7 +1,7 @@
 """Correspondance HubSpot — noms propres au portail d'une Junior-Entreprise (ADM-04).
 
 ETIC Docs lit dans HubSpot des propriétés **personnalisées** (`type_de_contrat`,
-`total_signe_sans_frais`, `adresse`…), compare des **valeurs** de la propriété type de contrat
+`montant_total_sans_frais`, `adresse`…), compare des **valeurs** de la propriété type de contrat
 et des **libellés d'association** : autant de noms que le portail d'ETIC a choisis, et qu'un
 autre portail peut avoir choisis autrement (décision §15.12 du cahier). Ce module les rend
 paramétrables, sans rien changer au reste du code :
@@ -9,9 +9,10 @@ paramétrables, sans rien changer au reste du code :
 - **stockage** dans `parametres`, une clé par nom (`hubspot.propriete_transaction.<nom>`,
   `hubspot.propriete_contact.<nom>`, `hubspot.propriete_ligne.<nom>`, `hubspot.type_contrat.<code>`,
   `hubspot.association.<rôle>`)
-  — aucune migration. Une clé absente vaut le nom du portail d'ETIC : sans réglage, rien ne
-  change. Les **codes internes** `CE`, `CC`, `BC` et les **rôles métier** ne changent pas ;
-  seuls les noms du portail qui les désignent se règlent ;
+  — aucune migration. Une clé absente vaut le nom du portail d'ETIC : le nom interne, sauf
+  pour une propriété que ce portail a renommée (`NOMS_PORTAIL_PAR_DEFAUT`). Les **codes
+  internes** `CE`, `CC`, `BC` et les **rôles métier** ne changent pas ; seuls les noms du
+  portail qui les désignent se règlent ;
 - **traduction à la frontière**, entièrement : le client HubSpot demande les noms réglés et rend
   tout sous sa forme canonique — propriétés sous leur nom, type de contrat en code, libellés
   d'association sous leur libellé d'ETIC (`integrations/hubspot.py::CorrespondanceHubSpot`).
@@ -45,6 +46,7 @@ import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Final
 
 from fastapi.concurrency import run_in_threadpool
@@ -128,9 +130,23 @@ class Entree:
     cle: str
     categorie: str
     libelle: str
-    #: Nom sur le portail d'ETIC — la valeur sans réglage, et le nom **canonique** que le client
-    #: HubSpot rend : nom de propriété, code du type de contrat, libellé d'association.
+    #: Nom sur le portail d'ETIC — la valeur sans réglage.
     defaut: str
+    #: Nom interne d'une propriété dont le défaut diffère (`NOMS_PORTAIL_PAR_DEFAUT`).
+    nom_interne: str | None = None
+
+    @property
+    def canonique(self) -> str:
+        """Nom **canonique** que le client HubSpot rend : nom interne de la propriété, code du
+        type de contrat, libellé d'association d'ETIC — le défaut, sauf nom interne distinct."""
+        return self.nom_interne or self.defaut
+
+
+#: Nom par défaut sur le portail des propriétés pour lesquelles il diffère du nom interne : une
+#: propriété que le portail d'ETIC renomme s'inscrit ici, sans renommer son nom interne (JSON
+#: d'étude, sources des balises) ni demander de réglage. Vide : chaque propriété porte sur le
+#: portail d'ETIC son nom interne.
+NOMS_PORTAIL_PAR_DEFAUT: Final[Mapping[str, str]] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,9 +168,17 @@ class Correspondance:
     avertissements: list[str]
 
 
-def _entrees() -> tuple[Entree, ...]:
+def _entrees(
+    noms_par_defaut: Mapping[str, str] = NOMS_PORTAIL_PAR_DEFAUT,
+) -> tuple[Entree, ...]:
     proprietes = [
-        Entree(f"{_PREFIXE}{categorie}.{nom}", categorie, libelles.PROPRIETES_HUBSPOT[nom], nom)
+        Entree(
+            f"{_PREFIXE}{categorie}.{nom}",
+            categorie,
+            libelles.PROPRIETES_HUBSPOT[nom],
+            defaut=noms_par_defaut.get(nom, nom),
+            nom_interne=nom,
+        )
         for categorie, noms in (
             (CATEGORIE_PROPRIETE_TRANSACTION, PROPRIETES_TRANSACTION_PARAMETRABLES),
             (CATEGORIE_PROPRIETE_CONTACT, PROPRIETES_CONTACT_PARAMETRABLES),
@@ -257,12 +281,13 @@ def _valeurs_en_vigueur(db: Session) -> dict[str, str]:
 
 
 def _correspondance(valeurs: Mapping[str, str]) -> CorrespondanceHubSpot:
-    """La correspondance du client HubSpot : les seules entrées qui diffèrent du défaut."""
+    """La correspondance du client HubSpot : les seules entrées dont la valeur diffère du nom
+    canonique — un réglage, ou un nom par défaut de `NOMS_PORTAIL_PAR_DEFAUT`."""
     surcharges: dict[str, dict[str, str]] = {}
     for entree in ENTREES:
         valeur = valeurs[entree.cle]
-        if valeur != entree.defaut:
-            surcharges.setdefault(entree.categorie, {})[entree.defaut] = valeur
+        if valeur != entree.canonique:
+            surcharges.setdefault(entree.categorie, {})[entree.canonique] = valeur
     return CorrespondanceHubSpot(
         proprietes_transaction=surcharges.get(CATEGORIE_PROPRIETE_TRANSACTION, {}),
         proprietes_contact=surcharges.get(CATEGORIE_PROPRIETE_CONTACT, {}),

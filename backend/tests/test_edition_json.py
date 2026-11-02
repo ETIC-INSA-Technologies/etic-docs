@@ -33,11 +33,11 @@ from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 
 #: Propriétés de la transaction de référence — montant, total signé sans frais, frais et dates
-#: renseignés. `amount = total_signe_sans_frais + frais_de_gestion + eco_participation`, comme
+#: renseignés. `amount = montant_total_sans_frais + frais_de_gestion + eco_participation`, comme
 #: sur le portail : c'est le **total signé sans frais** qui porte le prix des phases (§5.6).
 TRANSACTION = {
     "amount": "13790",
-    "total_signe_sans_frais": "12300",
+    "montant_total_sans_frais": "12300",
     "frais_de_gestion": "1360",
     "eco_participation": "130",
     "date_signature": "2026-01-07",
@@ -473,7 +473,7 @@ def test_met17_un_prix_total_different_du_total_signe_est_une_incoherence_de_pha
 def test_un_prix_total_egal_au_montant_mais_pas_au_total_signe_est_incoherent(
     client, entetes_manage, etude_synchronisee
 ) -> None:
-    """Le contrôle vise `total_signe_sans_frais`, pas `amount` : des phases qui totaliseraient
+    """Le contrôle vise `montant_total_sans_frais`, pas `amount` : des phases qui totaliseraient
     le montant **frais compris** ne valent pas le prix signé des phases."""
     etude = etude_synchronisee
     lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
@@ -514,7 +514,7 @@ def test_la_tolerance_du_prix_total_est_l_arrondi_au_centime_du_prix_du_jeh(
     mieux faire —, mais 4 JEH à 338 € pour 1350 € non : le document imprimerait un budget de
     1352 € sous un total HT de 1350 €."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": total_signe})
+    transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": total_signe})
     contacts_hubspot()
     nb_jeh = 3 if total_signe == "1000" else 4
 
@@ -544,7 +544,7 @@ def test_sans_jeh_le_prix_total_se_compare_au_centime(
 ) -> None:
     """Sans JEH, aucun prix unitaire n'est arrondi : l'égalité se juge au centime."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": total_signe})
+    transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": total_signe})
     contacts_hubspot()
 
     annonce = _simuler(
@@ -736,7 +736,7 @@ def test_15_37_hubspot_indisponible_n_empeche_pas_le_controle_du_montant(
     transaction_hubspot(statut_http=500)
     contacts_hubspot(statut_http=500)
     montants = {
-        "total_signe_sans_frais": 12300.0,
+        "montant_total_sans_frais": 12300.0,
         "montant_frais_gestion": 1360.0,
         "montant_eco_participation": 130.0,
     }

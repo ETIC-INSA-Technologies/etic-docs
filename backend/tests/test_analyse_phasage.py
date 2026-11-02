@@ -611,7 +611,7 @@ def test_pha04_le_prix_du_jeh_absent_du_phasage_est_le_prix_par_defaut_signale(
     contrôle — pas celui de la transaction, que le phasage alimente —, et l'analyse le dit."""
     db.add(Parametre(cle=parametres.CLE_PRIX_JEH_DEFAUT, valeur=400))
     db.commit()
-    hubspot(proprietes={"total_signe_sans_frais": "", "amount": ""})
+    hubspot(proprietes={"montant_total_sans_frais": "", "amount": ""})
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
 
     _deposer(client, entetes_manage, etude)
@@ -677,7 +677,7 @@ def test_15_40_le_prix_et_les_jeh_de_la_transaction_ne_retiennent_pas_l_analyse(
     """PHA-04 amendé (§15.39) : le phasage détermine le montant total sans frais et les JEH,
     que son application écrit dans HubSpot — une transaction qui en porte d'autres ne met
     pas l'analyse en attente."""
-    hubspot(proprietes={"total_signe_sans_frais": "7000", "nombre_de_jeh": "30"})
+    hubspot(proprietes={"montant_total_sans_frais": "7000", "nombre_de_jeh": "30"})
     ia_factice.programmer(_avec_prix_ecrit(320.0))
 
     _deposer(client, entetes_manage, etude)
@@ -1324,7 +1324,7 @@ def test_pha06_la_confirmation_ecrit_les_blocs_de_phasage_et_le_bloc_phasage(
 
 #: Une transaction neuve : le nombre de JEH et un total saisis d'avance, aucun frais.
 SANS_FRAIS = {
-    "total_signe_sans_frais": "9000",
+    "montant_total_sans_frais": "9000",
     "nombre_de_jeh": "30",
     "amount": "",
     "frais_de_gestion": "",
@@ -1364,7 +1364,7 @@ def test_15_40_l_application_ecrit_les_montants_en_un_seul_patch(
     # 6 400 / 0,82 = 7 804,88 € : 1 170,73 € et 234,15 €.
     assert ecritures == [
         {
-            "total_signe_sans_frais": "6400",
+            "montant_total_sans_frais": "6400",
             "nombre_de_jeh": "20",
             "frais_de_gestion": "1170.73",
             "eco_participation": "234.15",
@@ -1415,7 +1415,7 @@ def test_15_40_une_etude_ancienne_garde_ses_frais_a_l_application(
     ia_factice,
 ):
     """Des frais que HubSpot porte déjà — 0 compris — ne sont pas écrasés par les défauts."""
-    proprietes = {**PROPRIETES_CONCORDANTES, "total_signe_sans_frais": "9000", "amount": "9000"}
+    proprietes = {**PROPRIETES_CONCORDANTES, "montant_total_sans_frais": "9000", "amount": "9000"}
     hubspot(proprietes=proprietes)
     ecritures = transaction_hubspot_modifiable(proprietes)
     ia_factice.programmer(_avec_prix_ecrit(320.0))
@@ -1424,7 +1424,7 @@ def test_15_40_une_etude_ancienne_garde_ses_frais_a_l_application(
     reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
-    assert ecritures == [{"total_signe_sans_frais": "6400", "amount": "6400"}]
+    assert ecritures == [{"montant_total_sans_frais": "6400", "amount": "6400"}]
 
 
 def test_15_40_une_panne_de_hubspot_ne_defait_pas_le_phasage_applique(
@@ -1574,7 +1574,7 @@ def test_15_40_l_application_garde_le_prix_par_defaut_de_l_apercu_confirme(
     """Le prix du JEH par défaut change dans les Paramètres entre l'aperçu et la
     confirmation : l'application écrit — dans le JSON et dans HubSpot — le prix montré, pas
     le nouveau (PHA-04, PHA-06)."""
-    proprietes = {**SANS_FRAIS, "total_signe_sans_frais": "7000"}
+    proprietes = {**SANS_FRAIS, "montant_total_sans_frais": "7000"}
     hubspot(proprietes=proprietes)
     ecritures = transaction_hubspot_modifiable({**PROPRIETES_CONCORDANTES, **proprietes})
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
@@ -1588,7 +1588,7 @@ def test_15_40_l_application_garde_le_prix_par_defaut_de_l_apercu_confirme(
     assert reponse.status_code == 200, reponse.text
     assert {phase["prix_jeh"] for phase in _json_etude(db, etude)["phases"]} == {450.0}
     # 20 JEH à 450 € : 9 000 € sans frais, comme l'aperçu l'a montré.
-    assert ecritures[0]["total_signe_sans_frais"] == "9000"
+    assert ecritures[0]["montant_total_sans_frais"] == "9000"
     (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_APPLICATION)
     assert entree.details["prix_jeh_par_defaut"]["prix_jeh"] == 450.0
 
@@ -1622,7 +1622,7 @@ def test_pha06_une_confirmation_remplace_integralement_les_blocs_de_phasage(
     allegee["phases"][0]["nb_jeh"] = 20
     allegee["livrables"] = []
     ia_factice.programmer(ExtractionPhasage.model_validate(allegee))
-    hubspot(proprietes={"total_signe_sans_frais": "9000"})
+    hubspot(proprietes={"montant_total_sans_frais": "9000"})
     _deposer(client, entetes_manage, etude, nom="phasage-v2.pdf")
     client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 

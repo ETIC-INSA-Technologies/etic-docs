@@ -51,7 +51,7 @@ from app.integrations.hubspot import HubSpotClient
 from app.models import Document, DossierSignature, Etude, EtudeJson, TypeDocument
 from app.models.dossier_signature import STATUT_DOSSIER_OUVERT
 from app.schemas.document import DocumentGestionOut, LivrableDesigneOut
-from app.schemas.etude_json import EtudeJsonV5, Intervenant
+from app.schemas.etude_json import EtudeJsonV6, Intervenant
 from app.services import (
     audit,
     avenants,
@@ -962,7 +962,7 @@ def verifier_parent_et_intervenant(
     type_document: TypeDocument,
     document_parent_id: int | None,
     hubspot_contact_id: str | None,
-    modele: EtudeJsonV5 | None = None,
+    modele: EtudeJsonV6 | None = None,
 ) -> tuple[Document | None, str | None]:
     """Document d'origine d'un avenant (§15.14), puis invariant de MET-16 — dans cet ordre :
     l'intervenant d'un RMAV est celui de son RM. Partagé par l'import et la génération.
@@ -988,7 +988,7 @@ def verifier_intervenant(
     etude: Etude,
     type_document: TypeDocument,
     hubspot_contact_id: str | None,
-    modele: EtudeJsonV5 | None = None,
+    modele: EtudeJsonV6 | None = None,
 ) -> str | None:
     """Invariant de MET-16, tenu avant tout dépôt sur le Drive.
 
@@ -1050,7 +1050,7 @@ def verifier_intervenant(
 
 
 def intervenant_de_l_etude(
-    modele: EtudeJsonV5 | None, hubspot_contact_id: str, *, etude_numero: str | None = None
+    modele: EtudeJsonV6 | None, hubspot_contact_id: str, *, etude_numero: str | None = None
 ) -> Intervenant:
     """L'intervenant du bloc Personnes que désigne ce contact — **le** contrôle de MET-16.
 
@@ -1084,7 +1084,7 @@ def intervenant_de_l_etude(
     return intervenant
 
 
-def livrable_du_json(modele: EtudeJsonV5, livrable_id: str | None) -> ContexteLivrable | None:
+def livrable_du_json(modele: EtudeJsonV6, livrable_id: str | None) -> ContexteLivrable | None:
     """Le livrable du JSON qui porte cet identifiant, avec son numéro L<n> (sa position, MET-20),
     ou `None` s'il n'y figure pas."""
     if not livrable_id:
@@ -1098,7 +1098,7 @@ def verifier_livrable(
     etude: Etude,
     type_document: TypeDocument,
     livrable_id: str | None,
-    modele: EtudeJsonV5 | None = None,
+    modele: EtudeJsonV6 | None = None,
 ) -> ContexteLivrable | None:
     """Invariant de MET-20, tenu avant tout dépôt sur le Drive — pendant de `verifier_intervenant`.
 

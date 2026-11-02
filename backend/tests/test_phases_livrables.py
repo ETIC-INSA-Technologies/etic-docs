@@ -46,7 +46,7 @@ ETUDE = {"numero": "0421", "hubspot_deal_id": "DEAL-0421", "type_contrat": "CE",
 #: total de JEH est sauté ; le prix total, lui, est confronté au total signé sans frais.
 TRANSACTION = {
     "amount": "13790",
-    "total_signe_sans_frais": "12300",
+    "montant_total_sans_frais": "12300",
     "frais_de_gestion": "1360",
     "eco_participation": "130",
     "date_signature": "2026-01-07",
@@ -403,7 +403,7 @@ def test_gen16_la_coherence_ne_porte_que_sur_les_phases_facturees() -> None:
         phases=[_phase(1, 10), _phase(2, 3, offerte=True), _phase(3, 6, optionnelle=True)]
     )
     charge = modele.model_dump(mode="json")
-    proprietes = {"nombre_de_jeh": "10", "total_signe_sans_frais": "1000"}
+    proprietes = {"nombre_de_jeh": "10", "montant_total_sans_frais": "1000"}
 
     assert coherence_json.controles_phasage_en_echec(charge, proprietes, []) == {}
 

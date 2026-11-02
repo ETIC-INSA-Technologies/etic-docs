@@ -29,7 +29,7 @@ PAUL = ("C-2", ("Intervenant.e",), {"firstname": "Paul", "lastname": "Ferrand"})
 #: contrôles passent — sans frais, `amount` vaut donc aussi 9000 € (§15.37).
 PROPRIETES_CONCORDANTES = {
     "nombre_de_jeh": "20",
-    "total_signe_sans_frais": "9000",
+    "montant_total_sans_frais": "9000",
     "amount": "9000",
     "frais_de_gestion": "0",
     "eco_participation": "0",
@@ -39,7 +39,7 @@ PROPRIETES_CONCORDANTES = {
 #: les frais, ce que contrôle `montant_incoherent` (§15.37).
 MONTANTS_CONCORDANTS = {
     "amount": "13790",
-    "total_signe_sans_frais": "12300",
+    "montant_total_sans_frais": "12300",
     "frais_de_gestion": "1360",
     "eco_participation": "130",
 }

@@ -116,7 +116,7 @@ function Transaction({ payload }: { payload: EtudeJsonPayload }) {
         <div className="col-span-2">
           {/* Ce que les phases doivent totaliser : le montant, lui, y ajoute les frais. */}
           <Donnee libelle="Montant total sans frais">
-            {formaterEuros(payload.transaction?.total_signe_sans_frais)}
+            {formaterEuros(payload.transaction?.montant_total_sans_frais)}
           </Donnee>
         </div>
         <Donnee libelle="Frais de gestion facturés">

@@ -57,7 +57,7 @@ from app.integrations.base import IntegrationError
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude, EtudeJson, Incoherence, TypeDocument
 from app.schemas.corrections import ElementClientCorrigeIn, LivrableCorrigeIn, PhaseCorrigeeIn
-from app.schemas.etude_json import EtudeJsonV5
+from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.generation import CorrectionGenerationOut
 from app.services import (
     audit,
@@ -248,7 +248,7 @@ async def enregistrer(
 
     async def ecrire(
         type_document: TypeDocument, hubspot: HubSpotClient
-    ) -> tuple[EtudeJson, EtudeJsonV5]:
+    ) -> tuple[EtudeJson, EtudeJsonV6]:
         correction = await etudes_json.corriger(
             db,
             etude=await run_in_threadpool(etudes.obtenir, db, etude_id),

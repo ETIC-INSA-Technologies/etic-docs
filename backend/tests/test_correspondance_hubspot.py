@@ -172,7 +172,7 @@ def test_une_propriete_inconnue_du_portail_est_refusee_sur_son_champ(
         ("", "minuscules"),
         (12, "minuscules"),
         ("amount", "standard"),
-        ("total_signe_sans_frais", "désigne déjà"),
+        ("montant_total_sans_frais", "désigne déjà"),
     ],
 )
 def test_la_forme_est_refusee_avant_tout_appel_au_portail(
@@ -299,7 +299,7 @@ def test_hubspot_injoignable_n_enregistre_rien(
 # --- Vérification de toute la correspondance ------------------------------------------------
 
 CHEMIN_VERIFICATION = f"{CHEMIN}/verification"
-CLE_MONTANT = "hubspot.propriete_transaction.total_signe_sans_frais"
+CLE_MONTANT = "hubspot.propriete_transaction.montant_total_sans_frais"
 
 
 def _portail(respx_router: respx.MockRouter, *, sauf: tuple[str, ...] = ()) -> list[respx.Route]:
@@ -332,14 +332,14 @@ def test_la_verification_controle_tous_les_noms_en_vigueur_sans_rien_ecrire(
 ) -> None:
     """Aucun nom n'a changé côté ETIC Docs : le portail a renommé sa propriété, la vérification
     le voit — défaut compris, sans réglage enregistré."""
-    routes = _portail(respx_router, sauf=("total_signe_sans_frais",))
+    routes = _portail(respx_router, sauf=("montant_total_sans_frais",))
 
     reponse = client.post(CHEMIN_VERIFICATION, headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     [ecart] = reponse.json()["ecarts"]
     assert ecart["cle"] == CLE_MONTANT
-    assert "« total_signe_sans_frais » n'existe pas" in ecart["message"]
+    assert "« montant_total_sans_frais » n'existe pas" in ecart["message"]
     assert reponse.json()["avertissements"] == []
     # Une lecture par nature, toutes faites.
     assert [route.call_count for route in routes] == [1, 1, 1, 1]
@@ -350,14 +350,14 @@ def test_la_verification_controle_tous_les_noms_en_vigueur_sans_rien_ecrire(
 def test_la_verification_controle_les_valeurs_enregistrees(
     client, entetes_manage, respx_router: respx.MockRouter, db: Session
 ) -> None:
-    db.add(Parametre(cle=CLE_MONTANT, valeur="montant_total_sans_frais"))
+    db.add(Parametre(cle=CLE_MONTANT, valeur="total_ht"))
     db.commit()
-    _portail(respx_router, sauf=("total_signe_sans_frais",))
+    _portail(respx_router)
 
     reponse = client.post(CHEMIN_VERIFICATION, headers=entetes_manage)
 
     [ecart] = reponse.json()["ecarts"]
-    assert "« montant_total_sans_frais » n'existe pas" in ecart["message"]
+    assert "« total_ht » n'existe pas" in ecart["message"]
 
 
 def test_un_portail_conforme_ne_rend_aucun_ecart(
@@ -445,6 +445,31 @@ def test_une_categorie_ambigue_retombe_sur_ses_defauts(db: Session) -> None:
     correspondance_hubspot.charger_au_demarrage()
 
     assert correspondance_active() == CorrespondanceHubSpot(valeurs_type_contrat={"CE": "Etude"})
+
+
+def test_un_nom_par_defaut_du_portail_distinct_du_nom_interne_est_en_vigueur_sans_reglage(
+    client, entetes_manage, db: Session, monkeypatch
+) -> None:
+    """Une propriété renommée sur le portail d'ETIC s'inscrit dans `NOMS_PORTAIL_PAR_DEFAUT` :
+    la page l'affiche comme défaut, et le client la demande sous ce nom, sans réglage enregistré
+    ni nom interne changé. Revenir au nom interne est un réglage comme un autre."""
+    entrees = correspondance_hubspot._entrees({"nombre_de_jeh": "jeh_vendus"})
+    monkeypatch.setattr(correspondance_hubspot, "ENTREES", entrees)
+    monkeypatch.setattr(correspondance_hubspot, "_PAR_CLE", {e.cle: e for e in entrees})
+    cle = "hubspot.propriete_transaction.nombre_de_jeh"
+
+    correspondance_hubspot.charger_au_demarrage()
+
+    lues = {e["cle"]: e for e in client.get(CHEMIN, headers=entetes_manage).json()["entrees"]}
+    assert lues[cle]["defaut"] == lues[cle]["valeur"] == "jeh_vendus"
+    assert correspondance_active().proprietes_transaction == {"nombre_de_jeh": "jeh_vendus"}
+    assert db.query(Parametre).count() == 0
+
+    db.add(Parametre(cle=cle, valeur="nombre_de_jeh"))
+    db.commit()
+    correspondance_hubspot.charger_au_demarrage()
+
+    assert correspondance_active() == CorrespondanceHubSpot()
 
 
 # --- Traduction à la frontière --------------------------------------------------------------
@@ -661,21 +686,21 @@ async def test_une_ecriture_sur_une_propriete_inconnue_nomme_la_propriete(
     respx_router: respx.MockRouter,
 ) -> None:
     respx_router.route(method="PATCH", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/D").mock(
-        return_value=httpx.Response(400, json=_refus_propriete_inconnue("montant_total_sans_frais"))
+        return_value=httpx.Response(400, json=_refus_propriete_inconnue("total_ht"))
     )
     client = HubSpotClient(
         correspondance=CorrespondanceHubSpot(
-            proprietes_transaction={"total_signe_sans_frais": "montant_total_sans_frais"}
+            proprietes_transaction={"montant_total_sans_frais": "total_ht"}
         )
     )
 
     with pytest.raises(ProprieteInconnueError) as refus:
-        await client.modifier_transaction("D", {"total_signe_sans_frais": "10", "amount": "12"})
+        await client.modifier_transaction("D", {"montant_total_sans_frais": "10", "amount": "12"})
 
     assert refus.value.objet == "deals"
-    assert refus.value.proprietes == {"total_signe_sans_frais": "montant_total_sans_frais"}
+    assert refus.value.proprietes == {"montant_total_sans_frais": "total_ht"}
     message = refus.value.refus.message
-    assert "« montant_total_sans_frais » (Montant total sans frais) n'existe pas" in message
+    assert "« total_ht » (Montant total sans frais) n'existe pas" in message
     assert "Correspondance HubSpot" in message
 
 

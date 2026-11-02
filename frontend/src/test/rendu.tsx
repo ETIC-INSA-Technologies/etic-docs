@@ -50,9 +50,9 @@ export const ETUDE = {
 
 export const JSON_ETUDE = {
   etude_id: 42,
-  schema_version: 5,
+  schema_version: 6,
   payload: {
-    schema_version: 5,
+    schema_version: 6,
     etude: {
       numero: "0421",
       hubspot_deal_id: "DEAL-0421",
@@ -64,7 +64,7 @@ export const JSON_ETUDE = {
     synthese: { description: "Refonte du site", objectifs: null, limites: null },
     transaction: {
       montant: null,
-      total_signe_sans_frais: null,
+      montant_total_sans_frais: null,
       montant_frais_gestion: null,
       montant_eco_participation: null,
     },

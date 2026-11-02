@@ -37,7 +37,7 @@ from typing import Final
 
 from app.core.constants import TAUX_TVA_POURCENT
 from app.core.typographie import au_centime
-from app.schemas.etude_json import EtudeJsonV5, arrondir_montant
+from app.schemas.etude_json import EtudeJsonV6, arrondir_montant
 
 #: Coefficient hors taxe → toutes taxes comprises.
 _COEFFICIENT_TTC: Final[float] = 1 + TAUX_TVA_POURCENT / 100
@@ -59,7 +59,7 @@ class MontantsAcompte:
     solde_ttc: float
 
 
-def prix_sans_frais(modele: EtudeJsonV5) -> float | None:
+def prix_sans_frais(modele: EtudeJsonV6) -> float | None:
     """Prix de l'étude sans les frais : le prix des phases facturées, à défaut — avant le
     phasage — le total signé de la transaction (§15.39).
 
@@ -74,10 +74,10 @@ def prix_sans_frais(modele: EtudeJsonV5) -> float | None:
     """
     if modele.phases:
         return modele.totaux.prix_total
-    return modele.transaction.total_signe_sans_frais
+    return modele.transaction.montant_total_sans_frais
 
 
-def total_ht(modele: EtudeJsonV5) -> float | None:
+def total_ht(modele: EtudeJsonV6) -> float | None:
     """Montant total hors taxe de l'étude, frais compris, ou `None` s'il n'est pas connu.
 
     Base : `prix_sans_frais`. Un prix nul la rend inconnue — un acompte sur 0 € imprimerait un
@@ -105,7 +105,7 @@ def _total_ttc(total: float) -> float:
     return _au_centime(total * _COEFFICIENT_TTC)
 
 
-def montants_etude(modele: EtudeJsonV5) -> MontantsEtude | None:
+def montants_etude(modele: EtudeJsonV6) -> MontantsEtude | None:
     """HT, TVA et TTC de l'étude sur la base de l'acompte (`total_ht`), `None` si elle n'est
     pas connue. Ne dépend d'aucun choix d'acompte : un document sans acompte les imprime."""
     total = total_ht(modele)
@@ -130,7 +130,7 @@ def calculer(total: float, *, actif: bool, pourcentage: float) -> MontantsAcompt
     )
 
 
-def montants(modele: EtudeJsonV5, *, actif: bool, pourcentage: float) -> MontantsAcompte | None:
+def montants(modele: EtudeJsonV6, *, actif: bool, pourcentage: float) -> MontantsAcompte | None:
     """Les montants d'un choix d'acompte sur cette étude, `None` si sa base n'est pas connue."""
     total = total_ht(modele)
     return None if total is None else calculer(total, actif=actif, pourcentage=pourcentage)

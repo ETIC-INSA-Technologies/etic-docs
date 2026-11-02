@@ -98,10 +98,10 @@ PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     "amount",
     # Montants et dates du JSON d'étude (blocs `transaction` et `dates`, §5.4.1). Frais de
     # gestion et éco-participation sont des **montants** en euros (§15.8, amendée le
-    # 2026-10-04) ; `total_signe_sans_frais` porte le prix des phases, auquel le contrôle de
+    # 2026-10-04) ; `montant_total_sans_frais` porte le prix des phases, auquel le contrôle de
     # cohérence du phasage compare `totaux.prix_total` (§5.6), et sur lequel se calculent les
     # frais par défaut.
-    "total_signe_sans_frais",
+    "montant_total_sans_frais",
     "frais_de_gestion",
     "eco_participation",
     # Nombre de JEH vendus : hors du JSON d'étude (le total y est calculé depuis les phases),
@@ -169,7 +169,7 @@ PROPRIETES_ENTREPRISE: Final[tuple[str, ...]] = (
 #: de HubSpot (`dealname`, `amount`…), dont le nom est le même dans tout portail.
 PROPRIETES_TRANSACTION_PARAMETRABLES: Final[tuple[str, ...]] = (
     PROPRIETE_TYPE_CONTRAT,
-    "total_signe_sans_frais",
+    "montant_total_sans_frais",
     "frais_de_gestion",
     "eco_participation",
     "nombre_de_jeh",

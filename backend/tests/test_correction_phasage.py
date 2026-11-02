@@ -117,7 +117,7 @@ def test_pha04_le_prix_du_jeh_se_corrige_dans_l_apercu(
     """PHA-04, PHA-06 : le prix d'une phase se corrige sans réimporter le document — saisi, la
     phase sort de l'avertissement ; vide (`null`), elle reprend le prix par défaut ; omis, elle
     garde le sien. Transaction sans montant : rien ne s'y compare."""
-    hubspot(proprietes={"total_signe_sans_frais": "", "amount": ""})
+    hubspot(proprietes={"montant_total_sans_frais": "", "amount": ""})
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     _deposer(client, entetes_manage, etude)
     cadrage, integration = _apercu(client, entetes_manage, etude)["phases"]

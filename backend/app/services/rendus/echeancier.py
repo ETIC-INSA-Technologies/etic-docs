@@ -17,7 +17,7 @@ final** — la dernière phase non optionnelle, `phase_finale` —, `duree_recet
 
 **Semaines.** Une phase des semaines 2 à 4 occupe l'intervalle [1, 4) en semaines écoulées
 depuis le début de la semaine 1, qui commence le lundi suivant la signature (§5.4.2,
-`schemas/etude_json/v5.dates_des_semaines`, seule source de cette origine).
+`schemas/etude_json/v6.dates_des_semaines`, seule source de cette origine).
 
 **Échelle.** La plus fine de `ECHELLES` dont le nombre de colonnes reste sous la borne : la
 semaine, puis des groupes de 2, 3 et 4 semaines, puis le mois. Le mois vaut
@@ -44,7 +44,7 @@ from app.core.constants import (
     DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
     DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
 )
-from app.schemas.etude_json.v5 import dates_des_semaines
+from app.schemas.etude_json.v6 import dates_des_semaines
 from app.services.rendus.commun import TOLERANCE, GeometrieImpossibleError, pages_necessaires
 
 

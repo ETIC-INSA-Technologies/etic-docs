@@ -35,7 +35,7 @@ def hubspot(transaction_hubspot_modifiable, contacts_hubspot):
     def _hubspot(**proprietes: str) -> list[dict[str, str]]:
         contacts_hubspot()
         return transaction_hubspot_modifiable(
-            {"amount": "", "total_signe_sans_frais": "1000", **proprietes}
+            {"amount": "", "montant_total_sans_frais": "1000", **proprietes}
         )
 
     return _hubspot
@@ -190,7 +190,7 @@ def test_les_frais_et_le_montant_sont_ecrits_dans_hubspot(
     assert "frais_saisis" not in payload
     assert payload["transaction"] == {
         "montant": 3764.71,
-        "total_signe_sans_frais": 1000.0,
+        "montant_total_sans_frais": 1000.0,
         "montant_frais_gestion": 564.71,
         "montant_eco_participation": 2200.0,
         "nombre_de_jeh": None,
@@ -246,7 +246,7 @@ def test_une_ecriture_acceptee_reste_journalisee_si_la_relecture_echoue(
 ):
     """NFR-04 : HubSpot a accepté l'écriture — sa trace ne disparaît pas avec la
     resynchronisation qui échoue ensuite."""
-    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1000"})
+    transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": "1000"})
     contacts_hubspot()
 
     async def _panne(*_args, **_kwargs):
@@ -289,7 +289,7 @@ def test_une_modification_dans_hubspot_est_reprise_telle_quelle(
     )
     transaction_hubspot(
         proprietes={
-            "total_signe_sans_frais": "5000",
+            "montant_total_sans_frais": "5000",
             "frais_de_gestion": "999",
             "eco_participation": "36.59",
             "amount": "6035.59",
@@ -342,7 +342,7 @@ def test_hubspot_qui_refuse_l_ecriture_ne_laisse_rien_dans_etic_docs(
     respx_router,
     db: Session,
 ):
-    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1000"})
+    transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": "1000"})
     contacts_hubspot()
     respx_router.route(
         method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
@@ -374,7 +374,7 @@ def test_une_propriete_inconnue_du_portail_est_un_refus_qui_renvoie_a_la_corresp
     db: Session,
 ):
     """Pas un « HubSpot ne répond pas, réessayez » : un réglage à corriger, qui le dit."""
-    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1000"})
+    transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": "1000"})
     contacts_hubspot()
     detail = (
         '[{"error":"PROPERTY_DOESNT_EXIST",'

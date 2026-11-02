@@ -39,8 +39,8 @@ from app.core.constants import (
     CONTROLE_LIGNES_PHASES,
     CONTROLE_MONTANT_LIGNES,
 )
-from app.schemas.etude_json import EtudeJsonV5, arrondir_montant
-from app.schemas.etude_json.v5 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
+from app.schemas.etude_json import EtudeJsonV6, arrondir_montant
+from app.schemas.etude_json.v6 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
 
 #: Champ du reflet (`LigneTransaction`) → propriété de la ligne dans HubSpot, sous son nom
 #: canonique (`integrations/hubspot.PROPRIETES_LIGNE`).
@@ -391,7 +391,7 @@ class LigneCible:
     ligne_id: str | None = None
 
 
-def cibles(modele: EtudeJsonV5, frais: Mapping[str, float | None]) -> list[LigneCible]:
+def cibles(modele: EtudeJsonV6, frais: Mapping[str, float | None]) -> list[LigneCible]:
     """Les lignes que la transaction doit porter (§15.41) : une par phase non optionnelle, dans
     l'ordre des numéros, puis une par frais connu (`frais` : montant par clé, `None` quand la
     transaction ne porte pas ce frais — sa ligne n'est alors pas tenue).

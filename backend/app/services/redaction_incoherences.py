@@ -394,7 +394,7 @@ _CONSIGNE_RATTACHEMENT: Final[str] = (
 #: Composantes du montant (`coherence_json.COMPOSANTES_MONTANT`), avec l'article que la phrase
 #: demande — d'où une table, et non les libellés de `libelles.CHAMPS_JSON_ETUDE`.
 _COMPOSANTES_MONTANT: Final[Mapping[str, str]] = {
-    "total_signe_sans_frais": "le montant total sans frais",
+    "montant_total_sans_frais": "le montant total sans frais",
     "montant_frais_gestion": "les frais de gestion",
     "montant_eco_participation": "l'éco-participation",
 }

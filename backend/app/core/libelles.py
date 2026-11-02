@@ -202,7 +202,7 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
 CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "transaction.montant": "Montant de la transaction",
-        "transaction.total_signe_sans_frais": "Montant total sans frais",
+        "transaction.montant_total_sans_frais": "Montant total sans frais",
         "transaction.montant_frais_gestion": "Frais de gestion",
         "transaction.montant_eco_participation": "Éco-participation",
         "transaction.nombre_de_jeh": "Nombre de JEH",
@@ -219,7 +219,7 @@ CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
 PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
     {
         "type_de_contrat": "Type de contrat",
-        "total_signe_sans_frais": "Montant total sans frais",
+        "montant_total_sans_frais": "Montant total sans frais",
         "frais_de_gestion": "Frais de gestion",
         "eco_participation": "Éco-participation",
         "nombre_de_jeh": "Nombre de JEH",

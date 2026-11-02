@@ -32,7 +32,7 @@ DEAL = "DEAL-0421"
 #: Transaction cohérente avec 30 JEH facturés à 410 € (`test_phases_livrables.py`).
 TRANSACTION = {
     "amount": "13790",
-    "total_signe_sans_frais": "12300",
+    "montant_total_sans_frais": "12300",
     "frais_de_gestion": "1360",
     "eco_participation": "130",
     "date_signature": "2026-01-07",

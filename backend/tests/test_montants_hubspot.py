@@ -31,7 +31,7 @@ EN_POURCENTAGE = {
 }
 TRANSACTION_CONCORDANTE = {
     "montant": 13790.0,
-    "total_signe_sans_frais": 12300.0,
+    "montant_total_sans_frais": 12300.0,
     "montant_frais_gestion": 1360.0,
     "montant_eco_participation": 130.0,
     "nombre_de_jeh": 30.0,
@@ -44,7 +44,7 @@ def _payload(
     regles: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
-        "schema_version": 5,
+        "schema_version": 6,
         "etude": {
             "numero": "0421",
             "hubspot_deal_id": "DEAL-0421",
@@ -91,7 +91,7 @@ def _phases(*jeh: int, prix: float = 410.0) -> list[dict[str, Any]]:
 def test_sans_regle_une_etude_ancienne_garde_les_frais_de_hubspot() -> None:
     """Un frais que la transaction porte, 0 compris, garde son montant : rien ne change en
     silence ; un frais absent prend le pourcentage par défaut."""
-    modele = _modele({"total_signe_sans_frais": 1000.0, "montant_frais_gestion": 0.0})
+    modele = _modele({"montant_total_sans_frais": 1000.0, "montant_frais_gestion": 0.0})
 
     regles = montants_hubspot.regles_effectives(modele, DEFAUTS)
 
@@ -127,7 +127,7 @@ def test_une_regle_en_montant_sans_frais_dans_hubspot_prend_le_defaut() -> None:
     retombe sur le pourcentage par défaut — sinon le montant total ne serait plus réécrit, et
     le `montant_incoherent` ouvert, irréparable par l'alignement."""
     modele = _modele(
-        {"total_signe_sans_frais": 1000.0, "montant_frais_gestion": 100.0},
+        {"montant_total_sans_frais": 1000.0, "montant_frais_gestion": 100.0},
         regles={"frais_gestion": {"mode": "montant"}, "eco_participation": {"mode": "montant"}},
     )
 
@@ -164,7 +164,7 @@ def test_une_etude_neuve_recoit_phasage_frais_par_defaut_et_montant() -> None:
 
     # 12 300 / 0,82 = 15 000 € : 2 250 € et 450 €.
     assert ecriture == {
-        "total_signe_sans_frais": 12300.0,
+        "montant_total_sans_frais": 12300.0,
         "nombre_de_jeh": 30,
         "frais_de_gestion": 2250.0,
         "eco_participation": 450.0,
@@ -178,7 +178,7 @@ def test_des_frais_en_montant_restent_ceux_de_hubspot() -> None:
     ecriture = _ecriture(modele, EN_MONTANT)
 
     assert ecriture == {
-        "total_signe_sans_frais": 14350.0,
+        "montant_total_sans_frais": 14350.0,
         "nombre_de_jeh": 35,
         "frais_de_gestion": 1360.0,
         "eco_participation": 130.0,
@@ -188,7 +188,7 @@ def test_des_frais_en_montant_restent_ceux_de_hubspot() -> None:
 
 def test_sans_phases_le_montant_total_sans_frais_est_celui_de_hubspot() -> None:
     """Rien n'est écrit du prix ni des JEH : ils ne viennent pas du phasage."""
-    modele = _modele({"total_signe_sans_frais": 1000.0})
+    modele = _modele({"montant_total_sans_frais": 1000.0})
 
     ecriture = _ecriture(modele, EN_POURCENTAGE)
 
@@ -197,7 +197,7 @@ def test_sans_phases_le_montant_total_sans_frais_est_celui_de_hubspot() -> None:
 
 def test_les_montants_saisis_remplacent_ceux_de_hubspot() -> None:
     """La fixation des frais écrit le montant qu'elle vient de saisir."""
-    modele = _modele({"total_signe_sans_frais": 1000.0, "montant_frais_gestion": 50.0})
+    modele = _modele({"montant_total_sans_frais": 1000.0, "montant_frais_gestion": 50.0})
 
     ecriture = _ecriture(
         modele, EN_MONTANT, fixes={"frais_gestion": 100.0, "eco_participation": 5.0}
@@ -227,7 +227,7 @@ def test_sans_base_rien_n_est_invente() -> None:
 #: La transaction concordante, telle que HubSpot la sert.
 PROPRIETES_CONCORDANTES = {
     "amount": "13790",
-    "total_signe_sans_frais": "12300",
+    "montant_total_sans_frais": "12300",
     "frais_de_gestion": "1360",
     "eco_participation": "130",
     "nombre_de_jeh": "30",
@@ -240,7 +240,7 @@ def test_l_ecart_reporte_prix_jeh_et_montant_du_phasage() -> None:
 
     ecart = montants_hubspot.ecart(_ecriture(modele, EN_MONTANT), PROPRIETES_CONCORDANTES)
 
-    assert ecart == {"total_signe_sans_frais": 14350.0, "nombre_de_jeh": 35, "amount": 15840.0}
+    assert ecart == {"montant_total_sans_frais": 14350.0, "nombre_de_jeh": 35, "amount": 15840.0}
 
 
 def test_l_ecart_recalcule_les_frais_en_pourcentage_sur_le_nouveau_total() -> None:
@@ -250,7 +250,7 @@ def test_l_ecart_recalcule_les_frais_en_pourcentage_sur_le_nouveau_total() -> No
 
     # 14 350 / 0,82 = 17 500 € : 2 625 € et 525 €.
     assert ecart == {
-        "total_signe_sans_frais": 14350.0,
+        "montant_total_sans_frais": 14350.0,
         "nombre_de_jeh": 35,
         "frais_de_gestion": 2625.0,
         "eco_participation": 525.0,
@@ -278,7 +278,7 @@ def _incoherence(nature: str, controles: dict[str, Any]) -> Incoherence:
 
 
 def _ligne(transaction, phases, regles) -> EtudeJson:
-    return EtudeJson(payload=_payload(transaction, phases, regles), schema_version=5)
+    return EtudeJson(payload=_payload(transaction, phases, regles), schema_version=6)
 
 
 REGLES_EN_POURCENTAGE = {
@@ -314,7 +314,7 @@ def test_le_libelle_ne_cite_pas_des_jeh_inchanges(db: Session) -> None:
     """Le JSON reflète les JEH de HubSpot : égaux à ceux du phasage, ils ne sont pas cités."""
     montant = _incoherence("montant_incoherent", {"montant_transaction": {}})
     ligne = _ligne(
-        {**TRANSACTION_CONCORDANTE, "total_signe_sans_frais": 12300.0, "montant": 14000.0},
+        {**TRANSACTION_CONCORDANTE, "montant_total_sans_frais": 12300.0, "montant": 14000.0},
         _phases(10, 20),
         REGLES_EN_MONTANT,
     )
@@ -393,7 +393,7 @@ def test_l_apercu_du_phasage_n_annonce_pas_des_jeh_inchanges() -> None:
         "montant total 14 090,00 € ; lignes de la transaction : 4 créées."
     )
     ecrites = montants_hubspot.ecart(_ecriture(modele, EN_MONTANT), PROPRIETES_CONCORDANTES)
-    assert set(ecrites) == {"total_signe_sans_frais", "amount"}
+    assert set(ecrites) == {"montant_total_sans_frais", "amount"}
 
 
 # --- De bout en bout, par la carte -----------------------------------------------------------
@@ -454,7 +454,7 @@ def test_la_carte_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
 
     assert reponse.status_code == 200, reponse.text
     assert ecritures == [
-        {"total_signe_sans_frais": "14350", "nombre_de_jeh": "35", "amount": "15840"}
+        {"montant_total_sans_frais": "14350", "nombre_de_jeh": "35", "amount": "15840"}
     ]
     assert _ouvertes(db) == set()
     assert reponse.json()["correction"] is None
@@ -463,7 +463,7 @@ def test_la_carte_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     assert len(lignes.details["lignes"]["creees"]) == 5
     assert montants.details["hubspot_avant"] == {
         "nombre_de_jeh": 30.0,
-        "total_signe_sans_frais": 12300.0,
+        "montant_total_sans_frais": 12300.0,
         "amount": 13790.0,
     }
 

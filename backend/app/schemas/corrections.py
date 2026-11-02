@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude_json import IntervenantPhase
-from app.schemas.etude_json.v5 import (
+from app.schemas.etude_json.v6 import (
     # Bornes et invariants du JSON d'étude : refusés ici, au bord, plutôt qu'à l'écriture, pour
     # que l'analyse de phasage — dont le schéma d'extraction a les mêmes bornes — refuse la même
     # saisie de la même façon.

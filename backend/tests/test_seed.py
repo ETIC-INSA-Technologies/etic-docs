@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core import natures
 from app.core.db import engine
 from app.models import EvenementAudit, Parametre, TypeDocument
-from app.services import correspondance_hubspot, etudes_json, parametres
+from app.services import etudes_json, parametres
 from seeds.seed import executer_seed
 
 
@@ -212,24 +212,7 @@ def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Sessi
         parametres.CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES,
         parametres.CLE_DUREE_RECETTE_FINALE_SEMAINES,
         parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS,
-        CLE_MONTANT_TOTAL_SANS_FRAIS,
     ]
-
-
-#: Correspondance HubSpot du montant total sans frais (§15.12) : le portail d'ETIC a renommé la
-#: propriété, le seed y pose son nom.
-CLE_MONTANT_TOTAL_SANS_FRAIS = "hubspot.propriete_transaction.total_signe_sans_frais"
-
-
-def test_le_seed_pose_le_nom_du_montant_total_sans_frais_sur_le_portail_d_etic(
-    db: Session,
-) -> None:
-    """La clé est celle de la page Correspondance HubSpot, et sa valeur le nom du portail."""
-    _seeder()
-
-    db.expire_all()
-    assert CLE_MONTANT_TOTAL_SANS_FRAIS in {e.cle for e in correspondance_hubspot.ENTREES}
-    assert db.get(Parametre, CLE_MONTANT_TOTAL_SANS_FRAIS).valeur == "montant_total_sans_frais"
 
 
 def test_adm04_le_seed_ne_seme_pas_de_secret(db: Session) -> None:

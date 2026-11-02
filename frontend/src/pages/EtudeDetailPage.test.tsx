@@ -139,7 +139,7 @@ describe("contenu d'une étude", () => {
         ...JSON_ETUDE.payload,
         transaction: {
           montant: 13790,
-          total_signe_sans_frais: 12300,
+          montant_total_sans_frais: 12300,
           montant_frais_gestion: 1360,
           montant_eco_participation: 130,
         },
@@ -169,7 +169,7 @@ describe("contenu d'une étude", () => {
         ...JSON_ETUDE.payload,
         transaction: {
           montant: 1805,
-          total_signe_sans_frais: 1800,
+          montant_total_sans_frais: 1800,
           montant_frais_gestion: 200,
           montant_eco_participation: 5,
         },

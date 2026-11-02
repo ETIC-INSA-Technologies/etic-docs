@@ -326,7 +326,7 @@ def completer(
       elle est juste, cite chacun d'eux et ne donne de JEH qu'à eux
       (`repartition_a_revoir`) — sinon, elle est à saisir. Elle est rendue telle que saisie,
       intervenants à 0 compris : la validation du JSON d'étude, seule juge à l'écriture, les
-      retire d'une répartition juste (`etude_json.v5.intervenants_ecrits`).
+      retire d'une répartition juste (`etude_json.v6.intervenants_ecrits`).
     """
     intervenants = tuple(coherence_json.identifiants_par_role(contacts)["intervenants"])
     ecarts: list[dict[str, Any]] = []
@@ -477,7 +477,7 @@ def appliquer_corrections(
     `intervenants` : ceux de l'étude. Un seul, il réalise tous les JEH (PHA-05) : une phase
     renvoyée sans répartition la reçoit ici, comme `completer` la donne à une analyse. Les
     intervenants à 0 JEH restent tels qu'envoyés : la validation du JSON les retire d'une
-    répartition juste (`etude_json.v5.intervenants_ecrits`), après ce choix — `[{A, 0}]` sur
+    répartition juste (`etude_json.v6.intervenants_ecrits`), après ce choix — `[{A, 0}]` sur
     une phase de 5 JEH n'est pas « sans répartition », c'est une somme fausse, signalée.
 
     `dates_calculees` : vrai pour le JSON d'étude, où les dates d'une phase planifiée en

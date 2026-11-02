@@ -34,7 +34,7 @@ MIGRATION_JSON = (
     Path(__file__).resolve().parents[1]
     / "alembic"
     / "versions"
-    / "0041_etude_json_v5_sans_frais_saisis.py"
+    / "0043_montant_total_sans_frais.py"
 )
 
 
@@ -200,24 +200,67 @@ def test_le_semis_du_job_5_suit_la_version_courante_du_json(controles: ModuleTyp
     assert migration.down_revision == controles.REVISION_AVANT_JSON
 
 
-def test_la_conversion_v4_v5_ne_retire_que_les_frais_saisis() -> None:
-    """§15.39 : la conversion est pure, et sa sortie se relit par le schéma courant. Les frais
-    fixés depuis la carte sont rendus à part, pour être journalisés."""
+def test_la_conversion_v5_v6_ne_renomme_que_le_montant_total_sans_frais() -> None:
+    """La conversion est pure, sa sortie se relit par le schéma courant, et l'aller-retour
+    rend le payload d'origine."""
     migration = charger_module(MIGRATION_JSON)
-    v4 = {
-        "schema_version": 4,
-        "etude": {"numero": "9001", "hubspot_deal_id": "D-1", "type_contrat": "CE", "titre": "X"},
-        "transaction": {"montant_frais_gestion": 180.0},
-        "frais_saisis": {"montant_frais_gestion": 180.0, "montant_eco_participation": None},
-    }
-
-    v5, fixes = migration.convertir_v4_v5(v4)
-
-    assert fixes == {"montant_frais_gestion": 180.0}
-    assert v5 == {
+    v5 = {
         "schema_version": 5,
-        "etude": v4["etude"],
-        "transaction": {"montant_frais_gestion": 180.0},
+        "etude": {"numero": "9001", "hubspot_deal_id": "D-1", "type_contrat": "CE", "titre": "X"},
+        "transaction": {"total_signe_sans_frais": 800.0, "montant_frais_gestion": 180.0},
     }
-    assert valider_payload(v5).transaction.montant_frais_gestion == 180.0
-    assert migration.convertir_v5_v4(v5)["schema_version"] == 4
+
+    v6 = migration.convertir_v5_v6(v5)
+
+    assert v6 == {
+        "schema_version": 6,
+        "etude": v5["etude"],
+        "transaction": {"montant_total_sans_frais": 800.0, "montant_frais_gestion": 180.0},
+    }
+    assert valider_payload(v6).transaction.montant_total_sans_frais == 800.0
+    assert migration.convertir_v6_v5(v6) == v5
+    # Un JSON sans bloc `transaction` (convention cadre) ne change que de version.
+    sans = {"schema_version": 5, "etude": v5["etude"]}
+    assert migration.convertir_v5_v6(sans) == {**sans, "schema_version": 6}
+
+
+def test_le_detail_consigne_d_une_incoherence_de_montant_est_renomme() -> None:
+    """Les épisodes clos sont relus par la rédaction : leurs composantes suivent le nom."""
+    migration = charger_module(MIGRATION_JSON)
+    details = {
+        "valeurs": {
+            "montant_transaction": {
+                "etic_docs": 1000.0,
+                "hubspot": 1200.0,
+                "composantes": {"total_signe_sans_frais": 800.0, "montant_frais_gestion": 200.0},
+            }
+        }
+    }
+
+    renommes = migration.renommer_cles(details, migration.ANCIEN, migration.NOUVEAU)
+
+    composantes = renommes["valeurs"]["montant_transaction"]["composantes"]
+    assert composantes == {"montant_total_sans_frais": 800.0, "montant_frais_gestion": 200.0}
+    assert migration.renommer_cles(None, migration.ANCIEN, migration.NOUVEAU) is None
+
+
+def test_le_chemin_consigne_par_json_divergent_est_renomme() -> None:
+    """`json_divergent` consigne le chemin, en clé et dans `champs` ; un nom qui ne fait que
+    le contenir ne change pas."""
+    migration = charger_module(MIGRATION_JSON)
+    chemin = "transaction.total_signe_sans_frais"
+    details = {
+        "numero": "9001",
+        "champs": [chemin, "transaction.montant"],
+        "valeurs": {chemin: {"etic_docs": 800.0, "hubspot": 900.0}},
+        "autre": "total_signe_sans_frais_bis",
+    }
+
+    renommes = migration.renommer_cles(details, migration.ANCIEN, migration.NOUVEAU)
+
+    assert renommes == {
+        "numero": "9001",
+        "champs": ["transaction.montant_total_sans_frais", "transaction.montant"],
+        "valeurs": {"transaction.montant_total_sans_frais": {"etic_docs": 800.0, "hubspot": 900.0}},
+        "autre": "total_signe_sans_frais_bis",
+    }

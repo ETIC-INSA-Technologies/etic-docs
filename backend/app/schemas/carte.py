@@ -33,7 +33,7 @@ from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.corrections import CorrectionsIn
 from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
-from app.schemas.etude_json import EtudeJsonV5
+from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
 from app.schemas.incoherence import ActionMet10, LigneComparaison
@@ -557,7 +557,7 @@ class EtatPhasageCarteOut(BaseModel):
     depot_possible: bool = True
 
 
-def contenu_carte_out(modele: EtudeJsonV5) -> ContenuCarteOut:
+def contenu_carte_out(modele: EtudeJsonV6) -> ContenuCarteOut:
     """Contenu servi à la carte : les blocs de provenance phasage d'un payload."""
     return ContenuCarteOut(
         synthese=SyntheseCarteOut.model_validate(modele.synthese),
@@ -571,7 +571,7 @@ def contenu_carte_out(modele: EtudeJsonV5) -> ContenuCarteOut:
 
 
 def apercu_carte_out(
-    modele: EtudeJsonV5, montants: MontantsHubSpotOut | None = None
+    modele: EtudeJsonV6, montants: MontantsHubSpotOut | None = None
 ) -> ApercuCarteOut:
     """Aperçu servi à la carte, à partir du payload projeté (PHA-06), et les montants que son
     application écrira dans HubSpot."""

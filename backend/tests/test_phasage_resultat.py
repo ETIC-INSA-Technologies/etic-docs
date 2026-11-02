@@ -20,7 +20,7 @@ from app.core.constants import ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAIS
 from app.core.errors import AppError
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.etude_json import IntervenantPhase
-from app.schemas.etude_json.v5 import intervenants_ecrits
+from app.schemas.etude_json.v6 import intervenants_ecrits
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import phasage_resultat
 from tests.phasage_exemples import (

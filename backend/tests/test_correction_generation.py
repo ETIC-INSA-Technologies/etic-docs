@@ -50,7 +50,7 @@ INTERVENANT = "C-INTERVENANT"
 
 TRANSACTION = {
     "amount": "13790",
-    "total_signe_sans_frais": "12300",
+    "montant_total_sans_frais": "12300",
     "nombre_de_jeh": "30",
     "frais_de_gestion": "1360",
     "eco_participation": "130",
@@ -431,7 +431,7 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
     ]
     assert (ligne_phase["quantity"], ligne_phase["price"]) == ("5", "410")
     assert payload["phases"][0]["hubspot_line_item_id"] in lignes_hubspot[DEAL]
-    assert payload["transaction"]["total_signe_sans_frais"] == 2050.0
+    assert payload["transaction"]["montant_total_sans_frais"] == 2050.0
     assert payload["transaction"]["nombre_de_jeh"] == 5
     (entree,) = evenements_audit(db, action=audit.ACTION_JSON_CORRECTION)
     assert entree.details["incoherences"] == ["phasage_incoherent"]
@@ -932,7 +932,7 @@ def test_gen17_l_apercu_s_ouvre_sur_un_phasage_incoherent_que_hubspot_a_contredi
     """Un avenant change le prix dans HubSpot : le JSON ne concorde plus. L'aperçu sert la
     correction et dit pourquoi la génération est refusée ; la génération le refuse."""
     transaction_hubspot(
-        proprietes={**TRANSACTION, "amount": "15840", "total_signe_sans_frais": "14350"}
+        proprietes={**TRANSACTION, "amount": "15840", "montant_total_sans_frais": "14350"}
     )
 
     apercu = _simuler(client, entetes_manage, etude, type_pc)

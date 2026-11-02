@@ -57,7 +57,7 @@ def _phase(numero: int, nb_jeh: int, **valeurs: Any) -> dict[str, Any]:
 
 def _payload(**blocs: Any) -> dict[str, Any]:
     return {
-        "schema_version": 5,
+        "schema_version": 6,
         "etude": {"numero": "0421", "hubspot_deal_id": DEAL, "type_contrat": "CE", "titre": "Site"},
         **blocs,
     }
@@ -723,7 +723,7 @@ def test_une_etude_ancienne_tire_ses_phases_de_ses_lignes(
     transaction_hubspot_modifiable(
         {
             "amount": "1479",
-            "total_signe_sans_frais": "1299",
+            "montant_total_sans_frais": "1299",
             "frais_de_gestion": "150",
             "eco_participation": "30",
             "nombre_de_jeh": "3",

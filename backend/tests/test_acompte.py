@@ -160,7 +160,7 @@ def test_gen18_un_total_signe_a_zero_rend_la_base_inconnue() -> None:
     le phasage, un total signé à 0 est une valeur, et un prix nul rend la base de l'acompte
     inconnue."""
     transaction = {
-        "total_signe_sans_frais": 0.0,
+        "montant_total_sans_frais": 0.0,
         "montant_frais_gestion": 200.0,
         "montant_eco_participation": 0.0,
     }
@@ -173,7 +173,7 @@ def test_gen18_un_total_signe_a_zero_rend_la_base_inconnue() -> None:
 
 
 def test_gen18_un_frais_inconnu_rend_la_base_inconnue() -> None:
-    transaction = {"total_signe_sans_frais": 1800.0, "montant_frais_gestion": 200.0}
+    transaction = {"montant_total_sans_frais": 1800.0, "montant_frais_gestion": 200.0}
     modele = valider_payload(_payload(transaction=transaction))
 
     assert acompte.total_ht(modele) is None
@@ -187,7 +187,7 @@ def _treize_mille(choix: dict[str, Any] | None) -> dict[str, object]:
     """Payload à 13 000 € HT frais compris, avant le phasage, avec le choix d'acompte donné."""
     return _payload(
         transaction={
-            "total_signe_sans_frais": 12000.0,
+            "montant_total_sans_frais": 12000.0,
             "montant_frais_gestion": 800.0,
             "montant_eco_participation": 200.0,
         },
@@ -273,7 +273,7 @@ def test_gen18_un_acompte_non_enregistre_est_une_donnee_manquante(balise) -> Non
 
 def test_gen18_un_total_inconnu_renvoie_a_hubspot() -> None:
     payload = _payload(
-        transaction={"total_signe_sans_frais": 1800.0}, acompte={"actif": True, "pourcentage": 30}
+        transaction={"montant_total_sans_frais": 1800.0}, acompte={"actif": True, "pourcentage": 30}
     )
 
     balise = Balise("s", "solde.montant_ht", FORMAT_BALISE_MONTANT)
@@ -315,7 +315,7 @@ def _sources(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officier
         proprietes={
             "date_de_signature": "2026-09-01",
             "amount": "13000",
-            "total_signe_sans_frais": "12000",
+            "montant_total_sans_frais": "12000",
             "frais_de_gestion": "800",
             "eco_participation": "200",
         }
@@ -451,7 +451,7 @@ def test_gen18_la_pc_demande_l_acompte_sans_date_de_signature(
     transaction_hubspot(
         proprietes={
             "amount": "13000",
-            "total_signe_sans_frais": "12000",
+            "montant_total_sans_frais": "12000",
             "frais_de_gestion": "800",
             "eco_participation": "200",
         }

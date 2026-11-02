@@ -84,7 +84,7 @@ NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
 # reecrit a chaque ecriture (MET-13), il ne peut pas diverger.
 CHAMPS_JSON_HUBSPOT: Final[tuple[str, ...]] = (
     "transaction.montant",
-    "transaction.total_signe_sans_frais",
+    "transaction.montant_total_sans_frais",
     "transaction.montant_frais_gestion",
     "transaction.montant_eco_participation",
     "transaction.nombre_de_jeh",
@@ -125,7 +125,7 @@ CONTROLES_PHASAGE: Final[tuple[str, ...]] = (
 CONTROLE_LIVRABLE_PVFR_ORPHELIN: Final[str] = "livrable_pvfr_orphelin"
 
 # Controle cite par une incoherence `montant_incoherent` (§15.37) : `transaction.montant` =
-# `total_signe_sans_frais` + frais de gestion + eco-participation, tous lus dans la transaction.
+# `montant_total_sans_frais` + frais de gestion + eco-participation, tous lus dans la transaction.
 CONTROLE_MONTANT_TRANSACTION: Final[str] = "montant_transaction"
 # Controles cites par `montant_incoherent` quand la transaction a des lignes (§15.41) : le
 # montant vaut la somme des lignes, et chaque frais la somme de ses lignes.
@@ -196,7 +196,7 @@ ISSUES_ECART: Final[tuple[str, ...]] = (ISSUE_REPARTIR, ISSUE_REVERIFIER, ISSUE_
 # le prix du JEH (PHA-04). Ici plutot que dans `coherence_json` : la redaction les cite, et
 # `coherence_json` importe deja la redaction.
 PROPRIETE_NB_JEH: Final[str] = "nombre_de_jeh"
-PROPRIETE_PRIX_TOTAL: Final[str] = "total_signe_sans_frais"
+PROPRIETE_PRIX_TOTAL: Final[str] = "montant_total_sans_frais"
 
 # Code d'erreur d'une analyse restee `en_attente` sans confrontation : HubSpot n'a pas repondu,
 # la liste d'ecarts est vide sans que rien ait ete controle (PHA-04). L'admin et la carte le

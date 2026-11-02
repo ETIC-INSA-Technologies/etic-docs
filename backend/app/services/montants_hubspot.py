@@ -61,7 +61,7 @@ from app.core.errors import AppError
 from app.core.typographie import montant_francais
 from app.integrations.hubspot import HubSpotClient
 from app.models import EtudeJson, Incoherence
-from app.schemas.etude_json import EtudeJsonV5, RegleFrais, Transaction
+from app.schemas.etude_json import EtudeJsonV6, RegleFrais, Transaction
 from app.services import audit, coherence_json, etudes, etudes_json, lignes_hubspot, parametres
 from app.services.acompte import prix_sans_frais
 
@@ -113,7 +113,7 @@ class RegleEffective:
 
 
 def regles_effectives(
-    modele: EtudeJsonV5, defauts: Mapping[str, float]
+    modele: EtudeJsonV6, defauts: Mapping[str, float]
 ) -> dict[str, RegleEffective]:
     """Règle effective de chaque frais, par clé, et sa provenance (§15.39).
 
@@ -140,7 +140,7 @@ def regles_effectives(
 
 
 def regles_etude(
-    db: Session, modele: EtudeJsonV5, *, lus: parametres.Lus = None
+    db: Session, modele: EtudeJsonV6, *, lus: parametres.Lus = None
 ) -> dict[str, RegleFrais]:
     """Règles effectives des frais, avec les défauts des Paramètres relus en base (ou `lus`)."""
     effectives = regles_effectives(modele, pourcentages_defauts(db, lus=lus))
@@ -174,7 +174,7 @@ class MontantsCibles:
 
 
 def montants_cibles(
-    modele: EtudeJsonV5,
+    modele: EtudeJsonV6,
     regles: Mapping[str, RegleFrais],
     *,
     fixes: Mapping[str, float] | None = None,
@@ -233,7 +233,7 @@ class Cible:
 
 
 def cible(
-    modele: EtudeJsonV5,
+    modele: EtudeJsonV6,
     regles: Mapping[str, RegleFrais],
     *,
     fixes: Mapping[str, float] | None = None,
@@ -248,7 +248,7 @@ def cible(
     )
 
 
-def _plan(cible_: Cible, modele: EtudeJsonV5) -> lignes_hubspot.PlanLignes:
+def _plan(cible_: Cible, modele: EtudeJsonV6) -> lignes_hubspot.PlanLignes:
     """Ce que l'écriture fera des lignes, d'après leur reflet dans le JSON (dernière
     synchronisation)."""
     return lignes_hubspot.planifier(cible_.lignes, [ligne.model_dump() for ligne in modele.lignes])
@@ -326,7 +326,7 @@ def rediger(ecrites: Mapping[str, float]) -> str | None:
     return ", ".join(termes) or None
 
 
-def _annonce(modele: EtudeJsonV5, regles: Mapping[str, RegleFrais]) -> str | None:
+def _annonce(modele: EtudeJsonV6, regles: Mapping[str, RegleFrais]) -> str | None:
     """Ce qu'écrire la cible de `modele` changera dans HubSpot, en clair — propriétés, puis
     lignes ; `None` si rien ne change. Lu sans appel à HubSpot, dans les reflets du JSON."""
     cible_ = cible(modele, regles)
@@ -337,7 +337,7 @@ def _annonce(modele: EtudeJsonV5, regles: Mapping[str, RegleFrais]) -> str | Non
     return " ; ".join(texte for texte in textes if texte) or None
 
 
-def message_montants(modele: EtudeJsonV5, regles: Mapping[str, RegleFrais]) -> str | None:
+def message_montants(modele: EtudeJsonV6, regles: Mapping[str, RegleFrais]) -> str | None:
     """Ce que l'application d'un phasage, dont `modele` est le payload projeté, écrira dans
     HubSpot — `None` si rien ne change. Les blocs `transaction` et `lignes` reflètent HubSpot
     à la dernière synchronisation : des lignes que le phasage remplace y sont annoncées

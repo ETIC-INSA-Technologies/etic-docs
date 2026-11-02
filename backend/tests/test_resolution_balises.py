@@ -82,7 +82,7 @@ def _payload(**remplacements: object) -> dict[str, object]:
         "dates": {"signature": "2026-09-01", "fin_etude": "2026-12-15"},
         "transaction": {
             "montant": 1805.0,
-            "total_signe_sans_frais": 1800.0,
+            "montant_total_sans_frais": 1800.0,
             "montant_frais_gestion": 200.0,
             "montant_eco_participation": 5.0,
         },
@@ -287,7 +287,7 @@ def test_gen02_le_format_texte_rend_un_libelle_jamais_un_code_stocke() -> None:
 
 def test_gen02_le_format_montant_rend_des_euros_lisibles() -> None:
     """`1800.0` n'a rien à faire dans une convention : le montant est en euros, en français."""
-    assert valeur("transaction.total_signe_sans_frais", FORMAT_BALISE_MONTANT) == "1 800,00 €"
+    assert valeur("transaction.montant_total_sans_frais", FORMAT_BALISE_MONTANT) == "1 800,00 €"
     assert valeur("transaction.montant_eco_participation", FORMAT_BALISE_MONTANT) == "5,00 €"
     assert valeur("totaux.prix_total", FORMAT_BALISE_MONTANT) == "4 000,00 €"
 

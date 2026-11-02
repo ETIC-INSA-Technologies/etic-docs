@@ -192,7 +192,7 @@ def test_les_montants_et_les_dates_viennent_de_la_transaction(
     transaction_hubspot(
         proprietes={
             "amount": "13790",
-            "total_signe_sans_frais": "12300",
+            "montant_total_sans_frais": "12300",
             "frais_de_gestion": "1360",
             "eco_participation": "130.0",
             "nombre_de_jeh": "30",
@@ -207,7 +207,7 @@ def test_les_montants_et_les_dates_viennent_de_la_transaction(
     # Les JEH aussi : ce qui annonce une écriture des montants les lit dans ce reflet (§15.39).
     assert payload["transaction"] == {
         "montant": 13790.0,
-        "total_signe_sans_frais": 12300.0,
+        "montant_total_sans_frais": 12300.0,
         "montant_frais_gestion": 1360.0,
         "montant_eco_participation": 130.0,
         "nombre_de_jeh": 30.0,
@@ -251,7 +251,7 @@ def test_une_propriete_vide_ou_illisible_laisse_le_champ_vide(
     payload = reponse.json()["payload"]
     assert payload["transaction"] == {
         "montant": None,
-        "total_signe_sans_frais": None,
+        "montant_total_sans_frais": None,
         "montant_frais_gestion": None,
         "montant_eco_participation": None,
         "nombre_de_jeh": None,
@@ -577,7 +577,7 @@ def test_sans_frais_dans_la_transaction_aucun_defaut_ne_s_applique(
     """Rien n'est inventé : les pourcentages par défaut ne font que pré-remplir la saisie de la
     carte, et c'est la génération qui refusera la donnée manquante (GEN-04)."""
     etude = _preparer(client, entetes_manage, make_etude)
-    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1000"})
+    transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": "1000"})
     contacts_hubspot()
 
     payload = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
@@ -592,7 +592,7 @@ def test_un_frais_de_la_transaction_n_entraine_pas_l_autre(
     """Un seul frais renseigné : l'autre reste vide, sans pourcentage calculé à sa place."""
     etude = _preparer(client, entetes_manage, make_etude)
     transaction_hubspot(
-        proprietes={"amount": "", "total_signe_sans_frais": "1000", "frais_de_gestion": "150"}
+        proprietes={"amount": "", "montant_total_sans_frais": "1000", "frais_de_gestion": "150"}
     )
     contacts_hubspot()
 
@@ -609,7 +609,7 @@ def test_des_frais_negocies_a_zero_ne_sont_pas_remplaces_par_le_defaut(
     frais de gestion porte `0`, un montant négocié, que le défaut ne doit pas écraser."""
     etude = _preparer(client, entetes_manage, make_etude)
     transaction_hubspot(
-        proprietes={"amount": "", "total_signe_sans_frais": "1000", "frais_de_gestion": "0"}
+        proprietes={"amount": "", "montant_total_sans_frais": "1000", "frais_de_gestion": "0"}
     )
     contacts_hubspot()
 
@@ -627,7 +627,7 @@ def test_un_montant_hubspot_illisible_reste_vide(
 
     etude = _preparer(client, entetes_manage, make_etude)
     transaction_hubspot(
-        proprietes={"amount": "", "total_signe_sans_frais": "900", "frais_de_gestion": "n/a"}
+        proprietes={"amount": "", "montant_total_sans_frais": "900", "frais_de_gestion": "n/a"}
     )
     contacts_hubspot()
 
@@ -647,7 +647,7 @@ def test_une_correction_de_montant_est_reprise_a_la_resynchronisation(
     transaction_hubspot(
         proprietes={
             "amount": "",
-            "total_signe_sans_frais": "900",
+            "montant_total_sans_frais": "900",
             "frais_de_gestion": "100",
             "eco_participation": "0",
         }
@@ -667,7 +667,7 @@ def test_une_correction_de_montant_est_reprise_a_la_resynchronisation(
 
     assert reprise["transaction"] == {
         "montant": None,
-        "total_signe_sans_frais": 900.0,
+        "montant_total_sans_frais": 900.0,
         "montant_frais_gestion": 100.0,
         "montant_eco_participation": 0.0,
         "nombre_de_jeh": None,
@@ -680,7 +680,7 @@ def test_le_json_n_accepte_plus_de_frais_propres_a_etic_docs(
     """§15.39 : le bloc `frais_saisis` a disparu avec la version 5 — une édition qui le porte
     encore est refusée, au lieu d'être silencieusement perdue."""
     etude = _preparer(client, entetes_manage, make_etude)
-    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1000"})
+    transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": "1000"})
     contacts_hubspot()
     lu = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
 
@@ -738,7 +738,7 @@ def test_15_37_un_montant_qui_ne_vaut_pas_total_et_frais_ouvre_une_incoherence(
         ({**MONTANTS_CONCORDANTS, "amount": "13790.01"}, True),
         # Une convention cadre n'a pas de montant : rien à comparer.
         ({**MONTANTS_CONCORDANTS, "amount": ""}, False),
-        ({**MONTANTS_CONCORDANTS, "total_signe_sans_frais": ""}, False),
+        ({**MONTANTS_CONCORDANTS, "montant_total_sans_frais": ""}, False),
     ],
 )
 def test_15_37_tolerance_et_montant_absent(

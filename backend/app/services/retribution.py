@@ -26,7 +26,7 @@ from app.core.constants import (
 )
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
 from app.core.taux import en_fraction, en_pourcent
-from app.schemas.etude_json import EtudeJsonV5
+from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.retribution import FenetreRetributionOut, TauxRetributionOut
 from app.services import etudes_json, synchronisation_action
 
@@ -40,7 +40,7 @@ def taux_inhabituel(taux_pourcent: int) -> bool:
     )
 
 
-def fenetre_out(etude_id: int, modele: EtudeJsonV5) -> FenetreRetributionOut:
+def fenetre_out(etude_id: int, modele: EtudeJsonV6) -> FenetreRetributionOut:
     """La fenêtre de GEN-08 : un contrôle par intervenant, pré-rempli avec les taux enregistrés.
 
     L'ordre est celui du bloc Personnes, donc celui de HubSpot : la fenêtre ne réordonne rien,
@@ -72,7 +72,7 @@ def fenetre_out(etude_id: int, modele: EtudeJsonV5) -> FenetreRetributionOut:
 
 async def lire(
     db: Session, *, etude_id: int, principal: Principal, request: Any = None
-) -> EtudeJsonV5:
+) -> EtudeJsonV6:
     """Taux de l'étude après resynchronisation (MET-10) : les intervenants sont ceux du CRM."""
     resynchronisation = await synchronisation_action.resynchroniser_avant(
         db,
@@ -92,7 +92,7 @@ async def confirmer(
     confirmation: bool,
     principal: Principal,
     request: Any = None,
-) -> EtudeJsonV5:
+) -> EtudeJsonV6:
     """Écrit dans le JSON d'étude les taux confirmés (GEN-08) et les journalise.
 
     C'est l'une des **quatre seules voies** d'écriture du JSON hors de l'admin (MET-17), avec la
@@ -160,7 +160,7 @@ def _ecrire(
     demandes: Mapping[str, int],
     principal: Principal,
     request: Any,
-) -> EtudeJsonV5:
+) -> EtudeJsonV6:
     inhabituels = sorted(
         contact for contact, pourcent in demandes.items() if taux_inhabituel(pourcent)
     )

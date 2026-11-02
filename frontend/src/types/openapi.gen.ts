@@ -2738,7 +2738,7 @@ export interface components {
          *     confirmé.
          */
         ApercuOut: {
-            json_etude: components["schemas"]["EtudeJsonV5"];
+            json_etude: components["schemas"]["EtudeJsonV6"];
         };
         /**
          * ApercuSignatureOut
@@ -4121,7 +4121,7 @@ export interface components {
          *
          *     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
          *     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-         *     détails métier (MET-07). Le typer en `EtudeJsonV5` ferait rejeter la requête par
+         *     détails métier (MET-07). Le typer en `EtudeJsonV6` ferait rejeter la requête par
          *     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
          *     l'utilisateur du message explicite exigé par MET-07.
          *
@@ -4149,7 +4149,7 @@ export interface components {
          * EtudeJsonOut
          * @description JSON d'étude servi par l'API (ADM-05).
          *
-         *     `payload` est typé `EtudeJsonV5` — pas `dict` — pour que le front reçoive la structure
+         *     `payload` est typé `EtudeJsonV6` — pas `dict` — pour que le front reçoive la structure
          *     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
          *     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
          *     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -4158,7 +4158,7 @@ export interface components {
             /** Etude Id */
             etude_id: number;
             fraicheur: components["schemas"]["FraicheurOut"];
-            payload: components["schemas"]["EtudeJsonV5"];
+            payload: components["schemas"]["EtudeJsonV6"];
             /** Schema Version */
             schema_version: number;
             /**
@@ -4168,10 +4168,10 @@ export interface components {
             updated_at: string;
         };
         /**
-         * EtudeJsonV5
-         * @description JSON d'étude, version 5 — source de vérité de suivi de l'étude (cahier §5.4).
+         * EtudeJsonV6
+         * @description JSON d'étude, version 6 — source de vérité de suivi de l'étude (cahier §5.4).
          */
-        EtudeJsonV5: {
+        EtudeJsonV6: {
             acompte?: components["schemas"]["Acompte"] | null;
             dates?: components["schemas"]["Dates"];
             /** Elements Client */
@@ -4188,10 +4188,10 @@ export interface components {
             regles_frais?: components["schemas"]["ReglesFrais"] | null;
             /**
              * Schema Version
-             * @default 5
+             * @default 6
              * @constant
              */
-            schema_version: 5;
+            schema_version: 6;
             sync?: components["schemas"]["SyncMeta"] | null;
             synthese?: components["schemas"]["Synthese"];
             totaux?: components["schemas"]["Totaux"];
@@ -5794,7 +5794,7 @@ export interface components {
         SimulationEditionJsonOut: {
             /** Incoherences Prevues */
             incoherences_prevues?: components["schemas"]["IncoherencePrevue"][];
-            payload: components["schemas"]["EtudeJsonV5"];
+            payload: components["schemas"]["EtudeJsonV6"];
             /** Sources Indisponibles */
             sources_indisponibles?: string[];
         };
@@ -6098,10 +6098,10 @@ export interface components {
             montant_eco_participation?: number | null;
             /** Montant Frais Gestion */
             montant_frais_gestion?: number | null;
+            /** Montant Total Sans Frais */
+            montant_total_sans_frais?: number | null;
             /** Nombre De Jeh */
             nombre_de_jeh?: number | null;
-            /** Total Signe Sans Frais */
-            total_signe_sans_frais?: number | null;
         };
         /**
          * TransactionHubSpot

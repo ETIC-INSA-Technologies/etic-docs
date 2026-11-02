@@ -67,10 +67,10 @@ logger = logging.getLogger(__name__)
 
 #: Champ du bloc `transaction` → propriété HubSpot de la transaction (montants en euros).
 #: Relevé du portail du 2026-09-23, vérifié sur huit transactions :
-#: `amount = total_signe_sans_frais + frais_de_gestion + eco_participation`.
+#: `amount = montant_total_sans_frais + frais_de_gestion + eco_participation`.
 PROPRIETES_MONTANTS: Final[dict[str, str]] = {
     "montant": "amount",
-    "total_signe_sans_frais": "total_signe_sans_frais",
+    "montant_total_sans_frais": "montant_total_sans_frais",
     "montant_frais_gestion": "frais_de_gestion",
     "montant_eco_participation": "eco_participation",
 }
@@ -99,7 +99,7 @@ PROPRIETES_DATES: Final[dict[str, str]] = {
 }
 
 # `PROPRIETE_NB_JEH` (nombre de JEH vendus) et `PROPRIETE_PRIX_TOTAL` (prix des phases,
-# `total_signe_sans_frais` et non `amount`, qui y ajoute les frais : décision du 2026-09-23)
+# `montant_total_sans_frais` et non `amount`, qui y ajoute les frais : décision du 2026-09-23)
 # vivent dans `core/constants.py` : la rédaction des écarts les cite aussi.
 
 #: Écart toléré **par JEH** entre le prix des phases et le total signé (§5.6, §15.39) : le
@@ -741,7 +741,7 @@ def constats_livrables(
 
 
 #: Champs du bloc `transaction` dont `montant` est la somme (`PROPRIETES_MONTANTS`).
-COMPOSANTES_MONTANT: Final[tuple[str, ...]] = ("total_signe_sans_frais", *CHAMPS_FRAIS)
+COMPOSANTES_MONTANT: Final[tuple[str, ...]] = ("montant_total_sans_frais", *CHAMPS_FRAIS)
 
 
 def montant_recompose(composantes: Iterable[float | None]) -> float | None:
@@ -770,7 +770,7 @@ def controles_montant_en_echec(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def _controle_recomposition(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Contrôle `montant_transaction` : `transaction.montant` doit valoir, au centime,
-    `total_signe_sans_frais` + frais de gestion + éco-participation.
+    `montant_total_sans_frais` + frais de gestion + éco-participation.
 
     La relation est celle du portail (`PROPRIETES_MONTANTS`). Les quatre montants viennent de
     HubSpot (§15.39) : ETIC Docs les y écrit ensemble (`services/montants_hubspot.py`), et ce

@@ -463,7 +463,7 @@ def test_sans_total_connu_tva_et_ttc_sont_manquants() -> None:
     sans_total = contexte(
         payload=_payload(
             phases=[],
-            transaction={"montant": None, "total_signe_sans_frais": None},
+            transaction={"montant": None, "montant_total_sans_frais": None},
         )
     )
     manquante = manque("etude.montant_ttc", FORMAT_BALISE_MONTANT, contexte=sans_total)

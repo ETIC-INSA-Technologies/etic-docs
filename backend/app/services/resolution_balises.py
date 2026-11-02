@@ -162,7 +162,7 @@ from app.core.typographie import (
 )
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
 from app.schemas.contexte import ContactHubSpot, ContexteEtude, ContexteIntervenant, Officier
-from app.schemas.etude_json import ElementClient, EtudeJsonV5, Livrable, Phase
+from app.schemas.etude_json import ElementClient, EtudeJsonV6, Livrable, Phase
 from app.services import roles_hubspot, type_client
 from app.services.acompte import MontantsAcompte, MontantsEtude, montants_etude
 from app.services.acompte import montants as montants_acompte
@@ -1597,10 +1597,10 @@ CHAMPS: Final[dict[str, _Champ]] = {
         ORIGINE_DONNEE_HUBSPOT,
         _montant_transaction("montant", _MONTANT_ABSENT),
     ),
-    "transaction.total_signe_sans_frais": _montant_champ(
+    "transaction.montant_total_sans_frais": _montant_champ(
         "Montant total sans frais",
         ORIGINE_DONNEE_HUBSPOT,
-        _montant_transaction("total_signe_sans_frais", _MONTANT_ABSENT),
+        _montant_transaction("montant_total_sans_frais", _MONTANT_ABSENT),
     ),
     "transaction.montant_frais_gestion": _montant_champ(
         "Frais de gestion",
@@ -1876,7 +1876,7 @@ def _prix_phase(phase: Any) -> Any:
 # son numéro L<n>, sa position dans la liste — qu'un livrable seul ne connaît pas.
 
 
-def livrables_numerotes(modele: EtudeJsonV5) -> list[ContexteLivrable]:
+def livrables_numerotes(modele: EtudeJsonV6) -> list[ContexteLivrable]:
     """Les livrables du JSON d'étude, chacun avec son numéro L<n> : sa position dans la liste,
     à partir de 1 (MET-20). La seule numérotation des livrables : la résolution, la fenêtre de
     génération et la désignation d'un livrable la partagent.
