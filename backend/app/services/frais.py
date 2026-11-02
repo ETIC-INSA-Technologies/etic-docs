@@ -104,17 +104,20 @@ async def fixer(
     request: Any = None,
 ) -> EtudeJsonV5:
     """Enregistre la saisie comme règle des frais, écrit dans HubSpot les montants qu'elle
-    donne (`montants_hubspot.proprietes_cibles`), resynchronise et journalise (NFR-04).
+    donne et les lignes de frais (`montants_hubspot.cible`, §15.41), resynchronise et
+    journalise (NFR-04).
 
     La règle est écrite dans la transaction de la base qui précède l'écriture dans HubSpot, et
-    validée avec son audit une fois HubSpot écrit : une panne de HubSpot ne laisse ni règle ni
-    montant. Seul le bloc `regles_frais` change (`etudes_json.appliquer_regles_frais`) : la
-    resynchronisation qui suit l'écriture dans HubSpot le reprend de la ligne, et sans
-    changement dans HubSpot, le JSON est déjà à jour.
+    validée avec le premier audit de `montants_hubspot.envoyer` — celui des lignes, ou à défaut
+    des montants : une panne de HubSpot avant ou pendant l'écriture des lignes ne laisse pas de
+    règle ; après, la règle reste avec les lignes écrites. Seul le bloc `regles_frais` change
+    (`etudes_json.appliquer_regles_frais`) : la resynchronisation qui suit l'écriture dans
+    HubSpot le reprend de la ligne, et sans changement dans HubSpot, le JSON est déjà à jour.
 
     Refus : `502` / `409` de MET-10 ; `422` de `regles_saisies` ; `502` si HubSpot refuse
-    l'écriture — rien n'est alors écrit. La resynchronisation qui précède un refus est validée,
-    comme pour la rétribution : elle n'a rien de faux.
+    l'écriture — rien n'est alors écrit, sauf des lignes déjà passées (voir plus haut). La
+    resynchronisation qui précède un refus est validée, comme pour la rétribution : elle n'a
+    rien de faux.
     """
     client = HubSpotClient()
     resynchronisation = await synchronisation_action.resynchroniser_avant(
@@ -143,9 +146,7 @@ async def fixer(
         db,
         client,
         etude_id=etude_id,
-        proprietes=montants_hubspot.proprietes_cibles(
-            montants_hubspot.montants_cibles(modele, regles, fixes=fixes)
-        ),
+        cible=montants_hubspot.cible(modele, regles, fixes=fixes),
         action=audit.ACTION_FRAIS_FIXATION,
         # « 15 % » et « 182,93 € » ne disent pas la même intention : la saisie est gardée.
         details={"saisies": {nom: saisie.model_dump() for nom, saisie in saisies.items()}},

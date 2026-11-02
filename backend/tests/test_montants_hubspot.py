@@ -305,7 +305,8 @@ def test_le_libelle_dit_tout_ce_qui_part_dans_hubspot(db: Session) -> None:
 
     assert _espaces(libelle) == (
         "Écrire dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
-        "frais de gestion 2 625,00 €, éco-participation 525,00 €, montant total 17 500,00 €"
+        "frais de gestion 2 625,00 €, éco-participation 525,00 €, montant total 17 500,00 € ; "
+        "lignes de la transaction : 5 créées"
     )
 
 
@@ -320,7 +321,9 @@ def test_le_libelle_ne_cite_pas_des_jeh_inchanges(db: Session) -> None:
 
     libelle = montants_hubspot.libelle_alignement(db, ligne, [montant])
 
-    assert _espaces(libelle) == "Écrire dans HubSpot : montant total 13 790,00 €"
+    assert _espaces(libelle) == (
+        "Écrire dans HubSpot : montant total 13 790,00 € ; lignes de la transaction : 4 créées"
+    )
 
 
 def test_le_libelle_cite_les_jeh_qui_partiront_sans_ecart_consigne(db: Session) -> None:
@@ -336,7 +339,8 @@ def test_le_libelle_cite_les_jeh_qui_partiront_sans_ecart_consigne(db: Session) 
     libelle = montants_hubspot.libelle_alignement(db, ligne, [montant])
 
     assert _espaces(libelle) == (
-        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790,00 €"
+        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790,00 € ; "
+        "lignes de la transaction : 4 créées"
     )
 
 
@@ -350,7 +354,8 @@ def test_un_json_sans_reflet_des_jeh_les_annonce(db: Session) -> None:
     libelle = montants_hubspot.libelle_alignement(db, ligne, [montant])
 
     assert _espaces(libelle) == (
-        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790,00 €"
+        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790,00 € ; "
+        "lignes de la transaction : 4 créées"
     )
 
 
@@ -372,7 +377,7 @@ def test_l_apercu_du_phasage_annonce_ce_qui_change_dans_hubspot() -> None:
 
     assert _espaces(message) == (
         "Écrit aussi dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
-        "montant total 15 840,00 €."
+        "montant total 15 840,00 € ; lignes de la transaction : 5 créées."
     )
 
 
@@ -385,7 +390,7 @@ def test_l_apercu_du_phasage_n_annonce_pas_des_jeh_inchanges() -> None:
 
     assert _espaces(message) == (
         "Écrit aussi dans HubSpot : montant total sans frais 12 600,00 €, "
-        "montant total 14 090,00 €."
+        "montant total 14 090,00 € ; lignes de la transaction : 4 créées."
     )
     ecrites = montants_hubspot.ecart(_ecriture(modele, EN_MONTANT), PROPRIETES_CONCORDANTES)
     assert set(ecrites) == {"total_signe_sans_frais", "amount"}
@@ -438,7 +443,7 @@ def test_la_carte_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     ).json()
     assert _espaces(contexte["correction"]["libelle"]) == (
         "Écrire dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
-        "montant total 15 840,00 €"
+        "montant total 15 840,00 € ; lignes de la transaction : 5 créées"
     )
 
     reponse = requete_carte(
@@ -453,8 +458,10 @@ def test_la_carte_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     ]
     assert _ouvertes(db) == set()
     assert reponse.json()["correction"] is None
-    (entree,) = evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS)
-    assert entree.details["hubspot_avant"] == {
+    # Deux entrées : les lignes, validées dès leur écriture, puis les montants.
+    lignes, montants = evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS)
+    assert len(lignes.details["lignes"]["creees"]) == 5
+    assert montants.details["hubspot_avant"] == {
         "nombre_de_jeh": 30.0,
         "total_signe_sans_frais": 12300.0,
         "amount": 13790.0,
@@ -481,9 +488,9 @@ def test_un_montant_faux_dans_hubspot_se_recalcule_depuis_la_carte(
     contexte = requete_carte(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
     ).json()
-    assert (
-        _espaces(contexte["correction"]["libelle"])
-        == "Écrire dans HubSpot : montant total 13 790,00 €"
+    # Sans phase, pas de ligne à tenir (§15.41) : seul le montant part.
+    assert _espaces(contexte["correction"]["libelle"]) == (
+        "Écrire dans HubSpot : montant total 13 790,00 €"
     )
 
     reponse = requete_carte(

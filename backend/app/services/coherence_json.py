@@ -59,7 +59,7 @@ from app.core.constants import (
 from app.integrations.hubspot import ContactAssocie
 from app.models import Etude
 from app.schemas.etude_json import DateISO, arrondir_montant
-from app.services import roles_hubspot
+from app.services import lignes_hubspot, roles_hubspot
 from app.services.incoherences import Constat
 from app.services.redaction_incoherences import SANS_OBJET, phrase_repartition
 
@@ -382,6 +382,8 @@ def _champs_divergents(
                 "etic_docs": sorted(actuels),
                 "hubspot": sorted(attendus),
             }
+    # Une phase vendue a sa ligne pour référence (§15.41), que le payload reflète lui-même.
+    divergents.update(lignes_hubspot.divergences(payload))
     return divergents
 
 
@@ -563,7 +565,7 @@ def constats(
         etude,
         {
             **controles_phasage_en_echec(payload, proprietes, contacts),
-            **controles_rattachement_en_echec(payload),
+            **_controles_internes(payload),
         },
     )
     if phasage is not None:
@@ -588,13 +590,20 @@ def _constat(nature: str, etude: Etude, controles: Mapping[str, Any]) -> Constat
     )
 
 
+def _controles_internes(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Contrôles `phasage_incoherent` internes au payload, en échec : rattachement à une phase
+    (`controles_rattachement_en_echec`), phases face à leurs lignes reflétées
+    (`lignes_hubspot.controles_phasage`)."""
+    return {**controles_rattachement_en_echec(payload), **lignes_hubspot.controles_phasage(payload)}
+
+
 def constat_rattachement(payload: Mapping[str, Any], *, etude: Etude) -> Constat | None:
-    """`phasage_incoherent` des seuls contrôles internes du rattachement à une phase
-    (`controles_rattachement_en_echec`), `None` s'ils passent.
+    """`phasage_incoherent` des seuls contrôles internes au payload (`_controles_internes`),
+    `None` s'ils passent.
 
     Pour une écriture qui n'a pas pu relire la transaction (`etudes_json._lire_pour_coherence`) :
     les contrôles avec HubSpot sont sautés, ceux-là ne dépendent que du payload."""
-    return _constat(INCOHERENCE_PHASAGE_INCOHERENT, etude, controles_rattachement_en_echec(payload))
+    return _constat(INCOHERENCE_PHASAGE_INCOHERENT, etude, _controles_internes(payload))
 
 
 def constats_sans_hubspot(payload: Mapping[str, Any], *, etude: Etude) -> list[Constat]:
@@ -750,6 +759,16 @@ def egal_au_centime(a: float | None, b: float | None) -> bool:
 
 
 def controles_montant_en_echec(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Contrôles de `montant_incoherent` : la recomposition du montant
+    (`_controle_recomposition`), et, quand la transaction a des lignes, le montant et les frais
+    face à leurs lignes (`lignes_hubspot.controles_montant`, §15.41)."""
+    return {
+        **_controle_recomposition(payload),
+        **lignes_hubspot.controles_montant(payload, FRAIS),
+    }
+
+
+def _controle_recomposition(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Contrôle `montant_transaction` : `transaction.montant` doit valoir, au centime,
     `total_signe_sans_frais` + frais de gestion + éco-participation.
 

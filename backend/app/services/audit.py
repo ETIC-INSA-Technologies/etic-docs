@@ -88,6 +88,8 @@ ACTION_JSON_EDITION: Final[str] = "json.edition"
 ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
 #: Phases ou livrables corrigés dans la fenêtre de génération (GEN-17).
 ACTION_JSON_CORRECTION: Final[str] = "json.correction"
+#: Lignes et montants des phases corrigées écrits dans HubSpot (GEN-17, §15.41).
+ACTION_CORRECTION_HUBSPOT: Final[str] = "json.correction_hubspot"
 ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
 #: Suppression d'un type de document que plus aucun document n'utilise (ADM-03).
 ACTION_TYPE_SUPPRESSION: Final[str] = "type.suppression"
@@ -155,6 +157,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_JSON_EDITION,
     ACTION_JSON_RESYNCHRONISATION,
     ACTION_JSON_CORRECTION,
+    ACTION_CORRECTION_HUBSPOT,
     ACTION_TYPE_MODIFICATION,
     ACTION_TYPE_SUPPRESSION,
     ACTION_BALISE_CREATION,

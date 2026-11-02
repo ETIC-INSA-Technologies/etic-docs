@@ -97,10 +97,11 @@ def test_sans_reglage_les_noms_d_etic_sont_en_vigueur(client, entetes_manage) ->
     assert {entree["categorie"] for entree in entrees.values()} == {
         "propriete_transaction",
         "propriete_contact",
+        "propriete_ligne",
         "type_contrat",
         "association",
     }
-    assert len(entrees) == 9 + 6 + 3 + 4
+    assert len(entrees) == 9 + 6 + 3 + 3 + 4
     assert reponse.json()["avertissements"] == []
 
 

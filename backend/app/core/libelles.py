@@ -233,6 +233,9 @@ PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
         "date_of_birth": "Date de naissance",
         "nationalite": "Nationalité",
         "n__de_securite_social": "Numéro de sécurité sociale",
+        "numero_de_phase": "Numéro de phase",
+        "semaine_de_debut": "Semaine de début",
+        "semaines": "Nombre de semaines",
     }
 )
 
@@ -245,6 +248,7 @@ CONTROLES_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
         "prix_total": "Prix total",
         "livrable_sans_phase": "Phase des livrables",
         "element_client_sans_phase": "Phases des éléments à fournir par le client",
+        "lignes_phases": "Lignes de la transaction",
     }
 )
 
@@ -361,6 +365,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "json.edition": "Édition du JSON d'étude",
         "json.resynchronisation": "Resynchronisation du JSON",
         "json.correction": "Correction des phases et des livrables",
+        "json.correction_hubspot": "Phases corrigées écrites dans HubSpot",
         "type.modification": "Modification du référentiel",
         "type.suppression": "Suppression d'un type de document",
         "balise.creation": "Création d'une balise",

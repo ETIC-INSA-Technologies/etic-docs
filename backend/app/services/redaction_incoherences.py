@@ -25,9 +25,12 @@ from typing import Any, Final
 from app.core import libelles
 from app.core.constants import (
     CONTROLE_ELEMENT_CLIENT_SANS_PHASE,
+    CONTROLE_FRAIS_LIGNES,
     CONTROLE_INTERVENANT_NON_ASSOCIE,
+    CONTROLE_LIGNES_PHASES,
     CONTROLE_LIVRABLE_PVFR_ORPHELIN,
     CONTROLE_LIVRABLE_SANS_PHASE,
+    CONTROLE_MONTANT_LIGNES,
     CONTROLE_MONTANT_TRANSACTION,
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
@@ -313,6 +316,8 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
             constats.append(_livrables_sans_phase(paire.get("livrables")))
         elif controle == CONTROLE_ELEMENT_CLIENT_SANS_PHASE:
             constats.append(_elements_client_sans_phase(paire.get("elements_client")))
+        elif controle == CONTROLE_LIGNES_PHASES:
+            constats.extend(_lignes_phases(paire))
         elif controle in _PROPRIETE_DU_TOTAL:
             a_corriger.append(_propriete(_PROPRIETE_DU_TOTAL[controle]))
             if paire:
@@ -320,10 +325,12 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
                 comparaison.append(_ligne(libelle, *totaux))
             else:
                 sans_valeurs.append(libelle)
+    if CONTROLE_LIGNES_PHASES in controles:
+        a_corriger.append("les lignes")
     actions = []
     if a_corriger:
         # Le phasage fait foi (§15.39) : un écart est une saisie à la main dans HubSpot, que la
-        # carte répare en y écrivant les montants du phasage (`montants_hubspot`).
+        # carte répare en y écrivant les montants et les lignes du phasage (`montants_hubspot`).
         actions.append(
             f"réécrivez {_et(a_corriger)} de la transaction depuis la carte (« Écrire dans "
             "HubSpot »)"
@@ -346,6 +353,31 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
     if rattachement:
         consignes.append(_CONSIGNE_RATTACHEMENT)
     return Redaction(comparaison, " ".join([*constats, *_sans_valeurs(sans_valeurs), *consignes]))
+
+
+def _lignes_phases(paire: Mapping[str, Any]) -> list[str]:
+    """Les phases vendues sans ligne et les lignes de phase reliées à aucune phase (§15.41)."""
+    phrases = []
+    sans_ligne = [str(numero) for numero in paire.get("phases_sans_ligne") or []]
+    if sans_ligne:
+        sujet = "La phase" if len(sans_ligne) == 1 else "Les phases"
+        verbe = "n'a pas" if len(sans_ligne) == 1 else "n'ont pas"
+        phrases.append(f"{sujet} {_et(sans_ligne)} {verbe} de ligne dans la transaction.")
+    lignes = [
+        f"« {ligne.get('nom') or SANS_OBJET} »"
+        + (f" (phase {ligne['numero']})" if ligne.get("numero") is not None else "")
+        for ligne in paire.get("lignes_non_reliees") or []
+        if isinstance(ligne, Mapping)
+    ]
+    if lignes:
+        sujet = "La ligne" if len(lignes) == 1 else "Les lignes"
+        fin = (
+            "n'est reliée à aucune phase : antérieure au phasage, en double ou illisible."
+            if len(lignes) == 1
+            else "ne sont reliées à aucune phase : antérieures au phasage, en double ou illisibles."
+        )
+        phrases.append(f"{sujet} {_et(lignes)} {fin}")
+    return phrases
 
 
 #: Contrôles internes du rattachement à une phase (GEN-16) : la fenêtre de génération les
@@ -375,24 +407,47 @@ _CONSIGNE_MONTANT: Final[str] = (
 
 
 def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
-    """Le montant face à la somme qui le compose (§15.37), puis les deux façons de corriger :
-    le montant dans HubSpot, ou les frais depuis la carte — ceux que le JSON retient. Un
-    épisode consigné sans ses valeurs se dit sans chiffres."""
+    """Le montant face à la somme qui le compose (§15.37) et, quand la transaction a des lignes,
+    face à leur somme, et chaque frais face à sa ligne (§15.41) ; puis les deux façons de
+    corriger : le montant dans HubSpot, ou les frais depuis la carte — ceux que le JSON retient.
+    Un épisode consigné sans ses valeurs se dit sans chiffres."""
+    comparaison: list[LigneComparaison] = []
+    constats: list[str] = []
     paire = _valeurs(details, CONTROLE_MONTANT_TRANSACTION) or {}
     composantes = paire.get("composantes")
-    if not isinstance(composantes, Mapping):
-        constat = (
+    if isinstance(composantes, Mapping):
+        libelle = libelles.libelle(libelles.CHAMPS_JSON_ETUDE, "transaction.montant")
+        comparaison.append(
+            _ligne(libelle, _montant(paire.get("etic_docs")), _montant(paire.get("hubspot")))
+        )
+        termes = [
+            f"{texte} ({_montant(composantes.get(champ)) or NON_RENSEIGNE})"
+            for champ, texte in _COMPOSANTES_MONTANT.items()
+        ]
+        constats.append(
+            f"Le montant de la transaction devrait valoir {termes[0]}, plus {_et(termes[1:])}."
+        )
+    lignes = _valeurs(details, CONTROLE_MONTANT_LIGNES)
+    if lignes:
+        constats.append(
+            f"Le montant de la transaction ({_montant(lignes.get('hubspot'))}) ne vaut pas la "
+            f"somme de ses lignes ({_montant(lignes.get('etic_docs'))})."
+        )
+    frais = (_valeurs(details, CONTROLE_FRAIS_LIGNES) or {}).get("frais")
+    for champ, ecart in (frais or {}).items():
+        texte = _COMPOSANTES_MONTANT.get(champ, champ)
+        verbe = "ne valent pas leur" if texte.startswith("les ") else "ne vaut pas sa"
+        constats.append(
+            _phrase(
+                f"{texte} de la transaction ({_montant(ecart.get('transaction')) or NON_RENSEIGNE})"
+                f" {verbe} ligne ({_montant(ecart.get('lignes')) or 'aucune'})"
+            )
+        )
+    if not constats:
+        constats.append(
             "Le montant de la transaction ne vaut pas le montant total sans frais plus les frais."
         )
-        return Redaction([], f"{constat} {_CONSIGNE_MONTANT}")
-    libelle = libelles.libelle(libelles.CHAMPS_JSON_ETUDE, "transaction.montant")
-    ligne = _ligne(libelle, _montant(paire.get("etic_docs")), _montant(paire.get("hubspot")))
-    termes = [
-        f"{texte} ({_montant(composantes.get(champ)) or NON_RENSEIGNE})"
-        for champ, texte in _COMPOSANTES_MONTANT.items()
-    ]
-    constat = f"Le montant de la transaction devrait valoir {termes[0]}, plus {_et(termes[1:])}."
-    return Redaction([ligne], f"{constat} {_CONSIGNE_MONTANT}")
+    return Redaction(comparaison, " ".join([*constats, _CONSIGNE_MONTANT]))
 
 
 def livrable_cite(livrable: Mapping[str, Any]) -> str:

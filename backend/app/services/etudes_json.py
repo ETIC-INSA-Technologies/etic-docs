@@ -90,7 +90,15 @@ from app.schemas.etude_json import (
     payload_normalise,
     valider_payload,
 )
-from app.services import audit, coherence_json, etudes, incoherences, parametres, phasage_resultat
+from app.services import (
+    audit,
+    coherence_json,
+    etudes,
+    incoherences,
+    lignes_hubspot,
+    parametres,
+    phasage_resultat,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -546,7 +554,11 @@ def _preparer_edition(
     etude = etudes.obtenir(db, etude_id)
     ligne = chercher(db, etude_id)
     _verifier_version_lue(ligne, updated_at_lu, etude_id=etude_id)
-    return etude, ligne, _preparer(db, etude=etude, ligne=ligne, payload=payload)
+    # Le reflet des lignes de la transaction ne s'édite pas (MET-17, §15.41) : seul HubSpot le
+    # change, et une phase corrigée se compare à lui pour annoncer l'écart.
+    actuelles = (ligne.payload or {}).get("lignes") if ligne is not None else None
+    charge = {**payload, "lignes": actuelles or []}
+    return etude, ligne, _preparer(db, etude=etude, ligne=ligne, payload=charge)
 
 
 async def _lire_pour_coherence(
@@ -880,15 +892,18 @@ async def resynchroniser(
     hubspot: HubSpotClient | None = None,
     transaction: dict[str, Any] | None = None,
     natures_levees: tuple[str, ...] = (),
+    liaisons: Mapping[int, str] | None = None,
     request: Any = None,
 ) -> Resynchronisation:
     """Resynchronise le JSON d'étude depuis HubSpot (MET-09, HUB-04, ADM-05, INT-01).
 
-    Périmètre écrit : identité de l'étude, **bloc Personnes** (§5.4.5), blocs `transaction`
-    et `dates` (§5.4.4). Synthèse, phases, livrables et éléments client viennent du
-    phasage et sont **préservés tels quels** — les écraser depuis HubSpot ferait perdre un
-    devis à chaque synchronisation —, de même que les **taux de rétribution** des intervenants
-    encore associés, qui appartiennent à la fenêtre de rétribution (GEN-08).
+    Périmètre écrit : identité de l'étude, **bloc Personnes** (§5.4.5), blocs `transaction`,
+    `dates` (§5.4.4) et `lignes`, puis les champs des phases que portent leurs lignes
+    (`lignes_hubspot.phases_suivant_lignes`, §15.41). Synthèse, livrables, éléments client,
+    intervenants des phases et phases optionnelles viennent du phasage et sont **préservés
+    tels quels**, de même que les **taux de rétribution** des intervenants encore associés, qui
+    appartiennent à la fenêtre de rétribution (GEN-08). `liaisons` : les lignes qu'une écriture
+    vient de créer, par numéro de phase (`montants_hubspot.ecrire`).
 
     Une correction d'administrateur portant sur ces blocs (MET-17) est donc reprise ici, et
     l'incohérence `json_divergent` qu'elle avait ouverte est **levée** par le contrôle qui suit
@@ -925,8 +940,12 @@ async def resynchroniser(
     # abandonnée sans effet — ce n'est qu'une lecture.
     # Seuls l'identifiant et les libellés d'association servent : `proprietes=()` épargne la
     # lecture groupée des contacts — un appel HubSpot, et des données personnelles sans usage.
+    # Les lignes de la transaction (§15.41) sont lues avec eux.
     lecture_contacts = asyncio.ensure_future(
-        client.contacts_associes(etude.hubspot_deal_id, proprietes=())
+        asyncio.gather(
+            client.contacts_associes(etude.hubspot_deal_id, proprietes=()),
+            client.lignes_transaction(etude.hubspot_deal_id),
+        )
     )
     try:
         objet = (
@@ -958,7 +977,7 @@ async def resynchroniser(
                 extra={"etude_id": etude.id, "natures": [ecart.nature for ecart in ecarts]},
             )
             raise ecarts[0].erreur
-        contacts = await lecture_contacts
+        contacts, lignes = await lecture_contacts
     finally:
         if not lecture_contacts.done():
             lecture_contacts.cancel()
@@ -972,6 +991,8 @@ async def resynchroniser(
         etude=etude,
         objet=objet,
         contacts=contacts,
+        lignes=lignes,
+        liaisons=liaisons,
         natures_levees=natures_levees,
         principal=principal,
         request=request,
@@ -1019,6 +1040,8 @@ def _ecrire_resynchronisation(
     etude: Etude,
     objet: dict[str, Any],
     contacts: list[ContactAssocie],
+    lignes: Sequence[Mapping[str, Any]],
+    liaisons: Mapping[int, str] | None,
     natures_levees: tuple[str, ...],
     principal: Principal,
     request: Any,
@@ -1039,6 +1062,8 @@ def _ecrire_resynchronisation(
     ligne_actuelle = chercher(db, etude.id)
     payload = dict(ligne_actuelle.payload) if ligne_actuelle is not None else {}
     payload.update(coherence_json.blocs_hubspot(proprietes, contacts, payload=payload))
+    payload["lignes"] = lignes_hubspot.reflet(lignes)
+    payload["phases"] = lignes_hubspot.phases_suivant_lignes(payload, liaisons=liaisons)
 
     ecriture = _preparer(
         db,
@@ -1205,13 +1230,16 @@ def payload_avec_correction(
         for intervenant in personnes.get("intervenants") or []
         if isinstance(intervenant, Mapping) and intervenant.get("hubspot_contact_id")
     ]
-    return phasage_resultat.appliquer_corrections(
+    corrige = phasage_resultat.appliquer_corrections(
         charge,
         phases=phases,
         livrables=livrables,
         elements_client=elements_client,
         intervenants=intervenants,
     )
+    if phases is not None:
+        corrige["phases"] = lignes_hubspot.delier_modifiees(corrige)
+    return corrige
 
 
 #: Refus d'une correction de la fenêtre dont la répartition ne couvre pas la transaction relue.

@@ -49,6 +49,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core import libelles
 from app.core.constants import (
+    CONTROLE_LIGNES_PHASES,
     CONTROLE_PRIX_TOTAL,
     CONTROLE_TOTAL_JEH,
     INCOHERENCE_MONTANT_INCOHERENT,
@@ -61,7 +62,7 @@ from app.core.typographie import montant_francais
 from app.integrations.hubspot import HubSpotClient
 from app.models import EtudeJson, Incoherence
 from app.schemas.etude_json import EtudeJsonV5, RegleFrais, Transaction
-from app.services import audit, coherence_json, etudes, etudes_json, parametres
+from app.services import audit, coherence_json, etudes, etudes_json, lignes_hubspot, parametres
 from app.services.acompte import prix_sans_frais
 
 logger = logging.getLogger(__name__)
@@ -223,6 +224,36 @@ def proprietes_cibles(cibles: MontantsCibles) -> dict[str, float]:
     return ecrire
 
 
+@dataclass(frozen=True, slots=True)
+class Cible:
+    """Ce que la transaction doit porter : ses propriétés de montant, et ses lignes (§15.41)."""
+
+    proprietes: dict[str, float]
+    lignes: list[lignes_hubspot.LigneCible]
+
+
+def cible(
+    modele: EtudeJsonV5,
+    regles: Mapping[str, RegleFrais],
+    *,
+    fixes: Mapping[str, float] | None = None,
+) -> Cible:
+    """Le calcul unique (`montants_cibles`), en propriétés et en lignes : une ligne par phase
+    vendue et une par frais connu, d'un montant égal à sa propriété — le montant total est
+    alors leur somme."""
+    montants = montants_cibles(modele, regles, fixes=fixes)
+    return Cible(
+        proprietes=proprietes_cibles(montants),
+        lignes=lignes_hubspot.cibles(modele, montants.frais),
+    )
+
+
+def _plan(cible_: Cible, modele: EtudeJsonV5) -> lignes_hubspot.PlanLignes:
+    """Ce que l'écriture fera des lignes, d'après leur reflet dans le JSON (dernière
+    synchronisation)."""
+    return lignes_hubspot.planifier(cible_.lignes, [ligne.model_dump() for ligne in modele.lignes])
+
+
 def ecart(cibles: Mapping[str, float], transaction: Mapping[str, Any]) -> dict[str, float]:
     """Ce qui change dans HubSpot : les propriétés de `cibles` que `transaction` ne porte pas
     déjà, au centime — absentes comprises. La seule réponse à cette question : l'écriture
@@ -295,25 +326,39 @@ def rediger(ecrites: Mapping[str, float]) -> str | None:
     return ", ".join(termes) or None
 
 
+def _annonce(modele: EtudeJsonV5, regles: Mapping[str, RegleFrais]) -> str | None:
+    """Ce qu'écrire la cible de `modele` changera dans HubSpot, en clair — propriétés, puis
+    lignes ; `None` si rien ne change. Lu sans appel à HubSpot, dans les reflets du JSON."""
+    cible_ = cible(modele, regles)
+    textes = [
+        rediger(ecart(cible_.proprietes, _reflet(modele.transaction))),
+        lignes_hubspot.rediger_plan(_plan(cible_, modele)),
+    ]
+    return " ; ".join(texte for texte in textes if texte) or None
+
+
 def message_montants(modele: EtudeJsonV5, regles: Mapping[str, RegleFrais]) -> str | None:
     """Ce que l'application d'un phasage, dont `modele` est le payload projeté, écrira dans
-    HubSpot — `None` si rien ne change. Le bloc `transaction` reflète HubSpot à la dernière
-    synchronisation."""
-    cibles = proprietes_cibles(montants_cibles(modele, regles))
-    texte = rediger(ecart(cibles, _reflet(modele.transaction)))
+    HubSpot — `None` si rien ne change. Les blocs `transaction` et `lignes` reflètent HubSpot
+    à la dernière synchronisation : des lignes que le phasage remplace y sont annoncées
+    supprimées (§15.41)."""
+    texte = _annonce(modele, regles)
     return None if texte is None else f"Écrit aussi dans HubSpot : {texte}."
 
 
 # --- Alignement des montants ----------------------------------------------------------------
 
 #: Contrôles du phasage que l'alignement répare : ceux qui comparent ses totaux aux montants de
-#: la transaction. Les autres ne se règlent pas en réécrivant un montant.
-_CONTROLES_REPARABLES: Final[frozenset[str]] = frozenset({CONTROLE_PRIX_TOTAL, CONTROLE_TOTAL_JEH})
+#: la transaction, et les phases face aux lignes (§15.41). Les autres ne se règlent pas en
+#: réécrivant un montant ou une ligne.
+_CONTROLES_REPARABLES: Final[frozenset[str]] = frozenset(
+    {CONTROLE_PRIX_TOTAL, CONTROLE_TOTAL_JEH, CONTROLE_LIGNES_PHASES}
+)
 
 
 def _a_reparer(ouvertes: Collection[Incoherence]) -> bool:
     """Vrai s'il y a, parmi les incohérences ouvertes, un `montant_incoherent` ou un
-    `phasage_incoherent` sur le prix ou les JEH."""
+    `phasage_incoherent` sur le prix, les JEH ou les lignes."""
     par_nature = {inc.nature: inc.details or {} for inc in ouvertes if inc.levee_at is None}
     phasage = par_nature.get(INCOHERENCE_PHASAGE_INCOHERENT) or {}
     controles = set(phasage.get("controles") or ()) & _CONTROLES_REPARABLES
@@ -339,12 +384,20 @@ def libelle_alignement(
         modele = etudes_json.modele_valide(ligne)
     except AppError:
         return None
-    cibles = montants_cibles(modele, regles_etude(db, modele))
-    texte = rediger(ecart(proprietes_cibles(cibles), _reflet(modele.transaction)))
+    texte = _annonce(modele, regles_etude(db, modele))
     return None if texte is None else f"Écrire dans HubSpot : {texte}"
 
 
 # --- Écriture -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Ecrite:
+    """Ce qu'une écriture a laissé dans HubSpot : la transaction, de quoi resynchroniser sans la
+    relire, et les lignes créées par numéro de phase, que la resynchronisation relie."""
+
+    transaction: dict[str, Any]
+    liaisons: dict[int, str]
 
 
 async def envoyer(
@@ -352,35 +405,41 @@ async def envoyer(
     client: HubSpotClient,
     *,
     etude_id: int,
-    proprietes: Mapping[str, float],
+    cible: Cible,
     action: str,
     details: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
     journaliser_sans_changement: bool = False,
-) -> dict[str, Any] | None:
-    """Écrit dans la transaction l'`ecart` des `proprietes` et journalise (NFR-04) ; rend la
-    transaction écrite, de quoi resynchroniser sans la relire — `None` si rien ne change.
+) -> Ecrite | None:
+    """Écrit dans la transaction les lignes qui changent (`lignes_hubspot.planifier`) puis
+    l'`ecart` des propriétés, et journalise chacune des deux écritures (NFR-04) ; rend ce qui a
+    été écrit (`Ecrite`) — `None` si rien ne change.
 
-    Les valeurs remplacées, que l'audit garde, sont celles de la transaction que `client` a
-    lue juste avant — gardée en mémoire par la resynchronisation qui précède toute action. Rien
-    ne change : ni écriture, ni audit — sauf `journaliser_sans_changement`, quand le geste a
-    changé autre chose (les règles des frais). L'audit est **validé** dès l'écriture faite : ce
-    qui suit et échoue ne doit pas effacer la trace d'une écriture que HubSpot a acceptée. Une
-    erreur levée ici avant l'écriture (lecture, refus de HubSpot) n'a rien écrit.
+    Les valeurs remplacées, que l'audit garde, sont celles que `client` a lues juste avant —
+    gardées en mémoire par la resynchronisation qui précède toute action. Rien ne change : ni
+    écriture, ni audit — sauf `journaliser_sans_changement`, quand le geste a changé autre chose
+    (les règles des frais).
+
+    Chaque écriture acceptée par HubSpot est journalisée et **validée** aussitôt : les lignes
+    (une entrée `lignes`), puis les propriétés (une entrée `hubspot_avant`/`hubspot_apres`) —
+    deux entrées quand l'une et l'autre changent, pour que ce qui suit et échoue n'efface pas la
+    trace de ce qui est passé. Une erreur levée avant toute écriture (lecture, refus de HubSpot)
+    n'a rien écrit ; levée entre les lignes et les propriétés, elle laisse des lignes écrites,
+    journalisées, que la synchronisation suivante reflète et que le contrôle confronte au
+    montant. Levée **pendant** l'écriture des lignes, elle laisse inconnu ce qui a pu passer :
+    un avertissement le journalise, et la synchronisation suivante le reflète.
     """
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     objet = await etudes.lire_transaction(client, etude.hubspot_deal_id)
     lue = etudes.proprietes_transaction(objet)
-    changees = ecart(proprietes, lue)
+    lignes_lues = lignes_hubspot.reflet(await client.lignes_transaction(etude.hubspot_deal_id))
+    plan = lignes_hubspot.planifier(cible.lignes, lignes_lues)
+    changees = ecart(cible.proprietes, lue)
     textes = {nom: _texte(valeur) for nom, valeur in changees.items()}
-    if changees:
-        await client.modifier_transaction(etude.hubspot_deal_id, textes)
-        logger.info(
-            "montants écrits dans HubSpot",
-            extra={"etude_id": etude.id, "proprietes": sorted(changees), "action": action},
-        )
-    if changees or journaliser_sans_changement:
+    liaisons: dict[int, str] = {}
+
+    async def journaliser(ecrit: Mapping[str, Any]) -> None:
         await run_in_threadpool(
             audit.enregistrer_membre,
             db,
@@ -388,20 +447,87 @@ async def envoyer(
             action=action,
             cible_type=audit.CIBLE_ETUDE,
             cible_id=str(etude.id),
-            details={
-                "numero": etude.numero,
-                **dict(details),
+            details={"numero": etude.numero, **dict(details), **ecrit},
+            request=request,
+        )
+        await run_in_threadpool(db.commit)
+
+    if not plan.vide:
+        try:
+            crees = await client.ecrire_lignes(
+                etude.hubspot_deal_id,
+                creer=[lignes_hubspot.proprietes_hubspot(c.valeurs) for c in plan.creer],
+                modifier={
+                    identifiant: lignes_hubspot.proprietes_hubspot(valeurs)
+                    for identifiant, valeurs in plan.modifier.items()
+                },
+                supprimer=plan.supprimer,
+            )
+        except Exception:
+            logger.warning(
+                "écriture des lignes interrompue dans HubSpot : ce qui a pu passer n'est pas connu",
+                extra={
+                    "etude_id": etude.id,
+                    "a_creer": len(plan.creer),
+                    "a_modifier": len(plan.modifier),
+                    "a_supprimer": len(plan.supprimer),
+                    "action": action,
+                },
+            )
+            raise
+        liaisons = {
+            ligne_cible.numero: identifiant
+            for ligne_cible, identifiant in zip(plan.creer, crees, strict=True)
+            if ligne_cible.nature == lignes_hubspot.NATURE_PHASE
+        }
+        logger.info(
+            "lignes écrites dans HubSpot",
+            extra={
+                "etude_id": etude.id,
+                "creees": len(plan.creer),
+                "modifiees": len(plan.modifier),
+                "supprimees": len(plan.supprimer),
+                "action": action,
+            },
+        )
+        await journaliser({"lignes": _journal_lignes(plan, lignes_lues)})
+    if changees:
+        await client.modifier_transaction(etude.hubspot_deal_id, textes)
+        logger.info(
+            "montants écrits dans HubSpot",
+            extra={"etude_id": etude.id, "proprietes": sorted(changees), "action": action},
+        )
+    if changees or (plan.vide and journaliser_sans_changement):
+        await journaliser(
+            {
                 "hubspot_avant": {
                     nom: coherence_json.montant_hubspot(lue, nom) for nom in changees
                 },
                 "hubspot_apres": changees,
-            },
-            request=request,
+            }
         )
-        await run_in_threadpool(db.commit)
-    if not changees:
+    if not changees and plan.vide:
         return None
-    return {**objet, "properties": {**lue, **textes}}
+    return Ecrite(transaction={**objet, "properties": {**lue, **textes}}, liaisons=liaisons)
+
+
+def _journal_lignes(plan: lignes_hubspot.PlanLignes, lues: list[dict[str, Any]]) -> dict[str, Any]:
+    """Ce que l'audit garde des lignes écrites : les phases créées, les champs modifiés avant et
+    après, et les lignes supprimées telles qu'elles étaient (NFR-04)."""
+    par_id = {ligne["id"]: ligne for ligne in lues}
+    return {
+        "creees": [cible_.valeurs for cible_ in plan.creer],
+        "modifiees": {
+            identifiant: {
+                "avant": {champ: par_id.get(identifiant, {}).get(champ) for champ in valeurs},
+                "apres": valeurs,
+            }
+            for identifiant, valeurs in plan.modifier.items()
+        },
+        "supprimees": [
+            par_id.get(identifiant, {"id": identifiant}) for identifiant in plan.supprimer
+        ],
+    }
 
 
 async def ecrire(
@@ -409,21 +535,21 @@ async def ecrire(
     client: HubSpotClient,
     *,
     etude_id: int,
-    proprietes: Mapping[str, float],
+    cible: Cible,
     action: str,
     details: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
     journaliser_sans_changement: bool = False,
 ) -> etudes_json.Resynchronisation | None:
-    """`envoyer`, puis resynchronise sur la transaction écrite — sans la relire. Rien ne
-    change : pas de resynchronisation — celle qui précède a déjà mis le JSON à jour —, et la
-    fonction rend `None`."""
+    """`envoyer`, puis resynchronise sur la transaction écrite — sans la relire — et relie les
+    phases aux lignes créées. Rien ne change : pas de resynchronisation — celle qui précède a
+    déjà mis le JSON à jour —, et la fonction rend `None`."""
     ecrite = await envoyer(
         db,
         client,
         etude_id=etude_id,
-        proprietes=proprietes,
+        cible=cible,
         action=action,
         details=details,
         principal=principal,
@@ -432,12 +558,29 @@ async def ecrire(
     )
     if ecrite is None:
         return None
+    return await resynchroniser_apres(
+        db, client, etude_id=etude_id, ecrite=ecrite, principal=principal, request=request
+    )
+
+
+async def resynchroniser_apres(
+    db: Session,
+    client: HubSpotClient,
+    *,
+    etude_id: int,
+    ecrite: Ecrite,
+    principal: Principal,
+    request: Any = None,
+) -> etudes_json.Resynchronisation:
+    """La resynchronisation qui suit une écriture : sur la transaction écrite, sans la relire,
+    les lignes relues, et les phases reliées aux lignes créées."""
     return await etudes_json.resynchroniser(
         db,
         etude_id=etude_id,
         principal=principal,
         hubspot=client,
-        transaction=ecrite,
+        transaction=ecrite.transaction,
+        liaisons=ecrite.liaisons,
         request=request,
     )
 
@@ -465,7 +608,7 @@ async def aligner(
         db,
         client,
         etude_id=etude_id,
-        proprietes=proprietes_cibles(montants_cibles(lue.modele, regles)),
+        cible=cible(lue.modele, regles),
         action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS,
         details={},
         principal=principal,

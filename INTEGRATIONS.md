@@ -59,21 +59,27 @@ parce qu'ils peuvent changer sans nous prévenir.
 | Fermeture d'une fenêtre (`Modal`, `Panel`) depuis un de ses boutons | **`closeOverlay(id)`**, lu par le hook du SDK `useExtensionActions()` ; le second argument des `onClick` (`reactions.closeModal`), encore typé par le SDK, est sans effet sur la plateforme 2026.03 | `hubspot-card/README.md` § « Grandes surfaces » |
 | Références d'implémentation | Exemples officiels, `platformVersion 2026.03` : [github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples) — correspondance exigence par exigence dans `hubspot-card/README.md` | — |
 
-### 1.2 Scopes demandés — lecture, et écriture des seuls montants (INT-02, NFR-03)
+### 1.2 Scopes demandés — lecture, et écriture des montants et des lignes (INT-02, NFR-03)
 
-ETIC Docs **lit** le CRM (INT-02) et n'y **écrit** qu'une chose : les montants d'une transaction,
-dont HubSpot est le seul stockage (cahier §15.39). Il ne modifie ni contact ni entreprise, aucune
-autre propriété de la transaction, et ne génère aucune facture (cahier §6.5).
+ETIC Docs **lit** le CRM (INT-02) et n'y **écrit** que deux choses : les montants d'une transaction,
+dont HubSpot est le seul stockage (cahier §15.39), et ses **lignes**, stockage des phases vendues
+(cahier §15.41). Il ne modifie ni contact ni entreprise, aucune autre propriété de la
+transaction, et ne génère aucune facture (cahier §6.5).
 
 | Scope | Pourquoi il est nécessaire |
 |---|---|
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** (`POST /crm/objects/2026-09/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/objects/2026-09/deals/batch/read`, lecture elle aussi), qui vérifie que la transaction de chaque étude existe encore puis lit à la génération les propriétés que désignent les balises (§1.5). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
 | `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `total_signe_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par un calcul unique (cahier MET-19, §15.39) et trois gestes : l'application du phasage (PHA-06), la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`phasage.montants`, `frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation sur la transaction écrite ; sans propriété qui change, rien n'est envoyé ni resynchronisé. Une panne de HubSpot à l'écriture n'écrit rien dans HubSpot ; la fixation et l'alignement répondent `502`, l'application garde le phasage appliqué et le signale (`avertissement`). Une panne de la resynchronisation qui suit une écriture acceptée laisse HubSpot juste et le JSON en retard d'une synchronisation, que la suivante rattrape ; l'application le dit dans son `avertissement`, sans tenir les montants pour non écrits. Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39), et le commercial les saisir à la main alors que le phasage les détermine (§15.39). |
+| `crm.objects.line_items.read` | **Lire les lignes** de la transaction à chaque resynchronisation : leurs associations (`GET /crm/objects/2026-09/deals/{id}/associations/line_items`, §1.5) puis leurs propriétés par lecture groupée (`POST /crm/objects/2026-09/line_items/batch/read`, lecture malgré le verbe). Elles alimentent le bloc `lignes` du JSON et les champs des phases (cahier §15.41). Refusé (`403`) : **la resynchronisation échoue**, donc toute action qui la précède (MET-10). |
+| `crm.objects.line_items.write` | **Tenir les lignes** de la transaction (§1.6) : création, modification groupée, archivage, par les mêmes gestes que les montants (application du phasage, correction de la fenêtre de génération, fixation des frais, alignement des montants) — cahier §15.41. Demandé pour cela seul. |
 | `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03). Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07) et celles que désignent les balises — client, signataire, payeur, intervenant —, par lecture groupée (`POST /crm/objects/2026-09/contacts/batch/read`, §1.5). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée (raison sociale, coordonnées de facturation) ; lire les **définitions** des propriétés d'entreprise (`GET /crm/properties/2026-09/companies`) — liste proposée à l'admin pour une balise, vérification à l'enregistrement, libellé d'une option — et, à la génération, les propriétés d'entreprise que désignent les balises (`POST /crm/objects/2026-09/companies/batch/read`). |
 | `crm.objects.owners.read` | **Contacts ETIC** (GEN-19). `charge_de_qualite` et `responsable_ua` contiennent un **identifiant de propriétaire** HubSpot, pas un identifiant d'utilisateur, alors que l'annuaire ETIC Members retrouve un membre par son identifiant d'utilisateur (`hubspot_id`). La conversion passe par `GET /crm/owners/2026-09/{ownerId}`, qui sert le `userId` (§1.5). Refusé (`403`) : la génération qui emploie une balise de contact ETIC est refusée avec une donnée manquante qui renvoie à un administrateur. |
 
-Soit **cinq** scopes. Deux précisions qui évitent d'en demander un de plus par erreur :
+Soit **sept** scopes. **Action de mise en service pour Lino** : cocher `crm.objects.line_items.read` et
+`crm.objects.line_items.write` sur l'app privée (HubSpot, paramètres de l'app privée du projet), puis
+redéployer ; sans eux, la resynchronisation répond `403` et les actions d'ETIC Docs sont refusées
+(§7 n° 25). Deux précisions qui évitent d'en demander un de plus par erreur :
 
 - Il n'existe **pas** de scope `crm.associations.read` : les libellés d'association sont servis en
   ligne avec les associations et couverts par les scopes de lecture des objets concernés.
@@ -84,9 +90,9 @@ Soit **cinq** scopes. Deux précisions qui évitent d'en demander un de plus par
 
 | Scope écarté | Raison |
 |---|---|
-| Tout autre scope `*.write` | ETIC Docs ne modifie que les montants d'une transaction, par `crm.objects.deals.write` : ni contact, ni entreprise, ni autre objet (cahier §6.1, §6.5, §15.39). |
+| Tout autre scope `*.write` | ETIC Docs ne modifie que les montants d'une transaction (`crm.objects.deals.write`) et ses lignes (`crm.objects.line_items.write`) : ni contact, ni entreprise, ni autre objet (cahier §6.1, §6.5, §15.39, §15.41). |
 | `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Non demandés ; minimisation RGPD (NFR-05). **À CONSTATER EN RECETTE** (cahier §13.4, §7 n° 9) : la génération d'un document intervenant lit des propriétés de contact (GEN-07) dont certaines — `date_of_birth`, `nationalite`, `n__de_securite_social` — **peuvent** être classées sensibles dans le portail d'ETIC. Les tests simulent HubSpot, où un scope manquant s'est rendu, pas refusé : seule la réponse du **vrai** portail tranchera. Si la génération d'un RM sur un contact réel les rend vides ou répond `403`, le scope correspondant est demandé et justifié ici (INT-02) — et l'absence de propriété continue de faire refuser la génération (GEN-04), jamais produire un document à trous. Même réserve pour une **balise** posée sur une propriété sensible (§7 n° 14). |
-| `crm.objects.line_items.read`, `crm.objects.quotes.read` | Devis et lignes de devis relèvent du **Lot 3** (cahier §7.4) : à demander alors, et seulement s'il les utilise (INT-02). |
+| `crm.objects.quotes.read` | Les devis (objet des factures « FE… », qui copient les lignes à leur création) relèvent du **Lot 3** (cahier §7.4) : à demander alors, et seulement s'il les utilise (INT-02). |
 | `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes). La documentation HubSpot de `GET /crm/properties/2026-09/{deals\|companies\|contacts}` (options comprises) et de `GET /crm/associations/2026-09/deals/contacts/labels` les ouvre à **l'un** d'une liste de scopes qui comprend `crm.objects.*.read`, déjà accordés : aucun scope de schéma n'est demandé pour la correspondance HubSpot ni pour les balises (à constater, §7 n° 13 et 14). La resynchronisation (MET-09) **ne les utilise pas** : elle lit des libellés d'association servis en ligne et des propriétés numériques et de date dont la **valeur brute** suffit ; seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Si le portail refuse les définitions (`403`), une balise sur une liste de choix imprime la **valeur interne** de l'option plutôt que de bloquer, et l'admin ne peut pas lister les propriétés (`502`) — le serveur accepte alors une balise sur la seule forme du nom. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
 
 *Critère d'acceptation d'INT-02 : revue de la liste ci-dessus face au code — aucun scope non
@@ -349,6 +355,56 @@ seule.**
   le reste. Une fin d'étude antérieure à la signature vide les deux dates : rien ne dit laquelle est
   fausse. **Date de signature** : deux propriétés coexistent dans le portail ; **`date_signature`
   fait foi**, `date_de_signature_de_la_ce` n'est pas lue.
+
+- **Lignes de la transaction** (cahier §15.41) : la resynchronisation lit les identifiants des
+  lignes par `GET /crm/objects/2026-09/deals/{id}/associations/line_items`, puis leurs propriétés
+  par `POST /crm/objects/2026-09/line_items/batch/read` (lecture malgré le verbe, scope
+  `crm.objects.line_items.read`) — celles de `PROPRIETES_LIGNE` (`integrations/hubspot.py`), servies
+  sous leur forme canonique. Une fois par instance du client, comme la transaction. Le sens de
+  chaque propriété est au §1.6 ; le bloc `lignes` du JSON les reflète, et les phases en reprennent
+  leurs champs.
+
+### 1.6 Écriture des lignes de la transaction (cahier §15.41)
+
+`HubSpotClient.ecrire_lignes` (`integrations/hubspot.py`), appelée par le seul
+`services/lignes_hubspot.py` à travers `services/montants_hubspot.py`, tient les lignes en même
+temps que les montants (scope `crm.objects.line_items.write`, §1.2). Les deux écritures partent des
+mêmes valeurs cibles (cahier §15.39) ; chaque écriture est journalisée avec les montants et suivie
+d'une resynchronisation.
+
+- **Création** : `POST /crm/objects/2026-09/line_items`, une ligne par appel, avec l'association
+  `HUBSPOT_DEFINED` de **type 20** (ligne → transaction, `ASSOCIATION_LIGNE_VERS_TRANSACTION`) : la
+  ligne naît associée à la transaction. Une par appel, parce que l'ordre des créations relie chaque
+  ligne créée à sa phase.
+- **Modification** : `POST /crm/objects/2026-09/line_items/batch/update`, par lots.
+- **Suppression** : `POST /crm/objects/2026-09/line_items/batch/archive`, par lots.
+- **Ordre** : créations, puis modifications, puis suppressions. Une panne en route laisse la
+  transaction avec trop de lignes plutôt qu'avec trop peu, ce que le contrôle signale et que
+  l'écriture suivante répare. Une panne de HubSpot à l'écriture est une erreur d'intégration
+  (`502`), comme pour les montants.
+
+| Propriété | Sens |
+|---|---|
+| `name` | titre de la phase |
+| `description` | description de la phase |
+| `quantity` | nombre de JEH |
+| `price` | prix du JEH |
+| `hs_discount_percentage` | `100` pour une phase offerte, vide sinon |
+| `numero_de_phase` | numéro de la phase ; **`0` pour une ligne de frais**. Propriété personnalisée |
+| `semaine_de_debut` | semaine de début de la phase, comptée depuis la signature. Propriété personnalisée, **créée sur le portail de production** |
+| `semaines` | durée de la phase en semaines. Propriété personnalisée |
+| `hs_position_on_quote` | rang de la ligne, qui suit l'ordre des phases |
+
+Une phase **optionnelle** n'a pas de ligne : une ligne est facturée (cahier §15.41). Les frais ont
+chacun la leur, de numéro de phase 0, nommée **« Frais de gestion »** ou **« Éco-participation »** ;
+une ligne est reconnue comme ligne de frais par ce nom (casse, accents et ponctuation ignorés), non
+par une propriété. Son montant égale la propriété de la transaction (cahier §15.39).
+
+Les trois propriétés **personnalisées** (`numero_de_phase`, `semaine_de_debut`, `semaines`) se
+règlent dans la page « Correspondance HubSpot » de l'admin, catégorie `propriete_ligne` (cahier
+§15.12) ; `name`, `description`, `quantity`, `price`, `hs_discount_percentage`,
+`hs_position_on_quote` et `amount` sont des propriétés standard, non réglables. ETIC Docs ne lit
+ni n'écrit les factures (objet Devis « FE… »), qui copient les lignes à leur création.
 
 ---
 
@@ -1186,3 +1242,4 @@ API à activer (§3.2).
 | 22 | Délais et copie incertaine des appels Google — constats que le faux service ne fait pas : (a) **durées réelles** d'une copie, d'un lot de composition de 70 à 105 requêtes et de l'export PDF d'une CE de 40 diapositives, à comparer aux défauts de 20, 20 et 40 s (`GOOGLE_TIMEOUT_*_SECONDS`) — un appel qui en approche la moitié demande de relever le défaut ; (b) `files.copy` garde les `appProperties` passées dans son corps ; (c) une recherche `appProperties has { key='eticdocs_copie' and value='…' }`, `corpora=drive`, voit une copie créée quelques secondes plus tôt (sinon, la copie incertaine n'est trouvée qu'à la deuxième ou troisième recherche, ou pas du tout, et l'avertissement `copie peut-être orpheline` le dit) | Recette du Lot 2 (cahier §13.4, NFR-10) — (a) pendant les générations d'une CE et d'une PC composées, et leur export ; (b) et (c) par une copie dont on lit les `appProperties` puis qu'on recherche | §3.3, `integrations/drive.py` |
 | 23 | **LiveConsent** (Lot 3) — à obtenir ou constater, le client n'ayant parlé qu'à l'API simulée : (a) le tarif associatif de 1 € l'envoi vaut-il pour une demande créée par l'API, l'API est-elle comprise dans l'abonnement, et une demande à deux destinataires compte-t-elle pour un envoi ; (b) un compte de test (URL de base, clé développeur) pour la recette sans envoi payant ; (c) origine et unité de `coordinates_type=pdf` (bas-gauche, en points ?), point que désigne `signature_position` (coin ou centre de la signature) et taille par défaut ; (d) `phone`, marqué obligatoire, peut-il être omis avec `code_delivery=email` (le client ne l'envoie que s'il est connu) ; (e) *constaté en production* : `recipients_status` **n'est pas** rendu dans l'ordre de création — l'ordre du suivi se déduit du rôle (`recipient_unique_id`), le président d'abord ; (f) forme de `archive_checksum` (non vérifiée) et nombre de PDF de l'archive des certificats (un seul attendu) ; (g) adresses IP d'où partent les rappels, et autorisation de l'IP du VPS pour la clé (`403` sinon) ; (h) limite de créations par heure ; (i) recherche par référence (`retrouver`) : `request_id_type=unique_submit_id` passé en **en-tête** comme `request_id` (et non en query string), la réponse porte bien `request_id`, une référence inconnue rend `404` (tout autre code est traité comme une recherche en échec, le dossier restant ouvert pour le balayage) ; (j) corps des réponses de `/request/abandon` et `/request/addextratime` (le client n'en exige rien, et lit `expire_date` s'il y est) | Avant la recette du Lot 3 — (a) à (d), (g) auprès du support LiveConsent ; (f), (h) sur le compte de test | §4, `integrations/signature/liveconsent.py` |
 | 24 | **Version datée `2026-09` de l'API HubSpot** (§1.5) — chemins et champs relevés dans la référence de HubSpot, jamais exercés sur un portail : (a) la lecture des associations sert toujours `toObjectId`, `associationTypes[].label` et `paging.next.after` ; (b) la lecture de la transaction avec `associations=companies` sert toujours `associations.companies.results[].id` (n° 17) ; (c) les libellés d'association et les propriétaires (`userId`) arrivent sous les mêmes champs ; (d) dans les 90 jours qui suivent le déploiement, l'alerte « Fin du support API » de la page du projet dans HubSpot (Développement > Projets > etic-docs) disparaît. **Action pour Lino** si la carte n'affiche plus les intervenants ou leurs rôles après le déploiement : coller les journaux du backend (erreur HubSpot, statut) | Premier passage de la carte et première génération sur le compte de test 52197696, puis en production | §1.5, `integrations/hubspot.py::VERSION_API_HUBSPOT` |
+| 25 | **Lignes de la transaction** (§1.2, §1.5, §1.6, cahier §15.41) — jamais exercées sur un portail, les tests simulant HubSpot : (a) les chemins `…/line_items`, `…/line_items/batch/read`, `…/batch/update`, `…/batch/archive` et `deals/{id}/associations/line_items` existent dans l'API datée `2026-09` sous ces formes ; (b) le **type d'association 20** (ligne → transaction, `HUBSPOT_DEFINED`) crée bien l'association à la création unitaire ; (c) l'effet d'une **remise de 100 %** (`hs_discount_percentage`) sur le `amount` de la ligne (attendu : 0) et sur l'`amount` de la transaction, que ETIC Docs écrit lui-même ; (d) la disponibilité des scopes granulaires `crm.objects.line_items.read` et `.write` sur une **app privée** — sinon, le scope `e-commerce` les remplace, et le justifier ici. **Action pour Lino** : cocher les deux scopes sur l'app privée avant la première resynchronisation (sinon `403`) ; coller les journaux du backend si la resynchronisation échoue | Première resynchronisation et première application d'un phasage sur le compte de test 52197696, puis en production | §1.2, §1.5, §1.6, `integrations/hubspot.py::lignes_transaction`, `ecrire_lignes` |

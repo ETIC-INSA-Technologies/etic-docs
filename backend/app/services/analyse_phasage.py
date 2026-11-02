@@ -1999,7 +1999,9 @@ async def _ecrire_montants(
     session est remise au propre (`rollback`), pour que la fin de requête ne valide rien d'une
     écriture à demi faite. Deux pannes, deux suites :
 
-    - **à l'écriture** (`montants_hubspot.envoyer`) : HubSpot n'a rien reçu. Les incohérences,
+    - **à l'écriture** (`montants_hubspot.envoyer`) : HubSpot n'a pas reçu les montants (des
+      lignes écrites avant la panne sont journalisées, et reflétées par la synchronisation
+      suivante). Les incohérences,
       établies sur la transaction projetée, sont rétablies sur `lecture`, la transaction lue
       avant l'application : le `phasage_incoherent` qui s'ouvre propose « aligner les
       montants ». Un échec de ce rétablissement est journalisé, sans défaire l'application ;
@@ -2016,9 +2018,7 @@ async def _ecrire_montants(
             db,
             client,
             etude_id=ligne.etude_id,
-            proprietes=montants_hubspot.proprietes_cibles(
-                montants_hubspot.montants_cibles(modele, regles)
-            ),
+            cible=montants_hubspot.cible(modele, regles),
             action=audit.ACTION_PHASAGE_MONTANTS,
             details={"analyse_id": ligne.id},
             principal=principal,
@@ -2035,12 +2035,12 @@ async def _ecrire_montants(
     if ecrite is None:
         return None
     try:
-        await etudes_json.resynchroniser(
+        await montants_hubspot.resynchroniser_apres(
             db,
+            client,
             etude_id=ligne.etude_id,
+            ecrite=ecrite,
             principal=principal,
-            hubspot=client,
-            transaction=ecrite,
             request=request,
         )
     except Exception as erreur:

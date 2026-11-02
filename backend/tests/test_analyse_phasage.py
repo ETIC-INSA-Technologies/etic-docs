@@ -1327,7 +1327,8 @@ def test_15_40_l_application_ecrit_les_montants_en_un_seul_patch(
 ):
     """Le commercial n'a qu'à importer le phasage : le montant total sans frais et les JEH
     viennent des phases, les frais des pourcentages par défaut — 15 % et 3 % du montant
-    total, frais compris —, et le montant est la somme. Un seul PATCH, journalisé."""
+    total, frais compris —, et le montant est la somme. Un seul PATCH, journalisé — après les
+    lignes, qui ont leur propre entrée."""
     hubspot(proprietes=SANS_FRAIS)
     ecritures = transaction_hubspot_modifiable({**PROPRIETES_CONCORDANTES, **SANS_FRAIS})
     ia_factice.programmer(_avec_prix_ecrit(320.0))
@@ -1350,8 +1351,9 @@ def test_15_40_l_application_ecrit_les_montants_en_un_seul_patch(
     ]
     assert _json_etude(db, etude)["transaction"]["montant"] == 7804.88
     assert _ouvertes(db) == set()
-    (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
-    assert entree.details["hubspot_apres"]["amount"] == 7804.88
+    lignes, montants = evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
+    assert len(lignes.details["lignes"]["creees"]) == 4  # deux phases, deux frais
+    assert montants.details["hubspot_apres"]["amount"] == 7804.88
 
 
 def test_15_40_un_prix_different_de_hubspot_n_ouvre_aucune_incoherence(
@@ -1415,7 +1417,7 @@ def test_15_40_une_panne_de_hubspot_ne_defait_pas_le_phasage_applique(
 ):
     """Le phasage est validé avant l'écriture des montants : HubSpot qui la refuse ne le
     défait pas. La réponse le dit, et le phasage incohérent qui reste ouvert se répare par
-    « aligner les montants »."""
+    « aligner les montants ». Les lignes, écrites avant le refus, restent journalisées."""
     hubspot(proprietes=SANS_FRAIS)
     respx_router.route(
         method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
@@ -1431,7 +1433,9 @@ def test_15_40_une_panne_de_hubspot_ne_defait_pas_le_phasage_applique(
     assert len(_json_etude(db, etude)["phases"]) == 2
     assert _analyse(db, etude).etat == "appliquee"
     assert _ouvertes(db) == {"phasage_incoherent"}
-    assert evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS) == []
+    (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
+    assert "lignes" in entree.details
+    assert "hubspot_apres" not in entree.details
 
 
 def test_15_40_un_echec_du_retablissement_des_incoherences_ne_fait_pas_echouer(
@@ -1506,7 +1510,7 @@ def test_15_40_une_resynchronisation_en_echec_apres_l_ecriture_n_est_pas_un_refu
     assert "n'ont pas pu être écrits" not in avertissement
     assert "écrits dans HubSpot" in avertissement
     assert len(ecritures) == 1
-    assert len(evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)) == 1
+    assert len(evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)) == 2  # lignes, montants
     assert _ouvertes(db) == set()
 
 

@@ -1,9 +1,11 @@
 """Client HubSpot — app privée (INT-01, INT-02).
 
 Ce module lit ce dont le socle a besoin : la transaction (dont `dealname`, d'où est dérivé le
-numéro d'étude — MET-13), ses **contacts avec les libellés d'association** (§5.2) et son
-entreprise. Il n'écrit qu'une chose : les **montants** de la transaction, dont HubSpot est le
-seul stockage (§15.39, `modifier_transaction`). Rien d'autre n'est modifié dans le CRM.
+numéro d'étude — MET-13), ses **contacts avec les libellés d'association** (§5.2), son
+entreprise et ses **lignes** (§15.41). Il n'écrit que deux choses : les **montants** de la
+transaction, dont HubSpot est le seul stockage (§15.39, `modifier_transaction`), et ses
+**lignes**, stockage des phases vendues (§15.41, `ecrire_lignes`). Rien d'autre n'est modifié
+dans le CRM.
 
 ⚠️ **Les noms internes d'association HubSpot sont trompeurs** (§5.2) :
 
@@ -29,13 +31,15 @@ portail » qu'on lui donne.
 - `crm.objects.contacts.read` — lecture des contacts associés (batch read) ;
 - `crm.objects.companies.read` — lecture de l'entreprise associée ;
 - `crm.objects.owners.read` — contacts ETIC (GEN-19) : le propriétaire désigné sur la
-  transaction est traduit en utilisateur HubSpot (`proprietaire`).
+  transaction est traduit en utilisateur HubSpot (`proprietaire`) ;
+- `crm.objects.line_items.read` et `crm.objects.line_items.write` — lignes de la transaction,
+  stockage des phases vendues (§15.41) : lues à chaque resynchronisation, créées, modifiées et
+  supprimées avec les montants.
 
 Aucun autre scope d'écriture, aucun scope de schéma (`crm.schemas.*.read` : inutile, les
 libellés d'association sont servis en ligne avec les associations, et la lecture des définitions
 de propriétés et des libellés d'association accepte les scopes de lecture des objets), aucun scope
-`tickets`, `quotes` ou `line_items` — seul le Lot 3 pourra demander les deux derniers, s'il les
-utilise (§7.4).
+`tickets` ou `quotes` — seul le Lot 3 pourra demander le second, s'il l'utilise (§7.4).
 
 **Noms propres au portail** (`CorrespondanceHubSpot`) : les propriétés personnalisées, les
 valeurs du type de contrat et les libellés d'association d'ETIC peuvent porter d'autres noms
@@ -49,7 +53,7 @@ ailleurs. Un type de contrat qui ne se traduit pas laisse sa valeur brute à cô
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -60,6 +64,7 @@ from app.core.config import get_settings
 # Contacts ETIC (GEN-19) et civilité d'un contact : déclarées dans `core/constants.py`, que la
 # résolution des balises lit sans charger ce client ; réexportées ici.
 from app.core.constants import (
+    OBJET_HUBSPOT_LIGNE,
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_CIVILITE_CONTACT,
     PROPRIETE_RESPONSABLE_SUIVI,
@@ -170,6 +175,33 @@ PROPRIETES_TRANSACTION_PARAMETRABLES: Final[tuple[str, ...]] = (
     PROPRIETE_RESPONSABLE_SUIVI,
 )
 
+#: Propriétés d'une **ligne** de transaction (§15.41), lues à chaque resynchronisation : ce que
+#: le bloc `lignes` du JSON reflète (`services/lignes_hubspot.PROPRIETES_REFLET`).
+PROPRIETES_LIGNE: Final[tuple[str, ...]] = (
+    "name",
+    "description",
+    "quantity",
+    "price",
+    "hs_discount_percentage",
+    "amount",
+    "numero_de_phase",
+    "semaine_de_debut",
+    "semaines",
+    "hs_position_on_quote",
+    "createdate",
+)
+
+#: Propriétés **personnalisées** d'une ligne (même règle que celles de la transaction).
+PROPRIETES_LIGNE_PARAMETRABLES: Final[tuple[str, ...]] = (
+    "numero_de_phase",
+    "semaine_de_debut",
+    "semaines",
+)
+
+#: Type d'association défini par HubSpot d'une ligne vers sa transaction : une ligne créée
+#: naît associée à la transaction de l'étude.
+ASSOCIATION_LIGNE_VERS_TRANSACTION: Final[int] = 20
+
 #: Propriétés **personnalisées** de contact, lues à la génération (même règle).
 PROPRIETES_CONTACT_PARAMETRABLES: Final[tuple[str, ...]] = (
     PROPRIETE_CIVILITE_CONTACT,
@@ -199,6 +231,8 @@ class CorrespondanceHubSpot:
     proprietes_transaction: Mapping[str, str] = field(default_factory=dict)
     #: Nom canonique d'une propriété de contact → nom interne sur le portail.
     proprietes_contact: Mapping[str, str] = field(default_factory=dict)
+    #: Nom canonique d'une propriété de ligne de transaction → nom interne sur le portail.
+    proprietes_ligne: Mapping[str, str] = field(default_factory=dict)
     #: Code interne du type de contrat (`CE`, `CC`, `BC`) → valeur de la propriété sur le portail.
     valeurs_type_contrat: Mapping[str, str] = field(default_factory=dict)
     #: Libellé d'association d'ETIC → libellé d'association sur le portail.
@@ -272,6 +306,11 @@ def _traduire_noms(
 def _canoniques(proprietes: Mapping[str, Any] | None, inverse: dict[str, str]) -> dict[str, Any]:
     """Propriétés rendues sous leur nom canonique."""
     return {inverse.get(nom, nom): valeur for nom, valeur in (proprietes or {}).items()}
+
+
+def _noms_portail(proprietes: Mapping[str, str], table: Mapping[str, str]) -> dict[str, str]:
+    """Propriétés à écrire, sous leur nom sur le portail (`table` : canonique → portail)."""
+    return {table.get(nom, nom): valeur for nom, valeur in proprietes.items()}
 
 
 def _valeur_canonique(brut: str, table: Mapping[str, str]) -> str | None:
@@ -411,6 +450,7 @@ class HubSpotClient:
         self._correspondance = correspondance or correspondance_active()
         self._transactions: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
         self._associations_lues: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        self._lignes: dict[str, list[dict[str, Any]]] = {}
 
     @property
     def _client(self) -> httpx.AsyncClient:
@@ -491,8 +531,7 @@ class HubSpotClient:
         portail comme à la lecture. Les lectures gardées de cette transaction sont oubliées :
         la suivante relit ce qui vient d'être écrit.
         """
-        table = self._correspondance.proprietes_transaction
-        portail = {table.get(nom, nom): valeur for nom, valeur in proprietes.items()}
+        portail = _noms_portail(proprietes, self._correspondance.proprietes_transaction)
         await self._appeler(
             "PATCH",
             f"/crm/objects/{VERSION_API_HUBSPOT}/deals/{deal_id}",
@@ -809,6 +848,107 @@ class HubSpotClient:
             for element in (reponse or {}).get("results") or []:
                 par_id[str(element.get("id"))] = dict(element.get("properties") or {})
         return par_id
+
+    # ------------------------------------------------------------------ lignes (§15.41)
+
+    async def lignes_transaction(self, deal_id: str) -> list[dict[str, Any]]:
+        """Lignes de la transaction (`{"id", "properties"}`), propriétés `PROPRIETES_LIGNE` sous
+        leur nom canonique — les associations, puis une lecture groupée.
+
+        Lues une fois par instance, comme la transaction ; `ecrire_lignes` les oublie. Lecture
+        seule malgré le `POST` de la lecture groupée, couverte par `crm.objects.line_items.read`.
+        """
+        if deal_id in self._lignes:
+            return self._lignes[deal_id]
+        associations = await self._associations(deal_id, OBJET_HUBSPOT_LIGNE)
+        identifiants = list(
+            dict.fromkeys(
+                str(entree["toObjectId"])
+                for entree in associations
+                if isinstance(entree, dict) and entree.get("toObjectId")
+            )
+        )
+        noms, inverse = _traduire_noms(PROPRIETES_LIGNE, self._correspondance.proprietes_ligne)
+        bruts = await self.proprietes_portail(OBJET_HUBSPOT_LIGNE, identifiants, tuple(noms))
+        lignes = [
+            {"id": identifiant, "properties": _canoniques(bruts[identifiant], inverse)}
+            for identifiant in identifiants
+            if identifiant in bruts
+        ]
+        self._lignes[deal_id] = lignes
+        return lignes
+
+    async def ecrire_lignes(
+        self,
+        deal_id: str,
+        *,
+        creer: Sequence[Mapping[str, str]] = (),
+        modifier: Mapping[str, Mapping[str, str]] | None = None,
+        supprimer: Sequence[str] = (),
+    ) -> list[str]:
+        """Crée, modifie et supprime des lignes de la transaction (§15.41), propriétés sous leur
+        nom canonique ; rend les identifiants des lignes créées, dans l'ordre de `creer`.
+
+        Une ligne créée naît associée à la transaction. Les créations partent une à une — il y
+        en a une par phase, et l'ordre relie chacune à sa phase —, les modifications et les
+        suppressions par lot, **dans cet ordre** : une panne en route laisse la transaction avec
+        trop de lignes plutôt qu'avec trop peu, ce que le contrôle signale et que l'écriture
+        suivante répare. Une création que HubSpot rend sans identifiant est une réponse hors
+        contrat (`IntegrationError` `invalid_response`). Les lignes et les associations gardées
+        par l'instance sont oubliées.
+        """
+        table = self._correspondance.proprietes_ligne
+        chemin = f"/crm/objects/{VERSION_API_HUBSPOT}/{OBJET_HUBSPOT_LIGNE}"
+        try:
+            crees = []
+            for proprietes in creer:
+                reponse = await self._appeler(
+                    "POST",
+                    chemin,
+                    json={
+                        "properties": _noms_portail(proprietes, table),
+                        "associations": [
+                            {
+                                "to": {"id": deal_id},
+                                "types": [
+                                    {
+                                        "associationCategory": "HUBSPOT_DEFINED",
+                                        "associationTypeId": ASSOCIATION_LIGNE_VERS_TRANSACTION,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                )
+                identifiant = reponse.get("id") if isinstance(reponse, Mapping) else None
+                if identifiant is None or not str(identifiant).strip():
+                    raise IntegrationError(
+                        SERVICE_HUBSPOT,
+                        "invalid_response",
+                        f"Ligne créée sans identifiant (POST {chemin}).",
+                    )
+                crees.append(str(identifiant))
+            entrees = [
+                {"id": identifiant, "properties": _noms_portail(proprietes, table)}
+                for identifiant, proprietes in (modifier or {}).items()
+            ]
+            for debut in range(0, len(entrees), _TAILLE_LOT_OBJETS):
+                await self._appeler(
+                    "POST",
+                    f"{chemin}/batch/update",
+                    json={"inputs": entrees[debut : debut + _TAILLE_LOT_OBJETS]},
+                )
+            for debut in range(0, len(supprimer), _TAILLE_LOT_OBJETS):
+                lot = supprimer[debut : debut + _TAILLE_LOT_OBJETS]
+                await self._appeler(
+                    "POST",
+                    f"{chemin}/batch/archive",
+                    json={"inputs": [{"id": identifiant} for identifiant in lot]},
+                )
+        finally:
+            self._lignes.pop(deal_id, None)
+            self._associations_lues.pop((deal_id, OBJET_HUBSPOT_LIGNE), None)
+        return crees
 
     # ------------------------------------------------------------------ propriétaires (GEN-19)
 

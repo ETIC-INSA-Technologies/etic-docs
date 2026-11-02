@@ -458,6 +458,9 @@ class _HubSpotSynchronise:
             raise IntegrationError("hubspot", "http_503", "Panne simulée.", 503)
         return []
 
+    async def lignes_transaction(self, deal_id: str) -> list:
+        return []
+
 
 _PRINCIPAL = Principal(
     membre_id="M-1",

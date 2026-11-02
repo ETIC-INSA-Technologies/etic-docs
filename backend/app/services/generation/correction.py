@@ -42,7 +42,8 @@ intervenant suivent la règle commune : enregistrés, puis signalés.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import logging
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -51,16 +52,26 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core import libelles, natures
-from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
+from app.core.errors import TYPE_CONFIRMATION_REQUISE, AppError, champ_refuse
+from app.integrations.base import IntegrationError
 from app.integrations.hubspot import HubSpotClient
-from app.models import Etude, EtudeJson, TypeDocument
+from app.models import Etude, EtudeJson, Incoherence, TypeDocument
 from app.schemas.corrections import ElementClientCorrigeIn, LivrableCorrigeIn, PhaseCorrigeeIn
 from app.schemas.etude_json import EtudeJsonV5
 from app.schemas.generation import CorrectionGenerationOut
-from app.services import etudes, etudes_json, incoherences, synchronisation_action
+from app.services import (
+    audit,
+    etudes,
+    etudes_json,
+    incoherences,
+    montants_hubspot,
+    synchronisation_action,
+)
 from app.services.generation.fenetre import enregistrer_fenetre
 from app.services.generation.preparation import Apercu
 from app.services.generation.sorties import apercu_out
+
+logger = logging.getLogger(__name__)
 
 #: `details.errors[0].type` d'une liste que la nature du type ne fait pas corriger.
 TYPE_LISTE_NON_CORRIGEE: Final[str] = "liste_non_corrigee"
@@ -102,6 +113,93 @@ def _exiger_listes(
         raise champ_refuse(
             "phases", "Aucune correction à enregistrer.", type_=TYPE_LISTE_NON_CORRIGEE
         )
+
+
+async def _porter_dans_hubspot(
+    db: Session,
+    hubspot: HubSpotClient,
+    *,
+    etude_id: int,
+    correction: etudes_json.Correction,
+    principal: Principal,
+    request: Any,
+) -> etudes_json.Correction:
+    """Écrit dans HubSpot les lignes et les montants des phases corrigées (§15.41, MET-19) — la
+    ligne fait foi, et une correction qu'elle ne porterait pas serait défaite par la
+    resynchronisation suivante —, puis resynchronise.
+
+    La correction est déjà validée : une panne ici ne la défait pas, et la session est remise au
+    propre (`rollback`). Deux pannes, deux suites :
+
+    - **à l'écriture** (`montants_hubspot.envoyer`) : la correction n'est pas — ou pas toute —
+      dans HubSpot (des lignes écrites avant la panne sont journalisées). La phase corrigée,
+      déliée de sa ligne (`lignes_hubspot.delier_modifiees`), reste signalée sans ligne jusqu'à
+      l'alignement des montants ;
+    - **à la resynchronisation qui suit** une écriture acceptée — et auditée, l'audit est déjà
+      validé : HubSpot porte la correction ; seul le JSON a une synchronisation de retard (les
+      lignes créées n'y sont pas encore reliées), que la suivante rattrape.
+
+    Dans les deux cas, les incohérences annoncées sont celles de la correction. Écriture et
+    resynchronisation faites, ce sont celles qu'elle laisse **après** l'écriture, pour cette
+    étude : une phase sans ligne que l'écriture a reliée n'en est pas une.
+    """
+    try:
+        regles = await run_in_threadpool(montants_hubspot.regles_etude, db, correction.modele)
+        ecrite = await montants_hubspot.envoyer(
+            db,
+            hubspot,
+            etude_id=etude_id,
+            cible=montants_hubspot.cible(correction.modele, regles),
+            action=audit.ACTION_CORRECTION_HUBSPOT,
+            details={},
+            principal=principal,
+            request=request,
+        )
+    except (AppError, IntegrationError) as erreur:
+        await run_in_threadpool(db.rollback)
+        logger.warning(
+            "correction des phases non écrite dans HubSpot",
+            extra={"etude_id": etude_id, "erreur": repr(erreur)},
+        )
+        return correction
+    if ecrite is None:
+        return correction
+    try:
+        resynchronisee = await montants_hubspot.resynchroniser_apres(
+            db, hubspot, etude_id=etude_id, ecrite=ecrite, principal=principal, request=request
+        )
+    except Exception as erreur:
+        await run_in_threadpool(db.rollback)
+        logger.warning(
+            "correction des phases écrite dans HubSpot, resynchronisation en échec",
+            extra={"etude_id": etude_id, "erreur": repr(erreur)},
+        )
+        return correction
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
+    ouvertes = await run_in_threadpool(
+        incoherences.ouvertes_pour_transaction, db, etude.hubspot_deal_id
+    )
+    return etudes_json.Correction(
+        ligne=resynchronisee.ligne,
+        modele=resynchronisee.modele,
+        constats_crees=_restees(ouvertes, etude_id=etude_id, creees=correction.constats_crees),
+    )
+
+
+def _restees(
+    ouvertes: Iterable[Incoherence], *, etude_id: int, creees: Iterable[incoherences.Constat]
+) -> list[incoherences.Constat]:
+    """Les incohérences que la correction a ouvertes, telles qu'elles restent sur la transaction
+    écrite — une incohérence dont l'écriture a résorbé l'écart n'est plus citée —, de cette
+    étude seule. Des `details` vides se lisent comme un dictionnaire vide."""
+    natures_creees = {constat.nature for constat in creees}
+    return [
+        incoherences.Constat(
+            nature=ouverte.nature, etude_id=ouverte.etude_id, details=dict(ouverte.details or {})
+        )
+        for ouverte in ouvertes
+        if ouverte.etude_id == etude_id and ouverte.nature in natures_creees
+    ]
 
 
 async def enregistrer(
@@ -166,6 +264,15 @@ async def enregistrer(
             contexte_audit={"type_code": type_document.code},
             request=request,
         )
+        if phases is not None:
+            correction = await _porter_dans_hubspot(
+                db,
+                hubspot,
+                etude_id=etude_id,
+                correction=correction,
+                principal=principal,
+                request=request,
+            )
         ecrites.append(correction)
         return correction.ligne, correction.modele
 

@@ -20,8 +20,9 @@ de livrable (MET-20), total des **JEH facturés** et bloc **acompte** (GEN-18). 
 fournir par le client ne prennent pas d'identifiant : ils ne dérivent plus de `Livrable`. Ajouts
 facultatifs du 2026-10-20 : les **phases** d'un élément à fournir par le client (GEN-16), le
 **type de client** (GEN-14). Ajouts facultatifs restés dans la version 5 : le bloc
-**regles_frais** (§15.39), qui ne porte aucun montant, et le **nombre de JEH** de la transaction
-au reflet `transaction` (`nombre_de_jeh`).
+**regles_frais** (§15.39), qui ne porte aucun montant, le **nombre de JEH** de la transaction
+au reflet `transaction` (`nombre_de_jeh`), le reflet des **lignes** de la transaction et la
+**ligne** de chaque phase (`hubspot_line_item_id`, §15.41).
 Deux invariants de liste s'y ajoutent — numéros de phase et identifiants de livrable uniques — :
 un resserrement, admis sans nouvelle version parce que la base est remise à zéro au déploiement
 des types de référence (§15.19).
@@ -324,6 +325,14 @@ class Phase(_Bloc):
     #: n'entre dans aucun total. Une phase n'est jamais offerte et optionnelle à la fois.
     optionnelle: bool = False
 
+    #: Ligne de la transaction qui **stocke** la phase (§15.41) : numéro, titre, description,
+    #: offerte, JEH, prix du JEH et semaines en sont le reflet (`services/lignes_hubspot.py`).
+    #: `None` : phase optionnelle (une ligne serait facturée), ou phase pas encore écrite dans
+    #: HubSpot — une incohérence tant qu'elle est vendue.
+    hubspot_line_item_id: str | None = Field(
+        default=None, min_length=1, max_length=_LONGUEUR_MAX_ID_EXTERNE
+    )
+
     @property
     def planifiee_en_semaines(self) -> bool:
         return self.semaine_debut is not None
@@ -522,6 +531,41 @@ class Personnes(_Bloc):
     clients: list[Personne] = Field(default_factory=list)
 
 
+class LigneTransaction(_Bloc):
+    """**Reflet** d'une ligne de la transaction HubSpot (§15.41) : réécrit tel quel à chaque
+    resynchronisation, jamais édité dans l'admin (MET-17). Les phases y désignent leur ligne
+    (`Phase.hubspot_line_item_id`) ; ce que la ligne dit d'une phase, et ce qu'est une ligne
+    (phase, frais, autre), appartient à `services/lignes_hubspot.py`.
+
+    Recopié sans borne, comme le bloc `transaction` : une valeur inattendue dans le CRM ne doit
+    pas bloquer la synchronisation des autres blocs. Un champ vide dans HubSpot vaut `None`.
+    """
+
+    id: str = Field(min_length=1, max_length=_LONGUEUR_MAX_ID_EXTERNE)
+    #: Nom de la ligne (`name`) : le titre d'une phase, « Frais de gestion » pour un frais.
+    nom: str | None = None
+    description: str | None = None
+    #: Quantité (`quantity`) : les JEH d'une phase.
+    quantite: float | None = None
+    #: Prix unitaire (`price`) : le prix du JEH d'une phase, le montant d'un frais.
+    prix: float | None = None
+    #: Remise en pourcentage (`hs_discount_percentage`) : 100 pour une phase offerte.
+    remise: float | None = None
+    #: Montant de la ligne, remise déduite (`amount`), calculé par HubSpot.
+    montant: float | None = None
+    #: Numéro de la phase (`numero_de_phase`) : 0 pour un frais.
+    numero_phase: int | None = None
+    #: Semaine de début de la phase, comptée depuis la signature (`semaine_de_debut`).
+    semaine_debut: int | None = None
+    #: Durée de la phase en semaines (`semaines`).
+    semaines: int | None = None
+    #: Rang de la ligne (`hs_position_on_quote`).
+    rang: int | None = None
+    #: Création de la ligne dans HubSpot (`createdate`) : une ligne de phase antérieure à
+    #: l'application du phasage est une ligne héritée (§15.41).
+    cree_le: datetime | None = None
+
+
 class Phasage(_Bloc):
     """Analyse de phasage appliquée au JSON (§5.4.1, PHA-06).
 
@@ -682,6 +726,8 @@ class EtudeJsonV5(_Bloc):
     transaction: Transaction = Field(default_factory=Transaction)
     dates: Dates = Field(default_factory=Dates)
     phases: list[Phase] = Field(default_factory=list)
+    #: Reflet des lignes de la transaction (§15.41), vide tant qu'elle n'en a pas.
+    lignes: list[LigneTransaction] = Field(default_factory=list)
     livrables: list[Livrable] = Field(default_factory=list)
     elements_client: list[ElementClient] = Field(default_factory=list)
     totaux: Totaux = Field(default_factory=Totaux)
@@ -711,6 +757,10 @@ class EtudeJsonV5(_Bloc):
         _refuser_doublons(
             [livrable.id for livrable in self.livrables if livrable.id is not None],
             "deux livrables portent le même identifiant",
+        )
+        _refuser_doublons(
+            [phase.hubspot_line_item_id for phase in self.phases if phase.hubspot_line_item_id],
+            "deux phases désignent la même ligne de la transaction",
         )
         appliquer_calculs(self)
         return self

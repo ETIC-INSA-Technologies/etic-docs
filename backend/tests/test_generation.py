@@ -697,8 +697,10 @@ def test_met10_la_generation_ne_lit_la_transaction_qu_une_fois(
 ):
     """Le contexte (GEN-01) reprend la transaction et les associations de contacts que la
     resynchronisation vient de lire, et l'entreprise que la transaction a rapportée : une
-    lecture de l'entreprise, sans l'association qui la précédait. Cinq appels en tout à
-    HubSpot et à l'annuaire, dont un seul `batch/read` des contacts (six avant le 2026-10-19)."""
+    lecture de l'entreprise, sans l'association qui la précédait. Six appels en tout à
+    HubSpot et à l'annuaire, dont un seul `batch/read` des contacts et les associations de
+    lignes de la transaction, que lit la resynchronisation (§15.41) — sans ligne, pas de
+    lecture groupée des lignes."""
     reponse = _generer(client, entetes_manage, etude, type_ce)
 
     assert reponse.status_code == 201, reponse.text
@@ -710,14 +712,14 @@ def test_met10_la_generation_ne_lit_la_transaction_qu_une_fois(
     )
     assert appels(respx_router, "GET", CHEMIN_ENTREPRISE_HUBSPOT) == 1
     assert appels(respx_router, "POST", CHEMIN_BATCH_CONTACTS) == 1
-    assert len(respx_router.calls) == 5
+    assert len(respx_router.calls) == 6
 
 
 def test_civilite_du_signataire_lue_sans_appel_de_plus(
     client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, respx_router, db
 ):
     """La civilité d'un contact (décision du 2026-10-20) vient de « Civilité contact », lue
-    dans la lecture groupée des contacts du contexte : mêmes cinq appels qu'une CE sans elle."""
+    dans la lecture groupée des contacts du contexte : mêmes six appels qu'une CE sans elle."""
     type_ce.template_drive_file_id = drive_simule.deposer_template(
         "Modèle CE civilité",
         racine=RACINE_DRIVE,
@@ -733,7 +735,7 @@ def test_civilite_du_signataire_lue_sans_appel_de_plus(
     texte = docs_slides_simule.texte(reponse.json()["drive_file_id"])
     assert texte == "M. / Monsieur Durand"
     assert appels(respx_router, "POST", CHEMIN_BATCH_CONTACTS) == 1
-    assert len(respx_router.calls) == 5
+    assert len(respx_router.calls) == 6
     (lecture,) = [
         appel for appel in respx_router.calls if appel.request.url.path == CHEMIN_BATCH_CONTACTS
     ]
@@ -755,7 +757,7 @@ def test_met16_un_rm_est_depose_dans_le_dossier_de_son_intervenant(
 ):
     """INT-03 : `…/0421 - CE/Intervenants/Jeanne Martin`, et le RM porte son identité (GEN-07).
 
-    Six appels à HubSpot et à l'annuaire (sept avant le 2026-10-19) : ceux d'une CE, plus la
+    Sept appels à HubSpot et à l'annuaire : ceux d'une CE, plus la
     lecture groupée de l'identité de l'intervenant — distincte de celle du contexte, qui lit les
     contacts de la transaction sans leurs données personnelles (NFR-05)."""
     fixer_retribution(55)
@@ -765,7 +767,7 @@ def test_met16_un_rm_est_depose_dans_le_dossier_de_son_intervenant(
 
     assert reponse.status_code == 201, reponse.text
     assert appels(respx_router, "POST", CHEMIN_BATCH_CONTACTS) == 2
-    assert len(respx_router.calls) == 6
+    assert len(respx_router.calls) == 7
     corps = reponse.json()
     assert corps["hubspot_contact_id"] == INTERVENANT
     assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE", "Intervenants", "Jeanne Martin"]

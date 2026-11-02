@@ -7,7 +7,8 @@ autre portail peut avoir choisis autrement (décision §15.12 du cahier). Ce mod
 paramétrables, sans rien changer au reste du code :
 
 - **stockage** dans `parametres`, une clé par nom (`hubspot.propriete_transaction.<nom>`,
-  `hubspot.propriete_contact.<nom>`, `hubspot.type_contrat.<code>`, `hubspot.association.<rôle>`)
+  `hubspot.propriete_contact.<nom>`, `hubspot.propriete_ligne.<nom>`, `hubspot.type_contrat.<code>`,
+  `hubspot.association.<rôle>`)
   — aucune migration. Une clé absente vaut le nom du portail d'ETIC : sans réglage, rien ne
   change. Les **codes internes** `CE`, `CC`, `BC` et les **rôles métier** ne changent pas ;
   seuls les noms du portail qui les désignent se règlent ;
@@ -51,6 +52,7 @@ from app.core import libelles
 from app.core.constants import (
     MOTIF_NOM_PROPRIETE_HUBSPOT,
     OBJET_HUBSPOT_CONTACT,
+    OBJET_HUBSPOT_LIGNE,
     OBJET_HUBSPOT_TRANSACTION,
     TYPES_CONTRAT,
 )
@@ -61,6 +63,8 @@ from app.integrations.hubspot import (
     PROPRIETE_TYPE_CONTRAT,
     PROPRIETES_CONTACT,
     PROPRIETES_CONTACT_PARAMETRABLES,
+    PROPRIETES_LIGNE,
+    PROPRIETES_LIGNE_PARAMETRABLES,
     PROPRIETES_TRANSACTION,
     PROPRIETES_TRANSACTION_PARAMETRABLES,
     CorrespondanceHubSpot,
@@ -74,6 +78,7 @@ logger = logging.getLogger(__name__)
 
 CATEGORIE_PROPRIETE_TRANSACTION: Final[str] = "propriete_transaction"
 CATEGORIE_PROPRIETE_CONTACT: Final[str] = "propriete_contact"
+CATEGORIE_PROPRIETE_LIGNE: Final[str] = "propriete_ligne"
 CATEGORIE_TYPE_CONTRAT: Final[str] = "type_contrat"
 CATEGORIE_ASSOCIATION: Final[str] = "association"
 
@@ -89,6 +94,7 @@ parametres.reserver_prefixe(
 _OBJET_HUBSPOT: Final[Mapping[str, str]] = {
     CATEGORIE_PROPRIETE_TRANSACTION: OBJET_HUBSPOT_TRANSACTION,
     CATEGORIE_PROPRIETE_CONTACT: OBJET_HUBSPOT_CONTACT,
+    CATEGORIE_PROPRIETE_LIGNE: OBJET_HUBSPOT_LIGNE,
 }
 
 #: Propriétés **standard** lues sous leur propre nom (plus celles que HubSpot rend toujours) :
@@ -100,6 +106,8 @@ _NOMS_STANDARD: Final[Mapping[str, frozenset[str]]] = {
         frozenset(PROPRIETES_CONTACT) - frozenset(PROPRIETES_CONTACT_PARAMETRABLES)
     )
     | {"createdate", "lastmodifieddate"},
+    CATEGORIE_PROPRIETE_LIGNE: frozenset(PROPRIETES_LIGNE)
+    - frozenset(PROPRIETES_LIGNE_PARAMETRABLES),
 }
 
 #: Longueur maximale d'une valeur d'option ou d'un libellé d'association.
@@ -146,6 +154,7 @@ def _entrees() -> tuple[Entree, ...]:
         for categorie, noms in (
             (CATEGORIE_PROPRIETE_TRANSACTION, PROPRIETES_TRANSACTION_PARAMETRABLES),
             (CATEGORIE_PROPRIETE_CONTACT, PROPRIETES_CONTACT_PARAMETRABLES),
+            (CATEGORIE_PROPRIETE_LIGNE, PROPRIETES_LIGNE_PARAMETRABLES),
         )
         for nom in noms
     ]
@@ -248,6 +257,7 @@ def _correspondance(valeurs: Mapping[str, str]) -> CorrespondanceHubSpot:
     return CorrespondanceHubSpot(
         proprietes_transaction=surcharges.get(CATEGORIE_PROPRIETE_TRANSACTION, {}),
         proprietes_contact=surcharges.get(CATEGORIE_PROPRIETE_CONTACT, {}),
+        proprietes_ligne=surcharges.get(CATEGORIE_PROPRIETE_LIGNE, {}),
         valeurs_type_contrat=surcharges.get(CATEGORIE_TYPE_CONTRAT, {}),
         libelles_association=surcharges.get(CATEGORIE_ASSOCIATION, {}),
     )

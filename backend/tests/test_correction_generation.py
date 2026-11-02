@@ -15,14 +15,17 @@ signés sans frais : une phase qui change de JEH la contredit.
 from __future__ import annotations
 
 import copy
+import logging
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
 
 from app.core import natures
+from app.integrations.base import IntegrationError
 from app.integrations.drive import MIME_DOCUMENT
-from app.services import audit, etudes_json, incoherences
+from app.services import audit, etudes_json, incoherences, montants_hubspot
 from tests.aides import (
     erreur,
     evenements_audit,
@@ -48,6 +51,7 @@ INTERVENANT = "C-INTERVENANT"
 TRANSACTION = {
     "amount": "13790",
     "total_signe_sans_frais": "12300",
+    "nombre_de_jeh": "30",
     "frais_de_gestion": "1360",
     "eco_participation": "130",
     "date_signature": "2026-01-07",
@@ -91,13 +95,14 @@ PHASE_SERVIE: dict[str, Any] = {
 
 @pytest.fixture(autouse=True)
 def _sources(
-    transaction_hubspot,
+    transaction_hubspot_modifiable,
     contacts_hubspot,
     entreprise_hubspot,
     officiers_annuaire,
     docs_slides_simule,
 ) -> None:
-    transaction_hubspot(proprietes=TRANSACTION)
+    # Une correction des phases écrit les lignes et les montants dans la transaction (§15.41).
+    transaction_hubspot_modifiable(TRANSACTION)
     contacts_hubspot(CONTACTS)
     entreprise_hubspot("E-1", proprietes={"name": "Cliente SA"})
     officiers_annuaire()
@@ -366,8 +371,9 @@ def test_gen17_la_correction_ne_resynchronise_qu_une_fois(
 ):
     """L'aperçu recalculé reprend la ligne écrite et le client HubSpot de la resynchronisation,
     et ne rejoue que le contrôle d'incohérence : une lecture de la transaction, une des contacts
-    associés, trois lectures du JSON d'étude — la resynchronisation, puis la ligne que la
-    correction écrit et sa relecture sous verrou."""
+    associés, quatre lectures du JSON d'étude — la resynchronisation, la ligne que la correction
+    écrit et sa relecture sous verrou, puis la resynchronisation qui suit l'écriture de la ligne
+    de la phase dans HubSpot (§15.41), sur la transaction déjà lue."""
     phase = PHASE_SERVIE
     transaction_avant = lectures_transaction(respx_router, DEAL)
     contacts_avant = lectures_associations_contacts(respx_router, DEAL)
@@ -380,28 +386,19 @@ def test_gen17_la_correction_ne_resynchronise_qu_une_fois(
     assert reponse.status_code == 200, reponse.text
     assert lectures_transaction(respx_router, DEAL) == transaction_avant + 1
     assert lectures_associations_contacts(respx_router, DEAL) == contacts_avant + 1
-    assert len(lectures_etudes_json(requetes)) == 3
+    assert len(lectures_etudes_json(requetes)) == 4
 
 
 def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generation(
-    client, entetes_manage, etude, type_pc, db: Session
+    client, entetes_manage, etude, type_pc, db: Session, lignes_hubspot
 ):
-    """Enregistrer, puis bloquer (décision du 2026-10-19) : le JSON fait foi, et un JSON que la
-    transaction contredit ne se génère pas, tant que l'un ou l'autre n'est pas corrigé."""
+    """Enregistrer, puis bloquer : la phase passée à 5 JEH part dans HubSpot — sa ligne, le
+    montant total sans frais et les JEH (§15.41, MET-19) —, mais sa répartition, restée à 30,
+    ne tombe plus juste : la génération est refusée tant qu'elle ne l'est pas."""
     phase = PHASE_SERVIE
 
     reponse = _corriger(
-        client,
-        entetes_manage,
-        etude,
-        type_pc,
-        phases=[
-            _phase_corrigee(
-                phase,
-                nb_jeh=5,
-                intervenants=[{"hubspot_contact_id": INTERVENANT, "nb_jeh": 5}],
-            )
-        ],
+        client, entetes_manage, etude, type_pc, phases=[_phase_corrigee(phase, nb_jeh=5)]
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -410,29 +407,32 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
     (annoncee,) = corps["incoherences_creees"]
     assert annoncee["nature_libelle"]
     assert annoncee["message"]
-    assert annoncee["comparaison"]
     ouvertes = [i.nature for i in incoherences.ouvertes_pour_transaction(db, DEAL)]
-    assert "phasage_incoherent" in ouvertes
+    assert ouvertes == ["phasage_incoherent"]
     # … et l'aperçu recalculé la dit : génération impossible, avec le motif, et la fenêtre de
     # correction toujours servie pour la réparer.
     apercu = corps["apercu"]
     assert apercu["generation_possible"] is False
     discordance = _discordance(apercu)
     # Rédigée comme l'écran des incohérences, et comme celle que la correction annonce.
-    assert discordance["comparaison"] == annoncee["comparaison"]
-    assert "Prix total : 2 050,00\xa0€" in _texte(discordance)
+    assert discordance["message"] == annoncee["message"]
+    assert "Phase 1 : 30 JEH répartis sur 5." in _texte(discordance)
     assert _demande(apercu, "phases")["phases"][0]["nb_jeh"] == 5
 
-    # JSON recalculé (MET-06).
+    # JSON recalculé (MET-06), et HubSpot écrit : la ligne de la phase et les montants.
     payload = _lire(client, entetes_manage, etude.id)
     assert payload["phases"][0]["prix_phase"] == 2050.0
     assert payload["totaux"]["prix_total"] == 2050.0
     assert payload["totaux"]["nb_jeh_total"] == 5
-    assert payload["totaux"]["jeh_par_intervenant"] == [
-        {"hubspot_contact_id": INTERVENANT, "nb_jeh": 5}
-    ]
     # Ce que la fenêtre ne corrige pas reste celui du JSON.
     assert payload["phases"][0]["prix_jeh"] == 410.0
+    (ligne_phase,) = [
+        ligne for ligne in lignes_hubspot[DEAL].values() if ligne["numero_de_phase"] == "1"
+    ]
+    assert (ligne_phase["quantity"], ligne_phase["price"]) == ("5", "410")
+    assert payload["phases"][0]["hubspot_line_item_id"] in lignes_hubspot[DEAL]
+    assert payload["transaction"]["total_signe_sans_frais"] == 2050.0
+    assert payload["transaction"]["nombre_de_jeh"] == 5
     (entree,) = evenements_audit(db, action=audit.ACTION_JSON_CORRECTION)
     assert entree.details["incoherences"] == ["phasage_incoherent"]
 
@@ -446,6 +446,49 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
     rouvert = _simuler(client, entetes_manage, etude, type_pc)
     assert rouvert["generation_possible"] is False
     assert _discordance(rouvert) == discordance
+
+
+def test_gen17_une_resynchronisation_en_echec_apres_l_ecriture_garde_la_correction(
+    client, entetes_manage, etude, type_pc, db: Session, lignes_hubspot, monkeypatch, caplog
+):
+    """HubSpot a accepté l'écriture, la resynchronisation qui suit tombe : la correction reste,
+    HubSpot la porte, et le journal ne la dit pas « non écrite »."""
+
+    async def _en_panne(*_args, **_kwargs):
+        raise IntegrationError("hubspot", "http_503", "Indisponible.", 503)
+
+    monkeypatch.setattr(montants_hubspot, "resynchroniser_apres", _en_panne)
+
+    with caplog.at_level(logging.WARNING, logger="app.services.generation.correction"):
+        reponse = _corriger(
+            client, entetes_manage, etude, type_pc, phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=5)]
+        )
+
+    assert reponse.status_code == 200, reponse.text
+    assert _lire(client, entetes_manage, etude.id)["phases"][0]["nb_jeh"] == 5
+    (ligne_phase,) = [
+        ligne for ligne in lignes_hubspot[DEAL].values() if ligne["numero_de_phase"] == "1"
+    ]
+    assert ligne_phase["quantity"] == "5"
+    assert "resynchronisation en échec" in caplog.text
+    assert "non écrite" not in caplog.text
+
+
+def test_gen17_seules_les_incoherences_de_l_etude_sont_annoncees() -> None:
+    """Une incohérence de la transaction rattachée à une autre étude (ou à aucune) n'est pas
+    celle de la correction ; des `details` vides se lisent comme un dictionnaire vide."""
+    from app.services.generation import correction
+
+    ouvertes = [
+        SimpleNamespace(nature="phasage_incoherent", etude_id=None, details={"x": 1}),
+        SimpleNamespace(nature="phasage_incoherent", etude_id=7, details=None),
+        SimpleNamespace(nature="montant_incoherent", etude_id=7, details={}),
+    ]
+    creees = [incoherences.Constat(nature="phasage_incoherent", etude_id=7, details={})]
+
+    restees = correction._restees(ouvertes, etude_id=7, creees=creees)  # type: ignore[arg-type]
+
+    assert restees == [incoherences.Constat(nature="phasage_incoherent", etude_id=7, details={})]
 
 
 def test_gen17_une_phase_offerte_change_les_totaux(client, entetes_manage, etude, type_pc):
@@ -710,9 +753,8 @@ def test_gen17_une_correction_qui_retablit_la_concordance_rend_la_generation_pos
     """La fenêtre répare ce qu'elle a enregistré : sa correction lève l'incohérence, et l'aperçu
     qu'elle rend redevient générable, sans sortir de la fenêtre."""
     phase = PHASE_SERVIE
-    a_cinq = _phase_corrigee(
-        phase, nb_jeh=5, intervenants=[{"hubspot_contact_id": INTERVENANT, "nb_jeh": 5}]
-    )
+    # 5 JEH, répartition restée à 30 : elle ne tombe plus juste.
+    a_cinq = _phase_corrigee(phase, nb_jeh=5)
     assert _corriger(client, entetes_manage, etude, type_pc, phases=[a_cinq]).status_code == 200
 
     reponse = _corriger(client, entetes_manage, etude, type_pc, phases=[_phase_corrigee(phase)])
@@ -1321,9 +1363,8 @@ def test_gen17_la_carte_garde_la_fenetre_de_generation_ouverte_sur_un_phasage_in
     fenêtre de génération (ni aperçu, ni correction, ni acompte) — son aperçu, servi, dit la
     génération refusée, et sa correction peut lever l'incohérence."""
     phase = PHASE_SERVIE
-    a_cinq = _phase_corrigee(
-        phase, nb_jeh=5, intervenants=[{"hubspot_contact_id": INTERVENANT, "nb_jeh": 5}]
-    )
+    # 5 JEH, répartition restée à 30 : elle ne tombe plus juste.
+    a_cinq = _phase_corrigee(phase, nb_jeh=5)
     assert _corriger(client, entetes_manage, etude, type_pc, phases=[a_cinq]).status_code == 200
 
     contexte = requete_carte(

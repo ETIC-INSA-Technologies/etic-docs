@@ -551,6 +551,89 @@ def recherche_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Rou
     return _installer
 
 
+#: Lignes d'une transaction (§15.41) : associations, lecture groupée, création, modification et
+#: suppression par lot.
+MOTIF_ASSOCIATIONS_LIGNES = r"/crm/objects/2026-09/deals/(?P<deal>[^/]+)/associations/line_items"
+CHEMIN_LIGNES = "/crm/objects/2026-09/line_items"
+
+
+def _montant_ligne(proprietes: dict[str, Any]) -> str:
+    """Le montant que HubSpot calcule : quantité × prix, remise en pourcentage déduite."""
+
+    def nombre(nom: str) -> float:
+        valeur = proprietes.get(nom)
+        return float(valeur) if valeur not in (None, "") else 0.0
+
+    montant = nombre("quantity") * nombre("price") * (1 - nombre("hs_discount_percentage") / 100)
+    return f"{montant:.2f}"
+
+
+@pytest.fixture(autouse=True)
+def lignes_hubspot(respx_router: respx.MockRouter) -> dict[str, dict[str, dict[str, Any]]]:
+    """Lignes de transaction simulées (§15.41), actives sur **chaque** test : transaction →
+    ligne → propriétés (en texte, comme HubSpot les sert). Vides par défaut ; un test en pose
+    en remplissant le dictionnaire rendu, et y lit ce qu'ETIC Docs a écrit.
+
+    Une ligne créée reçoit un identifiant `L<n>` et sa date de création ; son montant (`amount`)
+    est recalculé à chaque écriture, comme HubSpot le fait."""
+    lignes: dict[str, dict[str, dict[str, Any]]] = {}
+    compteur = itertools.count(1)
+
+    def associations(_requete: httpx.Request, deal: str) -> httpx.Response:
+        resultats = [{"toObjectId": identifiant} for identifiant in lignes.get(deal, {})]
+        return httpx.Response(200, json={"results": resultats})
+
+    def par_id() -> dict[str, dict[str, Any]]:
+        return {i: p for lignes_deal in lignes.values() for i, p in lignes_deal.items()}
+
+    def lire(requete: httpx.Request) -> httpx.Response:
+        connues = par_id()
+        resultats = [
+            {"id": entree["id"], "properties": dict(connues[entree["id"]])}
+            for entree in json.loads(requete.content)["inputs"]
+            if entree["id"] in connues
+        ]
+        return httpx.Response(200, json={"results": resultats})
+
+    def creer(requete: httpx.Request) -> httpx.Response:
+        corps = json.loads(requete.content)
+        deal = corps["associations"][0]["to"]["id"]
+        identifiant = f"L{next(compteur)}"
+        proprietes = {**corps["properties"], "createdate": "2099-01-01T00:00:00.000Z"}
+        proprietes["amount"] = _montant_ligne(proprietes)
+        lignes.setdefault(deal, {})[identifiant] = proprietes
+        return httpx.Response(201, json={"id": identifiant, "properties": proprietes})
+
+    def modifier(requete: httpx.Request) -> httpx.Response:
+        connues = par_id()
+        for entree in json.loads(requete.content)["inputs"]:
+            proprietes = connues[entree["id"]]
+            proprietes.update(entree["properties"])
+            proprietes["amount"] = _montant_ligne(proprietes)
+        return httpx.Response(200, json={"results": []})
+
+    def archiver(requete: httpx.Request) -> httpx.Response:
+        for entree in json.loads(requete.content)["inputs"]:
+            for lignes_deal in lignes.values():
+                lignes_deal.pop(entree["id"], None)
+        return httpx.Response(204)
+
+    respx_router.route(method="GET", host=HOTE_HUBSPOT, path__regex=MOTIF_ASSOCIATIONS_LIGNES).mock(
+        side_effect=associations
+    )
+    respx_router.route(method="POST", host=HOTE_HUBSPOT, path=f"{CHEMIN_LIGNES}/batch/read").mock(
+        side_effect=lire
+    )
+    respx_router.route(method="POST", host=HOTE_HUBSPOT, path=CHEMIN_LIGNES).mock(side_effect=creer)
+    respx_router.route(method="POST", host=HOTE_HUBSPOT, path=f"{CHEMIN_LIGNES}/batch/update").mock(
+        side_effect=modifier
+    )
+    respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path=f"{CHEMIN_LIGNES}/batch/archive"
+    ).mock(side_effect=archiver)
+    return lignes
+
+
 #: Associations sortantes d'une transaction (libellés inclus) et lecture groupée des
 #: contacts : les deux appels de `contacts_associes`. GEN-01 fait les deux ; la
 #: resynchronisation (MET-09), qui ne lit que les libellés, se contente du premier.

@@ -27,7 +27,7 @@ from app.core.errors import AppError
 from app.models import Incoherence
 from app.services import alignement_hubspot, etudes
 from tests.aides import erreur, evenements_audit
-from tests.conftest import HOTE_HUBSPOT, MOTIF_TRANSACTION_HUBSPOT
+from tests.conftest import HOTE_HUBSPOT, MOTIF_ASSOCIATIONS_LIGNES, MOTIF_TRANSACTION_HUBSPOT
 
 CHEMIN_VERIFIER = "/api/v1/incoherences/verifier"
 CHEMIN_BATCH_TRANSACTIONS = "/crm/objects/2026-09/deals/batch/read"
@@ -134,6 +134,10 @@ def _restaurer(respx_router: respx.MockRouter, contacts_hubspot, deal_id: str) -
     respx_router.routes.clear()
     contacts_hubspot()
     _hubspot(respx_router, presentes={deal_id})
+    # Sans ligne (§15.41) : la resynchronisation lit ses associations de lignes.
+    respx_router.route(method="GET", host=HOTE_HUBSPOT, path__regex=MOTIF_ASSOCIATIONS_LIGNES).mock(
+        return_value=httpx.Response(200, json={"results": []})
+    )
 
 
 def test_la_transaction_restauree_leve_l_incoherence(

@@ -3902,7 +3902,7 @@ export interface components {
              * Categorie
              * @enum {string}
              */
-            categorie: "propriete_transaction" | "propriete_contact" | "type_contrat" | "association";
+            categorie: "propriete_transaction" | "propriete_contact" | "propriete_ligne" | "type_contrat" | "association";
             /** Cle */
             cle: string;
             /** Defaut */
@@ -4102,6 +4102,8 @@ export interface components {
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClient"][];
             etude: components["schemas"]["EtudeRef"];
+            /** Lignes */
+            lignes?: components["schemas"]["LigneTransaction"][];
             /** Livrables */
             livrables?: components["schemas"]["Livrable"][];
             personnes?: components["schemas"]["Personnes"];
@@ -4770,6 +4772,42 @@ export interface components {
             regle: components["schemas"]["RegleFraisOut"];
         };
         /**
+         * LigneTransaction
+         * @description **Reflet** d'une ligne de la transaction HubSpot (§15.41) : réécrit tel quel à chaque
+         *     resynchronisation, jamais édité dans l'admin (MET-17). Les phases y désignent leur ligne
+         *     (`Phase.hubspot_line_item_id`) ; ce que la ligne dit d'une phase, et ce qu'est une ligne
+         *     (phase, frais, autre), appartient à `services/lignes_hubspot.py`.
+         *
+         *     Recopié sans borne, comme le bloc `transaction` : une valeur inattendue dans le CRM ne doit
+         *     pas bloquer la synchronisation des autres blocs. Un champ vide dans HubSpot vaut `None`.
+         */
+        LigneTransaction: {
+            /** Cree Le */
+            cree_le?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Montant */
+            montant?: number | null;
+            /** Nom */
+            nom?: string | null;
+            /** Numero Phase */
+            numero_phase?: number | null;
+            /** Prix */
+            prix?: number | null;
+            /** Quantite */
+            quantite?: number | null;
+            /** Rang */
+            rang?: number | null;
+            /** Remise */
+            remise?: number | null;
+            /** Semaine Debut */
+            semaine_debut?: number | null;
+            /** Semaines */
+            semaines?: number | null;
+        };
+        /**
          * Livrable
          * @description Livrable fourni au client (champs texte libres, cahier §5.4.1).
          *
@@ -5216,6 +5254,8 @@ export interface components {
             date_fin?: string | null;
             /** Description */
             description?: string | null;
+            /** Hubspot Line Item Id */
+            hubspot_line_item_id?: string | null;
             /** Intervenants */
             intervenants?: components["schemas"]["IntervenantPhase"][];
             /** Nb Jeh */

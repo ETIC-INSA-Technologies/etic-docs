@@ -516,9 +516,12 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
         "totaux",
         "montants_hubspot",
     }
-    # Rien ne change dans HubSpot : le prix, les JEH et les frais y sont déjà — le JSON reflète
-    # les JEH de la transaction, et un texte qui les annoncerait mentirait.
-    assert apercu["montants_hubspot"] == {"message": None}
+    # Aucun montant ne change dans HubSpot : le prix, les JEH et les frais y sont déjà — le JSON
+    # reflète les JEH de la transaction, et un texte qui les annoncerait mentirait. Seules les
+    # lignes, que la transaction n'a pas encore, sont annoncées (§15.41).
+    assert apercu["montants_hubspot"] == {
+        "message": "Écrit aussi dans HubSpot : lignes de la transaction : 4 créées."
+    }
     assert apercu["totaux"]["nb_jeh_total"] == 20
     assert apercu["phases"][0]["semaine_debut"] == 1
 

@@ -22,6 +22,7 @@ import type {
 const CATEGORIES: { categorie: CategorieCorrespondance; titre: string }[] = [
   { categorie: "propriete_transaction", titre: "Propriétés de la transaction" },
   { categorie: "propriete_contact", titre: "Propriétés de contact" },
+  { categorie: "propriete_ligne", titre: "Propriétés des lignes de transaction" },
   { categorie: "type_contrat", titre: "Valeurs du type de contrat" },
   { categorie: "association", titre: "Libellés d'association" },
 ];
@@ -31,7 +32,11 @@ const MOTIF_NOM_PROPRIETE = /^[a-z][a-z0-9_]{0,99}$/;
 const LONGUEUR_MAX_LIBELLE = 100;
 
 function estPropriete(categorie: CategorieCorrespondance): boolean {
-  return categorie === "propriete_transaction" || categorie === "propriete_contact";
+  return (
+    categorie === "propriete_transaction" ||
+    categorie === "propriete_contact" ||
+    categorie === "propriete_ligne"
+  );
 }
 
 /** Même refus de forme que le serveur, pour ne pas envoyer ce qu'il refuserait. */

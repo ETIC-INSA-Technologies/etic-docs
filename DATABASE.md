@@ -215,6 +215,8 @@ JSON d'étude (cahier §5.4), une ligne par étude, séparé de `etudes` parce q
 
 **Montants** (cahier §15.39) : HubSpot est leur seul stockage. Le bloc `transaction` du `payload` (montant, montant total sans frais, frais de gestion, éco-participation, et le nombre de JEH `nombre_de_jeh`, champ facultatif ajouté en version 5 sans migration, vide dans un payload écrit avant jusqu'à la resynchronisation suivante) n'en est que le **reflet**, réécrit à chaque resynchronisation ; le schéma n'a pas de bloc de frais saisis (`frais_saisis`, supprimé en version 5). Le bloc facultatif `regles_frais` (cahier §15.39), ajouté en version 5 sans migration — un bloc facultatif ne change pas de version (§8) —, garde la **règle** de chaque frais (`{"mode": "pourcentage", "valeur": 15}` ou `{"mode": "montant", "valeur": null}`), jamais un montant ; seule la fixation des frais l'écrit.
 
+**Lignes de la transaction** (cahier §15.41) : le bloc facultatif `lignes` du `payload` (reflet des lignes HubSpot, réécrit à chaque resynchronisation) et le champ facultatif `hubspot_line_item_id` d'une phase (sa ligne) sont des ajouts restés en version 5 : aucune migration, une étude plus ancienne se relit avec un bloc vide.
+
 **Validation** : la base ne garantit que la forme minimale (`jsonb` objet). La validation normative — schéma Pydantic versionné, rejet des écritures invalides, recalcul des champs calculés — est **applicative** (DATA-01, MET-06, MET-07) : aucune écriture ne contourne l'API, qui tient `schema_version` et `sync_at` cohérents avec le `payload`.
 
 ### 4.3 `types_document`

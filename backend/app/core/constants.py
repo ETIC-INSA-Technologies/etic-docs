@@ -106,6 +106,10 @@ CONTROLE_REPARTITION_JEH_PHASE: Final[str] = "repartition_jeh_phase"
 CONTROLE_PRIX_TOTAL: Final[str] = "prix_total"
 CONTROLE_LIVRABLE_SANS_PHASE: Final[str] = "livrable_sans_phase"
 CONTROLE_ELEMENT_CLIENT_SANS_PHASE: Final[str] = "element_client_sans_phase"
+# `lignes_phases` (§15.41) : une phase vendue sans ligne de transaction, ou une ligne de phase
+# reliee a aucune phase (heritee de l'ancien outil, en double, illisible). Repare par
+# l'alignement des montants, qui ecrit les lignes.
+CONTROLE_LIGNES_PHASES: Final[str] = "lignes_phases"
 CONTROLES_PHASAGE: Final[tuple[str, ...]] = (
     CONTROLE_INTERVENANT_NON_ASSOCIE,
     CONTROLE_TOTAL_JEH,
@@ -113,6 +117,7 @@ CONTROLES_PHASAGE: Final[tuple[str, ...]] = (
     CONTROLE_PRIX_TOTAL,
     CONTROLE_LIVRABLE_SANS_PHASE,
     CONTROLE_ELEMENT_CLIENT_SANS_PHASE,
+    CONTROLE_LIGNES_PHASES,
 )
 
 # Controle cite par une incoherence `livrables_a_rattacher` (MET-20) : un PVFR designe un
@@ -122,6 +127,10 @@ CONTROLE_LIVRABLE_PVFR_ORPHELIN: Final[str] = "livrable_pvfr_orphelin"
 # Controle cite par une incoherence `montant_incoherent` (§15.37) : `transaction.montant` =
 # `total_signe_sans_frais` + frais de gestion + eco-participation, tous lus dans la transaction.
 CONTROLE_MONTANT_TRANSACTION: Final[str] = "montant_transaction"
+# Controles cites par `montant_incoherent` quand la transaction a des lignes (§15.41) : le
+# montant vaut la somme des lignes, et chaque frais la somme de ses lignes.
+CONTROLE_MONTANT_LIGNES: Final[str] = "montant_lignes"
+CONTROLE_FRAIS_LIGNES: Final[str] = "frais_lignes"
 
 # --- Analyse du phasage technique (cahier §5.6) -----------------------------------------
 # Etats d'une analyse (PHA-03), miroir du CHECK de `analyses_phasage.etat`. `en_cours` :
@@ -351,6 +360,7 @@ PROVENANCES_BALISE: Final[tuple[str, ...]] = (
 OBJET_HUBSPOT_TRANSACTION: Final[str] = "deals"
 OBJET_HUBSPOT_ENTREPRISE: Final[str] = "companies"
 OBJET_HUBSPOT_CONTACT: Final[str] = "contacts"
+OBJET_HUBSPOT_LIGNE: Final[str] = "line_items"
 OBJETS_HUBSPOT_PAR_PROVENANCE: Final[dict[str, str]] = {
     PROVENANCE_TRANSACTION: OBJET_HUBSPOT_TRANSACTION,
     PROVENANCE_ENTREPRISE: OBJET_HUBSPOT_ENTREPRISE,
