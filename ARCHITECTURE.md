@@ -990,7 +990,7 @@ Ces règles valent pour `ARCHITECTURE.md`, `DATABASE.md`, `INTEGRATIONS.md`, `EX
 
 - **Ni date ni historique.** Le document décrit l'état présent. « Livré le », « depuis le »,
   « ajouté au Lot 2 », une section « Historique » : c'est le rôle de `git log` et des docstrings de
-  migration. Seul le cahier date ses décisions (§15).
+  migration. Le cahier non plus, décisions comprises : une décision qui change est réécrite.
 - **Ni inventaire de symboles, ni paraphrase du code.** Un module se décrit par son rôle, ses
   points d'entrée et ses règles non évidentes ; la liste de ses fonctions, constantes et
   paramètres se lit dans le code. On garde le **pourquoi**, les invariants et les pièges qu'une

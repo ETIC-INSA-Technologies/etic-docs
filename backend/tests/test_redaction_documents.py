@@ -3,8 +3,8 @@
 Une règle écrite n'empêche pas un document de regrossir : chaque tâche ajoutait sa date, son
 historique, sa section renvoyée puis renumérotée. Ces tests en gardent la part vérifiable :
 
-- aucune section « Historique » ni date de narration (« livré le 2026-… ») dans les documents —
-  seul le cahier date ses décisions, en §15 ;
+- aucune section « Historique » ni date de narration (« livré le 2026-… ») dans les documents,
+  décisions du cahier (§15) comprises ;
 - tout renvoi `FICHIER.md §x.y`, depuis un document ou le code, désigne une section qui existe,
   listes (`§3 conventions, §7 routes`) et renvois coupés par un retour à la ligne compris.
 
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.croise
 
 RACINE = RACINE_APP.parent.parent
 
-#: Documents que régissent les règles de §13 ; le cahier l'est hors de sa §15.
+#: Documents que régissent les règles de §13.
 DOCUMENTS_REGIS = (
     "CLAUDE.md",
     "README.md",
@@ -77,27 +77,19 @@ LIGNE_NUMEROTEE = re.compile(r"^\|\s*(\d+\.\d+)\s*\|", re.MULTILINE)
 
 TITRE_HISTORIQUE = re.compile(r"^#+\s.*\bhistorique\b", re.IGNORECASE)
 DATE_DE_NARRATION = re.compile(
-    r"\b(?:livr|tranch|ajout|consult|amend|corrig)ée?s?\s+(?:le\s+)?\d{4}-\d{2}-\d{2}"
+    r"\b(?:livr|tranch|ajout|consult|amend|corrig|révis)ée?s?\s+(?:le\s+)?\d{4}-\d{2}-\d{2}"
     r"|\bdepuis\s+le\s+\d{4}-\d{2}-\d{2}"
-    r"|\b(?:décision|précision)\s+du\s+\d{4}-\d{2}-\d{2}",
+    r"|\b(?:décision|précision)\s+du\s+\d{4}-\d{2}-\d{2}"
+    r"|\bdécision\b\W*\(\d{4}-\d{2}-\d{2}"
+    r"|\btranchée\b\W*\(\d{4}-\d{2}-\d{2}",
     re.IGNORECASE,
 )
-DEBUT_DECISIONS_DU_CAHIER = re.compile(r"^## 15\.")
 
 
 @functools.cache
 def _sections(document: str) -> frozenset[str]:
     texte = source(RACINE / document)
     return frozenset(TITRE_NUMEROTE.findall(texte) + LIGNE_NUMEROTEE.findall(texte))
-
-
-def _lignes_regies(document: str) -> list[tuple[int, str]]:
-    lignes = []
-    for numero, ligne in enumerate(source(RACINE / document).splitlines(), 1):
-        if document == "CAHIER_DES_CHARGES.md" and DEBUT_DECISIONS_DU_CAHIER.match(ligne):
-            break  # §15 et la suite : les décisions gardent leur date
-        lignes.append((numero, ligne))
-    return lignes
 
 
 def _fichiers_lus() -> list[Path]:
@@ -116,7 +108,7 @@ def test_un_document_ne_tient_pas_d_historique(document: str) -> None:
     """L'état présent seulement : l'historique est celui de `git log` (§13)."""
     fautes = [
         f"{document}:{numero} : {ligne.strip()[:100]}"
-        for numero, ligne in _lignes_regies(document)
+        for numero, ligne in enumerate(source(RACINE / document).splitlines(), 1)
         if TITRE_HISTORIQUE.match(ligne) or DATE_DE_NARRATION.search(ligne)
     ]
     assert not fautes, "historique ou date de narration :\n" + "\n".join(fautes)

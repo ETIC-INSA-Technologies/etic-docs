@@ -25,7 +25,7 @@ section utile, jamais le fichier entier.
 | Déploiement, variables, sauvegardes | `EXPLOITATION.md` (§1 déploiement, §3 sauvegarde, §4 hors dépôt) ; `.env.example` |
 | Audits passés (synthèse, rapports) | `.git/audit/<date>-<sujet>/SYNTHESE.md` (non versionné) |
 
-**Écrire dans un document** (tous, sauf les décisions datées du cahier §15) : l'état présent, une
+**Écrire dans un document** (tous, décisions du cahier §15 comprises) : l'état présent, une
 seule fois. Ni date ni historique (git les tient), ni inventaire de symboles ou paraphrase du code
 (le code les tient), ni fait dont un autre document est propriétaire — on y renvoie par
 `FICHIER.md §x.y`, et une section renvoyée n'est ni renumérotée ni supprimée (`ARCHITECTURE.md` §13 ;
