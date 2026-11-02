@@ -305,9 +305,10 @@ async def appliquer(
 
     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas `prete`, ou si un écart est
     apparu depuis : l'analyse retourne alors `en_attente` et rien n'est écrit. La
-    resynchronisation préalable suit MET-10. Les montants du phasage sont ensuite écrits dans
-    HubSpot (§15.39) ; si cette écriture échoue, le phasage reste appliqué et `avertissement`
-    le dit.
+    resynchronisation préalable suit MET-10. Les lignes et les montants du phasage sont écrits
+    dans HubSpot avant que l'application ne soit validée (§15.39) : un refus de HubSpot refuse
+    l'application (`502`, rien d'appliqué, l'analyse reste prête). `avertissement` dit une
+    resynchronisation en échec après l'écriture.
     """
     application = await analyse_phasage.appliquer(
         db, etude_id=etude_id, principal=principal, request=request

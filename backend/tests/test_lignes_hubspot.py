@@ -785,12 +785,12 @@ async def test_une_ligne_creee_sans_identifiant_est_une_reponse_hors_contrat(
     )
 
     with pytest.raises(IntegrationError) as erreur:
-        await HubSpotClient().ecrire_lignes(DEAL, creer=[{"nom": "Phase 1"}])
+        await HubSpotClient().creer_ligne(DEAL, {"nom": "Phase 1"})
 
     assert (erreur.value.service, erreur.value.code) == (SERVICE_HUBSPOT, "invalid_response")
 
 
-def test_une_ecriture_des_lignes_interrompue_se_journalise_en_avertissement(
+def test_une_creation_de_ligne_refusee_se_journalise_et_n_ecrit_rien(
     client,
     entetes_manage,
     entetes_write,
@@ -801,8 +801,9 @@ def test_une_ecriture_des_lignes_interrompue_se_journalise_en_avertissement(
     db,
     caplog,
 ) -> None:
-    """HubSpot rompt pendant l'écriture des lignes : ce qui a pu passer n'est pas connu. Un
-    avertissement le journalise, l'erreur remonte (502), et rien n'est audité comme écrit."""
+    """HubSpot refuse la création d'une ligne : le refus est journalisé avec son statut, la
+    ligne héritée n'est pas supprimée (la suppression vient en dernier), l'erreur remonte (502)
+    et rien n'est audité comme écrit."""
     etude, _ = etude_phasee
     _poser_lignes(lignes_hubspot, {"B1": {"name": "x", "numero_de_phase": "1", "quantity": "1"}})
     _resynchroniser(client, entetes_manage, etude)
@@ -814,11 +815,14 @@ def test_une_ecriture_des_lignes_interrompue_se_journalise_en_avertissement(
         reponse = _aligner(requete_carte, entetes_write)
 
     assert reponse.status_code == 502, reponse.text
-    assert "écriture des lignes interrompue" in caplog.text
+    assert "statut 400" in reponse.json()["error"]["message"]
+    (refus,) = [e for e in caplog.records if e.getMessage() == "écriture refusée par HubSpot"]
+    assert (refus.statut, refus.etape) == (400, "lignes")
+    assert "B1" in lignes_hubspot[DEAL]
     assert evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS) == []
 
 
-def test_des_lignes_ecrites_restent_journalisees_si_les_montants_echouent(
+def test_des_lignes_ecrites_sont_defaites_si_les_montants_echouent(
     client,
     entetes_manage,
     entetes_write,
@@ -828,8 +832,9 @@ def test_des_lignes_ecrites_restent_journalisees_si_les_montants_echouent(
     respx_router,
     db,
 ) -> None:
-    """Les lignes passent, puis HubSpot refuse les propriétés : l'audit des lignes, validé dès
-    leur écriture, reste (NFR-04) ; les montants, eux, ne sont pas audités."""
+    """Les lignes modifiées passent, puis HubSpot refuse les propriétés : les lignes reprennent
+    leur valeur lue, la ligne héritée n'est pas supprimée (la suppression vient après les
+    propriétés), et rien n'est audité — l'alignement n'a rien écrit (§15.39)."""
     etude, _ = etude_phasee
     _poser_lignes(lignes_hubspot, {"B1": {"name": "x", "numero_de_phase": "1", "quantity": "1"}})
     _resynchroniser(client, entetes_manage, etude)
@@ -841,16 +846,18 @@ def test_des_lignes_ecrites_restent_journalisees_si_les_montants_echouent(
     _poser_lignes(lignes_hubspot, {"B2": {"name": "x", "numero_de_phase": "1", "quantity": "1"}})
     _resynchroniser(client, entetes_manage, etude)
     avant = len(evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS))
-    respx_router.route(
+    proprietes = respx_router.route(
         method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
     ).mock(return_value=httpx.Response(403, json={"message": "scope manquant"}))
 
     reponse = _aligner(requete_carte, entetes_write)
 
-    assert reponse.status_code >= 500, reponse.text
-    assert "B2" not in lignes_hubspot[DEAL]
+    assert reponse.status_code == 502, reponse.text
+    # Refusées (4xx), les propriétés n'ont rien reçu : rien à y défaire.
+    assert proprietes.call_count == 1
+    assert "les montants de la transaction" in reponse.json()["error"]["message"]
+    assert "B2" in lignes_hubspot[DEAL]
+    assert cadrage["quantity"] == "12"
     db.expire_all()
     entrees = evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS)
-    (entree,) = entrees[avant:]
-    assert [ligne["id"] for ligne in entree.details["lignes"]["supprimees"]] == ["B2"]
-    assert "hubspot_apres" not in entree.details
+    assert entrees[avant:] == []

@@ -26,6 +26,7 @@ export function contexteCarte(
     lien_admin: null,
     permissions: [PERMISSION_WRITE],
     incoherences: [],
+    verification_montants: null,
     correction: null,
     documents: {
       commerciaux: [],

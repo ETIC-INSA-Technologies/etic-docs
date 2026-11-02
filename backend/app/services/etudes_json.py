@@ -80,7 +80,7 @@ from app.core.taux import en_pourcent
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
 from app.models import Document, Etude, EtudeJson, Incoherence
-from app.schemas.etude import EtudeJsonOut, FraicheurOut
+from app.schemas.etude import EtudeJsonOut, FraicheurOut, VerificationMontantsOut
 from app.schemas.etude_json import (
     MESSAGE_JSON_INVALIDE,
     SCHEMA_VERSION_COURANTE,
@@ -98,6 +98,7 @@ from app.services import (
     lignes_hubspot,
     parametres,
     phasage_resultat,
+    redaction_incoherences,
 )
 
 logger = logging.getLogger(__name__)
@@ -208,6 +209,18 @@ def sortie(ligne: EtudeJson, modele: EtudeJsonV6 | None = None) -> EtudeJsonOut:
         payload=modele if modele is not None else modele_valide(ligne),
         fraicheur=fraicheur(ligne),
         updated_at=ligne.updated_at,
+        verification_montants=verification_montants(ligne.payload),
+    )
+
+
+def verification_montants(payload: Mapping[str, Any] | None) -> VerificationMontantsOut | None:
+    """L'avertissement « vérification des montants impossible » du JSON d'étude (§15.37) —
+    `None` si rien ne manque, sans JSON, et pour une convention cadre. Le même pour l'admin
+    (`sortie`) et pour la carte (son contexte)."""
+    if not payload:
+        return None
+    return redaction_incoherences.verification_montants(
+        coherence_json.montants_non_renseignes(payload)
     )
 
 

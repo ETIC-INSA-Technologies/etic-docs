@@ -545,7 +545,7 @@ describe('carte d’étude', () => {
     });
   });
 
-  it('dit quand les montants du phasage appliqué n’ont pas été écrits (§15.39)', async () => {
+  it('dit quand la synchronisation n’a pas suivi le phasage écrit dans HubSpot (§15.39)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
     vi.mocked(chargerPhasage).mockResolvedValue({
       ...etatPhasageVide(),
@@ -554,7 +554,7 @@ describe('carte d’étude', () => {
         etat: ETAT_ANALYSE_APPLIQUEE,
         etat_libelle: 'Appliquée',
         applique_le: '2026-11-02T10:00:00Z',
-        avertissement: 'Le phasage est appliqué, mais ses montants…',
+        avertissement: 'Le phasage est appliqué et ses montants sont écrits…',
       },
     });
 
@@ -562,7 +562,7 @@ describe('carte d’étude', () => {
     choisirOnglet(rendu, 'phasage');
 
     await rendu.waitFor(() =>
-      rendu.find(Alert, { title: 'Montants non écrits dans HubSpot' }),
+      rendu.find(Alert, { title: 'Synchronisation en retard' }),
     );
   });
 
@@ -659,6 +659,27 @@ describe('carte d’étude', () => {
     expect(rendu.findByTestId(Text, 'motif-actions').text).toBe(
       'Modifications suspendues tant que l’incohérence n’est pas levée, sauf la synchro.',
     );
+  });
+
+  it('avertit d’une vérification des montants impossible sans rien suspendre (§15.37)', async () => {
+    const message =
+      'Vérification des montants impossible : frais de gestion et éco-participation ' +
+      'non renseignés dans HubSpot.';
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        verification_montants: { message },
+        types_generables: [PC, CE],
+      }),
+    );
+
+    const rendu = await rendreEtude();
+
+    const alerte = rendu.find(Alert, { title: 'Montants non vérifiés' });
+    expect(alerte.props.variant).toBe('warning');
+    expect(alerte.text).toContain(message);
+    // Pas une incohérence : les écritures restent offertes, sans motif de suspension.
+    rendu.findByTestId(Button, 'nouveau-document-etude');
+    expect(rendu.maybeFindByTestId(Text, 'motif-actions')).toBeNull();
   });
 
   it('laisse le phasage et la fenêtre de génération ouverts sur un phasage incohérent (MET-10)', async () => {

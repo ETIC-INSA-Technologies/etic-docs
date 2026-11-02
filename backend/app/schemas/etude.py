@@ -109,6 +109,20 @@ class FraicheurOut(BaseModel):
     seuil_secondes: float
 
 
+class VerificationMontantsOut(BaseModel):
+    """Vérification des montants impossible (§15.37, §5.1.1) : ce que HubSpot ne renseigne pas
+    et qu'un contrôle des montants compare (`coherence_json.montants_non_renseignes`), pour une
+    CE ou un BC — une convention cadre n'a pas de montant.
+
+    Un **avertissement**, pas une incohérence : il ne ferme aucune action, et disparaît dès que
+    les valeurs sont dans HubSpot — l'application du phasage les y écrit. Établi sur le JSON
+    d'étude, reflet de la transaction à la dernière synchronisation."""
+
+    #: « Vérification des montants impossible : frais de gestion et éco-participation non
+    #: renseignés dans HubSpot. » — à afficher tel quel.
+    message: str
+
+
 class EtudeJsonOut(BaseModel):
     """JSON d'étude servi par l'API (ADM-05).
 
@@ -126,6 +140,9 @@ class EtudeJsonOut(BaseModel):
     #: version** que l'édition renvoie dans `updated_at_lu` : à recopier tel quel, sans
     #: reformatage (les microsecondes comptent).
     updated_at: datetime
+    #: Vérification des montants impossible faute de valeur dans HubSpot — `null` si rien ne
+    #: manque, et pour une convention cadre. Affichée près des incohérences de l'étude.
+    verification_montants: VerificationMontantsOut | None = None
 
 
 class EtudeJsonIn(BaseModel):

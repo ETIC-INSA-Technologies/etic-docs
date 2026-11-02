@@ -18,6 +18,7 @@ Deux invariants traversent tout le fichier :
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, get_args
@@ -45,7 +46,7 @@ from tests.aides import (
     lectures_associations_contacts,
     lectures_transaction,
 )
-from tests.conftest import MOTIF_TRANSACTION_HUBSPOT
+from tests.conftest import CHEMIN_LIGNES, MOTIF_TRANSACTION_HUBSPOT
 from tests.phasage_exemples import (
     JEANNE,
     PAUL,
@@ -1427,7 +1428,15 @@ def test_15_40_une_etude_ancienne_garde_ses_frais_a_l_application(
     assert ecritures == [{"montant_total_sans_frais": "6400", "amount": "6400"}]
 
 
-def test_15_40_une_panne_de_hubspot_ne_defait_pas_le_phasage_applique(
+#: Refus de HubSpot d'une application privée sans le scope d'écriture, tel que HubSpot le sert.
+REFUS_SCOPE = {
+    "status": "error",
+    "message": "This app hasn't been granted all required scopes to make this call.",
+    "category": "MISSING_SCOPES",
+}
+
+
+def test_pha06_un_refus_de_hubspot_refuse_l_application(
     client,
     entetes_manage,
     etude,
@@ -1435,36 +1444,144 @@ def test_15_40_une_panne_de_hubspot_ne_defait_pas_le_phasage_applique(
     drive_simule,
     ia_factice,
     respx_router,
+    lignes_hubspot,
+    db: Session,
+    caplog,
+):
+    """HubSpot refuse d'écrire les lignes (scope manquant) : `502` qui le dit, rien
+    d'appliqué — JSON inchangé, analyse `prete`, aucun audit d'application ni d'écriture —, et
+    la cause lisible dans les journaux. L'application relancée, une fois la cause levée,
+    aboutit (§15.39)."""
+    hubspot(proprietes=SANS_FRAIS)
+    scope_accorde = False
+
+    def _creer(requete: httpx.Request) -> httpx.Response:
+        if not scope_accorde:
+            return httpx.Response(403, json=REFUS_SCOPE)
+        lignes = lignes_hubspot.setdefault(etude.hubspot_deal_id, {})
+        identifiant = f"N{len(lignes) + 1}"
+        proprietes = json.loads(requete.content)["properties"]
+        lignes[identifiant] = {**proprietes, "createdate": "2099-01-01T00:00:00.000Z"}
+        return httpx.Response(201, json={"id": identifiant})
+
+    respx_router.route(method="POST", host=HOTE_HUBSPOT, path=CHEMIN_LIGNES).mock(
+        side_effect=_creer
+    )
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+    avant = _json_etude(db, etude)
+
+    with caplog.at_level(logging.WARNING, logger="app.services.montants_hubspot"):
+        reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 502, reponse.text
+    erreur = reponse.json()["error"]
+    assert "les lignes de la transaction" in erreur["message"]
+    assert "droit requis" in erreur["message"]
+    assert erreur["details"]["statut"] == 403
+    assert _json_etude(db, etude)["phases"] == avant["phases"]
+    assert _analyse(db, etude).etat == "prete"
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_APPLICATION) == []
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS) == []
+    (refus,) = [e for e in caplog.records if e.getMessage() == "écriture refusée par HubSpot"]
+    assert (refus.statut, refus.categorie) == (403, "MISSING_SCOPES")
+    assert "required scopes" in refus.message_hubspot
+
+    scope_accorde = True
+    respx_router.route(
+        method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
+    ).mock(return_value=httpx.Response(200, json={"id": "x", "properties": {}}))
+    relance = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert relance.status_code == 200, relance.text
+    assert _analyse(db, etude).etat == "appliquee"
+    assert len(lignes_hubspot[etude.hubspot_deal_id]) == 2 + 2  # deux phases, deux frais
+
+
+def test_pha06_une_ecriture_partielle_est_defaite_et_n_est_pas_adoptee(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    drive_simule,
+    ia_factice,
+    respx_router,
+    lignes_hubspot,
     db: Session,
 ):
-    """Le phasage est validé avant l'écriture des montants : HubSpot qui la refuse ne le
-    défait pas. La réponse le dit, et le phasage incohérent qui reste ouvert se répare par
-    « aligner les montants ». Les lignes, écrites avant le refus, restent journalisées."""
+    """Les lignes passent, puis HubSpot refuse les montants : les lignes créées sont
+    supprimées, et la resynchronisation suivante n'adopte aucune phase (§15.41) — le JSON
+    reste celui d'avant l'application."""
     hubspot(proprietes=SANS_FRAIS)
     respx_router.route(
         method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
-    ).mock(return_value=httpx.Response(403, json={"message": "scope manquant"}))
+    ).mock(return_value=httpx.Response(403, json=REFUS_SCOPE))
+    ia_factice.programmer(_avec_prix_ecrit(320.0))
+    _deposer(client, entetes_manage, etude)
+    avant = _json_etude(db, etude)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 502, reponse.text
+    assert "les montants de la transaction" in reponse.json()["error"]["message"]
+    assert "Rien n'a été modifié" in reponse.json()["error"]["message"]
+    assert lignes_hubspot.get(etude.hubspot_deal_id, {}) == {}
+    assert _analyse(db, etude).etat == "prete"
+
+    resynchro = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+
+    assert resynchro.status_code == 200, resynchro.text
+    assert _json_etude(db, etude)["phases"] == avant["phases"]
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS) == []
+
+
+def test_pha06_une_ecriture_que_hubspot_ne_laisse_pas_defaire_est_auditee(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    drive_simule,
+    ia_factice,
+    respx_router,
+    lignes_hubspot,
+    db: Session,
+):
+    """HubSpot refuse les montants, puis la suppression des lignes créées : la réponse dit
+    qu'une partie de l'écriture reste dans HubSpot, et l'audit garde les lignes restées."""
+    hubspot(proprietes=SANS_FRAIS)
+    respx_router.route(
+        method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
+    ).mock(return_value=httpx.Response(403, json=REFUS_SCOPE))
+    respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path=f"{CHEMIN_LIGNES}/batch/archive"
+    ).mock(side_effect=None, return_value=httpx.Response(403, json=REFUS_SCOPE))
     ia_factice.programmer(_avec_prix_ecrit(320.0))
     _deposer(client, entetes_manage, etude)
 
     reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 
-    assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["etat"] == "appliquee"
-    assert "n'ont pas pu être écrits dans HubSpot" in reponse.json()["avertissement"]
-    assert len(_json_etude(db, etude)["phases"]) == 2
-    assert _analyse(db, etude).etat == "appliquee"
-    assert _ouvertes(db) == {"phasage_incoherent"}
+    assert reponse.status_code == 502, reponse.text
+    assert "n'a pas pu être défaite" in reponse.json()["error"]["message"]
+    assert _analyse(db, etude).etat == "prete"
     (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
-    assert "lignes" in entree.details
-    assert "hubspot_apres" not in entree.details
+    restes = entree.details["restes_dans_hubspot"]["lignes_creees"]
+    assert sorted(restes) == sorted(lignes_hubspot[etude.hubspot_deal_id])
 
 
-def test_15_40_une_propriete_inconnue_du_portail_est_nommee_dans_l_avertissement(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, respx_router, db: Session
+def test_pha06_une_propriete_inconnue_du_portail_est_nommee_dans_le_refus(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    drive_simule,
+    ia_factice,
+    respx_router,
+    lignes_hubspot,
+    db: Session,
 ):
-    """« Écrire dans HubSpot » échouerait de même : l'avertissement renvoie à la
-    correspondance plutôt qu'à la réparation."""
+    """HubSpot refuse les montants pour une propriété absente du portail : « Écrire dans
+    HubSpot » échouerait de même. Le refus est le `409` qui nomme la propriété et renvoie à la
+    correspondance, après la remise en état — rien n'est appliqué."""
     hubspot(proprietes=SANS_FRAIS)
     detail = (
         '[{"error":"PROPERTY_DOESNT_EXIST",'
@@ -1475,49 +1592,21 @@ def test_15_40_une_propriete_inconnue_du_portail_est_nommee_dans_l_avertissement
     ).mock(return_value=httpx.Response(400, json={"message": detail}))
     ia_factice.programmer(_avec_prix_ecrit(320.0))
     _deposer(client, entetes_manage, etude)
+    avant = _json_etude(db, etude)
 
     reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 
-    assert reponse.status_code == 200, reponse.text
-    avertissement = reponse.json()["avertissement"]
-    assert avertissement.startswith("Le phasage est appliqué")
-    assert "« nombre_de_jeh »" in avertissement
-    assert "Correspondance HubSpot" in avertissement
-
-
-def test_15_40_un_echec_du_retablissement_des_incoherences_ne_fait_pas_echouer(
-    client,
-    entetes_manage,
-    etude,
-    hubspot,
-    drive_simule,
-    ia_factice,
-    respx_router,
-    db: Session,
-    monkeypatch,
-):
-    """HubSpot refuse l'écriture, puis le rétablissement des incohérences échoue à son tour :
-    le phasage, déjà validé, reste appliqué, et la réponse garde son avertissement."""
-    from app.services import etudes_json
-
-    hubspot(proprietes=SANS_FRAIS)
-    respx_router.route(
-        method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
-    ).mock(return_value=httpx.Response(403, json={"message": "scope manquant"}))
-    ia_factice.programmer(_avec_prix_ecrit(320.0))
-    _deposer(client, entetes_manage, etude)
-
-    def _en_panne(*_args, **_kwargs):
-        raise RuntimeError("base indisponible")
-
-    monkeypatch.setattr(etudes_json, "obtenir", _en_panne)
-
-    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
-
-    assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["etat"] == "appliquee"
-    assert "n'ont pas pu être écrits dans HubSpot" in reponse.json()["avertissement"]
-    assert _analyse(db, etude).etat == "appliquee"
+    assert reponse.status_code == 409, reponse.text
+    erreur = reponse.json()["error"]
+    assert "« nombre_de_jeh »" in erreur["message"]
+    assert "Correspondance HubSpot" in erreur["message"]
+    assert "Rien n'a été modifié" in erreur["message"]
+    assert erreur["details"]["proprietes"] == ["nombre_de_jeh"]
+    assert lignes_hubspot.get(etude.hubspot_deal_id, {}) == {}
+    assert _json_etude(db, etude)["phases"] == avant["phases"]
+    assert _analyse(db, etude).etat == "prete"
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_APPLICATION) == []
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS) == []
 
 
 def test_15_40_une_resynchronisation_en_echec_apres_l_ecriture_n_est_pas_un_refus(

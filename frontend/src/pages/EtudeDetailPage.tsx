@@ -101,6 +101,9 @@ export function EtudeDetailPage() {
       ) : null}
 
       <IncoherencesEtude id={id} />
+      {json.data?.verification_montants && (
+        <VerificationMontants message={json.data.verification_montants.message} />
+      )}
 
       <EtatRequete
         chargement={json.isPending}
@@ -148,6 +151,22 @@ export function EtudeDetailPage() {
           />
         )}
       </EtatRequete>
+    </div>
+  );
+}
+
+/* -- Vérification des montants impossible (§15.37) ------------------------- */
+
+/**
+ * Ce que HubSpot ne renseigne pas pour qu'un contrôle des montants compare. Un
+ * avertissement, pas une incohérence : il ne bloque rien et disparaît dès que les
+ * valeurs sont dans HubSpot. Le message vient du serveur, avec le JSON d'étude.
+ */
+function VerificationMontants({ message }: { message: string }) {
+  return (
+    <div role="status" className="mb-4 rounded-lg border border-warn/30 bg-warn/5 px-4 py-3">
+      <p className="text-sm font-semibold text-warn">Montants non vérifiés</p>
+      <p className="mt-1 text-sm text-ink">{message}</p>
     </div>
   );
 }

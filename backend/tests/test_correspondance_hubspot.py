@@ -753,6 +753,23 @@ async def test_une_ligne_ecrite_sur_une_propriete_inconnue_est_reconnue(
     )
 
     with pytest.raises(ProprieteInconnueError) as refus:
-        await client.ecrire_lignes("D", creer=[{"name": "Phase 1", "price": "450"}])
+        await client.creer_ligne("D", {"name": "Phase 1", "price": "450"})
+
+    assert refus.value.proprietes == {"price": "prix_unitaire"}
+
+
+async def test_une_ligne_modifiee_sur_une_propriete_inconnue_est_reconnue(
+    respx_router: respx.MockRouter,
+) -> None:
+    corps = _refus_propriete_inconnue("prix_unitaire")
+    respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/line_items/batch/update"
+    ).mock(return_value=httpx.Response(400, json={"status": "error", "errors": [corps]}))
+    client = HubSpotClient(
+        correspondance=CorrespondanceHubSpot(proprietes_ligne={"price": "prix_unitaire"})
+    )
+
+    with pytest.raises(ProprieteInconnueError) as refus:
+        await client.modifier_lignes("D", {"L1": {"name": "Phase 1", "price": "450"}})
 
     assert refus.value.proprietes == {"price": "prix_unitaire"}

@@ -218,8 +218,8 @@ class AnalyseBaseOut(BaseModel):
     #: résultat : il n'y a pas de résultat dont dire le temps (`analyse_phasage.duree_analyse_s`).
     duree_analyse_s: float | None = None
     applique_le: datetime | None = None
-    #: Rendu par l'application seule (§15.39) : le phasage est appliqué, mais l'écriture de ses
-    #: montants dans HubSpot n'a pas abouti. `None` partout ailleurs.
+    #: Rendu par l'application seule (§15.39) : le phasage est appliqué et écrit dans HubSpot,
+    #: mais la resynchronisation qui suit n'a pas abouti. `None` partout ailleurs.
     avertissement: str | None = None
     created_at: datetime
     updated_at: datetime

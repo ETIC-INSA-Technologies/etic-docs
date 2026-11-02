@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.errors import AppError, champ_refuse
+from app.core.errors import champ_refuse
 from app.integrations.hubspot import HubSpotClient
 from app.schemas.etude_json import EtudeJsonV6, RegleFrais, ReglesFrais
 from app.schemas.frais import (
@@ -104,18 +104,17 @@ async def fixer(
     request: Any = None,
 ) -> EtudeJsonV6:
     """Enregistre la saisie comme règle des frais, écrit dans HubSpot les montants qu'elle
-    donne et les lignes de frais (`montants_hubspot.cible`, §15.41), resynchronise et
+    donne et les lignes de frais (`montants_hubspot.ecrire`, §15.41), resynchronise et
     journalise (NFR-04).
 
     La règle est écrite dans la transaction de la base qui précède l'écriture dans HubSpot, et
-    validée avec le premier audit de `montants_hubspot.envoyer` — celui des lignes, ou à défaut
-    des montants : une panne de HubSpot avant ou pendant l'écriture des lignes ne laisse pas de
-    règle ; après, la règle reste avec les lignes écrites. Seul le bloc `regles_frais` change
+    validée avec son audit une fois HubSpot écrit (`montants_hubspot.ecrire`) : un refus de
+    HubSpot ne laisse ni règle, ni ligne, ni montant. Seul le bloc `regles_frais` change
     (`etudes_json.appliquer_regles_frais`) : la resynchronisation qui suit l'écriture dans
     HubSpot le reprend de la ligne, et sans changement dans HubSpot, le JSON est déjà à jour.
 
     Refus : `502` / `409` de MET-10 ; `422` de `regles_saisies` ; `502` si HubSpot refuse
-    l'écriture — rien n'est alors écrit, sauf des lignes déjà passées (voir plus haut). La
+    l'écriture — ce qui était déjà passé dans HubSpot est défait, rien n'est écrit. La
     resynchronisation qui précède un refus est validée, comme pour la rétribution : elle n'a
     rien de faux.
     """
@@ -128,12 +127,10 @@ async def fixer(
         hubspot=client,
         request=request,
     )
+    # Validée seule : un refus qui suit — saisie ou HubSpot — n'annule que le geste.
+    await run_in_threadpool(db.commit)
     modele = resynchronisation.modele
-    try:
-        regles, fixes = regles_saisies(modele, saisies)
-    except AppError:
-        await run_in_threadpool(db.commit)
-        raise
+    regles, fixes = regles_saisies(modele, saisies)
     avec_regles = await run_in_threadpool(
         lambda: etudes_json.appliquer_regles_frais(
             db,
@@ -142,11 +139,13 @@ async def fixer(
             regles=ReglesFrais.model_validate(regles),
         )
     )
-    ecrite = await montants_hubspot.ecrire(
+    ecriture = await montants_hubspot.ecrire(
         db,
         client,
         etude_id=etude_id,
-        cible=montants_hubspot.cible(modele, regles, fixes=fixes),
+        modele=modele,
+        regles=regles,
+        fixes=fixes,
         action=audit.ACTION_FRAIS_FIXATION,
         # « 15 % » et « 182,93 € » ne disent pas la même intention : la saisie est gardée.
         details={"saisies": {nom: saisie.model_dump() for nom, saisie in saisies.items()}},
@@ -154,8 +153,8 @@ async def fixer(
         request=request,
         journaliser_sans_changement=avec_regles is not None,
     )
-    if ecrite is not None:
-        return ecrite.modele
+    if ecriture.resynchronisation is not None:
+        return ecriture.resynchronisation.modele
     return avec_regles or modele
 
 

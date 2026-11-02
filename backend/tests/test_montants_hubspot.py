@@ -13,9 +13,10 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
+from app.integrations.base import IntegrationError
 from app.models import EtudeJson, Incoherence
 from app.schemas.etude_json import RegleFrais, valider_payload
-from app.services import audit, montants_hubspot
+from app.services import audit, coherence_json, montants_hubspot, redaction_incoherences
 from tests.aides import evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_CORRIGER
 from tests.phasage_exemples import MONTANTS_CONCORDANTS
@@ -502,3 +503,357 @@ def test_un_montant_faux_dans_hubspot_se_recalcule_depuis_la_carte(
     assert reponse.status_code == 200, reponse.text
     assert ecritures == [{"amount": "13790"}]
     assert _ouvertes(db) == set()
+
+
+# --- Remise en état d'une écriture interrompue ----------------------------------------------
+
+
+def _annulation(appels: list[str], reste: str, *, echoue: bool = False) -> Any:
+    """Une annulation qui note son passage — et échoue, si `echoue`."""
+
+    async def defaire() -> None:
+        appels.append(reste)
+        if echoue:
+            raise IntegrationError("hubspot", "forbidden", "Refusé.", 403)
+
+    return montants_hubspot._Annulation(reste, [reste], defaire)
+
+
+async def test_une_ecriture_interrompue_se_defait_de_la_derniere_a_la_premiere() -> None:
+    appels: list[str] = []
+    pile = [
+        _annulation(appels, "lignes_creees"),
+        _annulation(appels, "lignes_modifiees"),
+        _annulation(appels, "proprietes"),
+    ]
+
+    restes = await montants_hubspot._defaire(pile)
+
+    assert restes == {}
+    assert appels == ["proprietes", "lignes_modifiees", "lignes_creees"]
+
+
+async def test_une_annulation_refusee_n_empeche_pas_les_suivantes() -> None:
+    """Chaque annulation est tentée : celles que HubSpot refuse restent, nommées."""
+    appels: list[str] = []
+    pile = [
+        _annulation(appels, "lignes_creees", echoue=True),
+        _annulation(appels, "proprietes", echoue=True),
+        _annulation(appels, "lignes_modifiees"),
+    ]
+
+    restes = await montants_hubspot._defaire(pile)
+
+    assert appels == ["lignes_modifiees", "proprietes", "lignes_creees"]
+    assert restes == {"proprietes": ["proprietes"], "lignes_creees": ["lignes_creees"]}
+
+
+DELAI = IntegrationError("hubspot", "timeout", "Délai dépassé.")
+REFUS_400 = IntegrationError("hubspot", "bad_request", "Refusé.", 400)
+
+
+class _HubSpotFactice:
+    """Un HubSpot en mémoire : ses lignes (identifiant → propriétés), les appels reçus, et des
+    pannes programmées par méthode. Un refus (`4xx`) n'applique rien ; toute autre panne est
+    levée **après** l'effet — la réponse perdue d'un appel qui a abouti."""
+
+    def __init__(self, lignes: dict[str, dict[str, str]] | None = None) -> None:
+        self.lignes = {i: dict(p) for i, p in (lignes or {}).items()}
+        self.proprietes: dict[str, str] = {}
+        self.appels: list[str] = []
+        self.pannes: dict[str, list[Exception | None]] = {}
+        self._creees = 0
+
+    def _panne(self, methode: str) -> Exception | None:
+        file = self.pannes.get(methode)
+        return file.pop(0) if file else None
+
+    async def _effet(self, methode: str, effet: Any) -> None:
+        panne = self._panne(methode)
+        if panne is not None and montants_hubspot._refusee(panne):
+            raise panne
+        effet()
+        if panne is not None:
+            raise panne
+
+    async def transaction(self, deal_id: str) -> dict[str, Any]:
+        return {"id": deal_id, "properties": dict(self.proprietes)}
+
+    async def lignes_transaction(self, _deal_id: str) -> list[dict[str, Any]]:
+        if (panne := self._panne("lire")) is not None:
+            raise panne
+        return [{"id": i, "properties": dict(p)} for i, p in self.lignes.items()]
+
+    async def creer_ligne(self, _deal_id: str, proprietes: dict[str, str]) -> str:
+        self.appels.append(f"creer:{proprietes['name']}")
+        identifiant = f"N{self._creees + 1}"
+
+        def creer() -> None:
+            self._creees += 1
+            self.lignes[identifiant] = dict(proprietes)
+
+        await self._effet("creer", creer)
+        return identifiant
+
+    async def modifier_lignes(self, _deal_id: str, modifier: dict[str, dict[str, str]]) -> None:
+        self.appels.append(f"modifier:{','.join(sorted(modifier))}")
+
+        def modifier_() -> None:
+            for identifiant, proprietes in modifier.items():
+                self.lignes[identifiant].update(proprietes)
+
+        await self._effet("modifier", modifier_)
+
+    async def modifier_transaction(self, _deal_id: str, proprietes: dict[str, str]) -> None:
+        self.appels.append("transaction")
+        await self._effet("transaction", lambda: self.proprietes.update(proprietes))
+
+    async def supprimer_lignes(self, _deal_id: str, identifiants: list[str]) -> None:
+        self.appels.append(f"supprimer:{','.join(sorted(identifiants))}")
+
+        def supprimer() -> None:
+            for identifiant in identifiants:
+                self.lignes.pop(identifiant, None)
+
+        await self._effet("supprimer", supprimer)
+
+
+def _phase(numero: int) -> Any:
+    from app.services import lignes_hubspot
+
+    return lignes_hubspot.LigneCible(lignes_hubspot.NATURE_PHASE, numero, {"nom": f"P{numero}"})
+
+
+async def _envoyer(
+    monkeypatch, client: _HubSpotFactice, plan: Any, *, valider: Any = None
+) -> tuple[Any, list[tuple[str, int]]]:
+    """`_envoyer` sur `client`, avec `plan` pour plan des lignes ; rend son issue et le journal
+    d'audit — chaque entrée avec le nombre d'appels HubSpot déjà faits."""
+    from app.services import lignes_hubspot
+
+    monkeypatch.setattr(lignes_hubspot, "planifier", lambda *_: plan)
+    journal: list[tuple[str, int]] = []
+
+    async def journaliser(ecrit: Any) -> None:
+        journal.append((next(iter(ecrit)), len(client.appels)))
+
+    async def valider_() -> None:
+        client.appels.append("valider")
+        if valider is not None:
+            raise valider
+
+    ecrite = await montants_hubspot._envoyer(
+        client,  # type: ignore[arg-type]
+        "D1",
+        montants_hubspot.Cible(proprietes={}, lignes=[]),
+        journaliser=journaliser,
+        valider=valider_,
+        journaliser_sans_changement=False,
+        contexte={},
+    )
+    return ecrite, journal
+
+
+async def test_l_audit_part_avant_la_premiere_ecriture(monkeypatch) -> None:
+    """L'audit est envoyé à la base avant tout appel qui écrit : une base qui le refuse n'a
+    rien laissé écrire dans HubSpot."""
+    from app.services.lignes_hubspot import PlanLignes
+
+    client = _HubSpotFactice()
+
+    ecrite, journal = await _envoyer(monkeypatch, client, PlanLignes(creer=[_phase(1)]))
+
+    assert journal == [("lignes", 0)]
+    assert client.appels == ["creer:P1", "valider"]
+    assert ecrite.liaisons == {1: "N1"}
+
+
+async def test_une_creation_sans_reponse_est_relue_et_defaite(monkeypatch) -> None:
+    """Délai dépassé sur la deuxième création, que HubSpot a pourtant faite : la relecture la
+    retrouve, et les deux lignes sont défaites — rien ne reste, et c'est vérifié."""
+    from app.services.lignes_hubspot import PlanLignes
+
+    client = _HubSpotFactice({"A1": {"name": "Ancienne"}})
+    client.pannes["creer"] = [None, DELAI]
+
+    with pytest.raises(montants_hubspot._Interrompue) as capture:
+        await _envoyer(monkeypatch, client, PlanLignes(creer=[_phase(1), _phase(2)]))
+
+    assert capture.value.restes == {}
+    assert client.lignes == {"A1": {"name": "Ancienne"}}
+    assert client.appels[-1] == "supprimer:N1,N2"
+
+
+async def test_une_creation_que_la_relecture_ne_tranche_pas_est_dite(monkeypatch) -> None:
+    """Délai dépassé sur une création, puis la relecture échoue : la ligne a pu être créée —
+    les restes le disent, et le refus ne prétend pas que rien n'a été modifié."""
+    from app.services.lignes_hubspot import PlanLignes
+
+    client = _HubSpotFactice()
+    client.pannes["creer"] = [DELAI]
+    client.pannes["lire"] = [None, DELAI]
+
+    with pytest.raises(montants_hubspot._Interrompue) as capture:
+        await _envoyer(monkeypatch, client, PlanLignes(creer=[_phase(1)]))
+
+    panne = capture.value
+    assert panne.restes == {"lignes_peut_etre_creees": ["P1"]}
+    message = montants_hubspot._refus(panne.erreur, etape=panne.etape, defaite=not panne.restes)
+    assert "Rien n'a été modifié" not in message.message
+    assert "défaite, ou vérifiée" in message.message
+
+
+async def test_un_lot_refuse_ne_defait_que_les_lots_acceptes(monkeypatch) -> None:
+    """Deux lots de modifications, le second refusé : seul le premier, accepté, est défait."""
+    from app.integrations import hubspot
+    from app.services.lignes_hubspot import PlanLignes
+
+    monkeypatch.setattr(hubspot, "_TAILLE_LOT_OBJETS", 1)
+    client = _HubSpotFactice({"L1": {"name": "A"}, "L2": {"name": "B"}})
+    client.pannes["modifier"] = [None, REFUS_400]
+    plan = PlanLignes(modifier={"L1": {"nom": "A2"}, "L2": {"nom": "B2"}})
+
+    with pytest.raises(montants_hubspot._Interrompue) as capture:
+        await _envoyer(monkeypatch, client, plan)
+
+    assert capture.value.restes == {}
+    assert client.appels == ["modifier:L1", "modifier:L2", "modifier:L1"]
+    assert client.lignes == {"L1": {"name": "A"}, "L2": {"name": "B"}}
+
+
+async def test_une_validation_en_echec_defait_hubspot(monkeypatch) -> None:
+    """La base refuse de valider le geste une fois HubSpot écrit : HubSpot est défait, et la
+    panne remonte telle quelle."""
+    from app.services.lignes_hubspot import PlanLignes
+
+    client = _HubSpotFactice()
+    panne_base = RuntimeError("base indisponible")
+
+    with pytest.raises(montants_hubspot._Interrompue) as capture:
+        await _envoyer(monkeypatch, client, PlanLignes(creer=[_phase(1)]), valider=panne_base)
+
+    assert capture.value.erreur is panne_base
+    assert capture.value.etape == montants_hubspot.ETAPE_VALIDATION
+    assert capture.value.restes == {}
+    assert client.lignes == {}
+
+
+async def test_les_lignes_en_trop_sont_supprimees_apres_la_validation(monkeypatch) -> None:
+    """La suppression, qui ne se défait pas, suit la validation : une panne y laisse
+    l'ancienne ligne, sans défaire la nouvelle — la transaction n'est jamais vidée."""
+    from app.services.lignes_hubspot import PlanLignes
+
+    client = _HubSpotFactice({"V1": {"name": "Héritée"}})
+    client.pannes["supprimer"] = [IntegrationError("hubspot", "http_503", "Panne.", 503)]
+    plan = PlanLignes(creer=[_phase(1)], supprimer=["V1"])
+
+    ecrite, _journal = await _envoyer(monkeypatch, client, plan)
+
+    assert client.appels == ["creer:P1", "valider", "supprimer:V1"]
+    assert ecrite.non_supprimees == ("V1",)
+    assert set(client.lignes) == {"N1"}  # l'effet de la suppression, lui, a eu lieu
+
+
+@pytest.mark.parametrize(
+    ("statut", "cause"),
+    [
+        (401, "jeton d'accès"),
+        (403, "droit requis"),
+        (404, "introuvable"),
+        (429, "trop d'appels"),
+        (400, "valeur envoyée"),
+        (503, "indisponible"),
+        (None, "indisponible"),
+    ],
+)
+def test_le_refus_dit_sa_cause(statut, cause) -> None:
+    erreur = IntegrationError("hubspot", "x", "Refusé.", statut)
+
+    refus = montants_hubspot._refus(erreur, etape=montants_hubspot.ETAPE_LIGNES, defaite=True)
+
+    assert cause in refus.message
+    assert "Rien n'a été modifié dans HubSpot" in refus.message
+
+
+# --- §15.37 : vérification des montants impossible ------------------------------------------
+
+_TOUS_MONTANTS = {
+    "montant": 1219.51,
+    "montant_total_sans_frais": 1000.0,
+    "montant_frais_gestion": 182.93,
+    "montant_eco_participation": 36.58,
+    "nombre_de_jeh": 3,
+}
+
+
+@pytest.mark.parametrize(
+    ("payload", "manques", "message"),
+    [
+        (
+            {"etude": {"type_contrat": "CE"}, "transaction": {}},
+            [
+                "montant",
+                "montant_total_sans_frais",
+                "montant_frais_gestion",
+                "montant_eco_participation",
+            ],
+            "Vérification des montants impossible : montant de la transaction, montant total sans "
+            "frais, frais de gestion et éco-participation non renseignés dans HubSpot.",
+        ),
+        ({"etude": {"type_contrat": "CC"}, "transaction": {}}, [], None),
+        (
+            {
+                "etude": {"type_contrat": "BC"},
+                "transaction": {**_TOUS_MONTANTS, "montant_eco_participation": None},
+            },
+            ["montant_eco_participation"],
+            "Vérification des montants impossible : éco-participation non renseignée dans HubSpot.",
+        ),
+        (
+            {
+                "etude": {"type_contrat": "CE"},
+                "transaction": {**_TOUS_MONTANTS, "nombre_de_jeh": None},
+                "phases": [{"numero": 1}, {"numero": 2, "optionnelle": True}],
+                "lignes": [],
+            },
+            ["nombre_de_jeh", "lignes"],
+            "Vérification des montants impossible : nombre de JEH et lignes de la transaction non "
+            "renseignés dans HubSpot.",
+        ),
+        (
+            # Des phases, toutes optionnelles : le total des JEH leur est comparé, pas de ligne.
+            {
+                "etude": {"type_contrat": "CE"},
+                "transaction": {**_TOUS_MONTANTS, "nombre_de_jeh": None},
+                "phases": [{"numero": 1, "optionnelle": True}],
+            },
+            ["nombre_de_jeh"],
+            "Vérification des montants impossible : nombre de JEH non renseigné dans HubSpot.",
+        ),
+        (
+            {
+                "etude": {"type_contrat": "CE"},
+                "transaction": _TOUS_MONTANTS,
+                "phases": [{"numero": 1}],
+                "lignes": [{"id": "L1"}],
+            },
+            [],
+            None,
+        ),
+    ],
+    ids=[
+        "ce-sans-montant",
+        "cc",
+        "bc-sans-eco",
+        "phases-sans-jeh-ni-ligne",
+        "phases-optionnelles-sans-jeh",
+        "complet",
+    ],
+)
+def test_15_37_ce_qui_manque_aux_controles_des_montants(payload, manques, message) -> None:
+    """Ce que HubSpot ne renseigne pas et qu'un contrôle compare : les quatre montants, pour une
+    étude à phases le nombre de JEH, et à phases vendues les lignes. Rien pour une convention
+    cadre."""
+    assert coherence_json.montants_non_renseignes(payload) == manques
+    verification = redaction_incoherences.verification_montants(manques)
+    assert (verification and verification.message) == message

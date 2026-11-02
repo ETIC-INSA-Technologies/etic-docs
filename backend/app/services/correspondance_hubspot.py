@@ -380,11 +380,6 @@ _AVERTISSEMENT_LIBELLES: Final[str] = (
 _SUITE_ENREGISTREMENT: Final[str] = " Le réglage est enregistré tel quel."
 
 
-def _acces_refuse(erreur: IntegrationError) -> bool:
-    """`403` : scope manquant à l'app privée — la vérification est impossible, pas fausse."""
-    return erreur.status == 403
-
-
 #: Clé de la propriété type de contrat, et clés de ses valeurs : modifier l'une, c'est revérifier
 #: les valeurs contre les options de la propriété.
 _CLE_PROPRIETE_TYPE: Final[str] = (
@@ -414,8 +409,10 @@ async def _lectures_portail(client: HubSpotClient, a_verifier: Mapping[str, str]
         lectures[CATEGORIE_ASSOCIATION] = client.libelles_association_contacts()
     resultats = await asyncio.gather(*lectures.values(), return_exceptions=True)
     for resultat in resultats:
+        # Un accès refusé (scope manquant à l'app privée) rend la vérification impossible, pas
+        # fausse : il n'est pas levé.
         if isinstance(resultat, BaseException) and not (
-            isinstance(resultat, IntegrationError) and _acces_refuse(resultat)
+            isinstance(resultat, IntegrationError) and resultat.acces_refuse
         ):
             raise resultat
     return dict(zip(lectures, resultats, strict=True))

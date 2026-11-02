@@ -13,6 +13,10 @@
  * Titre (la nature), écart et message sont servis rédigés : la carte n'a aucune table de libellés.
  * Le bloc porte aussi l'échec de la dernière correction, affiché sous le bouton qui l'a
  * déclenchée — dans l'état vide comme sur une étude existante.
+ *
+ * Sous les incohérences, l'avertissement « vérification des montants impossible » (§15.37) : ce
+ * que HubSpot ne renseigne pas pour qu'un contrôle des montants compare. Ce n'est pas une
+ * incohérence — il ne ferme rien, et disparaît dès que les valeurs sont dans HubSpot.
  */
 
 import { Alert, Flex, LoadingButton, Text } from '@hubspot/ui-extensions';
@@ -20,11 +24,17 @@ import { Alert, Flex, LoadingButton, Text } from '@hubspot/ui-extensions';
 import { TableauEcart } from './TableauEcart.tsx';
 
 import type { ErreurApi } from '../api/client.ts';
-import type { CorrectionCarte, Incoherence } from '../api/types.ts';
+import type {
+  CorrectionCarte,
+  Incoherence,
+  VerificationMontants,
+} from '../api/types.ts';
 import { AlerteErreur } from './erreurs.tsx';
 
 interface ProprietesBandeauIncoherences {
   incoherences: Incoherence[];
+  /** Vérification des montants impossible (§15.37) ; `null` si rien ne manque. */
+  verificationMontants: VerificationMontants | null;
   /**
    * Correction proposée par le serveur. AUTH-06 : c'est une écriture, servie aux seuls comptes
    * `eticdocs.write`.
@@ -38,12 +48,13 @@ interface ProprietesBandeauIncoherences {
 
 export function BandeauIncoherences({
   incoherences,
+  verificationMontants,
   correction,
   correctionEnCours,
   erreurCorrection,
   onCorriger,
 }: ProprietesBandeauIncoherences) {
-  if (incoherences.length === 0 && !erreurCorrection) {
+  if (incoherences.length === 0 && !erreurCorrection && !verificationMontants) {
     return null;
   }
   return (
@@ -60,6 +71,11 @@ export function BandeauIncoherences({
           </Flex>
         </Alert>
       ))}
+      {verificationMontants ? (
+        <Alert title="Montants non vérifiés" variant="warning">
+          {verificationMontants.message}
+        </Alert>
+      ) : null}
       {correction ? (
         <LoadingButton
           variant="primary"

@@ -54,7 +54,7 @@ from app.core.constants import (
     INCOHERENCE_MONTANT_INCOHERENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
     PROPRIETE_NB_JEH,
-    PROPRIETE_PRIX_TOTAL,
+    TYPE_CONTRAT_CC,
 )
 from app.integrations.hubspot import ContactAssocie
 from app.models import Etude
@@ -89,6 +89,9 @@ FRAIS: Final[dict[str, str]] = {
 #: (`PROPRIETE_NB_JEH`) : un nombre, lu à côté des montants.
 CHAMP_NB_JEH: Final[str] = "nombre_de_jeh"
 
+#: Champ du bloc `transaction` du montant total sans frais (`PROPRIETE_PRIX_TOTAL`).
+CHAMP_SANS_FRAIS: Final[str] = "montant_total_sans_frais"
+
 #: Champs du bloc `transaction` qui portent des frais (`FRAIS`).
 CHAMPS_FRAIS: Final[tuple[str, ...]] = tuple(FRAIS.values())
 
@@ -113,13 +116,14 @@ TOLERANCE_PAR_JEH: Final[float] = 0.005
 _EPSILON: Final[float] = 1e-6
 
 
+def _est_un_nombre(valeur: Any) -> bool:
+    """Un nombre du payload — un booléen n'en est pas un."""
+    return isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+
+
 def tolerance_prix_total(nb_jeh_total: Any) -> float:
     """Écart admis, en euros, entre le prix des phases et le total signé sans frais (§5.6)."""
-    if (
-        isinstance(nb_jeh_total, (int, float))
-        and not isinstance(nb_jeh_total, bool)
-        and nb_jeh_total > 0
-    ):
+    if _est_un_nombre(nb_jeh_total) and nb_jeh_total > 0:
         return TOLERANCE_PAR_JEH * float(nb_jeh_total) + _EPSILON
     return _EPSILON
 
@@ -414,8 +418,8 @@ def controles_phasage_en_echec(
     **Sans phase, aucun contrôle** : une étude qui n'a pas encore reçu d'analyse de phasage n'a
     ni intervenant de phase, ni total de JEH, ni prix — la confronter à la transaction
     signalerait une incohérence à chaque étude neuve. De même, chaque contrôle est sauté quand
-    la propriété HubSpot qu'il compare n'est pas renseignée (une convention cadre n'a pas de
-    montant).
+    la propriété HubSpot qu'il compare n'est pas renseignée : `montants_non_renseignes` le dit,
+    en avertissement.
 
     **Deux appelants, une seule règle** (PHA-04, MET-17). L'analyse de phasage
     (`services/analyse_phasage.py`) l'appelle sur le payload que l'application *produirait*,
@@ -432,8 +436,8 @@ def controles_phasage_en_echec(
     `services/phasage_resultat.py`, et ce qu'il produit est ensuite contrôlé ici, comme tout
     payload.
     """
-    phases = payload.get("phases")
-    if not isinstance(phases, list) or not phases:
+    phases = _elements(payload, "phases")
+    if not phases:
         return {}
 
     echecs: dict[str, dict[str, Any]] = {}
@@ -441,7 +445,6 @@ def controles_phasage_en_echec(
     cites = {
         str(intervenant["hubspot_contact_id"])
         for phase in phases
-        if isinstance(phase, dict)
         for intervenant in phase.get("intervenants") or []
         if isinstance(intervenant, dict) and intervenant.get("hubspot_contact_id")
     }
@@ -458,20 +461,23 @@ def controles_phasage_en_echec(
     # Totaux des seules phases **facturées** (GEN-16, §15.17) : une phase offerte est réalisée
     # mais pas vendue, une optionnelle n'est que proposée — la transaction ne porte ni l'une ni
     # l'autre. `prix_total` les exclut déjà ; `nb_jeh_total` compterait les offertes.
+    # Lus sous la forme du bloc `transaction`, comme `montants_non_renseignes` dit ce qui manque
+    # (`_COMPAREES_TOTAUX_PHASAGE`) : une valeur absente l'est au même sens des deux côtés.
+    transaction = transaction_hubspot(proprietes)
     totaux = payload.get("totaux") or {}
     nb_jeh_factures = totaux.get("nb_jeh_factures")
-    nb_jeh_vendus = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
+    nb_jeh_vendus = transaction[CHAMP_NB_JEH]
     if nb_jeh_vendus is not None and nb_jeh_factures != nb_jeh_vendus:
         echecs[CONTROLE_TOTAL_JEH] = {
             "etic_docs": nb_jeh_factures,
             "hubspot": nb_jeh_vendus,
         }
 
-    total_signe = montant_hubspot(proprietes, PROPRIETE_PRIX_TOTAL)
+    total_signe = transaction[CHAMP_SANS_FRAIS]
     prix_total = totaux.get("prix_total")
     if (
         total_signe is not None
-        and isinstance(prix_total, (int, float))
+        and _est_un_nombre(prix_total)
         and abs(float(prix_total) - total_signe) > tolerance_prix_total(nb_jeh_factures)
     ):
         echecs[CONTROLE_PRIX_TOTAL] = {"etic_docs": prix_total, "hubspot": total_signe}
@@ -501,11 +507,7 @@ def _repartitions_en_echec(phases: Sequence[Any]) -> dict[str, Any] | None:
             continue
         identifiants = [str(i.get("hubspot_contact_id")) for i in intervenants]
         doublons = sorted({ident for ident in identifiants if identifiants.count(ident) > 1})
-        repartis = sum(
-            i["nb_jeh"]
-            for i in intervenants
-            if isinstance(i.get("nb_jeh"), (int, float)) and not isinstance(i["nb_jeh"], bool)
-        )
+        repartis = sum(i["nb_jeh"] for i in intervenants if _est_un_nombre(i.get("nb_jeh")))
         nb_jeh = phase.get("nb_jeh")
         if repartis == nb_jeh and not doublons:
             continue
@@ -741,7 +743,15 @@ def constats_livrables(
 
 
 #: Champs du bloc `transaction` dont `montant` est la somme (`PROPRIETES_MONTANTS`).
-COMPOSANTES_MONTANT: Final[tuple[str, ...]] = ("montant_total_sans_frais", *CHAMPS_FRAIS)
+COMPOSANTES_MONTANT: Final[tuple[str, ...]] = (CHAMP_SANS_FRAIS, *CHAMPS_FRAIS)
+
+#: Ce que compare la recomposition du montant (`_controle_recomposition`) : le montant et ses
+#: composantes, champs du bloc `transaction` — sautée si l'un manque.
+_COMPAREES_RECOMPOSITION: Final[tuple[str, ...]] = ("montant", *COMPOSANTES_MONTANT)
+
+#: Ce que comparent les totaux du phasage (`controles_phasage_en_echec`), quand l'étude a des
+#: phases : le nombre de JEH et le montant total sans frais — chacun sauté s'il manque.
+_COMPAREES_TOTAUX_PHASAGE: Final[tuple[str, ...]] = (CHAMP_NB_JEH, CHAMP_SANS_FRAIS)
 
 
 def montant_recompose(composantes: Iterable[float | None]) -> float | None:
@@ -761,7 +771,13 @@ def egal_au_centime(a: float | None, b: float | None) -> bool:
 def controles_montant_en_echec(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Contrôles de `montant_incoherent` : la recomposition du montant
     (`_controle_recomposition`), et, quand la transaction a des lignes, le montant et les frais
-    face à leurs lignes (`lignes_hubspot.controles_montant`, §15.41)."""
+    face à leurs lignes (`lignes_hubspot.controles_montant`, §15.41).
+
+    Une convention cadre n'est pas contrôlée (`porte_des_montants`). Une autre étude à qui une
+    valeur manque l'est sur ce qui est là, et `montants_non_renseignes` dit ce qui n'a pas pu
+    l'être."""
+    if not porte_des_montants(payload):
+        return {}
     return {
         **_controle_recomposition(payload),
         **lignes_hubspot.controles_montant(payload, FRAIS),
@@ -776,22 +792,17 @@ def _controle_recomposition(payload: Mapping[str, Any]) -> dict[str, Any]:
     HubSpot (§15.39) : ETIC Docs les y écrit ensemble (`services/montants_hubspot.py`), et ce
     contrôle rattrape une modification faite à la main dans la transaction. Sans phase requise :
     le bloc `transaction` ne vient pas du phasage. Sauté dès qu'un des quatre montants manque —
-    une convention cadre n'a pas de montant, et un frais vide refuse déjà la génération
-    (GEN-04).
+    `montants_non_renseignes` le dit, en avertissement, et un frais vide refuse déjà la
+    génération (GEN-04).
 
     Valeurs : `etic_docs` est la somme recomposée, `hubspot` le montant de la transaction, et
     `composantes` le détail de la somme, que le message cite.
     """
     bloc = payload.get("transaction")
-    if not isinstance(bloc, Mapping):
+    if not isinstance(bloc, Mapping) or _manquants(bloc, _COMPAREES_RECOMPOSITION):
         return {}
     montant = bloc.get("montant")
     composantes = {champ: bloc.get(champ) for champ in COMPOSANTES_MONTANT}
-    if not all(
-        isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
-        for valeur in (montant, *composantes.values())
-    ):
-        return {}
     somme = montant_recompose(composantes.values())
     if egal_au_centime(montant, somme):
         return {}
@@ -802,6 +813,56 @@ def _controle_recomposition(payload: Mapping[str, Any]) -> dict[str, Any]:
             "composantes": composantes,
         }
     }
+
+
+# --- Vérification des montants impossible (§15.37) : un avertissement, pas une incohérence ---
+
+
+def porte_des_montants(payload: Mapping[str, Any]) -> bool:
+    """Faux pour une convention cadre, seule étude sans montant (§5.1.1, §15.37) : ni ses
+    montants ne sont contrôlés, ni leur absence n'est signalée."""
+    etude = payload.get("etude")
+    return not (isinstance(etude, Mapping) and etude.get("type_contrat") == TYPE_CONTRAT_CC)
+
+
+def _manquants(transaction: Mapping[str, Any], champs: Iterable[str]) -> list[str]:
+    """Les champs d'un bloc `transaction` qui n'y sont pas des nombres : non renseignés dans
+    HubSpot. La seule définition d'une valeur absente, pour les contrôles qui la sautent comme
+    pour l'avertissement qui le dit."""
+    return [champ for champ in champs if not _est_un_nombre(transaction.get(champ))]
+
+
+def valeurs_comparees(payload: Mapping[str, Any]) -> list[str]:
+    """Ce que comparent les contrôles des montants de ce payload, chacun selon ce qu'il déclare :
+    la recomposition du montant (`_COMPAREES_RECOMPOSITION`), les totaux du phasage s'il y a
+    des phases (`_COMPAREES_TOTAUX_PHASAGE`), les lignes s'il y a des phases vendues
+    (`lignes_hubspot.valeurs_comparees`). Des champs du bloc `transaction`, et `lignes` ; rien
+    pour une étude sans montant (`porte_des_montants`)."""
+    if not porte_des_montants(payload):
+        return []
+    comparees = [
+        *_COMPAREES_RECOMPOSITION,
+        *(_COMPAREES_TOTAUX_PHASAGE if _elements(payload, "phases") else ()),
+        *lignes_hubspot.valeurs_comparees(payload),
+    ]
+    return list(dict.fromkeys(comparees))
+
+
+def montants_non_renseignes(payload: Mapping[str, Any]) -> list[str]:
+    """Ce que HubSpot ne renseigne pas et qu'un contrôle des montants compare — les
+    comparaisons sautées faute de valeur (§15.37), dans l'ordre de `valeurs_comparees`.
+
+    Lu dans le bloc `transaction` du payload, reflet de HubSpot (`_manquants`), et dans ses
+    `lignes` ; vide si rien ne manque. La rédaction est celle de
+    `redaction_incoherences.verification_montants`."""
+    bloc = payload.get("transaction")
+    transaction = bloc if isinstance(bloc, Mapping) else {}
+    comparees = valeurs_comparees(payload)
+    lignes = lignes_hubspot.VALEUR_LIGNES
+    manques = set(_manquants(transaction, [valeur for valeur in comparees if valeur != lignes]))
+    if lignes in comparees and not _elements(payload, "lignes"):
+        manques.add(lignes)
+    return [valeur for valeur in comparees if valeur in manques]
 
 
 def constat_montant(payload: Mapping[str, Any], *, etude: Etude) -> Constat | None:

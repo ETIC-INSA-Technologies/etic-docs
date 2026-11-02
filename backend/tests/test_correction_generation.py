@@ -19,6 +19,7 @@ import logging
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,7 @@ from app.core import natures
 from app.integrations.base import IntegrationError
 from app.integrations.drive import MIME_DOCUMENT
 from app.services import audit, etudes_json, incoherences, montants_hubspot
+from tests import HOTE_HUBSPOT
 from tests.aides import (
     erreur,
     evenements_audit,
@@ -35,7 +37,7 @@ from tests.aides import (
     rattacher_balise,
     requetes_sql,
 )
-from tests.conftest import CHEMIN_CARTE_CONTEXTE
+from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_LIGNES
 from tests.faux_drive import MIME_PRESENTATION
 from tests.test_generation import RACINE_DRIVE
 from tests.test_generation_composee import _template_pvf
@@ -448,6 +450,27 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
     assert _discordance(rouvert) == discordance
 
 
+def test_gen17_un_refus_de_hubspot_refuse_la_correction_des_phases(
+    client, entetes_manage, etude, type_pc, db: Session, lignes_hubspot, respx_router
+):
+    """HubSpot refuse d'écrire la ligne de la phase corrigée : la correction est refusée
+    (`502`), rien n'est écrit dans le JSON ni audité (§15.39) — une correction que la ligne ne
+    porte pas serait défaite par la resynchronisation suivante."""
+    avant = _lire(client, entetes_manage, etude.id)["phases"]
+    respx_router.route(method="POST", host=HOTE_HUBSPOT, path=CHEMIN_LIGNES).mock(
+        return_value=httpx.Response(403, json={"message": "scope", "category": "MISSING_SCOPES"})
+    )
+
+    reponse = _corriger(
+        client, entetes_manage, etude, type_pc, phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=5)]
+    )
+
+    assert reponse.status_code == 502, reponse.text
+    assert "droit requis" in erreur(reponse)["message"]
+    assert _lire(client, entetes_manage, etude.id)["phases"] == avant
+    assert evenements_audit(db, action=audit.ACTION_JSON_CORRECTION) == []
+
+
 def test_gen17_une_resynchronisation_en_echec_apres_l_ecriture_garde_la_correction(
     client, entetes_manage, etude, type_pc, db: Session, lignes_hubspot, monkeypatch, caplog
 ):
@@ -459,7 +482,7 @@ def test_gen17_une_resynchronisation_en_echec_apres_l_ecriture_garde_la_correcti
 
     monkeypatch.setattr(montants_hubspot, "resynchroniser_apres", _en_panne)
 
-    with caplog.at_level(logging.WARNING, logger="app.services.generation.correction"):
+    with caplog.at_level(logging.WARNING, logger="app.services.montants_hubspot"):
         reponse = _corriger(
             client, entetes_manage, etude, type_pc, phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=5)]
         )

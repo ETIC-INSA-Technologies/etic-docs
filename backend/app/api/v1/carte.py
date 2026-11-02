@@ -75,7 +75,12 @@ from app.schemas.carte import (
     analyse_carte_out,
     contenu_carte_out,
 )
-from app.schemas.etude import DocumentCarteIn, IdentifiantTransaction, TransactionHubSpotIn
+from app.schemas.etude import (
+    DocumentCarteIn,
+    IdentifiantTransaction,
+    TransactionHubSpotIn,
+    VerificationMontantsOut,
+)
 from app.schemas.frais import FraisCarteIn, FraisCarteLectureIn, FraisOut
 from app.schemas.generation import (
     AcompteGenerationCarteIn,
@@ -430,6 +435,7 @@ class _LectureContexte:
     livrables: list[LivrableSectionCarteOut] = field(default_factory=list)
     documents: CarteDocumentsOut = field(default_factory=_sans_document)
     types_generables: list[TypeGenerableOut] = field(default_factory=list)
+    verification_montants: VerificationMontantsOut | None = None
 
 
 def _lire_contexte(db: Session, hubspot_deal_id: str) -> _LectureContexte:
@@ -466,6 +472,7 @@ def _lire_contexte(db: Session, hubspot_deal_id: str) -> _LectureContexte:
             livrables=livrables,
         ),
         types_generables=generation.types_generables(db, etude.type_contrat),
+        verification_montants=etudes_json.verification_montants(payload),
     )
 
 
@@ -491,6 +498,7 @@ def _contexte_out(
         else None,
         permissions=sorted(principal.permissions_effectives),
         incoherences=[_incoherence_out(incoherence) for incoherence in ouvertes],
+        verification_montants=lecture.verification_montants,
         correction=correction,
         documents=lecture.documents,
         types_generables=lecture.types_generables,
@@ -964,8 +972,10 @@ async def phasage_appliquer(
 
     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas prête, ou si un écart est apparu
     depuis : l'analyse retourne `en_attente`, `details.ecarts` les nomme, et rien n'est écrit.
-    Les montants du phasage sont ensuite écrits dans HubSpot (§15.39) ; si cette écriture
-    échoue, le phasage reste appliqué et `avertissement` le dit.
+    Les lignes et les montants du phasage sont écrits dans HubSpot avant que l'application ne
+    soit validée (§15.39) : un refus de HubSpot refuse l'application (`502`, rien d'appliqué,
+    l'analyse reste prête). `avertissement` dit une resynchronisation en échec après
+    l'écriture.
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)

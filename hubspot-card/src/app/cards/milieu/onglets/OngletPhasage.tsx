@@ -112,7 +112,7 @@ function DetailAnalyse({
       ) : null}
 
       {analyse.etat === ETAT_ANALYSE_APPLIQUEE && analyse.avertissement ? (
-        <Alert title="Montants non écrits dans HubSpot" variant="warning">
+        <Alert title="Synchronisation en retard" variant="warning">
           {analyse.avertissement}
         </Alert>
       ) : null}

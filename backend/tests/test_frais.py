@@ -359,8 +359,10 @@ def test_hubspot_qui_refuse_l_ecriture_ne_laisse_rien_dans_etic_docs(
     assert reponse.status_code == 502, reponse.text
     assert evenements_audit(db, action=audit.ACTION_FRAIS_FIXATION) == []
     db.expire_all()
-    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one_or_none()
-    assert ligne is None or "regles_frais" not in ligne.payload
+    # La resynchronisation qui précède est validée (MET-10) ; seule la règle est annulée.
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
+    assert ligne.payload.get("regles_frais") is None
+    assert ligne.payload["transaction"]["montant_total_sans_frais"] == 1000.0
 
 
 def test_une_propriete_inconnue_du_portail_est_un_refus_qui_renvoie_a_la_correspondance(
@@ -402,7 +404,11 @@ def test_une_propriete_inconnue_du_portail_est_un_refus_qui_renvoie_a_la_corresp
     assert corps["code"] == "conflict"
     assert "« frais_de_gestion » (Frais de gestion) n'existe pas" in corps["message"]
     assert corps["details"]["proprietes"] == ["frais_de_gestion"]
+    assert "Rien n'a été modifié" in corps["message"]
     assert evenements_audit(db, action=audit.ACTION_FRAIS_FIXATION) == []
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
+    assert ligne.payload.get("regles_frais") is None
 
 
 def test_des_pourcentages_qui_atteignent_100_sont_refuses(

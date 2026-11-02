@@ -174,6 +174,12 @@ export interface LigneComparaison {
   hubspot: string;
 }
 
+/** Verification des montants impossible (§15.37) : `message`, qui nomme les valeurs absentes,
+ * s'affiche tel quel. */
+export interface VerificationMontants {
+  message: string;
+}
+
 export interface Incoherence {
   id: number;
   nature_libelle: string;
@@ -256,6 +262,12 @@ export interface ContexteCarte {
    * phasage si aucune ne ferme `ACTION_PHASAGE` ; la consultation reste possible.
    */
   incoherences: Incoherence[];
+  /**
+   * Verification des montants impossible (§15.37) : ce que HubSpot ne renseigne pas et qu'un
+   * controle des montants compare. Un avertissement, pas une incoherence : affiche pres du
+   * bandeau, il ne desactive rien. `null` si rien ne manque, sans etude, et pour une CC.
+   */
+  verification_montants: VerificationMontants | null;
   /**
    * Correction proposee pour lever les incoherences depuis la carte, servie aux seuls comptes
    * `eticdocs.write`. `null` => aucune.
@@ -1224,8 +1236,9 @@ export interface AnalysePhasage {
   duree_analyse_s: number | null;
   applique_le: string | null;
   /**
-   * Rendu par l'application seule (§15.39) : le phasage est appliqué, mais ses montants n'ont pas
-   * pu être écrits dans HubSpot. `null` (ou absent) partout ailleurs.
+   * Rendu par l'application seule (§15.39) : le phasage est appliqué et écrit dans HubSpot, mais
+   * la resynchronisation qui suit n'a pas abouti. `null` (ou absent) partout ailleurs. Un refus de
+   * HubSpot, lui, refuse l'application (`502`).
    */
   avertissement?: string | null;
   created_at: string;

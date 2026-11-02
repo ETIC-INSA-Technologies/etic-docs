@@ -19,7 +19,8 @@ Séquence de `enregistrer` — la confirmation, puis celle des autres fenêtres
 4. l'écriture (`etudes_json.corriger`) : validation (MET-07), recalcul (MET-06), incohérences
    ouvertes ou levées — **annoncées, sans refuser l'écriture** (MET-17) — et journal
    (`json.correction`).
-   Elle est validée aussitôt ;
+   Elle est validée aussitôt — une correction des phases, une fois ses lignes et ses montants
+   écrits dans HubSpot : un refus de HubSpot refuse la correction (`_porter_dans_hubspot`) ;
 5. l'**aperçu recalculé** de la même cible, sur la ligne écrite et la transaction déjà lue :
    sans seconde resynchronisation ni lecture de HubSpot, seul le contrôle d'incohérence de
    l'aperçu est rejoué (`synchronisation_action.admettre`) — la correction a pu ouvrir ou lever
@@ -42,7 +43,6 @@ intervenant suivent la règle commune : enregistrés, puis signalés.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -52,8 +52,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core import libelles, natures
-from app.core.errors import TYPE_CONFIRMATION_REQUISE, AppError, champ_refuse
-from app.integrations.base import IntegrationError
+from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude, EtudeJson, Incoherence, TypeDocument
 from app.schemas.corrections import ElementClientCorrigeIn, LivrableCorrigeIn, PhaseCorrigeeIn
@@ -70,8 +69,6 @@ from app.services import (
 from app.services.generation.fenetre import enregistrer_fenetre
 from app.services.generation.preparation import Apercu
 from app.services.generation.sorties import apercu_out
-
-logger = logging.getLogger(__name__)
 
 #: `details.errors[0].type` d'une liste que la nature du type ne fait pas corriger.
 TYPE_LISTE_NON_CORRIGEE: Final[str] = "liste_non_corrigee"
@@ -128,52 +125,33 @@ async def _porter_dans_hubspot(
     ligne fait foi, et une correction qu'elle ne porterait pas serait défaite par la
     resynchronisation suivante —, puis resynchronise.
 
-    La correction est déjà validée : une panne ici ne la défait pas, et la session est remise au
-    propre (`rollback`). Deux pannes, deux suites :
+    La correction n'est pas encore validée : `montants_hubspot.ecrire` la valide avec son
+    audit une fois HubSpot écrit. **Un refus de HubSpot refuse la correction** (`502`) — ce qui
+    était déjà écrit dans HubSpot est défait, la transaction de la base annulée, rien n'est
+    corrigé ; la resynchronisation qui précède, validée avant (`enregistrer`), reste. La ligne
+    du JSON, verrouillée par la correction (`etudes_json.corriger`), le reste pendant les appels
+    à HubSpot, bornés par leurs délais : deux corrections ne s'écrivent pas l'une sur
+    l'autre. Une panne de la seule resynchronisation qui suit ne défait rien (`retard_admis`) :
+    HubSpot porte la correction, et seul le JSON a une synchronisation de retard (les lignes
+    créées n'y sont pas encore reliées), que la suivante rattrape.
 
-    - **à l'écriture** (`montants_hubspot.envoyer`) : la correction n'est pas — ou pas toute —
-      dans HubSpot (des lignes écrites avant la panne sont journalisées). La phase corrigée,
-      déliée de sa ligne (`lignes_hubspot.delier_modifiees`), reste signalée sans ligne jusqu'à
-      l'alignement des montants ;
-    - **à la resynchronisation qui suit** une écriture acceptée — et auditée, l'audit est déjà
-      validé : HubSpot porte la correction ; seul le JSON a une synchronisation de retard (les
-      lignes créées n'y sont pas encore reliées), que la suivante rattrape.
-
-    Dans les deux cas, les incohérences annoncées sont celles de la correction. Écriture et
-    resynchronisation faites, ce sont celles qu'elle laisse **après** l'écriture, pour cette
-    étude : une phase sans ligne que l'écriture a reliée n'en est pas une.
+    Les incohérences annoncées sont celles de la correction. Écriture et resynchronisation
+    faites, ce sont celles qu'elle laisse **après** l'écriture, pour cette étude : une phase
+    sans ligne que l'écriture a reliée n'en est pas une.
     """
-    try:
-        regles = await run_in_threadpool(montants_hubspot.regles_etude, db, correction.modele)
-        ecrite = await montants_hubspot.envoyer(
-            db,
-            hubspot,
-            etude_id=etude_id,
-            cible=montants_hubspot.cible(correction.modele, regles),
-            action=audit.ACTION_CORRECTION_HUBSPOT,
-            details={},
-            principal=principal,
-            request=request,
-        )
-    except (AppError, IntegrationError) as erreur:
-        await run_in_threadpool(db.rollback)
-        logger.warning(
-            "correction des phases non écrite dans HubSpot",
-            extra={"etude_id": etude_id, "erreur": repr(erreur)},
-        )
-        return correction
-    if ecrite is None:
-        return correction
-    try:
-        resynchronisee = await montants_hubspot.resynchroniser_apres(
-            db, hubspot, etude_id=etude_id, ecrite=ecrite, principal=principal, request=request
-        )
-    except Exception as erreur:
-        await run_in_threadpool(db.rollback)
-        logger.warning(
-            "correction des phases écrite dans HubSpot, resynchronisation en échec",
-            extra={"etude_id": etude_id, "erreur": repr(erreur)},
-        )
+    ecriture = await montants_hubspot.ecrire(
+        db,
+        hubspot,
+        etude_id=etude_id,
+        modele=correction.modele,
+        action=audit.ACTION_CORRECTION_HUBSPOT,
+        details={},
+        principal=principal,
+        request=request,
+        retard_admis=True,
+    )
+    resynchronisee = ecriture.resynchronisation
+    if resynchronisee is None:
         return correction
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     ouvertes = await run_in_threadpool(
@@ -249,6 +227,9 @@ async def enregistrer(
     async def ecrire(
         type_document: TypeDocument, hubspot: HubSpotClient
     ) -> tuple[EtudeJson, EtudeJsonV6]:
+        # La resynchronisation de MET-10, validée seule : un refus qui suit — de la correction
+        # ou de HubSpot (`_porter_dans_hubspot`) — n'annule que la correction.
+        await run_in_threadpool(db.commit)
         correction = await etudes_json.corriger(
             db,
             etude=await run_in_threadpool(etudes.obtenir, db, etude_id),

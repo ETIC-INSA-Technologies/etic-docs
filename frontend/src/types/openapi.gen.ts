@@ -856,8 +856,10 @@ export interface paths {
          *
          *     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas prête, ou si un écart est apparu
          *     depuis : l'analyse retourne `en_attente`, `details.ecarts` les nomme, et rien n'est écrit.
-         *     Les montants du phasage sont ensuite écrits dans HubSpot (§15.39) ; si cette écriture
-         *     échoue, le phasage reste appliqué et `avertissement` le dit.
+         *     Les lignes et les montants du phasage sont écrits dans HubSpot avant que l'application ne
+         *     soit validée (§15.39) : un refus de HubSpot refuse l'application (`502`, rien d'appliqué,
+         *     l'analyse reste prête). `avertissement` dit une resynchronisation en échec après
+         *     l'écriture.
          */
         post: operations["phasage_appliquer_api_v1_carte_phasage_appliquer_post"];
         delete?: never;
@@ -2048,9 +2050,10 @@ export interface paths {
          *
          *     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas `prete`, ou si un écart est
          *     apparu depuis : l'analyse retourne alors `en_attente` et rien n'est écrit. La
-         *     resynchronisation préalable suit MET-10. Les montants du phasage sont ensuite écrits dans
-         *     HubSpot (§15.39) ; si cette écriture échoue, le phasage reste appliqué et `avertissement`
-         *     le dit.
+         *     resynchronisation préalable suit MET-10. Les lignes et les montants du phasage sont écrits
+         *     dans HubSpot avant que l'application ne soit validée (§15.39) : un refus de HubSpot refuse
+         *     l'application (`502`, rien d'appliqué, l'analyse reste prête). `avertissement` dit une
+         *     resynchronisation en échec après l'écriture.
          */
         post: operations["appliquer_api_v1_phasage__etude_id__appliquer_post"];
         delete?: never;
@@ -3022,6 +3025,7 @@ export interface components {
             phasage_attendu: boolean;
             /** Types Generables */
             types_generables: components["schemas"]["TypeGenerableOut"][];
+            verification_montants: components["schemas"]["VerificationMontantsOut"] | null;
         };
         /**
          * CarteDocumentsOut
@@ -4166,6 +4170,7 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            verification_montants?: components["schemas"]["VerificationMontantsOut"] | null;
         };
         /**
          * EtudeJsonV6
@@ -6394,6 +6399,20 @@ export interface components {
             avertissements: string[];
             /** Ecarts */
             ecarts: components["schemas"]["EcartCorrespondanceOut"][];
+        };
+        /**
+         * VerificationMontantsOut
+         * @description Vérification des montants impossible (§15.37, §5.1.1) : ce que HubSpot ne renseigne pas
+         *     et qu'un contrôle des montants compare (`coherence_json.montants_non_renseignes`), pour une
+         *     CE ou un BC — une convention cadre n'a pas de montant.
+         *
+         *     Un **avertissement**, pas une incohérence : il ne ferme aucune action, et disparaît dès que
+         *     les valeurs sont dans HubSpot — l'application du phasage les y écrit. Établi sur le JSON
+         *     d'étude, reflet de la transaction à la dernière synchronisation.
+         */
+        VerificationMontantsOut: {
+            /** Message */
+            message: string;
         };
         /**
          * VerificationTransactionsOut

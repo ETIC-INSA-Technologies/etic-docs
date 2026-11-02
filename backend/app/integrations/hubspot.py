@@ -4,8 +4,8 @@ Ce module lit ce dont le socle a besoin : la transaction (dont `dealname`, d'où
 numéro d'étude — MET-13), ses **contacts avec les libellés d'association** (§5.2), son
 entreprise et ses **lignes** (§15.41). Il n'écrit que deux choses : les **montants** de la
 transaction, dont HubSpot est le seul stockage (§15.39, `modifier_transaction`), et ses
-**lignes**, stockage des phases vendues (§15.41, `ecrire_lignes`). Rien d'autre n'est modifié
-dans le CRM.
+**lignes**, stockage des phases vendues (§15.41, `creer_ligne`, `modifier_lignes`,
+`supprimer_lignes`). Rien d'autre n'est modifié dans le CRM.
 
 ⚠️ **Les noms internes d'association HubSpot sont trompeurs** (§5.2) :
 
@@ -953,8 +953,9 @@ class HubSpotClient:
         """Lignes de la transaction (`{"id", "properties"}`), propriétés `PROPRIETES_LIGNE` sous
         leur nom canonique — les associations, puis une lecture groupée.
 
-        Lues une fois par instance, comme la transaction ; `ecrire_lignes` les oublie. Lecture
-        seule malgré le `POST` de la lecture groupée, couverte par `crm.objects.line_items.read`.
+        Lues une fois par instance, comme la transaction ; une écriture de lignes les oublie.
+        Lecture seule malgré le `POST` de la lecture groupée, couverte par
+        `crm.objects.line_items.read`.
         """
         if deal_id in self._lignes:
             return self._lignes[deal_id]
@@ -976,85 +977,112 @@ class HubSpotClient:
         self._lignes[deal_id] = lignes
         return lignes
 
-    async def ecrire_lignes(
-        self,
-        deal_id: str,
-        *,
-        creer: Sequence[Mapping[str, str]] = (),
-        modifier: Mapping[str, Mapping[str, str]] | None = None,
-        supprimer: Sequence[str] = (),
-    ) -> list[str]:
-        """Crée, modifie et supprime des lignes de la transaction (§15.41), propriétés sous leur
-        nom canonique ; rend les identifiants des lignes créées, dans l'ordre de `creer`.
-
-        Une ligne créée naît associée à la transaction. Les créations partent une à une — il y
-        en a une par phase, et l'ordre relie chacune à sa phase —, les modifications et les
-        suppressions par lot, **dans cet ordre** : une panne en route laisse la transaction avec
-        trop de lignes plutôt qu'avec trop peu, ce que le contrôle signale et que l'écriture
-        suivante répare. Une création que HubSpot rend sans identifiant est une réponse hors
-        contrat (`IntegrationError` `invalid_response`), une propriété inconnue du portail un
-        `ProprieteInconnueError`. Les lignes et les associations gardées par l'instance sont
-        oubliées.
-        """
+    async def modifier_lignes(
+        self, deal_id: str, modifier: Mapping[str, Mapping[str, str]]
+    ) -> None:
+        """Modifie des lignes de la transaction (§15.41), par identifiant, propriétés sous leur
+        nom canonique — par lots (`batch/update`). Une panne au-delà du premier lot laisse les
+        lots précédents écrits ; une propriété inconnue du portail fait lever
+        `ProprieteInconnueError`. Les lignes gardées par l'instance sont oubliées."""
         table = self._correspondance.proprietes_ligne
-        chemin = f"/crm/objects/{VERSION_API_HUBSPOT}/{OBJET_HUBSPOT_LIGNE}"
+        entrees = [
+            {"id": identifiant, "properties": _noms_portail(proprietes, table)}
+            for identifiant, proprietes in modifier.items()
+        ]
         try:
-            crees = []
-            for proprietes in creer:
-                reponse = await self._appeler(
-                    "POST",
-                    chemin,
-                    json={
-                        "properties": _noms_portail(proprietes, table),
-                        "associations": [
-                            {
-                                "to": {"id": deal_id},
-                                "types": [
-                                    {
-                                        "associationCategory": "HUBSPOT_DEFINED",
-                                        "associationTypeId": ASSOCIATION_LIGNE_VERS_TRANSACTION,
-                                    }
-                                ],
-                            }
-                        ],
-                    },
-                )
-                identifiant = reponse.get("id") if isinstance(reponse, Mapping) else None
-                if identifiant is None or not str(identifiant).strip():
-                    raise IntegrationError(
-                        SERVICE_HUBSPOT,
-                        "invalid_response",
-                        f"Ligne créée sans identifiant (POST {chemin}).",
-                    )
-                crees.append(str(identifiant))
-            entrees = [
-                {"id": identifiant, "properties": _noms_portail(proprietes, table)}
-                for identifiant, proprietes in (modifier or {}).items()
-            ]
             for debut in range(0, len(entrees), _TAILLE_LOT_OBJETS):
                 await self._appeler(
                     "POST",
-                    f"{chemin}/batch/update",
+                    f"{self._chemin_lignes}/batch/update",
                     json={"inputs": entrees[debut : debut + _TAILLE_LOT_OBJETS]},
-                )
-            for debut in range(0, len(supprimer), _TAILLE_LOT_OBJETS):
-                lot = supprimer[debut : debut + _TAILLE_LOT_OBJETS]
-                await self._appeler(
-                    "POST",
-                    f"{chemin}/batch/archive",
-                    json={"inputs": [{"id": identifiant} for identifiant in lot]},
                 )
         except IntegrationError as erreur:
             envoyees = {
-                nom: table.get(nom, nom)
-                for proprietes in (*creer, *(modifier or {}).values())
-                for nom in proprietes
+                nom: table.get(nom, nom) for proprietes in modifier.values() for nom in proprietes
             }
             _relever_ecriture(erreur, OBJET_HUBSPOT_LIGNE, envoyees)
         finally:
-            self._lignes.pop(deal_id, None)
-            self._associations_lues.pop((deal_id, OBJET_HUBSPOT_LIGNE), None)
-        return crees
+            self._oublier_lignes(deal_id)
+
+    async def supprimer_lignes(self, deal_id: str, identifiants: Sequence[str]) -> None:
+        """Supprime (archive) des lignes de la transaction (§15.41), par lots (`batch/archive`).
+        Une suppression ne se défait pas : l'appelant la place en dernier. Les lignes gardées
+        par l'instance sont oubliées."""
+        try:
+            for debut in range(0, len(identifiants), _TAILLE_LOT_OBJETS):
+                lot = identifiants[debut : debut + _TAILLE_LOT_OBJETS]
+                await self._appeler(
+                    "POST",
+                    f"{self._chemin_lignes}/batch/archive",
+                    json={"inputs": [{"id": identifiant} for identifiant in lot]},
+                )
+        finally:
+            self._oublier_lignes(deal_id)
+
+    @staticmethod
+    def lots_de_lignes(identifiants: Sequence[str]) -> list[list[str]]:
+        """Les lots d'un appel groupé sur des lignes (`modifier_lignes`, `supprimer_lignes`) :
+        qui doit savoir lesquels HubSpot a acceptés les envoie un à un."""
+        return [
+            list(identifiants[debut : debut + _TAILLE_LOT_OBJETS])
+            for debut in range(0, len(identifiants), _TAILLE_LOT_OBJETS)
+        ]
+
+    @property
+    def _chemin_lignes(self) -> str:
+        return f"/crm/objects/{VERSION_API_HUBSPOT}/{OBJET_HUBSPOT_LIGNE}"
+
+    async def creer_ligne(self, deal_id: str, proprietes: Mapping[str, str]) -> str:
+        """Crée une ligne associée à la transaction (§15.41), propriétés sous leur nom canonique ;
+        rend son identifiant. Une création rendue sans identifiant est une réponse hors contrat
+        (`IntegrationError` `invalid_response`), une propriété inconnue du portail un
+        `ProprieteInconnueError`. Les lignes gardées par l'instance sont oubliées.
+
+        Appelée une à une par qui doit savoir, en cas de panne, quelles lignes sont déjà créées
+        — pour les défaire (`montants_hubspot.ecrire`). **Jamais rejouée** : une création dont
+        la réponse s'est perdue a pu aboutir, et la rejouer créerait la ligne deux fois ; c'est
+        l'appelant qui relit les lignes pour savoir."""
+        chemin = self._chemin_lignes
+        table = self._correspondance.proprietes_ligne
+        try:
+            reponse = await self._appeler(
+                "POST",
+                chemin,
+                rejouable=False,
+                json={
+                    "properties": _noms_portail(proprietes, table),
+                    "associations": [
+                        {
+                            "to": {"id": deal_id},
+                            "types": [
+                                {
+                                    "associationCategory": "HUBSPOT_DEFINED",
+                                    "associationTypeId": ASSOCIATION_LIGNE_VERS_TRANSACTION,
+                                }
+                            ],
+                        }
+                    ],
+                },
+            )
+        except IntegrationError as erreur:
+            _relever_ecriture(
+                erreur, OBJET_HUBSPOT_LIGNE, {nom: table.get(nom, nom) for nom in proprietes}
+            )
+        finally:
+            self._oublier_lignes(deal_id)
+        identifiant = reponse.get("id") if isinstance(reponse, Mapping) else None
+        if identifiant is None or not str(identifiant).strip():
+            raise IntegrationError(
+                SERVICE_HUBSPOT,
+                "invalid_response",
+                f"Ligne créée sans identifiant (POST {chemin}).",
+            )
+        return str(identifiant)
+
+    def _oublier_lignes(self, deal_id: str) -> None:
+        """Oublie les lignes et les associations de lignes gardées pour cette transaction."""
+        self._lignes.pop(deal_id, None)
+        self._associations_lues.pop((deal_id, OBJET_HUBSPOT_LIGNE), None)
 
     # ------------------------------------------------------------------ propriétaires (GEN-19)
 

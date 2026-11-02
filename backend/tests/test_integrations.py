@@ -49,9 +49,9 @@ def route(respx_router: respx.MockRouter):
     return respx_router.route(method="GET", host=HOTE_HUBSPOT, path=CHEMIN)
 
 
-async def _appeler() -> object:
+async def _appeler(service: str = SERVICE) -> object:
     async with client_http(BASE_HUBSPOT) as http:
-        return await appeler_json(http, "GET", CHEMIN, service=SERVICE)
+        return await appeler_json(http, "GET", CHEMIN, service=service)
 
 
 # --- NFR-07 : timeout ---------------------------------------------------------------------
@@ -233,6 +233,38 @@ async def test_code_derive_du_statut_hors_enveloppe(route, regler_rejeu, corps) 
         await _appeler()
 
     assert capture.value.code == "not_found"
+
+
+async def test_le_message_et_la_categorie_d_une_erreur_hubspot_restent_sur_l_exception(
+    route, regler_rejeu
+) -> None:
+    """L'erreur de HubSpot garde son message et sa catégorie (un scope manquant se lit), et son
+    code reste dérivé du statut."""
+    regler_rejeu(0)
+    corps = {"status": "error", "message": "Scopes manquants.", "category": "MISSING_SCOPES"}
+    route.mock(return_value=httpx.Response(403, json=corps))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler(base.SERVICE_HUBSPOT)
+
+    assert capture.value.code == "forbidden"
+    assert capture.value.message_amont == "Scopes manquants."
+    assert capture.value.details == {"category": "MISSING_SCOPES"}
+
+
+async def test_l_enveloppe_de_hubspot_n_est_lue_que_pour_hubspot(route, regler_rejeu) -> None:
+    """Un autre service qui servirait le même corps garde la seule lecture de `{"error": …}` :
+    ni message ni catégorie repris d'une forme qui n'est pas son contrat."""
+    regler_rejeu(0)
+    corps = {"status": "error", "message": "Scopes manquants.", "category": "MISSING_SCOPES"}
+    route.mock(return_value=httpx.Response(403, json=corps))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert capture.value.code == "forbidden"
+    assert capture.value.message_amont is None
+    assert capture.value.details == {}
 
 
 async def test_nfr07_rejeu_sur_timeout(route, regler_rejeu) -> None:

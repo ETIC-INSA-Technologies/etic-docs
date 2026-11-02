@@ -1899,21 +1899,26 @@ async def appliquer(
     1. l'analyse est `prete` — sinon `409`, avec ce qu'il reste à corriger ;
     2. **MET-10** : le JSON est resynchronisé, et l'application refusée si HubSpot est
        indisponible ou l'étude incohérente. C'est ce qui empêche d'écrire des phases dans un
-       JSON dont les montants sont périmés ;
+       JSON dont les montants sont périmés. La resynchronisation est validée aussitôt : un
+       refus qui suit ne l'efface pas ;
     3. **PHA-04 rejoué** sur le résultat conservé : entre le moment où l'analyse est devenue
        prête et celui-ci, un intervenant a pu être désassocié dans HubSpot. Un écart renvoie
        l'analyse `en_attente` et refuse l'application (`409`) — rien n'est écrit ;
     4. l'écriture, par le chemin unique du JSON d'étude, et la clôture de l'analyse en
-       `appliquee`. Les incohérences du JSON sont rétablies sur le payload écrit et la
-       transaction projetée — montants écrits : un phasage incohérent que l'analyse corrige
-       est levé, et aucun ne s'ouvre pour le prix ou les JEH qu'elle va écrire. Les documents
-       déjà générés ne sont pas touchés : ils vivent sur le Drive et ne sont pas régénérés par
-       une écriture du JSON ;
-    5. **les montants dans HubSpot** (§15.39), une fois le phasage validé : le montant total
-       sans frais et les JEH des phases facturées, les frais selon leur règle et le montant
-       total (`_ecrire_montants`). Une panne à cette écriture ne défait pas le phasage : elle
-       est rendue en avertissement, les incohérences sont rétablies sur la transaction lue, et
-       le `phasage_incoherent` qui s'ouvre alors se répare par « aligner les montants ».
+       `appliquee` — dans la transaction de la base, **pas encore validée**. Les incohérences
+       du JSON sont rétablies sur le payload écrit et la transaction projetée — montants
+       écrits : un phasage incohérent que l'analyse corrige est levé, et aucun ne s'ouvre pour
+       le prix ou les JEH qu'elle va écrire. Les documents déjà générés ne sont pas touchés :
+       ils vivent sur le Drive et ne sont pas régénérés par une écriture du JSON ;
+    5. **les lignes et les montants dans HubSpot** (§15.39, §15.41) : une ligne par phase
+       vendue et par frais, le montant total sans frais et les JEH des phases facturées, les
+       frais selon leur règle et le montant total (`montants_hubspot.ecrire`, qui possède la
+       transaction de la base). **Un refus de HubSpot refuse l'application** (`502`) : ce qui
+       était déjà écrit dans HubSpot est défait, la transaction de la base est annulée — rien
+       n'est appliqué, l'analyse reste `prete` et l'application peut être relancée ;
+    6. la validation de la base, puis la resynchronisation sur la transaction écrite : une
+       panne à ce seul pas laisse HubSpot juste et le phasage appliqué, et l'avertissement dit
+       que le JSON a une synchronisation de retard.
 
     Les réglages des paramètres (prix du JEH, pourcentages des frais) sont lus une fois.
 
@@ -1933,6 +1938,8 @@ async def appliquer(
         hubspot=client,
         request=request,
     )
+    # Validée seule : un refus de HubSpot n'annule que l'application, pas ce qu'elle a relu.
+    await run_in_threadpool(db.commit)
 
     # PHA-04 rejoué sur la transaction que la resynchronisation vient de lire, gardée par le
     # client — rien ne l'a écrite depuis —, et sur les contacts relus avec leurs noms.
@@ -1948,34 +1955,33 @@ async def appliquer(
         principal=principal,
         request=request,
     )
-    avertissement = await _ecrire_montants(
+    # Un refus de HubSpot lève ici (`502`), la base annulée : rien n'est appliqué.
+    ecriture = await montants_hubspot.ecrire(
         db,
         client,
-        ligne=ligne,
+        etude_id=ligne.etude_id,
         modele=modele,
-        lecture=lecture,
         lus=lus,
+        action=audit.ACTION_PHASAGE_MONTANTS,
+        details={"analyse_id": ligne.id},
         principal=principal,
         request=request,
+        retard_admis=True,
     )
+    await run_in_threadpool(db.refresh, ligne)
+    avertissement = AVERTISSEMENT_MONTANTS_A_SYNCHRONISER if ecriture.en_retard else None
     return Application(ligne=ligne, modele=modele, avertissement=avertissement)
 
 
 @dataclass(frozen=True, slots=True)
 class Application:
     """Issue d'une application (PHA-06) : l'analyse close, le modèle écrit, et l'avertissement
-    d'une écriture des montants dans HubSpot qui n'a pas abouti — `None` sinon."""
+    d'une resynchronisation qui n'a pas suivi l'écriture dans HubSpot — `None` sinon."""
 
     ligne: AnalysePhasage
     modele: Any
     avertissement: str | None = None
 
-
-#: Avertissement d'une application dont les montants n'ont pas pu être écrits dans HubSpot.
-AVERTISSEMENT_MONTANTS: Final[str] = (
-    "Le phasage est appliqué, mais ses montants n'ont pas pu être écrits dans HubSpot. "
-    "Utilisez « Écrire dans HubSpot » dans le bandeau des incohérences pour les y reporter."
-)
 
 #: Avertissement d'une application dont les montants sont écrits dans HubSpot, mais que la
 #: resynchronisation qui suit n'a pas reportés dans ETIC Docs.
@@ -1983,113 +1989,6 @@ AVERTISSEMENT_MONTANTS_A_SYNCHRONISER: Final[str] = (
     "Le phasage est appliqué et ses montants sont écrits dans HubSpot ; ETIC Docs les affichera "
     "à la prochaine synchronisation."
 )
-
-
-async def _ecrire_montants(
-    db: Session,
-    client: HubSpotClient,
-    *,
-    ligne: AnalysePhasage,
-    modele: Any,
-    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
-    lus: parametres.Lus,
-    principal: Principal,
-    request: Any,
-) -> str | None:
-    """Écrit dans la transaction les montants du phasage appliqué (§15.39) ; rend
-    l'avertissement d'une écriture qui n'a pas abouti, `None` sinon.
-
-    Sans changement dans HubSpot, rien n'est resynchronisé : l'application vient d'écrire le
-    JSON et ses incohérences. Le phasage est déjà validé : une panne ici ne le défait pas, et la
-    session est remise au propre (`rollback`), pour que la fin de requête ne valide rien d'une
-    écriture à demi faite. Deux pannes, deux suites :
-
-    - **à l'écriture** (`montants_hubspot.envoyer`) : HubSpot n'a pas reçu les montants (des
-      lignes écrites avant la panne sont journalisées, et reflétées par la synchronisation
-      suivante). Les incohérences,
-      établies sur la transaction projetée, sont rétablies sur `lecture`, la transaction lue
-      avant l'application : le `phasage_incoherent` qui s'ouvre propose « aligner les
-      montants ». Un échec de ce rétablissement est journalisé, sans défaire l'application ;
-    - **à la resynchronisation qui suit** une écriture acceptée — et auditée, l'audit est déjà
-      validé : HubSpot est juste, et les incohérences, établies sur la transaction projetée,
-      aussi. Seul le bloc `transaction` du JSON a une synchronisation de retard ; la suivante
-      le rattrape, et l'avertissement le dit.
-
-    Une convention cadre n'a pas de montant (§5.1.1) — ni de phasage : elle n'arrive jamais ici.
-    """
-    try:
-        regles = await run_in_threadpool(lambda: montants_hubspot.regles_etude(db, modele, lus=lus))
-        ecrite = await montants_hubspot.envoyer(
-            db,
-            client,
-            etude_id=ligne.etude_id,
-            cible=montants_hubspot.cible(modele, regles),
-            action=audit.ACTION_PHASAGE_MONTANTS,
-            details={"analyse_id": ligne.id},
-            principal=principal,
-            request=request,
-        )
-    except (AppError, IntegrationError) as erreur:
-        await run_in_threadpool(db.rollback)
-        logger.warning(
-            "montants du phasage non écrits dans HubSpot",
-            extra={"etude_id": ligne.etude_id, "analyse_id": ligne.id, "erreur": repr(erreur)},
-        )
-        await run_in_threadpool(_coherence_sans_montants, db, ligne.etude_id, lecture, request)
-        if isinstance(erreur, IntegrationError) and erreur.refus is not None:
-            # Un refus rédigé (réglage à corriger) : « Écrire dans HubSpot » échouerait de même.
-            return (
-                "Le phasage est appliqué, mais ses montants n'ont pas été écrits. "
-                f"{erreur.refus.message}"
-            )
-        return AVERTISSEMENT_MONTANTS
-    if ecrite is None:
-        return None
-    try:
-        await montants_hubspot.resynchroniser_apres(
-            db,
-            client,
-            etude_id=ligne.etude_id,
-            ecrite=ecrite,
-            principal=principal,
-            request=request,
-        )
-    except Exception as erreur:
-        await run_in_threadpool(db.rollback)
-        logger.warning(
-            "montants du phasage écrits dans HubSpot, resynchronisation en échec",
-            extra={"etude_id": ligne.etude_id, "analyse_id": ligne.id, "erreur": repr(erreur)},
-        )
-        return AVERTISSEMENT_MONTANTS_A_SYNCHRONISER
-    return None
-
-
-def _coherence_sans_montants(
-    db: Session,
-    etude_id: int,
-    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
-    request: Any,
-) -> None:
-    """Rétablit les incohérences du JSON appliqué sur la transaction lue, et valide.
-
-    Gardé : le phasage est déjà appliqué et validé, un échec ici ne doit pas le faire répondre
-    en erreur. Il est journalisé, et les incohérences restent établies sur la transaction
-    projetée jusqu'à la synchronisation suivante, qui les rétablit sur HubSpot."""
-    try:
-        etudes_json.synchroniser_coherence(
-            db,
-            etude=etudes.obtenir(db, etude_id),
-            charge=etudes_json.obtenir(db, etude_id).payload,
-            lecture=lecture,
-            request=request,
-        )
-        db.commit()
-    except Exception:
-        db.rollback()
-        logger.exception(
-            "incohérences non rétablies après l'échec de l'écriture des montants",
-            extra={"etude_id": etude_id},
-        )
 
 
 def _ecrire_application(
@@ -2101,14 +2000,22 @@ def _ecrire_application(
     principal: Principal,
     request: Any,
 ) -> tuple[AnalysePhasage, Any]:
-    """Contrôle une dernière fois, écrit, clôt et journalise — dans une seule transaction.
+    """Contrôle une dernière fois, écrit, clôt et journalise — dans une seule transaction, que
+    `montants_hubspot.ecrire` ne valide qu'une fois HubSpot écrit (`appliquer`).
 
-    Tout est dans la même transaction (NFR-06) : si l'écriture du JSON échoue, l'analyse n'est
-    pas marquée appliquée, et réciproquement. Aucun demi-état ne survit.
+    Tout est dans la même transaction (NFR-06) : si l'écriture du JSON — ou dans HubSpot —
+    échoue, l'analyse n'est pas marquée appliquée, et réciproquement. Aucun demi-état ne
+    survit. Seuls les refus de ce contrôle (analyse incomplète, écarts) valident aussitôt le
+    nouvel état de l'analyse, avant de lever.
 
     La ligne est relue verrouillée et doit être **encore** `prete` : `appliquer` l'a lue avant
     la resynchronisation et la lecture de HubSpot, et une seconde confirmation ou une reprise
     de zéro a pu passer entre-temps. Pas de double écriture, ni d'analyse abandonnée appliquée.
+    Le verrou tient jusqu'à la validation qui suit l'écriture dans HubSpot, donc pendant ses
+    appels et leur remise en état — bornés par leurs délais (`montants_hubspot.ecrire`) :
+    c'est ce qui garde l'application exclusive. Un état « en cours d'application » validé
+    avant HubSpot libérerait le verrou, mais une panne du processus le laisserait bloqué sans
+    reprise.
 
     Le payload écrit est ensuite confronté à la transaction comme une édition (MET-17) :
     l'application peut avoir lieu malgré un phasage incohérent ouvert (exception de MET-10),
@@ -2164,7 +2071,7 @@ def _ecrire_application(
     )
     # Contre la transaction projetée, et le JSON tel que la resynchronisation qui suivra son
     # écriture le laissera — son bloc `transaction`, reflet de la projetée : les montants que
-    # `_ecrire_montants` va écrire n'ouvrent pas d'incohérence.
+    # `montants_hubspot.ecrire` va écrire n'ouvrent pas d'incohérence.
     projetee = controle.transaction or lecture[0]
     etudes_json.synchroniser_coherence(
         db,
@@ -2177,8 +2084,7 @@ def _ecrire_application(
         request=request,
     )
     _poser(ligne, etat=ETAT_ANALYSE_APPLIQUEE)
-    db.commit()
-    db.refresh(ligne)
+    db.flush()
     return ligne, modele
 
 

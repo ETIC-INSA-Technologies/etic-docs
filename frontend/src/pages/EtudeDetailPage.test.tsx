@@ -659,6 +659,22 @@ describe("incohérences sur la page d'une étude", () => {
     const resync = screen.getByRole("button", { name: "Resynchroniser depuis HubSpot" });
     expect((resync as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("avertit d'une vérification des montants impossible, sans bandeau d'incohérence (§15.37)", async () => {
+    const message =
+      "Vérification des montants impossible : frais de gestion non renseignés dans HubSpot.";
+    simulerEtude({
+      lecture: () => ({
+        ...JSON_ETUDE,
+        verification_montants: { message },
+      }),
+    });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    expect(await screen.findByText(message)).toBeDefined();
+    expect(screen.getByText("Montants non vérifiés")).toBeDefined();
+    expect(screen.queryByText("Étude incohérente avec sa transaction HubSpot")).toBeNull();
+  });
 });
 
 describe("en-tête et suppression d'une étude", () => {

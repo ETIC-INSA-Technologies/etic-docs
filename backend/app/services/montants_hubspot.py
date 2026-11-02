@@ -28,19 +28,24 @@ une règle « montant » dont HubSpot ne porte plus le frais — ; à défaut, l
 la transaction porte ce frais (0 compris) — rien ne change en silence sur une étude ancienne — ;
 sinon le pourcentage par défaut des Paramètres (ADM-04).
 
-Chaque écriture ne porte que les propriétés qui changent, est journalisée avec leurs valeurs
-avant et après (NFR-04) (`envoyer`), puis suivie d'une resynchronisation sur la transaction
-écrite (`ecrire`) : le JSON et ses incohérences sont aussitôt à jour ; rien ne change, rien
-n'est écrit ni resynchronisé. Une panne de HubSpot à l'écriture n'écrit rien dans ETIC Docs ;
-une panne après laisse HubSpot juste et le JSON en retard d'une synchronisation — la suivante
-le rattrape.
+**Une seule écriture** (`ecrire`) pour les quatre gestes — les trois ci-dessus et la correction
+des phases (GEN-17). Elle ne porte que les propriétés et les lignes qui changent, est journalisée
+avec leurs valeurs avant et après (NFR-04), puis suivie d'une resynchronisation sur la
+transaction écrite : le JSON et ses incohérences sont aussitôt à jour ; rien ne change, rien
+n'est écrit ni resynchronisé. **Une écriture refusée fait échouer le geste** : ce qu'elle avait
+déjà écrit dans HubSpot est défait, rien n'est enregistré dans ETIC Docs, et la réponse est un
+`502` qui dit pourquoi. Une panne de la seule resynchronisation qui suit laisse HubSpot juste et
+le JSON en retard d'une synchronisation — la suivante le rattrape. Seule la suppression des
+lignes en trop, qui ne se défait pas, vient après la validation du geste : une panne y laisse une
+ancienne ligne, que les contrôles signalent et que l'alignement retire.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Final, Literal
 
 from sqlalchemy.orm import Session
@@ -59,6 +64,7 @@ from app.core.constants import (
 )
 from app.core.errors import AppError
 from app.core.typographie import montant_francais
+from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.integrations.hubspot import HubSpotClient
 from app.models import EtudeJson, Incoherence
 from app.schemas.etude_json import EtudeJsonV6, RegleFrais, Transaction
@@ -398,106 +404,199 @@ class Ecrite:
 
     transaction: dict[str, Any]
     liaisons: dict[int, str]
+    #: Lignes en trop que la suppression, après la validation du geste, n'a pas pu retirer —
+    #: ou dont la suppression est incertaine (`_envoyer`).
+    non_supprimees: tuple[str, ...] = ()
 
 
-async def envoyer(
+@dataclass(frozen=True, slots=True)
+class Ecriture:
+    """Issue d'`ecrire`, le geste validé : la resynchronisation qui a suivi l'écriture —
+    `None` si rien n'a changé dans HubSpot, ou si elle a échoué (`en_retard`)."""
+
+    resynchronisation: etudes_json.Resynchronisation | None = None
+    #: HubSpot est écrit et le geste validé, mais la resynchronisation qui suit a échoué : le
+    #: JSON a une synchronisation de retard, que la suivante rattrape (`retard_admis`).
+    en_retard: bool = False
+
+
+#: Ce qui journalise une écriture du geste (NFR-04) : ses détails propres, ajoutés à ceux du
+#: geste, dans la transaction de la base du geste.
+_Journal = Callable[[Mapping[str, Any]], Awaitable[None]]
+
+
+async def ecrire(
     db: Session,
     client: HubSpotClient,
     *,
     etude_id: int,
-    cible: Cible,
+    modele: EtudeJsonV6,
     action: str,
     details: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
+    regles: Mapping[str, RegleFrais] | None = None,
+    lus: parametres.Lus = None,
+    fixes: Mapping[str, float] | None = None,
     journaliser_sans_changement: bool = False,
-) -> Ecrite | None:
-    """Écrit dans la transaction les lignes qui changent (`lignes_hubspot.planifier`) puis
-    l'`ecart` des propriétés, et journalise chacune des deux écritures (NFR-04) ; rend ce qui a
-    été écrit (`Ecrite`) — `None` si rien ne change.
+    retard_admis: bool = False,
+) -> Ecriture:
+    """Écrit dans la transaction la cible de `modele` (`cible`) — ses règles effectives
+    (`regles_etude`, avec les réglages déjà lus `lus`), sauf `regles` que le geste fixe ; `fixes`
+    comme pour `montants_cibles` —, valide le geste, puis resynchronise sur la transaction
+    écrite — sans la relire — et relie les phases aux lignes créées.
 
-    Les valeurs remplacées, que l'audit garde, sont celles que `client` a lues juste avant —
-    gardées en mémoire par la resynchronisation qui précède toute action. Rien ne change : ni
-    écriture, ni audit — sauf `journaliser_sans_changement`, quand le geste a changé autre chose
-    (les règles des frais).
+    **`ecrire` possède la transaction de la base du geste.** Ce que l'appelant y a écrit avant
+    (phasage appliqué, correction, règles des frais) est envoyé à la base (`flush`) avec les
+    audits de l'écriture **avant** le premier appel à HubSpot — une écriture que la base
+    refuse n'atteint pas HubSpot —, et validé une fois HubSpot écrit ; si HubSpot refuse, ou
+    si la validation échoue, ce qui était écrit dans HubSpot est défait et tout est annulé
+    (`rollback`) — seul l'audit de ce qui n'a pas pu être défait dans HubSpot est alors
+    validé — et le `502` qui dit pourquoi est levé (`_refus`), ou l'erreur de la base relevée.
+    L'appelant ne valide ni n'annule rien autour ; la resynchronisation qui précède le geste
+    (MET-10), il l'a validée avant d'écrire : un refus ne l'efface pas.
 
-    Chaque écriture acceptée par HubSpot est journalisée et **validée** aussitôt : les lignes
-    (une entrée `lignes`), puis les propriétés (une entrée `hubspot_avant`/`hubspot_apres`) —
-    deux entrées quand l'une et l'autre changent, pour que ce qui suit et échoue n'efface pas la
-    trace de ce qui est passé. Une erreur levée avant toute écriture (lecture, refus de HubSpot)
-    n'a rien écrit ; levée entre les lignes et les propriétés, elle laisse des lignes écrites,
-    journalisées, que la synchronisation suivante reflète et que le contrôle confronte au
-    montant. Levée **pendant** l'écriture des lignes, elle laisse inconnu ce qui a pu passer :
-    un avertissement le journalise, et la synchronisation suivante le reflète.
+    Les verrous que le geste a pris dans la transaction de la base (l'analyse appliquée, la
+    ligne du JSON corrigée) sont tenus jusqu'à cette validation, donc pendant les appels à
+    HubSpot et leur remise en état : c'est ce qui garde le geste exclusif. Chaque appel est
+    borné par `EXTERNAL_TIMEOUT_SECONDS` et le budget de rejeu des appels interactifs
+    (`BUDGET_APPEL_INTERACTIF_SECONDES`), ce qui borne la durée du verrou.
+
+    Rien ne change dans HubSpot : ni écriture ni resynchronisation — celle qui précède a déjà
+    mis le JSON à jour —, et seul le geste est validé ; `journaliser_sans_changement` l'audite
+    quand il a changé autre chose (les règles des frais). Une resynchronisation en échec après
+    l'écriture lève, le geste restant validé — sauf `retard_admis` : la session est remise au
+    propre, la panne journalisée, et l'issue dit `en_retard`. Des lignes en trop que la
+    suppression, après la validation, n'a pas retirées sont auditées à part ; la
+    resynchronisation qui suit relit les lignes, et ses contrôles les signalent.
     """
+    if regles is None:
+        regles = await run_in_threadpool(lambda: regles_etude(db, modele, lus=lus))
+    cible_ = cible(modele, regles, fixes=fixes)
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
-    objet = await etudes.lire_transaction(client, etude.hubspot_deal_id)
-    lue = etudes.proprietes_transaction(objet)
-    lignes_lues = lignes_hubspot.reflet(await client.lignes_transaction(etude.hubspot_deal_id))
-    plan = lignes_hubspot.planifier(cible.lignes, lignes_lues)
-    changees = ecart(cible.proprietes, lue)
-    textes = {nom: _texte(valeur) for nom, valeur in changees.items()}
-    liaisons: dict[int, str] = {}
+    numero, deal_id = etude.numero, etude.hubspot_deal_id
 
-    async def journaliser(ecrit: Mapping[str, Any]) -> None:
-        await run_in_threadpool(
-            audit.enregistrer_membre,
+    def _enregistrer(ecrit: Mapping[str, Any]) -> None:
+        audit.enregistrer_membre(
             db,
             principal,
             action=action,
             cible_type=audit.CIBLE_ETUDE,
-            cible_id=str(etude.id),
-            details={"numero": etude.numero, **dict(details), **ecrit},
+            cible_id=str(etude_id),
+            details={"numero": numero, **dict(details), **ecrit},
             request=request,
         )
+        db.flush()
+
+    async def journaliser(ecrit: Mapping[str, Any]) -> None:
+        await run_in_threadpool(_enregistrer, ecrit)
+
+    async def valider() -> None:
         await run_in_threadpool(db.commit)
 
-    if not plan.vide:
+    async def consigner(ecrit: Mapping[str, Any]) -> None:
+        """L'audit de ce qui reste dans HubSpot, validé seul. S'il échoue, le journal
+        applicatif, déjà écrit, garde ce qui reste."""
         try:
-            crees = await client.ecrire_lignes(
-                etude.hubspot_deal_id,
-                creer=[lignes_hubspot.proprietes_hubspot(c.valeurs) for c in plan.creer],
-                modifier={
-                    identifiant: lignes_hubspot.proprietes_hubspot(valeurs)
-                    for identifiant, valeurs in plan.modifier.items()
-                },
-                supprimer=plan.supprimer,
-            )
+            await journaliser(ecrit)
+            await valider()
         except Exception:
-            logger.warning(
-                "écriture des lignes interrompue dans HubSpot : ce qui a pu passer n'est pas connu",
-                extra={
-                    "etude_id": etude.id,
-                    "a_creer": len(plan.creer),
-                    "a_modifier": len(plan.modifier),
-                    "a_supprimer": len(plan.supprimer),
-                    "action": action,
-                },
+            await run_in_threadpool(db.rollback)
+            logger.exception(
+                "audit de l'écriture dans HubSpot impossible",
+                extra={"etude_id": etude_id, "action": action},
             )
-            raise
-        liaisons = {
-            ligne_cible.numero: identifiant
-            for ligne_cible, identifiant in zip(plan.creer, crees, strict=True)
-            if ligne_cible.nature == lignes_hubspot.NATURE_PHASE
-        }
-        logger.info(
-            "lignes écrites dans HubSpot",
-            extra={
-                "etude_id": etude.id,
-                "creees": len(plan.creer),
-                "modifiees": len(plan.modifier),
-                "supprimees": len(plan.supprimer),
-                "action": action,
-            },
+
+    try:
+        ecrite = await _envoyer(
+            client,
+            deal_id,
+            cible_,
+            journaliser=journaliser,
+            valider=valider,
+            journaliser_sans_changement=journaliser_sans_changement,
+            contexte={"etude_id": etude_id, "action": action},
         )
+    except _Interrompue as panne:
+        await run_in_threadpool(db.rollback)
+        _journaliser_refus(panne, etude_id=etude_id, action=action)
+        if panne.restes:
+            await consigner({"echec": {"etape": panne.etape}, "restes_dans_hubspot": panne.restes})
+        if not isinstance(panne.erreur, IntegrationError):
+            raise panne.erreur from None
+        raise _refus(panne.erreur, etape=panne.etape, defaite=not panne.restes) from panne.erreur
+    if ecrite is None:
+        return Ecriture()
+    if ecrite.non_supprimees:
+        await consigner(
+            {
+                "echec": {"etape": ETAPE_SUPPRESSION},
+                "restes_dans_hubspot": {"lignes_non_supprimees": list(ecrite.non_supprimees)},
+            }
+        )
+    try:
+        resynchronisation = await resynchroniser_apres(
+            db, client, etude_id=etude_id, ecrite=ecrite, principal=principal, request=request
+        )
+    except Exception as erreur:
+        if not retard_admis:
+            raise
+        await run_in_threadpool(db.rollback)
+        logger.warning(
+            "écrit dans HubSpot, resynchronisation en échec",
+            extra={"etude_id": etude_id, "action": action, "erreur": repr(erreur)},
+        )
+        return Ecriture(en_retard=True)
+    return Ecriture(resynchronisation=resynchronisation)
+
+
+async def _envoyer(
+    client: HubSpotClient,
+    deal_id: str,
+    cible_: Cible,
+    *,
+    journaliser: _Journal,
+    valider: Callable[[], Awaitable[None]],
+    journaliser_sans_changement: bool,
+    contexte: Mapping[str, Any],
+) -> Ecrite | None:
+    """Journalise (NFR-04), puis écrit dans la transaction les lignes qui changent
+    (`lignes_hubspot.planifier`) et l'`ecart` des propriétés, fait `valider` le geste, et
+    supprime enfin les lignes en trop ; rend ce qui a été écrit (`Ecrite`) — `None` si rien ne
+    change, le geste validé. `contexte` accompagne ses journaux.
+
+    Les valeurs remplacées, que l'audit garde, sont celles que `client` a lues juste avant —
+    gardées en mémoire par la resynchronisation qui précède toute action. Rien ne change : ni
+    écriture, ni audit — sauf `journaliser_sans_changement`.
+
+    **Tout ou rien** (§15.39). Les lignes créées, puis modifiées, puis les propriétés, puis la
+    validation de la base : chaque pas empile d'abord son annulation, et une panne en route —
+    validation comprise — dépile tout (`_defaire`) : les lignes créées sont supprimées, les
+    modifiées et les propriétés reprennent leur valeur lue. Sans cela, la resynchronisation
+    suivante adopterait comme phases des lignes à demi écrites (§15.41). Une création à l'effet
+    incertain fait relire les lignes, une fois, pour défaire aussi celle que HubSpot a pu créer
+    (`_retrouver_creees`). La panne est levée en `_Interrompue`, avec ce qui n'a pas pu être
+    défait — ou vérifié. La suppression des lignes en trop, qui ne se défait pas, ne vient
+    qu'après la validation (`_supprimer`).
+    """
+    objet = await etudes.lire_transaction(client, deal_id)
+    lue = etudes.proprietes_transaction(objet)
+    lignes_lues = lignes_hubspot.reflet(await client.lignes_transaction(deal_id))
+    plan = lignes_hubspot.planifier(cible_.lignes, lignes_lues)
+    changees = ecart(cible_.proprietes, lue)
+    textes = {nom: _texte(valeur) for nom, valeur in changees.items()}
+
+    if not changees and plan.vide:
+        if journaliser_sans_changement:
+            await journaliser({"hubspot_avant": {}, "hubspot_apres": {}})
+        await valider()
+        return None
+
+    # L'audit d'abord, envoyé à la base avec le geste : une base qui le refuse n'a rien laissé
+    # écrire dans HubSpot.
+    if not plan.vide:
         await journaliser({"lignes": _journal_lignes(plan, lignes_lues)})
     if changees:
-        await client.modifier_transaction(etude.hubspot_deal_id, textes)
-        logger.info(
-            "montants écrits dans HubSpot",
-            extra={"etude_id": etude.id, "proprietes": sorted(changees), "action": action},
-        )
-    if changees or (plan.vide and journaliser_sans_changement):
         await journaliser(
             {
                 "hubspot_avant": {
@@ -506,9 +605,322 @@ async def envoyer(
                 "hubspot_apres": changees,
             }
         )
-    if not changees and plan.vide:
-        return None
-    return Ecrite(transaction={**objet, "properties": {**lue, **textes}}, liaisons=liaisons)
+
+    pile: list[_Annulation] = []
+    etape = ETAPE_LIGNES
+
+    async def pas(annulation: _Annulation, appel: Awaitable[Any]) -> None:
+        """Un appel qui écrit, son annulation empilée d'abord : son effet est incertain tant
+        qu'il n'a pas répondu. Un refus (`_refusee`) n'a rien appliqué : son annulation est
+        retirée."""
+        pile.append(annulation)
+        try:
+            await appel
+        except Exception as erreur:
+            if _refusee(erreur):
+                pile.pop()
+            raise
+
+    crees: list[str] = []
+    incertaines: list[str] = []
+    try:
+        if plan.creer:
+            # Une seule annulation pour toutes les créations : elle supprime celles qui ont
+            # rendu leur identifiant, et celles qu'une relecture a retrouvées.
+            pile.append(
+                _Annulation(
+                    "lignes_creees", crees, partial(client.supprimer_lignes, deal_id, crees)
+                )
+            )
+            connues = {str(ligne["id"]) for ligne in lignes_lues}
+            for ligne_cible in plan.creer:
+                proprietes = lignes_hubspot.proprietes_hubspot(ligne_cible.valeurs)
+                try:
+                    crees.append(await client.creer_ligne(deal_id, proprietes))
+                except Exception as erreur:
+                    if not _refusee(erreur) and not await _retrouver_creees(
+                        client, deal_id, proprietes, connues=connues | set(crees), crees=crees
+                    ):
+                        incertaines.append(proprietes.get("name") or str(ligne_cible.numero))
+                    raise
+        if plan.modifier:
+            anciennes = _valeurs_lues(plan, lignes_lues)
+            # Lot par lot : un refus n'annule que le sien, les lots acceptés restent à défaire.
+            for lot in HubSpotClient.lots_de_lignes(list(plan.modifier)):
+                avant_lot = {identifiant: anciennes[identifiant] for identifiant in lot}
+                await pas(
+                    _Annulation(
+                        "lignes_modifiees",
+                        sorted(avant_lot),
+                        partial(client.modifier_lignes, deal_id, avant_lot),
+                    ),
+                    client.modifier_lignes(
+                        deal_id,
+                        {
+                            identifiant: lignes_hubspot.proprietes_hubspot(
+                                plan.modifier[identifiant]
+                            )
+                            for identifiant in lot
+                        },
+                    ),
+                )
+        if changees:
+            etape = ETAPE_MONTANTS
+            avant = {nom: "" if lue.get(nom) is None else str(lue.get(nom)) for nom in changees}
+            await pas(
+                _Annulation(
+                    "proprietes",
+                    sorted(avant),
+                    partial(client.modifier_transaction, deal_id, avant),
+                ),
+                client.modifier_transaction(deal_id, textes),
+            )
+        etape = ETAPE_VALIDATION
+        await valider()
+    except Exception as erreur:
+        restes = await _defaire(pile)
+        if incertaines:
+            restes["lignes_peut_etre_creees"] = incertaines
+        raise _Interrompue(erreur, etape=etape, restes=restes) from erreur
+
+    if not plan.vide:
+        logger.info(
+            "lignes écrites dans HubSpot",
+            extra={
+                **contexte,
+                "creees": len(plan.creer),
+                "modifiees": len(plan.modifier),
+                "supprimees": len(plan.supprimer),
+            },
+        )
+    if changees:
+        logger.info(
+            "montants écrits dans HubSpot", extra={**contexte, "proprietes": sorted(changees)}
+        )
+    liaisons = {
+        ligne_cible.numero: identifiant
+        for ligne_cible, identifiant in zip(plan.creer, crees, strict=True)
+        if ligne_cible.nature == lignes_hubspot.NATURE_PHASE
+    }
+    return Ecrite(
+        transaction={**objet, "properties": {**lue, **textes}},
+        liaisons=liaisons,
+        non_supprimees=await _supprimer(client, deal_id, plan.supprimer, contexte=contexte),
+    )
+
+
+def _refusee(erreur: Exception) -> bool:
+    """HubSpot a refusé l'appel (`4xx`) : il n'a rien appliqué. Toute autre panne — délai
+    dépassé, coupure, `5xx`, réponse hors contrat — laisse son effet incertain."""
+    return (
+        isinstance(erreur, IntegrationError)
+        and erreur.status is not None
+        and 400 <= erreur.status < 500
+    )
+
+
+async def _retrouver_creees(
+    client: HubSpotClient,
+    deal_id: str,
+    proprietes: Mapping[str, str],
+    *,
+    connues: Collection[str],
+    crees: list[str],
+) -> bool:
+    """Une création à l'effet incertain : relit une fois les lignes de la transaction et ajoute
+    à `crees` — donc à ce qui sera défait — toute ligne inconnue du même nom, que HubSpot a pu
+    créer sans que la réponse arrive. Rend `False` si la relecture échoue : la ligne a pu être
+    créée sans qu'on sache laquelle."""
+    try:
+        relues = await client.lignes_transaction(deal_id)
+    except Exception:
+        return False
+    nom = proprietes.get("name")
+    crees.extend(
+        str(ligne["id"])
+        for ligne in relues
+        if str(ligne["id"]) not in connues and (ligne.get("properties") or {}).get("name") == nom
+    )
+    return True
+
+
+async def _supprimer(
+    client: HubSpotClient, deal_id: str, identifiants: list[str], *, contexte: Mapping[str, Any]
+) -> tuple[str, ...]:
+    """Supprime les lignes en trop, lot par lot, **après** la validation du geste : la seule
+    écriture qui ne se défait pas. Une panne y laisse d'anciennes lignes — mieux qu'une
+    transaction vidée de ses lignes par une remise en état — ; rend celles dont la suppression
+    a échoué ou reste incertaine, que l'appelant audite et que la resynchronisation relit."""
+    lots = HubSpotClient.lots_de_lignes(identifiants)
+    for rang, lot in enumerate(lots):
+        try:
+            await client.supprimer_lignes(deal_id, lot)
+        except Exception as erreur:
+            restees = tuple(identifiant for suite in lots[rang:] for identifiant in suite)
+            logger.error(
+                "lignes en trop non supprimées de HubSpot",
+                extra={**contexte, "lignes": list(restees), "erreur": repr(erreur)},
+            )
+            return restees
+    return ()
+
+
+#: Étape d'une écriture en cours, que le refus nomme : les lignes, ou les montants. Chacune a
+#: son droit dans HubSpot (`crm.objects.line_items.write`, `crm.objects.deals.write`).
+ETAPE_LIGNES: Final[str] = "lignes"
+ETAPE_MONTANTS: Final[str] = "montants"
+#: La validation du geste dans la base, une fois HubSpot écrit, et la suppression des lignes
+#: en trop qui la suit : journaux et audit seuls, jamais un refus de HubSpot.
+ETAPE_VALIDATION: Final[str] = "validation"
+ETAPE_SUPPRESSION: Final[str] = "suppression"
+
+#: Ce que chaque étape écrit, en clair.
+_OBJETS_ETAPES: Final[dict[str, str]] = {
+    ETAPE_LIGNES: "les lignes de la transaction",
+    ETAPE_MONTANTS: "les montants de la transaction",
+}
+
+#: Longueur gardée du message d'erreur de HubSpot dans les journaux.
+_LONGUEUR_MESSAGE_HUBSPOT: Final[int] = 500
+
+
+@dataclass(frozen=True, slots=True)
+class _Annulation:
+    """Ce qui défait un pas de l'écriture : la clé et les identifiants qui le nomment dans
+    `restes` s'il n'a pas pu être défait, et l'appel."""
+
+    reste: str
+    identifiants: list[str]
+    defaire: Callable[[], Awaitable[Any]]
+
+
+class _Interrompue(Exception):  # noqa: N818 — une issue, pas une faute de programmation
+    """Une écriture interrompue dans HubSpot : la panne, l'étape où elle est survenue, et ce
+    qui n'a pas pu être défait (`restes`, vide si tout l'a été)."""
+
+    def __init__(self, erreur: Exception, *, etape: str, restes: dict[str, list[str]]) -> None:
+        super().__init__(repr(erreur))
+        self.erreur = erreur
+        self.etape = etape
+        self.restes = restes
+
+
+def _valeurs_lues(
+    plan: lignes_hubspot.PlanLignes, lignes_lues: list[dict[str, Any]]
+) -> dict[str, dict[str, str]]:
+    """Les lignes que le plan modifie, telles qu'elles ont été lues — de quoi les défaire."""
+    par_id = {ligne["id"]: ligne for ligne in lignes_lues}
+    return {
+        identifiant: lignes_hubspot.proprietes_hubspot(
+            {champ: par_id.get(identifiant, {}).get(champ) for champ in valeurs}
+        )
+        for identifiant, valeurs in plan.modifier.items()
+    }
+
+
+async def _defaire(pile: list[_Annulation]) -> dict[str, list[str]]:
+    """Dépile les annulations d'une écriture interrompue, de la dernière à la première ; rend
+    ce qui n'a pas pu être défait, par clé (vide si tout l'a été). Chacune est tentée même si
+    la précédente échoue : restaurer une valeur lue n'aggrave rien, que l'écriture ait abouti
+    ou non.
+
+    Les lignes supprimées ne sont jamais à défaire : leur suppression suit la validation du
+    geste (`_supprimer`)."""
+    restes: dict[str, list[str]] = {}
+    while pile:
+        annulation = pile.pop()
+        if not annulation.identifiants:
+            continue
+        try:
+            await annulation.defaire()
+        except Exception:
+            restes.setdefault(annulation.reste, []).extend(annulation.identifiants)
+    return restes
+
+
+def _journaliser_refus(panne: _Interrompue, *, etude_id: int, action: str) -> None:
+    """La panne dans les journaux, une seule entrée qui porte ce qui reste dans HubSpot — en
+    erreur s'il en reste. Pour un refus de HubSpot : statut, code, catégorie et message de
+    HubSpot — de quoi lire la cause (un scope manquant, une valeur refusée) sans le corps
+    entier. Le message de HubSpot sur une écriture de montants et de lignes ne cite que des
+    propriétés et des valeurs de la transaction, jamais le jeton."""
+    erreur = panne.erreur
+    extra: dict[str, Any] = {
+        "etude_id": etude_id,
+        "action": action,
+        "etape": panne.etape,
+        "restes": panne.restes or None,
+    }
+    if not isinstance(erreur, IntegrationError):
+        logger.error("écriture dans HubSpot interrompue", extra=extra, exc_info=erreur)
+        return
+    logger.log(
+        logging.ERROR if panne.restes else logging.WARNING,
+        "écriture refusée par HubSpot",
+        extra={
+            **extra,
+            "statut": erreur.status,
+            "code": erreur.code,
+            "categorie": erreur.details.get("category"),
+            "message_hubspot": (erreur.message_amont or "")[:_LONGUEUR_MESSAGE_HUBSPOT] or None,
+        },
+    )
+
+
+def _refus(erreur: IntegrationError, *, etape: str, defaite: bool) -> AppError:
+    """Le `502` d'une écriture refusée par HubSpot, en clair : ce qui n'a pas pu être écrit,
+    pourquoi, et ce qu'il en reste. `defaite` : tout ce qui avait été écrit dans HubSpot a été
+    défait, et aucune écriture n'est restée d'effet incertain.
+
+    Un refus que le client a rédigé (`erreur.refus` : le `409` d'une propriété absente du
+    portail, qui la nomme) est rendu à la place de la cause générique, suivi du même état de la
+    remise en état."""
+    suite = (
+        "Rien n'a été modifié dans HubSpot, et rien n'est enregistré dans ETIC Docs : "
+        "réessayez une fois la cause levée."
+        if defaite
+        else "Rien n'est enregistré dans ETIC Docs, mais une partie de l'écriture n'a pas pu "
+        "être défaite, ou vérifiée, dans HubSpot : vérifiez les lignes et les montants de la "
+        "transaction avant de réessayer."
+    )
+    if erreur.refus is not None:
+        refus = erreur.refus
+        return AppError(
+            refus.code,
+            f"{refus.message} {suite}",
+            refus.http_status,
+            {**refus.details, "statut": erreur.status, "etape": etape},
+        )
+    objet = _OBJETS_ETAPES[etape]
+    statut = erreur.status
+    if statut == 401:
+        cause = (
+            f"HubSpot refuse d'écrire {objet} : le jeton d'accès d'ETIC Docs à HubSpot n'est "
+            "pas valide (statut 401). Un administrateur doit le corriger."
+        )
+    elif statut == 403:
+        cause = (
+            f"HubSpot refuse d'écrire {objet} : l'application HubSpot d'ETIC Docs n'a pas le "
+            "droit requis (statut 403). Un administrateur HubSpot doit le lui accorder."
+        )
+    elif statut == 404:
+        cause = (
+            f"HubSpot n'a pas pu écrire {objet} : la transaction ou l'une de ses lignes est "
+            "introuvable (statut 404) — supprimée ou fusionnée entre-temps."
+        )
+    elif statut == 429:
+        cause = (
+            f"HubSpot n'a pas pu écrire {objet} : il reçoit trop d'appels (statut 429). "
+            "Réessayez dans quelques minutes."
+        )
+    elif statut is not None and 400 <= statut < 500:
+        cause = (
+            f"HubSpot a refusé d'écrire {objet} (statut {statut}) : une valeur envoyée n'est "
+            "pas acceptée."
+        )
+    else:
+        cause = f"HubSpot n'a pas pu écrire {objet} : le service est momentanément indisponible."
+    return traduire_en_app_error(erreur, f"{cause} {suite}", statut=erreur.status, etape=etape)
 
 
 def _journal_lignes(plan: lignes_hubspot.PlanLignes, lues: list[dict[str, Any]]) -> dict[str, Any]:
@@ -528,39 +940,6 @@ def _journal_lignes(plan: lignes_hubspot.PlanLignes, lues: list[dict[str, Any]])
             par_id.get(identifiant, {"id": identifiant}) for identifiant in plan.supprimer
         ],
     }
-
-
-async def ecrire(
-    db: Session,
-    client: HubSpotClient,
-    *,
-    etude_id: int,
-    cible: Cible,
-    action: str,
-    details: Mapping[str, Any],
-    principal: Principal,
-    request: Any = None,
-    journaliser_sans_changement: bool = False,
-) -> etudes_json.Resynchronisation | None:
-    """`envoyer`, puis resynchronise sur la transaction écrite — sans la relire — et relie les
-    phases aux lignes créées. Rien ne change : pas de resynchronisation — celle qui précède a
-    déjà mis le JSON à jour —, et la fonction rend `None`."""
-    ecrite = await envoyer(
-        db,
-        client,
-        etude_id=etude_id,
-        cible=cible,
-        action=action,
-        details=details,
-        principal=principal,
-        request=request,
-        journaliser_sans_changement=journaliser_sans_changement,
-    )
-    if ecrite is None:
-        return None
-    return await resynchroniser_apres(
-        db, client, etude_id=etude_id, ecrite=ecrite, principal=principal, request=request
-    )
 
 
 async def resynchroniser_apres(
@@ -603,15 +982,16 @@ async def aligner(
     lue = await etudes_json.resynchroniser(
         db, etude_id=etude_id, principal=principal, hubspot=client, request=request
     )
-    regles = await run_in_threadpool(regles_etude, db, lue.modele)
-    ecrite = await ecrire(
+    # Validée seule : un refus de HubSpot n'annule que l'alignement.
+    await run_in_threadpool(db.commit)
+    ecriture = await ecrire(
         db,
         client,
         etude_id=etude_id,
-        cible=cible(lue.modele, regles),
+        modele=lue.modele,
         action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS,
         details={},
         principal=principal,
         request=request,
     )
-    return ecrite or lue
+    return ecriture.resynchronisation or lue

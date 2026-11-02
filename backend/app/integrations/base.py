@@ -131,21 +131,33 @@ class IntegrationError(Exception):
         self.message_amont = message_amont
         self.corps = corps
 
+    @property
+    def acces_refuse(self) -> bool:
+        """`403` : le tiers refuse l'accès — un droit ou un scope manquant, qui se corrige dans
+        un réglage et ne passe pas en réessayant."""
+        return self.status == 403
 
-def traduire_en_app_error(exc: IntegrationError) -> AppError:
+
+#: Message d'une défaillance d'intégration traduite sans message propre.
+MESSAGE_SERVICE_INDISPONIBLE: Final[str] = (
+    "Le service externe est momentanément indisponible. Réessayez dans quelques instants."
+)
+
+
+def traduire_en_app_error(
+    exc: IntegrationError, message: str = MESSAGE_SERVICE_INDISPONIBLE, **details: Any
+) -> AppError:
     """Traduit une défaillance d'intégration en erreur d'API `502` (NFR-06).
 
-    À appeler **au bord** (routeur ou gestionnaire d'exception), jamais au fond d'un service : le
-    détail exposé se limite au nom du service et au code machine — ni jeton, ni URL signée, ni
-    corps de réponse du tiers. Un refus que le client a rédigé (`exc.refus`) est rendu tel quel.
+    À appeler **au bord** (routeur ou gestionnaire d'exception), ou par un service qui rédige
+    lui-même la cause (`message`, et ses `details` : statut, étape…) : le détail exposé se
+    limite au nom du service, au code machine et à ce que l'appelant ajoute — ni jeton, ni URL
+    signée, ni corps de réponse du tiers. Un refus que le client a rédigé (`exc.refus`) est
+    rendu tel quel, à la place du message de l'appelant : il en dit plus.
     """
     if exc.refus is not None:
         return exc.refus
-    return external_service_unavailable(
-        "Le service externe est momentanément indisponible. Réessayez dans quelques instants.",
-        service=exc.service,
-        raison=exc.code,
-    )
+    return external_service_unavailable(message, service=exc.service, raison=exc.code, **details)
 
 
 def timeout_externe() -> float:
@@ -345,15 +357,30 @@ def _code_erreur_client(status: int) -> str:
     }.get(status, f"http_{status}")
 
 
-def _enveloppe_erreur(corps: Any) -> tuple[str | None, str | None, dict[str, Any]]:
+def _enveloppe_erreur(corps: Any, service: str) -> tuple[str | None, str | None, dict[str, Any]]:
     """`(code, message, details)` de l'enveloppe `{"error": {…}}` d'un corps décodé (`_corps`),
     ou `(None, None, {})`.
 
     Seul un `error.code` **textuel** est retenu : l'enveloppe de Google (`{"error": {"code":
     404, …}}`) porte un entier, qui n'est pas un code machine au sens de ce module. Le corps
     n'est jamais journalisé ici (NFR-08) : il reste sur l'exception, à la discrétion de
-    l'appelant qui connaît son contrat.
+    l'appelant qui connaît son contrat. L'enveloppe propre à HubSpot n'est lue que pour lui :
+    les autres services gardent la seule lecture de `{"error": {…}}`.
     """
+    if (
+        service == SERVICE_HUBSPOT
+        and isinstance(corps, dict)
+        and isinstance(corps.get("category"), str)
+    ):
+        # Erreur de HubSpot (`{"status": "error", "message", "category", "correlationId"}`) : pas
+        # de code machine — il reste dérivé du statut —, mais son message et sa catégorie
+        # (`MISSING_SCOPES`, `VALIDATION_ERROR`…) disent pourquoi une écriture est refusée.
+        message = corps.get("message")
+        return (
+            None,
+            message if isinstance(message, str) else None,
+            {"category": corps["category"]},
+        )
     erreur = corps.get("error") if isinstance(corps, dict) else None
     if not isinstance(erreur, dict):
         return None, None, {}
@@ -411,7 +438,7 @@ async def _appel_unique(
 
     status = reponse.status_code
     if status in _STATUTS_REESSAYABLES or status >= 500:
-        code_amont, message_amont, details_amont = _enveloppe_erreur(_corps(reponse))
+        code_amont, message_amont, details_amont = _enveloppe_erreur(_corps(reponse), service)
         raise _ErreurReessayable(
             IntegrationError(
                 service,
@@ -427,7 +454,7 @@ async def _appel_unique(
         # 4xx métier : erreur de contrat (scope, champ inconnu, ressource absente). La rejouer
         # ne peut pas la corriger et masquerait le vrai défaut.
         corps = _corps(reponse)
-        code_amont, message_amont, details_amont = _enveloppe_erreur(corps)
+        code_amont, message_amont, details_amont = _enveloppe_erreur(corps, service)
         code = code_amont or _code_erreur_client(status)
         _journaliser(
             logging.WARNING,

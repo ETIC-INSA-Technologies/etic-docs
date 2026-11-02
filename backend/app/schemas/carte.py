@@ -32,7 +32,7 @@ from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.corrections import CorrectionsIn
 from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
-from app.schemas.etude import TransactionHubSpotIn
+from app.schemas.etude import TransactionHubSpotIn, VerificationMontantsOut
 from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
@@ -258,6 +258,12 @@ class CarteContexteOut(BaseModel):
     #: la correction se fait dans HubSpot, ou par la `correction` proposée. Une vérification qui
     #: n'a pas pu aboutir ne lève rien.
     incoherences: list[IncoherenceCarteOut]
+
+    #: Vérification des montants impossible (§15.37) : ce que HubSpot ne renseigne pas et
+    #: qu'un contrôle des montants compare. La carte l'affiche près du bandeau des
+    #: incohérences, sans rien désactiver : ce n'est pas une incohérence. `null` si rien ne
+    #: manque, sans étude, et pour une convention cadre.
+    verification_montants: VerificationMontantsOut | None = None
 
     #: Correction proposée quand HubSpot est juste et que l'étude doit le suivre : identifiant ou
     #: type de contrat à reprendre, ou étude à rattacher à cette transaction. Servie aux seuls

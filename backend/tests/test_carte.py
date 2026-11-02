@@ -800,6 +800,84 @@ def test_contexte_lit_transaction_et_noms_en_meme_temps(
     assert charge == attendu.model_dump(mode="json")
 
 
+# --- §15.37 : vérification des montants impossible, un avertissement ---------------------------
+
+
+def _contexte_apres_resynchronisation(
+    client, requete_carte, entetes_read, entetes_manage, etude
+) -> dict[str, Any]:
+    resynchro = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+    assert resynchro.status_code == 200, resynchro.text
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+    assert reponse.status_code == 200, reponse.text
+    return reponse.json()
+
+
+def test_15_37_une_ce_sans_frais_est_avertie_sans_incoherence(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+) -> None:
+    """Une CE dont HubSpot ne porte pas les frais : la vérification des montants est
+    impossible, et la carte comme l'admin le disent en nommant ce qui manque. Ce n'est pas une
+    incohérence : rien n'est ouvert, aucune action n'est fermée."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(
+        proprietes={
+            "amount": "1000",
+            "montant_total_sans_frais": "1000",
+            "frais_de_gestion": "",
+            "eco_participation": "",
+        }
+    )
+    contacts_hubspot()
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    charge = _contexte_apres_resynchronisation(
+        client, requete_carte, entetes_read, entetes_manage, etude
+    )
+
+    attendu = {
+        "message": "Vérification des montants impossible : frais de gestion et éco-participation "
+        "non renseignés dans HubSpot.",
+    }
+    assert charge["verification_montants"] == attendu
+    assert charge["incoherences"] == []
+    json_admin = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    assert json_admin["verification_montants"] == attendu
+
+
+def test_15_37_une_convention_cadre_sans_montant_n_est_pas_avertie(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+) -> None:
+    """Une convention cadre n'a pas de montant : rien à vérifier, rien à signaler."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(type_contrat="CC", proprietes={"amount": ""})
+    contacts_hubspot()
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421", type_contrat="CC")
+
+    charge = _contexte_apres_resynchronisation(
+        client, requete_carte, entetes_read, entetes_manage, etude
+    )
+
+    assert charge["verification_montants"] is None
+    assert charge["incoherences"] == []
+
+
 @pytest.mark.parametrize(("type_contrat", "attendu"), [("CE", True), ("CC", False)])
 def test_hub07_le_contexte_dit_si_un_phasage_est_attendu(
     requete_carte,

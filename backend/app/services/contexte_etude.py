@@ -370,7 +370,7 @@ async def proprietes_portail(
         try:
             return await client.definitions_proprietes(objet, depuis_cache=True)
         except IntegrationError as erreur:
-            if erreur.status != 403:
+            if not erreur.acces_refuse:
                 raise
             logger.warning(
                 "définitions de propriétés refusées : options imprimées sous leur valeur interne",
@@ -445,7 +445,7 @@ async def _lire_membre_etic(
     try:
         proprietaire = await hubspot.proprietaire(owner_id)
     except IntegrationError as erreur:
-        if erreur.status != 403:
+        if not erreur.acces_refuse:
             raise
         return resolution_balises.MOTIF_HUBSPOT_REFUSE
     if proprietaire is None:
@@ -462,7 +462,7 @@ async def _lire_membre_etic(
             "contact ETIC non lu : annuaire ETIC Members en échec",
             extra={"service": erreur.service, "code": erreur.code, "status": erreur.status},
         )
-        if erreur.status == 403:
+        if erreur.acces_refuse:
             return resolution_balises.MOTIF_ANNUAIRE_REFUSE
         return resolution_balises.MOTIF_ANNUAIRE_INDISPONIBLE
     if brut is None:
@@ -553,7 +553,7 @@ async def lire_coordonnees_president(
             "coordonnées du président non lues : annuaire ETIC Members en échec",
             extra={"service": erreur.service, "code": erreur.code, "status": erreur.status},
         )
-        if erreur.status == 403:
+        if erreur.acces_refuse:
             return resolution_balises.MOTIF_ANNUAIRE_REFUSE
         return resolution_balises.MOTIF_ANNUAIRE_INDISPONIBLE
     if not isinstance(officiers.president, dict):

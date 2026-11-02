@@ -55,6 +55,7 @@ from app.core.constants import (
 )
 from app.core.errors import CODE_INVALID_CONTRACT_TYPE
 from app.core.typographie import INSECABLE, montant_francais
+from app.schemas.etude import VerificationMontantsOut
 from app.schemas.incoherence import LigneComparaison
 from app.services import roles_hubspot
 
@@ -448,6 +449,42 @@ def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
             "Le montant de la transaction ne vaut pas le montant total sans frais plus les frais."
         )
     return Redaction(comparaison, " ".join([*constats, _CONSIGNE_MONTANT]))
+
+
+# --- Vérification des montants impossible (§15.37) : un avertissement, pas une incohérence ---
+
+#: Valeur absente (`coherence_json.montants_non_renseignes`) → (féminin, pluriel), pour l'accord
+#: de « non renseigné » ; masculin singulier par défaut.
+_ACCORDS: Final[dict[str, tuple[bool, bool]]] = {
+    "montant_frais_gestion": (False, True),
+    "montant_eco_participation": (True, False),
+    "lignes": (True, True),
+}
+
+
+def _valeur_absente(valeur: str) -> str:
+    """Une valeur absente sous son libellé : un champ du bloc `transaction`, ou ses lignes."""
+    if valeur == "lignes":
+        libelle = libelles.libelle(libelles.CONTROLES_PHASAGE, CONTROLE_LIGNES_PHASES)
+    else:
+        libelle = libelles.libelle(libelles.CHAMPS_JSON_ETUDE, f"transaction.{valeur}")
+    return libelle[:1].lower() + libelle[1:]
+
+
+def verification_montants(manques: Sequence[str]) -> VerificationMontantsOut | None:
+    """L'avertissement de `coherence_json.montants_non_renseignes`, en clair — « Vérification
+    des montants impossible : frais de gestion et éco-participation non renseignés dans
+    HubSpot. » ; `None` si rien ne manque."""
+    if not manques:
+        return None
+    accords = [_ACCORDS.get(valeur, (False, False)) for valeur in manques]
+    feminin = all(f for f, _ in accords)
+    pluriel = len(manques) > 1 or accords[0][1]
+    accord = "renseigné" + ("e" if feminin else "") + ("s" if pluriel else "")
+    liste = _et([_valeur_absente(valeur) for valeur in manques])
+    return VerificationMontantsOut(
+        message=f"Vérification des montants impossible : {liste} non {accord} dans HubSpot."
+    )
 
 
 def livrable_cite(livrable: Mapping[str, Any]) -> str:

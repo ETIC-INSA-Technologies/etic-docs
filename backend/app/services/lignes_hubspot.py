@@ -291,8 +291,8 @@ def phases_suivant_lignes(
       dans HubSpot.
     - Une phase vendue sans ligne n'est reliée qu'à celle que `liaisons` lui donne (numéro →
       ligne, les lignes qu'ETIC Docs vient de créer), si nulle autre phase ne la désigne. Jamais
-      par son seul numéro : une phase déliée par une correction (`delier_modifiees`) dont
-      l'écriture a échoué retrouverait son ancienne ligne, et la correction serait défaite.
+      par son seul numéro : une ligne de même numéro n'est pas forcément la sienne (ligne
+      héritée de l'ancien outil, ancienne ligne d'une phase déliée par `delier_modifiees`).
     - Une ligne de phase lisible créée après l'application du phasage, reliée à aucune phase,
       devient une phase sans intervenant, sous le numéro de la ligne ; une étude **sans phase**
       tire ainsi les siennes de toutes ses lignes. Une ligne antérieure au phasage (ancien
@@ -359,9 +359,11 @@ def delier_modifiees(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Les phases du payload, sans lien vers leur ligne quand elles ne valent plus ce qu'elle
     dit — une correction (GEN-17) que l'écriture qui suit va porter dans HubSpot.
 
-    Déliée, la phase corrigée reçoit une ligne neuve, et l'ancienne est supprimée : si
-    l'écriture échoue, la resynchronisation suivante ne ramène pas la phase à son ancienne
-    ligne — elle signale la phase sans ligne et la ligne non reliée, que l'alignement répare."""
+    Déliée, la phase corrigée reçoit une ligne neuve, et l'ancienne est supprimée. Une écriture
+    refusée refuse la correction (`montants_hubspot.ecrire`) : rien n'est alors délié. Si
+    c'est la resynchronisation qui suit l'écriture qui échoue, la suivante ne relie pas la
+    phase par son seul numéro — elle signale la phase sans ligne et la ligne non reliée, que
+    l'alignement répare."""
     corrigees = {chemin.split(".")[1] for chemin in divergences(payload)}
     phases = []
     for phase in _liste(payload, "phases"):
@@ -581,13 +583,26 @@ def _citee(ligne: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Ce que comparent les contrôles des lignes (`controles_phasage`, `controles_montant`), tel
+#: que `coherence_json.montants_non_renseignes` le nomme quand il manque.
+VALEUR_LIGNES: Final[str] = "lignes"
+
+
+def valeurs_comparees(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    """Ce que les contrôles des lignes exigent de la transaction : ses lignes, dès que l'étude
+    a une phase vendue — sans ligne, ils sont sautés. Rien sans phase vendue."""
+    vendue = any(not phase.get("optionnelle") for phase in _liste(payload, "phases"))
+    return (VALEUR_LIGNES,) if vendue else ()
+
+
 def controles_phasage(payload: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """Contrôle `lignes_phases` (`phasage_incoherent`, §15.41) : une phase vendue sans ligne, ou
     une ligne de phase reliée à aucune phase — héritée, en double ou illisible.
 
     **Une transaction sans ligne n'est pas contrôlée** : les lignes ne sont pas obligatoires, et
     une étude dont la transaction n'en a aucune garde ses phases dans le JSON — la première
-    écriture d'ETIC Docs les y crée (phasage, correction, frais, alignement)."""
+    écriture d'ETIC Docs les y crée (phasage, correction, frais, alignement). Une étude à
+    phases vendues sans ligne en est avertie (`coherence_json.montants_non_renseignes`)."""
     phases = _liste(payload, "phases")
     lignes = _liste(payload, "lignes")
     if not lignes:
