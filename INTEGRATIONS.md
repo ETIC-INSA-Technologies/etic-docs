@@ -416,7 +416,8 @@ resynchronisation.
 | `description` | description de la phase |
 | `quantity` | nombre de JEH |
 | `price` | prix du JEH |
-| `hs_discount_percentage` | `100` pour une phase offerte, vide sinon |
+| `hs_discount_percentage` | `100` pour une phase offerte, `0` sinon (une remise vide, qui vaut 0, est laissée) |
+| `hs_cost_of_goods_sold` | coût unitaire : **vide** sur toute ligne écrite, ETIC Docs n'en connaissant aucun (un coût de 0, qui vaut vide, est laissé) |
 | `numero_de_phase` | numéro de la phase ; **`0` pour une ligne de frais**. Propriété personnalisée |
 | `semaine_de_debut` | semaine de début de la phase, comptée depuis la signature. Propriété personnalisée, **créée sur le portail de production** |
 | `semaines` | durée de la phase en semaines. Propriété personnalisée |
@@ -430,8 +431,10 @@ par une propriété. Son montant égale la propriété de la transaction (cahier
 Les trois propriétés **personnalisées** (`numero_de_phase`, `semaine_de_debut`, `semaines`) se
 règlent dans la page « Correspondance HubSpot » de l'admin, catégorie `propriete_ligne` (cahier
 §15.12) ; `name`, `description`, `quantity`, `price`, `hs_discount_percentage`,
-`hs_position_on_quote` et `amount` sont des propriétés standard, non réglables. ETIC Docs ne lit
-ni n'écrit les factures (objet Devis « FE… »), qui copient les lignes à leur création.
+`hs_cost_of_goods_sold`, `hs_position_on_quote` et `amount` sont des propriétés standard, non
+réglables. HubSpot calcule `amount` = `quantity` × `price`, remise déduite : ETIC Docs ne l'écrit
+pas. ETIC Docs ne lit ni n'écrit les factures (objet Devis « FE… »), qui copient les lignes à
+leur création.
 
 ---
 

@@ -22,7 +22,7 @@ from app.core.constants import (
     CONTROLE_MONTANT_LIGNES,
 )
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
-from app.integrations.hubspot import HubSpotClient
+from app.integrations.hubspot import PROPRIETES_LIGNE, HubSpotClient
 from app.models import Incoherence
 from app.schemas.etude_json import valider_payload
 from app.services import audit, coherence_json, lignes_hubspot, redaction_incoherences
@@ -394,6 +394,7 @@ def test_la_cible_porte_une_ligne_par_phase_vendue_puis_une_par_frais() -> None:
         "quantite": 4,
         "prix": 400.0,
         "remise": 0.0,
+        "cout": None,
         "numero_phase": 1,
         "semaine_debut": 1,
         "semaines": 3,
@@ -406,6 +407,7 @@ def test_la_cible_porte_une_ligne_par_phase_vendue_puis_une_par_frais() -> None:
         "quantite": 1,
         "prix": 150.0,
         "remise": 0.0,
+        "cout": None,
         "numero_phase": 0,
         "semaine_debut": None,
         "semaines": None,
@@ -445,6 +447,32 @@ def test_le_plan_cree_modifie_et_remplace() -> None:
     assert lignes_hubspot.rediger_plan(plan) == (
         "lignes de la transaction : 1 créée, 2 modifiées, 2 supprimées"
     )
+
+
+def test_le_reflet_couvre_les_proprietes_lues() -> None:
+    """Chaque propriété lue dans HubSpot a son champ au reflet, et réciproquement : une propriété
+    oubliée d'un côté ne serait ni lue ni comparée, en silence."""
+    assert set(lignes_hubspot.PROPRIETES_REFLET.values()) == set(PROPRIETES_LIGNE)
+
+
+def test_le_cout_des_lignes_ecrites_est_vide() -> None:
+    """ETIC Docs ne connaît aucun coût : celui d'une ligne qu'il garde est vidé ; un coût de 0
+    vaut vide et n'est pas réécrit."""
+    modele = _modele([_phase(1, 4, hubspot_line_item_id="L1")])
+    lignes = [
+        _ligne("L1", nom="Phase 1", numero_phase=1, quantite=4.0, prix=400.0, cout=400.0, rang=1),
+        _ligne("F1", nom="Frais de gestion", numero_phase=0, quantite=1.0, prix=270.0, cout=0.0),
+    ]
+
+    plan = lignes_hubspot.planifier(
+        lignes_hubspot.cibles(modele, {"frais_gestion": 270.0, "eco_participation": None}),
+        lignes,
+    )
+
+    assert plan.modifier == {"L1": {"cout": None}, "F1": {"rang": 2}}
+    assert lignes_hubspot.proprietes_hubspot(plan.modifier["L1"]) == {"hs_cost_of_goods_sold": ""}
+    creee = lignes_hubspot.cibles(modele, {"frais_gestion": None, "eco_participation": 30.0})[1]
+    assert lignes_hubspot.proprietes_hubspot(creee.valeurs)["hs_cost_of_goods_sold"] == ""
 
 
 def test_les_proprietes_ecrites_sont_du_texte_et_vident_ce_qui_est_vide() -> None:

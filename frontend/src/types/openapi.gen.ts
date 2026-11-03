@@ -4890,6 +4890,8 @@ export interface components {
          *     pas bloquer la synchronisation des autres blocs. Un champ vide dans HubSpot vaut `None`.
          */
         LigneTransaction: {
+            /** Cout */
+            cout?: number | null;
             /** Cree Le */
             cree_le?: string | null;
             /** Description */

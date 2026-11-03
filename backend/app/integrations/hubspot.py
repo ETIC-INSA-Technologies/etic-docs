@@ -187,6 +187,7 @@ PROPRIETES_LIGNE: Final[tuple[str, ...]] = (
     "quantity",
     "price",
     "hs_discount_percentage",
+    "hs_cost_of_goods_sold",
     "amount",
     "numero_de_phase",
     "semaine_de_debut",

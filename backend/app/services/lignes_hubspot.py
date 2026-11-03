@@ -2,7 +2,8 @@
 
 Chaque phase non optionnelle a sa **ligne** dans la transaction : titre, description, JEH
 (quantité), prix du JEH (prix unitaire), offerte (remise de 100 %), numéro, semaine de début et
-durée en semaines. Chaque frais a la sienne, de numéro de phase 0. Le JSON d'étude porte le
+durée en semaines. Chaque frais a la sienne, de numéro de phase 0. Le coût unitaire de toute
+ligne écrite est vide : ETIC Docs n'en connaît aucun. Le JSON d'étude porte le
 **reflet** des lignes (bloc `lignes`) et, pour chaque phase, l'identifiant de sa ligne ; il garde
 seul ce qu'une ligne ne sait pas porter : intervenants, phases optionnelles, livrables.
 
@@ -50,6 +51,7 @@ PROPRIETES_REFLET: Final[dict[str, str]] = {
     "quantite": "quantity",
     "prix": "price",
     "remise": "hs_discount_percentage",
+    "cout": "hs_cost_of_goods_sold",
     "montant": "amount",
     "numero_phase": "numero_de_phase",
     "semaine_debut": "semaine_de_debut",
@@ -120,6 +122,7 @@ _LECTURES: Final[dict[str, Callable[[Any], Any]]] = {
     "quantite": _nombre,
     "prix": _nombre,
     "remise": _nombre,
+    "cout": _nombre,
     "montant": _nombre,
     "numero_phase": _entier,
     "semaine_debut": _entier,
@@ -420,6 +423,7 @@ def cibles(modele: EtudeJsonV6, frais: Mapping[str, float | None]) -> list[Ligne
                     "quantite": phase.nb_jeh,
                     "prix": phase.prix_jeh,
                     "remise": REMISE_OFFERTE if phase.offerte else 0.0,
+                    "cout": None,
                     "numero_phase": phase.numero,
                     "semaine_debut": phase.semaine_debut if planifiee else None,
                     "semaines": (
@@ -447,6 +451,7 @@ def cibles(modele: EtudeJsonV6, frais: Mapping[str, float | None]) -> list[Ligne
                     "quantite": 1,
                     "prix": montant,
                     "remise": 0.0,
+                    "cout": None,
                     "numero_phase": 0,
                     "semaine_debut": None,
                     "semaines": None,
@@ -473,10 +478,9 @@ class PlanLignes:
         return not (self.creer or self.modifier or self.supprimer)
 
 
-def _egales(champ: str, cible: Any, actuelle: Any) -> bool:
-    """Même valeur à l'écriture près : un texte vide vaut `None`, une remise vide vaut 0."""
-    if champ == "remise":
-        cible, actuelle = cible or 0.0, actuelle or 0.0
+def _egales(cible: Any, actuelle: Any) -> bool:
+    """Même valeur à l'écriture près : un texte vide ou un nombre nul vaut `None` (une remise
+    ou un coût vides valent 0, et inversement)."""
     if isinstance(cible, bool) or isinstance(actuelle, bool):
         return bool(cible) == bool(actuelle)
     if isinstance(cible, str) or isinstance(actuelle, str) or cible is None or actuelle is None:
@@ -488,7 +492,7 @@ def _changements(cible: LigneCible, ligne: Mapping[str, Any]) -> dict[str, Any]:
     return {
         champ: valeur
         for champ, valeur in cible.valeurs.items()
-        if not _egales(champ, valeur, ligne.get(champ))
+        if not _egales(valeur, ligne.get(champ))
     }
 
 
@@ -677,7 +681,7 @@ def divergences(payload: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         if valeurs is None or phase.get("optionnelle"):
             continue
         for champ in CHAMPS_DE_LA_LIGNE:
-            if not _egales(champ, valeurs[champ], phase.get(champ)):
+            if not _egales(valeurs[champ], phase.get(champ)):
                 chemin = f"phases.{phase.get('numero')}.{champ}"
                 divergents[chemin] = {"etic_docs": phase.get(champ), "hubspot": valeurs[champ]}
     return divergents

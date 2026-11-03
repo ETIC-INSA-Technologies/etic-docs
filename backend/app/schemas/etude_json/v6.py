@@ -554,6 +554,8 @@ class LigneTransaction(_Bloc):
     prix: float | None = None
     #: Remise en pourcentage (`hs_discount_percentage`) : 100 pour une phase offerte.
     remise: float | None = None
+    #: Coût unitaire (`hs_cost_of_goods_sold`) : vide sur toute ligne qu'ETIC Docs écrit.
+    cout: float | None = None
     #: Montant de la ligne, remise déduite (`amount`), calculé par HubSpot.
     montant: float | None = None
     #: Numéro de la phase (`numero_de_phase`) : 0 pour un frais.
