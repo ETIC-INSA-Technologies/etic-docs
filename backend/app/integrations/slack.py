@@ -37,7 +37,7 @@ from typing import Any, Final
 
 from app.core.config import get_settings
 from app.core.errors import external_service_unavailable
-from app.core.logging import get_correlation_id
+from app.core.logging import HORS_JOURNAL_ERREURS, get_correlation_id
 from app.integrations.base import (
     BUDGET_APPEL_INTERACTIF_SECONDES,
     SERVICE_SLACK,
@@ -157,7 +157,8 @@ class SlackClient:
         if reponse.get("ok") is True:
             return reponse
         code = str(reponse.get("error") or "unknown_error")
-        # Le code de Slack et la méthode, rien d'autre : ni corps, ni argument (NFR-08).
+        # Le code de Slack et la méthode, rien d'autre : ni corps, ni argument (NFR-08). Hors du
+        # journal des erreurs, comme `integrations.base._journaliser` : l'appelant l'y inscrit.
         logger.warning(
             "integration.erreur_client",
             extra={
@@ -165,6 +166,7 @@ class SlackClient:
                 "correlation_id": get_correlation_id(),
                 "methode": methode_api,
                 "code": code,
+                HORS_JOURNAL_ERREURS: True,
             },
         )
         # Un refus de l'app elle-même vaut `403`, comme chez tout tiers (`acces_refuse`) ; tout

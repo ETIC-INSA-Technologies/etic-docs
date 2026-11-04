@@ -20,6 +20,7 @@ alignees ; `schemas/common.py::ErrorEnvelope` porte le meme avertissement.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core import libelles
+from app.core.logging import HORS_JOURNAL_ERREURS
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,13 @@ class AppError(Exception):
     donnee sensible : le contenu de `details` part tel quel dans la reponse.
     """
 
+    #: Sa cause est deja au journal des erreurs (`IntegrationError.journalisee`) : le handler
+    #: ne l'y remet pas, la ligne du conteneur reste.
+    journalisee: bool = False
+    #: Diagnostic de la cause, pour les journaux seulement — jamais dans la reponse : le
+    #: `message` de l'`IntegrationError` traduite (`traduire_en_app_error`).
+    diagnostic: str | None = None
+
     def __init__(
         self,
         code: str,
@@ -111,6 +120,13 @@ class AppError(Exception):
 
     def __repr__(self) -> str:  # pragma: no cover - confort de debogage
         return f"AppError(code={self.code!r}, http_status={self.http_status})"
+
+
+def deja_journalisee(erreur: AppError) -> AppError:
+    """`erreur`, dont l'appelant vient d'inscrire l'incident au journal des erreurs avec son
+    contexte : le handler ne l'y réinscrit pas (`journalisee`), sa ligne du conteneur reste."""
+    erreur.journalisee = True
+    return erreur
 
 
 # --------------------------------------------------------------------------------------------
@@ -336,6 +352,11 @@ def _journaliser_exception_non_geree(scope: Scope, exc: BaseException) -> None:
             "exception_type": type(exc).__name__,
         },
     )
+    # Relayée ensuite jusqu'au serveur, qui la journalise à son tour (`uvicorn.error`) : le
+    # journal des erreurs n'en garde que cette ligne-ci (`journalisee`, comme une
+    # `IntegrationError`).
+    with contextlib.suppress(AttributeError):
+        exc.journalisee = True  # type: ignore[attr-defined]
 
 
 class FiletExceptionsMiddleware:
@@ -399,16 +420,24 @@ def register_exception_handlers(app: FastAPI) -> None:
         # Les erreurs serveur (5xx) sont anormales meme quand elles sont « attendues » :
         # un service externe indisponible doit se voir dans les journaux (NFR-06).
         niveau = logging.ERROR if exc.http_status >= 500 else logging.INFO
-        logger.log(
-            niveau,
-            "app_error",
-            extra={
-                "code": exc.code,
-                "http_status": exc.http_status,
-                "path": request.url.path,
-                "method": request.method,
-            },
-        )
+        contexte: dict[str, Any] = {
+            "code": exc.code,
+            "http_status": exc.http_status,
+            "path": request.url.path,
+            "method": request.method,
+            HORS_JOURNAL_ERREURS: exc.journalisee,
+        }
+        if niveau == logging.ERROR:
+            # Seule trace au journal des erreurs d'un échec de service externe qui remonte
+            # jusqu'ici (le client ne l'y inscrit pas) : son service, sa cause, son diagnostic.
+            # `code` porte la cause (`not_found`, `rate_limited`…) : deux causes, deux erreurs.
+            contexte.update(
+                code=exc.details.get("raison") or exc.code,
+                code_api=exc.code,
+                service=exc.details.get("service"),
+                detail=exc.diagnostic,
+            )
+        logger.log(niveau, "app_error", extra=contexte)
         return reponse_erreur(exc.code, exc.message, exc.http_status, exc.details)
 
     @app.exception_handler(RequestValidationError)

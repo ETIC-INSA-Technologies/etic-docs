@@ -45,7 +45,7 @@ from tenacity import (
 from app.core.config import get_settings
 from app.core.errors import AppError, external_service_unavailable
 from app.core.horloge import en_utc, maintenant
-from app.core.logging import get_correlation_id
+from app.core.logging import HORS_JOURNAL_ERREURS, get_correlation_id
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +115,10 @@ class IntegrationError(Exception):
     #: Posé par une sous-classe qui sait quoi dire du refus.
     refus: AppError | None = None
 
+    #: Vrai une fois l'échec inscrit au journal des erreurs (`signaler_acces_refuse`) : le `502`
+    #: ou le log qui en découle ne l'y réinscrit pas.
+    journalisee: bool = False
+
     def __init__(
         self,
         service: str,
@@ -168,7 +172,25 @@ def observer_acces_refuse(observateur: Callable[[IntegrationError], None]) -> No
 def signaler_acces_refuse(erreur: IntegrationError) -> None:
     """Prévient les observateurs d'un refus d'accès **définitif** — appelé par le client qui le
     constate, une fois ses propres reprises épuisées (un `401` que le prestataire de signature
-    guérit en renouvelant son jeton n'en est pas un). Ne lève jamais."""
+    guérit en renouvelant son jeton n'en est pas un). Ne lève jamais.
+
+    Seul échec d'un client inscrit au journal des erreurs, et ici : un réglage à corriger, que
+    l'appelant rattrape parfois sans rien en dire (sources partielles). Ce qui suit ne l'y
+    réinscrit pas (`journalisee`). Un client qui précise lui-même le refus (annuaire,
+    signature électronique, SSO) passe `signaler_refus=False` à `appeler_json` et signale
+    l'erreur précisée : son diagnostic est celui qu'on lit au journal."""
+    if not erreur.journalisee:
+        logger.warning(
+            "integration.acces_refuse",
+            extra={
+                "service": erreur.service,
+                "code": erreur.code,
+                "status": erreur.status,
+                # Notre message, jamais `message_amont` (NFR-05).
+                "detail": erreur.message,
+            },
+        )
+        erreur.journalisee = True
     for observateur in list(_observateurs_acces_refuse):
         try:
             observateur(erreur)
@@ -195,9 +217,13 @@ def traduire_en_app_error(
     signée, ni corps de réponse du tiers. Un refus que le client a rédigé (`exc.refus`) est
     rendu tel quel, à la place du message de l'appelant : il en dit plus.
     """
-    if exc.refus is not None:
-        return exc.refus
-    return external_service_unavailable(message, service=exc.service, raison=exc.code, **details)
+    erreur = exc.refus or external_service_unavailable(
+        message, service=exc.service, raison=exc.code, **details
+    )
+    erreur.journalisee = exc.journalisee
+    # Notre message, jamais `message_amont` (NFR-05) : pour les journaux, pas pour la réponse.
+    erreur.diagnostic = exc.message
+    return erreur
 
 
 def timeout_externe() -> float:
@@ -445,11 +471,20 @@ def _corps(reponse: httpx.Response) -> Any:
 
 
 def _journaliser(niveau: int, evenement: str, service: str, **champs: Any) -> None:
-    """Log structuré (NFR-08) : jamais de jeton, de secret ni de corps de réponse."""
+    """Log structuré (NFR-08) : jamais de jeton, de secret ni de corps de réponse.
+
+    Logs du conteneur seulement (`HORS_JOURNAL_ERREURS`) : l'échec n'est un incident que selon
+    ce qu'en fait l'appelant — un `404` attendu, un `not_in_channel` qu'il guérit n'en sont pas.
+    C'est lui qui l'inscrit au journal des erreurs, avec son contexte, ou le `502` qui en sort."""
     logger.log(
         niveau,
         evenement,
-        extra={"service": service, "correlation_id": get_correlation_id(), **champs},
+        extra={
+            "service": service,
+            "correlation_id": get_correlation_id(),
+            HORS_JOURNAL_ERREURS: True,
+            **champs,
+        },
     )
 
 

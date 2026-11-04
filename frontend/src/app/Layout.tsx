@@ -3,6 +3,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { LogoEticDocs } from "../components/Logo";
+import { useNombreErreursOuvertes } from "../hooks/useErreurs";
 import { PageBoundary } from "./PageBoundary";
 
 interface EntreeNavigation {
@@ -20,10 +21,22 @@ const NAVIGATION: EntreeNavigation[] = [
   { chemin: "/balises", libelle: "Balises" },
   { chemin: "/parametres", libelle: "Paramètres" },
   { chemin: "/audit", libelle: "Journal d'audit" },
+  { chemin: "/erreurs", libelle: "Journal des erreurs" },
 ];
 
 export function Layout() {
   const { me, estSuperadmin, deconnecter } = useAuth();
+  const erreursOuvertes = useNombreErreursOuvertes().data ?? 0;
+  /** Pastille d'une entrée de navigation, par chemin : rien quand le nombre est nul. */
+  const compteurs: Partial<Record<string, { nombre: number; titre: string }>> = {
+    "/erreurs":
+      erreursOuvertes > 0
+        ? {
+            nombre: erreursOuvertes,
+            titre: erreursOuvertes > 1 ? `${erreursOuvertes} erreurs ouvertes` : "1 erreur ouverte",
+          }
+        : undefined,
+  };
 
   const libelle = nomAffichage(me);
   const email = emailDistinct(me);
@@ -48,7 +61,7 @@ export function Layout() {
                 <NavLink
                   to={entree.chemin}
                   className={({ isActive }) =>
-                    `block rounded-md px-3 py-2 text-sm no-underline ${
+                    `flex items-center justify-between gap-2 rounded-md px-3 py-2 text-sm no-underline ${
                       isActive
                         ? "bg-accent/10 font-medium text-accent-fort"
                         : "text-ink hover:bg-canvas"
@@ -56,6 +69,11 @@ export function Layout() {
                   }
                 >
                   {entree.libelle}
+                  {compteurs[entree.chemin] ? (
+                    <Badge ton="accent" title={compteurs[entree.chemin]!.titre}>
+                      {compteurs[entree.chemin]!.nombre}
+                    </Badge>
+                  ) : null}
                 </NavLink>
               </li>
             ))}

@@ -45,10 +45,12 @@ from app.integrations.base import (
     EN_TETE_CODE_APPLICATION,
     EN_TETE_SECRET_APPLICATION,
     SERVICE_ANNUAIRE,
+    STATUTS_ACCES_REFUSE,
     CacheCourt,
     IntegrationError,
     appeler_json,
     client_http_partage,
+    signaler_acces_refuse,
 )
 
 logger = logging.getLogger(__name__)
@@ -352,6 +354,8 @@ class AnnuaireClient:
                 f"{CHEMIN_ANNUAIRE}{chemin}",
                 service=SERVICE_ANNUAIRE,
                 budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+                # Signalé précisé par `_preciser` : son diagnostic est celui qu'on lit.
+                signaler_refus=False,
                 headers=self._entetes(),
                 params=params,
             )
@@ -387,9 +391,11 @@ def _preciser(exc: IntegrationError, chemin: str) -> IntegrationError:
     """Enrichit le message d'une erreur annuaire sans changer son code machine (§4 du contrat).
 
     Ces trois refus sont des défauts de **configuration** (identifiants, scope, champ demandé),
-    que l'appelant traduit en `502` générique : le diagnostic précis n'existe que dans ce journal
-    — d'où le niveau `error`, qui doit alerter l'exploitant. Le message est fixe : ni corps de
-    réponse, ni paramètre de requête (NFR-05, NFR-08).
+    que l'appelant traduit en `502` générique : le diagnostic précis n'existe que dans les logs
+    et le journal des erreurs, où il entre ici, une fois (`journalisee`) — d'où le niveau
+    `error`, qui doit alerter l'exploitant. Un refus d'accès (`401`, `403`) est signalé ici,
+    précisé, et non par `appeler_json` (`signaler_refus=False`). Le message est fixe : ni corps
+    de réponse, ni paramètre de requête (NFR-05, NFR-08).
     """
     diagnostic = _MESSAGES_ANNUAIRE.get(exc.status or 0)
     if diagnostic is None:
@@ -399,6 +405,10 @@ def _preciser(exc: IntegrationError, chemin: str) -> IntegrationError:
         "annuaire.refus_de_configuration",
         extra={"service": exc.service, "code": exc.code, "status": exc.status, "detail": message},
     )
-    return IntegrationError(
+    precisee = IntegrationError(
         exc.service, exc.code, message, exc.status, exc.details, exc.message_amont
     )
+    precisee.journalisee = True
+    if exc.status in STATUTS_ACCES_REFUSE:
+        signaler_acces_refuse(precisee)
+    return precisee

@@ -597,7 +597,11 @@ async def _existence(
         if erreur.code != CODE_NOT_FOUND:
             raise
         objet = None
-    except IntegrationError:
+    except IntegrationError as erreur:
+        logger.warning(
+            "existence de la transaction non vérifiée : HubSpot en échec",
+            extra={"service": erreur.service, "code": erreur.code, "etude_id": etude.id},
+        )
         return False, None
     return True, constat_transaction_introuvable(etude, objet)
 
@@ -680,7 +684,15 @@ async def _completer_doublon(
     """
     try:
         revendique = await transaction_revendique(client, detenteur)
-    except (IntegrationError, AppError):
+    except (IntegrationError, AppError) as erreur:
+        logger.warning(
+            "doublon d'identifiant non précisé : transaction du détenteur non lue",
+            extra={
+                "service": SERVICE_HUBSPOT,
+                "code": erreur.code,
+                "etude_id": detenteur.id,
+            },
+        )
         return doublon
     return incoherences.Constat(
         nature=doublon.nature,

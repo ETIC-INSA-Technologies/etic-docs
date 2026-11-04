@@ -1198,7 +1198,11 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
                     contenu = await drive.telecharger(preparation.drive_file_id)
         except IntegrationError as exc:
             return await run_in_threadpool(
-                _echouer, analyse_id, code=exc.code, message=MESSAGE_DOCUMENT_PERDU
+                _echouer,
+                analyse_id,
+                code=exc.code,
+                message=MESSAGE_DOCUMENT_PERDU,
+                service=exc.service,
             )
         except DocumentIllisibleError as exc:  # document jeté, ou devenu trop lourd
             return await run_in_threadpool(
@@ -1238,6 +1242,7 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
             code=exc.code,
             message=MESSAGES_ECHEC_IA.get(exc.code, MESSAGE_ECHEC_IA_GENERIQUE),
             rejet=exc if isinstance(exc, ReponseRejeteeError) else None,
+            service=exc.service,
         )
 
     if not await run_in_threadpool(_consigner_resultat, analyse_id, resultat):
@@ -1659,12 +1664,14 @@ def _echouer(
     code: str,
     message: str,
     rejet: ReponseRejeteeError | None = None,
+    service: str | None = None,
 ) -> str | None:
     """Marque `echouee` une analyse encore `en_cours`, dans une session propre (PHA-03, NFR-06).
 
     Une analyse close pendant l'appel (abandon, reprise de zéro) le reste : son échec ne la
     rouvre pas plus que son succès. `rejet` — une réponse reçue, donc facturée, mais
-    inexploitable — est compté et journalisé dans tous les cas (PHA-07).
+    inexploitable — est compté et journalisé dans tous les cas (PHA-07). `service` : le service
+    externe en cause, dont le client n'inscrit pas l'échec au journal des erreurs.
 
     Rend l'état posé — `echouee` —, ou `None` si l'analyse était déjà close.
     """
@@ -1685,7 +1692,12 @@ def _echouer(
             return None
         logger.warning(
             "analyse de phasage échouée",
-            extra={"analyse_id": analyse_id, "etude_id": ligne.etude_id, "code": code},
+            extra={
+                "analyse_id": analyse_id,
+                "etude_id": ligne.etude_id,
+                "code": code,
+                "service": service,
+            },
         )
         _poser(ligne, etat=ETAT_ANALYSE_ECHOUEE, erreur={"code": code, "message": message})
         return ETAT_ANALYSE_ECHOUEE

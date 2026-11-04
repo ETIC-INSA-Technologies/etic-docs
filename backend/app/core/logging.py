@@ -60,6 +60,11 @@ CLES_SENSIBLES: Final[tuple[str, ...]] = (
 )
 _MASQUE: Final[str] = "***"
 
+#: Clé d'`extra` : la ligne part dans les logs du conteneur mais **pas** dans le journal des
+#: erreurs (`services/journal_erreurs.py`) — un incident qu'une couche plus basse y a déjà mis,
+#: ou une étape qui n'en est pas un (nouvelle tentative). Préfixée `_` : absente de la ligne JSON.
+HORS_JOURNAL_ERREURS: Final[str] = "_hors_journal_erreurs"
+
 # Query string citee dans un texte : du `?` au premier blanc, guillemet ou fragment. C'est la forme
 # qu'elle prend dans le log d'acces d'uvicorn (`"GET /chemin?code=…&state=… HTTP/1.1"`) comme dans
 # celui de httpx (`HTTP Request: GET https://…?search=… "HTTP/1.1 200 OK"`).
@@ -180,6 +185,31 @@ def _masquer(cle: str, valeur: Any, *, _profondeur: int = 0) -> Any:
     return valeur
 
 
+def contexte_masque(record: logging.LogRecord) -> dict[str, Any]:
+    """Les `extra` de `record`, masques comme dans sa ligne JSON (NFR-08) — partages avec le
+    journal des erreurs (`services/journal_erreurs.py`), qui ne doit pas en savoir plus."""
+    return {
+        cle: _masquer(cle, valeur)
+        for cle, valeur in record.__dict__.items()
+        if cle not in _ATTRIBUTS_STANDARD and not cle.startswith("_")
+    }
+
+
+_FORMATTER_TRACE: Final = logging.Formatter()
+
+
+def trace_masquee(record: logging.LogRecord) -> str | None:
+    """Trace de l'exception de `record`, query strings masquees, ou `None`. Formatee une fois
+    par enregistrement (`record.exc_text`, comme `logging.Formatter`) : la ligne JSON et le
+    journal des erreurs la partagent."""
+    if not record.exc_info:
+        return None
+    if not record.exc_text:
+        record.exc_text = _FORMATTER_TRACE.formatException(record.exc_info)
+    # Une exception httpx cite l'URL appelee, query string comprise.
+    return masquer_query_strings(record.exc_text)
+
+
 class JsonFormatter(logging.Formatter):
     """Serialise chaque enregistrement en une ligne JSON (NFR-08)."""
 
@@ -196,16 +226,14 @@ class JsonFormatter(logging.Formatter):
             "correlation_id": get_correlation_id(),
         }
 
-        for cle, valeur in record.__dict__.items():
-            if cle in _ATTRIBUTS_STANDARD or cle.startswith("_") or cle in charge:
-                continue
-            charge[cle] = _masquer(cle, valeur)
+        for cle, valeur in contexte_masque(record).items():
+            charge.setdefault(cle, valeur)
 
-        if record.exc_info:
-            # La trace reste **cote serveur** : elle n'apparait jamais dans une reponse HTTP
-            # (ARCHITECTURE.md §3.3).
-            # Une exception httpx cite l'URL appelee, query string comprise.
-            charge["exception"] = masquer_query_strings(self.formatException(record.exc_info))
+        # La trace reste **cote serveur** : elle n'apparait jamais dans une reponse HTTP
+        # (ARCHITECTURE.md §3.3).
+        trace = trace_masquee(record)
+        if trace is not None:
+            charge["exception"] = trace
         if record.stack_info:
             charge["stack"] = masquer_query_strings(self.formatStack(record.stack_info))
 

@@ -1510,6 +1510,44 @@ export interface paths {
         patch: operations["changer_statut_api_v1_documents__document_id__statut_patch"];
         trace?: never;
     };
+    "/api/v1/erreurs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Consulte le journal des erreurs (ADM-07) */
+        get: operations["lister_erreurs_api_v1_erreurs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/erreurs/traitement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Marque des erreurs traitées (ADM-07)
+         * @description Les erreurs ouvertes de `ids`, sinon toutes celles des filtres. Une erreur traitée qui se
+         *     reproduit rouvre une nouvelle ligne.
+         */
+        post: operations["marquer_erreurs_traitees_api_v1_erreurs_traitement_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/etudes": {
         parameters: {
             query?: never;
@@ -4578,6 +4616,64 @@ export interface components {
             message: string;
         };
         /**
+         * ErreurOut
+         * @description Une erreur du journal et ses occurrences.
+         */
+        ErreurOut: {
+            /** Code */
+            code?: string | null;
+            /** Correlation Id */
+            correlation_id?: string | null;
+            /**
+             * Derniere Occurrence
+             * Format: date-time
+             */
+            derniere_occurrence: string;
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Domaine
+             * @enum {string}
+             */
+            domaine: "signature" | "slack" | "phasage" | "generation" | "synchronisation" | "authentification" | "api" | "systeme";
+            /** Domaine Libelle */
+            readonly domaine_libelle: string;
+            /** Id */
+            id: number;
+            /** Logger */
+            logger: string;
+            /** Message */
+            message: string;
+            /**
+             * Niveau
+             * @enum {string}
+             */
+            niveau: "warning" | "error" | "critical";
+            /** Niveau Libelle */
+            readonly niveau_libelle: string;
+            /** Occurrences */
+            occurrences: number;
+            /**
+             * Premiere Occurrence
+             * Format: date-time
+             */
+            premiere_occurrence: string;
+            /** Service */
+            service?: ("hubspot" | "google" | "slack" | "signature" | "ia" | "etic_members") | null;
+            /** Service Libelle */
+            readonly service_libelle: string | null;
+            /** Source */
+            source?: string | null;
+            /** Trace */
+            trace?: string | null;
+            /** Traitee Le */
+            traitee_le?: string | null;
+            /** Traitee Par */
+            traitee_par?: string | null;
+        };
+        /**
          * ErrorBody
          * @description Contenu de la cle `error` de toute reponse d'erreur.
          */
@@ -5851,6 +5947,26 @@ export interface components {
              */
             total: number;
         };
+        /** Paginated[ErreurOut] */
+        Paginated_ErreurOut_: {
+            /** Items */
+            items: components["schemas"]["ErreurOut"][];
+            /**
+             * Limit
+             * @description Taille de page demandee.
+             */
+            limit: number;
+            /**
+             * Offset
+             * @description Index du premier element de la page.
+             */
+            offset: number;
+            /**
+             * Total
+             * @description Nombre total d'elements correspondant au filtre.
+             */
+            total: number;
+        };
         /** Paginated[EtudeListeOut] */
         Paginated_EtudeListeOut_: {
             /** Items */
@@ -6860,6 +6976,28 @@ export interface components {
             nb_jeh_total: number;
             /** Prix Total */
             prix_total: number;
+        };
+        /**
+         * TraitementErreursIn
+         * @description Erreurs ouvertes à marquer traitées : celles de `ids`, sinon toutes celles des filtres
+         *     (aucun filtre : toutes les erreurs ouvertes).
+         */
+        TraitementErreursIn: {
+            /** Domaine */
+            domaine?: ("signature" | "slack" | "phasage" | "generation" | "synchronisation" | "authentification" | "api" | "systeme") | null;
+            /** Ids */
+            ids?: number[] | null;
+            /** Niveau */
+            niveau?: ("warning" | "error" | "critical") | null;
+            /** Recherche */
+            recherche?: string | null;
+            /** Service */
+            service?: ("hubspot" | "google" | "slack" | "signature" | "ia" | "etic_members") | null;
+        };
+        /** TraitementErreursOut */
+        TraitementErreursOut: {
+            /** Traitees */
+            traitees: number;
         };
         /**
          * Transaction
@@ -12418,6 +12556,190 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentGestionOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lister_erreurs_api_v1_erreurs_get: {
+        parameters: {
+            query?: {
+                /** @description `false` : les ouvertes ; `true` : les traitées ; absent : toutes. */
+                traitee?: boolean | null;
+                niveau?: ("warning" | "error" | "critical") | null;
+                domaine?: ("signature" | "slack" | "phasage" | "generation" | "synchronisation" | "authentification" | "api" | "systeme") | null;
+                service?: ("hubspot" | "google" | "slack" | "signature" | "ia" | "etic_members") | null;
+                /** @description Dans le message, le logger, le code ; corrélation. */
+                recherche?: string | null;
+                /** @description Colonne de tri. */
+                tri?: "derniere_occurrence" | "premiere_occurrence" | "occurrences" | "niveau" | "domaine" | "service";
+                /** @description Sens du tri. */
+                sens?: "asc" | "desc";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paginated_ErreurOut_"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    marquer_erreurs_traitees_api_v1_erreurs_traitement_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TraitementErreursIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraitementErreursOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

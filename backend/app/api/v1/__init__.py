@@ -24,6 +24,7 @@ from app.api.v1 import (
     carte,
     correspondance_hubspot,
     documents,
+    erreurs,
     etudes,
     generation,
     incoherences,
@@ -51,6 +52,7 @@ api_v1.include_router(parametres.router)
 api_v1.include_router(correspondance_hubspot.router)
 api_v1.include_router(prompts_ia.router)
 api_v1.include_router(audit.router)
+api_v1.include_router(erreurs.router)
 api_v1.include_router(carte.router)
 api_v1.include_router(signature.router)
 

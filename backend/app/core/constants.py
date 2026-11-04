@@ -450,3 +450,30 @@ ROLES_METIER: Final[tuple[str, ...]] = ("client", "intervenant", "signataire", "
 
 # Nature de l'acteur d'un evenement d'audit (NFR-04).
 ACTEUR_TYPES: Final[tuple[str, ...]] = ("membre", "systeme")
+
+# --- Journal des erreurs (ADM-07) -------------------------------------------------------
+# Tout log de niveau WARNING ou plus, recopie en base et classe par deux etiquettes : le domaine
+# fonctionnel qui l'a emis et, s'il y en a un, le service externe en cause
+# (`services/journal_erreurs.py`). Valeurs stockees ; libelles dans `core/libelles.py`.
+NIVEAUX_ERREUR: Final[tuple[str, ...]] = ("warning", "error", "critical")
+DOMAINE_ERREUR_SYSTEME: Final[str] = "systeme"
+DOMAINES_ERREUR: Final[tuple[str, ...]] = (
+    "signature",
+    "slack",
+    "phasage",
+    "generation",
+    "synchronisation",
+    "authentification",
+    "api",
+    DOMAINE_ERREUR_SYSTEME,
+)
+SERVICES_ERREUR: Final[tuple[str, ...]] = (
+    "hubspot",
+    "google",
+    "slack",
+    "signature",
+    "ia",
+    "etic_members",
+)
+#: Une erreur dont la derniere occurrence date de plus de ce nombre de jours est purgee.
+CONSERVATION_ERREURS_JOURS: Final[int] = 90

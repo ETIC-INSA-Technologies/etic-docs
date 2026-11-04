@@ -13,9 +13,12 @@
  */
 import type { TonBadge } from "../components/Badge";
 import type {
+  DomaineErreur,
   FamilleDocument,
   FormatBalise,
+  NiveauErreur,
   RoleDestinataire,
+  ServiceErreur,
   StatutDocument,
   TypeContrat,
 } from "../types/api";
@@ -117,4 +120,49 @@ export const FORMATS_BALISE = Object.keys(LIBELLES_FORMAT) as FormatBalise[];
 
 export function libelleFormat(format: FormatBalise): string {
   return LIBELLES_FORMAT[format];
+}
+
+/** Filtres du journal des erreurs (ADM-07) : gravité, domaine et service d'une erreur. */
+const LIBELLES_NIVEAU_ERREUR: Record<NiveauErreur, string> = {
+  warning: "Avertissement",
+  error: "Erreur",
+  critical: "Critique",
+};
+
+export const NIVEAUX_ERREUR = Object.keys(LIBELLES_NIVEAU_ERREUR) as NiveauErreur[];
+
+export function libelleNiveauErreur(niveau: NiveauErreur): string {
+  return LIBELLES_NIVEAU_ERREUR[niveau];
+}
+
+const LIBELLES_DOMAINE_ERREUR: Record<DomaineErreur, string> = {
+  signature: "Signature électronique",
+  slack: "Slack",
+  phasage: "Phasage",
+  generation: "Documents",
+  synchronisation: "Synchronisation HubSpot",
+  authentification: "Connexion et droits",
+  api: "Requêtes",
+  systeme: "Système",
+};
+
+export const DOMAINES_ERREUR = Object.keys(LIBELLES_DOMAINE_ERREUR) as DomaineErreur[];
+
+export function libelleDomaineErreur(domaine: DomaineErreur): string {
+  return LIBELLES_DOMAINE_ERREUR[domaine];
+}
+
+const LIBELLES_SERVICE_ERREUR: Record<ServiceErreur, string> = {
+  hubspot: "HubSpot",
+  google: "Google",
+  slack: "Slack",
+  signature: "Signature électronique",
+  ia: "IA",
+  etic_members: "ETIC Members",
+};
+
+export const SERVICES_ERREUR = Object.keys(LIBELLES_SERVICE_ERREUR) as ServiceErreur[];
+
+export function libelleServiceErreur(service: ServiceErreur): string {
+  return LIBELLES_SERVICE_ERREUR[service];
 }

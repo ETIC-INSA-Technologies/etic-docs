@@ -40,7 +40,8 @@ parce qu'ils peuvent changer sans nous prévenir.
   remis aux observateurs de `integrations.base` (`signaler_acces_refuse`) par le client qui le
   constate, ses propres reprises épuisées ; les alertes Slack s'y abonnent (§8.3 point 6,
   cahier INT-13). Un appel fait au nom d'un membre, avec son jeton (`PATCH /me`), ne signale
-  pas : son refus tient au membre.
+  pas : son refus tient au membre. Un client qui précise le refus (annuaire, LiveConsent)
+  signale l'erreur précisée.
 - **Aucun secret dans les logs** (NFR-08) : ni jeton, ni secret d'application, ni clé de service.
   Les erreurs d'intégration sont journalisées avec `service="…"` et le `correlation_id`. Les valeurs
   de query string sont masquées dans toute ligne de log (`core/logging.py`) : le `code` et le `state`

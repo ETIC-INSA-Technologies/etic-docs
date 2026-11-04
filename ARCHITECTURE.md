@@ -30,7 +30,8 @@ mandats). Aucune `DATABASE_URL` vers ETIC Members, aucune table miroir : uniquem
 Le **socle** (Lot 1) et la **production documentaire** (Lot 2 : documents d'étude et intervenants,
 génération composée comprise, analyse du phasage technique) sont livrés, ainsi que, du Lot 3
 (cahier §3.4), l'**envoi en signature électronique** (cahier §6.4), le **canal Slack des
-intervenants** et les **notifications Slack de la signature** (cahier §6.7) ; trésorerie et
+intervenants**, les **notifications Slack de la signature** (cahier §6.7) et le **journal des
+erreurs** (cahier §8.7) ; trésorerie et
 automatisations ne sont pas spécifiées. **Aucun
 endpoint ne répond `501`**.
 
@@ -87,6 +88,7 @@ implémentation de l'une d'elles est une régression. Les règles métier sont d
 | `services/signature/` — signature électronique (SIG-01 à SIG-10) | **Réel + testé** (fournisseur factice, HubSpot et annuaire simulés). Envoi, annulation, relance ; le rappel et le balayage périodique (désactivable, §12) passent par **un chemin unique**, `suivi.appliquer_statut`, qui relit toujours le statut chez le prestataire. `sortie.envoyable` est **la** règle (nature signable, document généré). Les emplacements de signature sont les directives retrouvées dans le PDF exporté — origine de la page en bas à gauche, **hypothèse à confirmer** avec LiveConsent. Règles de l'envoi : MET-10 au titre de la génération ; le dossier est créé et validé **avant** l'appel au prestataire ; une issue **incertaine** (délai, réseau, `5xx`) fait chercher la demande par sa référence avant toute conclusion — recherche en échec : dossier laissé ouvert pour le balayage, `502` ; écriture locale en échec après l'envoi : demande annulée chez le prestataire. La contrepartie est le contact « Signataire », par `resolution_balises.contact_unique` (la règle « un et un seul » de la génération), ou l'intervenant du document. Un signataire au rôle inconnu est écarté du suivi avant toute persistance, jamais rattaché par son rang ; le suivi ne garde aucun e-mail (MET-18). Le rappel ne lève jamais ; une erreur sur le certificat de preuve est journalisée et tolérée ; un dossier d'un autre fournisseur que celui configuré se clôt localement |
 | `services/canal_intervenants.py` — canal Slack des intervenants (HUB-14) | **Réel + testé** (espace Slack et HubSpot simulés). Une action de carte : MET-10 comme toute action (`ACTION_CANAL_SLACK`, sans exception) ; le canal que désigne `slack_intervenant_id` est **repris, jamais remplacé** (le bot le rejoint ; introuvable — supprimé ou privé — ou archivé : `409` qui dit quoi faire) ; sinon un canal public `intervenant<identifiant>` est créé — **création jamais rejouée**, nom pris ou issue incertaine : le canal public de ce nom est cherché et repris —, puis son identifiant écrit dans la transaction, seul stockage (`502` qui le dit si HubSpot refuse : le clic suivant retrouve le canal par son nom). Invités : chef de projet (e-mail du propriétaire HubSpot) et intervenants du bloc Personnes (e-mail de la fiche contact), retrouvés par `users.lookupByEmail` ; un introuvable ou un refus d'invitation est rendu par son nom, jamais bloquant ; personne n'est retiré. Ni nom, ni e-mail, ni identifiant Slack de personne conservé, journalisé ou audité (MET-18) |
 | `services/notifications_slack.py` — notifications de la signature et alertes (INT-12, INT-13) | **Réel + testé** (Slack et HubSpot simulés). Notifications : appelé par `services/signature` une fois l'étape enregistrée — envoyé (ou envoi interrompu retrouvé), signé, refusé, expiré, échéance proche (balayage) ; jamais l'annulation. Alertes, dans le canal réglé `slack.canal_alertes` : refus d'accès (observateur de `integrations.base`), crédits de signature épuisés, dossier bloqué au balayage, notification refusée par Slack ; une même alerte au plus une fois par jour (mémoire du processus). Chaque message est une **tâche détachée**, qui lit dans sa propre session ce qu'il cite puis poste ; le bot rejoint un canal public au besoin. **Au mieux** : tout échec journalisé, message perdu, l'issue de la signature n'en dépend jamais (cahier §15.50, §15.51) |
+| `services/journal_erreurs.py` — journal des erreurs (ADM-07) | **Réel + testé** sur SQLite par vidage synchrone de la file ; le fil d'écriture et l'`INSERT … ON CONFLICT` sur PostgreSQL ne se constatent qu'en déploiement. Handler de la racine (§3.4), étiquettes domaine et service, regroupement par empreinte, marquage « traitée », purge à 90 jours (`DATABASE.md` §4.21) |
 | Front admin, carte HubSpot | **Réels** sur tous les parcours livrés — côté admin depuis la vue d'une étude (ADM-06) et la page de dépôt `/phasage/depot` (AUTH-09), côté carte par ses onglets. Frais, taux de rétribution, correction d'incohérence et dossier Drive ont leurs routes d'admin (§7), sans écran (`TODO(Lot 2 — ADM-06, §8.6)` dans `api/v1/etudes.py`). Tests vitest des deux ; la carte par l'exécuteur du SDK (`hubspot-card/README.md` § « Tests de la carte »). Le contrat de la carte est gardé par `tests/test_contrat_carte.py` : une route de carte servie doit être appelée, un champ servi doit être lu |
 
 ### 1.1 Convention de marquage
@@ -343,6 +345,34 @@ d'accès d'uvicorn, conservé faute de log de requête applicatif — il écrira
 y fait passer `uvicorn.access` dans tous les modes de lancement, et ramène `httpx`/`httpcore` à
 `WARNING` (leur ligne `INFO` cite l'URL de chaque appel sortant, dont la recherche d'annuaire par
 e-mail). Tests : `tests/test_logging.py`.
+
+**Journal des erreurs** (cahier ADM-07) : le `lifespan` pose sur la racine un second handler,
+`services/journal_erreurs.py::JournalErreurs`, qui recopie dans la table `erreurs`
+(`DATABASE.md` §4.21) tout enregistrement de niveau `WARNING` ou plus — aucun module n'a à s'y
+inscrire : **journaliser suffit**. `emit` ne fait que mettre l'occurrence en file ; un fil dédié
+l'écrit dans sa propre session et purge le journal. Message, `extra` et trace y passent par le même
+masquage que la ligne JSON (`contexte_masque`, `trace_masquee`, qui formate la trace une fois
+pour les deux). Ni ce que le journal écrit de lui-même ni ce qui se journalise dans son fil n'y
+entre, ni une ligne dont l'`extra` porte `HORS_JOURNAL_ERREURS` (`core/logging.py`) : elle reste
+dans les logs du conteneur. **Un incident, une ligne, inscrite par qui le traite** : les échecs
+que journalisent les clients d'`integrations/` (tentatives, refus, échec final) en restent
+exclus — un `404` attendu, un refus que l'appelant guérit ne sont pas des incidents. L'appelant
+inscrit l'échec avec son contexte (service et code dans l'`extra`), ou le laisse remonter : le
+`502` qui en sort y entre alors, avec le service, la cause en `code` et le `diagnostic` que
+`traduire_en_app_error` reporte de l'`IntegrationError`. L'appelant qui inscrit l'incident puis
+rend un `502` le marque `deja_journalisee` (`core/errors.py`). Seul un **refus d'accès**
+définitif (jeton, droit) est inscrit là où il est signalé (`signaler_acces_refuse`, avec son
+diagnostic) : un réglage à corriger, même quand l'appelant le tait ; il marque
+l'`IntegrationError` (`journalisee`), que `traduire_en_app_error` reporte sur l'`AppError`, et
+les handlers du `502` ne le réinscrivent pas — un appelant qui en fait un incident de son
+propre point de vue (notification non envoyée) y ajoute sa ligne. Une exception non gérée, journalisée par
+`FiletExceptionsMiddleware`, est marquée de même : le journal ignore toute ligne dont l'exception
+porte `journalisee` (ici celle d'`uvicorn.error`, qui la reçoit relayée). Un démarrage qui échoue
+est journalisé et écrit avant la fin du processus. Le **domaine** se déduit du nom du logger
+(`DOMAINES_PAR_LOGGER`) : un module de `services/`, `integrations/` ou `auth/` qui journalise
+doit y figurer, `tests/test_journal_erreurs.py` le contrôle. Le **service** se lit dans le
+`service` de l'`extra` ou de l'exception : nommer le service dans un log d'échec d'intégration
+reste la règle. Sur SQLite (tests, démo), le journal ne démarre pas.
 
 ### 3.5 `core/db.py`
 
@@ -650,7 +680,8 @@ qu'ETIC Members brûle dès la première tentative — un rejeu après timeout n
 Un refus d'accès définitif (`401`, `403`) est remis aux observateurs (`observer_acces_refuse`,
 `signaler_acces_refuse`) par le client qui le constate — `appeler_json` par défaut,
 `signaler_refus=False` pour l'appel fait au nom d'un membre (`PATCH /me`, son jeton) et pour
-LiveConsent, qui le signale lui-même si son `401` survit au renouvellement du jeton ; Drive
+les clients qui signalent eux-mêmes le refus, précisé : LiveConsent (un `401` qui survit au
+renouvellement du jeton, un `403` d'adresse IP) et l'annuaire (`_preciser`) ; Drive
 (hors quota), Claude et Slack hors d'`appeler_json`. Depuis un thread d'AnyIO (route
 synchrone), l'alerte est créée sur la boucle (`anyio.from_thread`). Les alertes
 s'y abonnent depuis `services/` (cahier INT-13) : `integrations` ne dépend pas des services.
@@ -746,6 +777,7 @@ Un routeur par feature, avec son `prefix`/`tags`. Corps et réponses exacts : l'
 | `GET /api/v1/correspondance-hubspot/options` | `manage` | ADM-04, §15.12 — options du portail (valeur, libellé) de chaque liste de choix réglable, par clé de l'entrée de sa propriété, lues sous le nom en vigueur et servies avec ce nom ; propriété inconnue ou sans options : absente ; accès refusé : `avertissements` qui nomment les listes manquantes ; HubSpot injoignable : `502` |
 | `GET /api/v1/prompts-ia` · `PUT /api/v1/prompts-ia/{cle}` · `DELETE /api/v1/prompts-ia/{cle}` | `manage` | ADM-04, §15.42 — `DELETE` rétablit le texte par défaut ; texte vide ou trop long : `422` sur `texte` ; clé hors du registre : `404` |
 | `GET /api/v1/audit` | `manage` | NFR-04 — lecture seule, **aucun** endpoint de modification |
+| `GET /api/v1/erreurs?traitee&niveau&domaine&service&recherche` · `POST /api/v1/erreurs/traitement` | `manage` | ADM-07 — marque traitées les erreurs ouvertes de `ids`, ou toutes celles des filtres (`422` pour les deux ensemble) ; aucune suppression (purge automatique, `DATABASE.md` §4.21) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 — documents embarqués : l'ouverture de la carte tient en **un** aller-retour ; rangés sous leur intervenant ou leur livrable selon la cible du type, les autres par famille ; transaction, noms et validité des intervenants relus dans HubSpot en parallèle, après la lecture en base ; `verification_montants` : ce qui manque dans HubSpot aux contrôles des montants (`coherence_json.montants_non_renseignes`, §15.37), un avertissement et non une incohérence |
 | `GET /api/v1/carte/resume?hubspot_deal_id=` | signature HubSpot + `read` | §7.1, §15.31, §15.40 — aperçu de la barre latérale : documents à plat, plus récents d'abord, trésorerie exclue, et `lien_phasage` (PDF de l'unique analyse de phasage) ; **lu en base seule**, aucun appel à HubSpot |
 | `GET /api/v1/carte/dossier-drive?hubspot_deal_id=` | signature HubSpot + `read` | INT-03 — lien du dossier Drive de l'étude, pour l'onglet Documents ; dossier **cherché par son nom, jamais créé** (`null` avant le premier dépôt) ; hors de `/contexte`, que cette recherche Drive ne doit ni retarder ni faire échouer |
@@ -808,7 +840,8 @@ en **data router** (`createBrowserRouter`).
   `/types-document` (ADM-03) et `/types-document/:id` (onglets Informations, Balises, Avenants),
   `/balises` (ADM-03, §15.15), `/parametres` (ADM-04) et ses sous-pages
   `/parametres/correspondance-hubspot` (§15.12 ; l'ancienne adresse `/correspondance-hubspot` y
-  redirige) et `/parametres/prompts-ia` (§15.42), `/audit` (NFR-04). Plus `/phasage/depot` (AUTH-09), **hors** `ProtectedRoute` : la page de dépôt
+  redirige) et `/parametres/prompts-ia` (§15.42), `/audit` (NFR-04), `/erreurs` (ADM-07 ; la
+  navigation affiche le nombre d'erreurs ouvertes). Plus `/phasage/depot` (AUTH-09), **hors** `ProtectedRoute` : la page de dépôt
   n'a pas de session, son jeton fixe à lui seul l'étude et le membre ; elle lit d'abord le contexte
   de l'étude pour pré-remplir son champ, sans consommer le lien. Seule page embarquable, dans
   une fenêtre HubSpot (§5.2).

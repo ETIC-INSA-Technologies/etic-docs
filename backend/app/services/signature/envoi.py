@@ -56,7 +56,12 @@ from app.core.constants import (
     VALIDITE_VALIDE,
 )
 from app.core.db import nom_contrainte
-from app.core.errors import AppError, conflict, external_service_unavailable
+from app.core.errors import (
+    AppError,
+    conflict,
+    deja_journalisee,
+    external_service_unavailable,
+)
 from app.core.horloge import en_utc, maintenant
 from app.integrations import signature as integration_signature
 from app.integrations.annuaire import AnnuaireClient
@@ -645,15 +650,21 @@ async def _apres_echec_envoi(
         except Exception as recherche:
             logger.warning(
                 "envoi en signature incertain : demande non vérifiée, le balayage reprendra",
-                extra={"dossier_id": dossier_id, "code": getattr(recherche, "code", None)},
+                extra={
+                    "dossier_id": dossier_id,
+                    "service": SERVICE_SIGNATURE,
+                    "code": getattr(recherche, "code", None),
+                },
             )
-            raise external_service_unavailable(
-                "Le prestataire de signature n'a pas confirmé l'envoi, et il n'a pas pu être "
-                "vérifié. Ne renvoyez pas le document : ETIC Docs vérifiera de lui-même, à sa "
-                "prochaine vérification automatique, si la demande est partie. Dans dix minutes, "
-                "vous pourrez aussi annuler cet envoi.",
-                service=SERVICE_SIGNATURE,
-                document_id=document_id,
+            raise deja_journalisee(
+                external_service_unavailable(
+                    "Le prestataire de signature n'a pas confirmé l'envoi, et il n'a pas pu être "
+                    "vérifié. Ne renvoyez pas le document : ETIC Docs vérifiera de lui-même, à "
+                    "sa prochaine vérification automatique, si la demande est partie. Dans dix "
+                    "minutes, vous pourrez aussi annuler cet envoi.",
+                    service=SERVICE_SIGNATURE,
+                    document_id=document_id,
+                )
             ) from exc
         if trouve is not None:
             logger.info(

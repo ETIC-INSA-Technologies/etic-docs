@@ -280,3 +280,12 @@ export type PromptIAEcriture = S["PromptIAIn"];
 export type EvenementAudit = S["EvenementAuditOut"];
 export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;
 export type TriAudit = NonNullable<ParamsAudit["tri"]>;
+/** Journal des erreurs (ADM-07) : une erreur, ses occurrences et son marquage « traitée ». */
+export type ErreurJournal = S["ErreurOut"];
+export type ParamsErreurs = Query<"lister_erreurs_api_v1_erreurs_get">;
+export type TriErreurs = NonNullable<ParamsErreurs["tri"]>;
+export type NiveauErreur = ErreurJournal["niveau"];
+export type DomaineErreur = ErreurJournal["domaine"];
+export type ServiceErreur = NonNullable<ErreurJournal["service"]>;
+export type TraitementErreurs = S["TraitementErreursIn"];
+export type BilanTraitementErreurs = S["TraitementErreursOut"];

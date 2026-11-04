@@ -126,6 +126,14 @@ erDiagram
         text cible_type
         text cible_id
     }
+    ERREURS {
+        bigint id PK
+        text empreinte "UK partielle si ouverte"
+        text domaine
+        text service
+        integer occurrences
+        timestamptz traitee_le
+    }
     PARAMETRES {
         text cle PK
         jsonb valeur
@@ -177,7 +185,7 @@ erDiagram
     }
 ```
 
-`liaisons_compte`, `evenements_audit`, `parametres`, `sessions_admin`, `jetons_liage` et `empreintes_requetes_carte` sont volontairement **sans clé étrangère** vers les tables métier : les liaisons référencent des identités externes (HubSpot, ETIC Members) et les entrées d'audit doivent survivre à la suppression de leur cible (§4.7).
+`liaisons_compte`, `evenements_audit`, `erreurs`, `parametres`, `sessions_admin`, `jetons_liage` et `empreintes_requetes_carte` sont volontairement **sans clé étrangère** vers les tables métier : les liaisons référencent des identités externes (HubSpot, ETIC Members) et les entrées d'audit doivent survivre à la suppression de leur cible (§4.7).
 
 Les **fichiers** ne sont jamais stockés en base : PostgreSQL porte métadonnées, références et JSON d'étude ; le Drive partagé « ETIC Docs » porte les fichiers (INT-04). Aucune table ne comporte de colonne de contenu binaire.
 
@@ -588,6 +596,33 @@ Envoi d'un document en **signature électronique** (cahier §3.4, §6.4), du dé
 
 **Minimisation (NFR-05, MET-18)** : ni nom, ni e-mail, ni téléphone de signataire. Les coordonnées du président et de la contrepartie sont lues au moment de l'envoi (annuaire ETIC Members, HubSpot) et transmises au fournisseur seulement ; le suivi ne garde que l'ordre et le rôle métier de chacun.
 
+### 4.21 `erreurs`
+
+Journal des erreurs (cahier ADM-07, §15.53) : tout log du backend de niveau `WARNING` ou plus (exclusions : `ARCHITECTURE.md` §3.4), recopié par un handler de `logging` et un fil d'écriture dédié (`services/journal_erreurs.py`, `ARCHITECTURE.md` §3.4). Distinct de `evenements_audit` (§4.7), réservé aux actions qui ont eu lieu. Une ligne par **épisode** : ouverte à la première occurrence, les suivantes de même `empreinte` l'incrémentent tant que `traitee_le` est nul ; une ligne traitée n'est jamais rouverte, une récidive ouvre un nouvel épisode.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | |
+| `empreinte` | `text` | `NOT NULL` | SHA-256 (hex) de ce qui fait « la même erreur » : logger, gabarit du message (avant arguments), niveau, service, code, type de l'exception et `fichier:ligne` où elle a été levée — jamais les valeurs d'une occurrence |
+| `niveau` | `text` | `NOT NULL`, `CHECK (niveau IN ('warning','error','critical'))` | Niveau du log |
+| `domaine` | `text` | `NOT NULL`, `CHECK (domaine IN ('signature','slack','phasage','generation','synchronisation','authentification','api','systeme'))` | Étiquette du domaine émetteur, déduite du nom du logger (`DOMAINES_PAR_LOGGER`) ; `systeme` à défaut, et pour les bibliothèques |
+| `service` | `text` | `NULL`, `CHECK (service IS NULL OR service IN ('hubspot','google','slack','signature','ia','etic_members'))` | Étiquette du service externe en cause : le `service` du log ou de l'exception, à défaut déduit du logger ; `NULL` si aucun |
+| `code` | `text` | `NULL` | `code` du log ou de l'exception (`IntegrationError`, `AppError`) |
+| `logger` | `text` | `NOT NULL` | Nom du logger émetteur |
+| `source` | `text` | `NULL` | `module:ligne` de l'appel de log, dernière occurrence |
+| `message` | `text` | `NOT NULL` | Message rendu de la dernière occurrence, query strings masquées, borné à 1 000 caractères |
+| `details` | `jsonb` | `NULL` | `extra` de la dernière occurrence, clés sensibles masquées comme dans les logs (`core/logging.py::contexte_masque`), borné à 8 000 caractères |
+| `trace` | `text` | `NULL` | Trace de l'exception de la dernière occurrence, masquée, ses 20 000 derniers caractères |
+| `correlation_id` | `text` | `NULL` | Identifiant de corrélation de la requête de la dernière occurrence (NFR-08) |
+| `occurrences` | `integer` | `NOT NULL DEFAULT 1` | Nombre d'occurrences de l'épisode |
+| `premiere_occurrence` / `derniere_occurrence` | `timestamptz` | `NOT NULL` | Instants de la première et de la dernière occurrence |
+| `traitee_le` | `timestamptz` | `NULL` | Marquage « traitée » ; nul tant que l'erreur est ouverte |
+| `traitee_par` | `text` | `NULL` | `membre_id` de qui l'a marquée traitée |
+
+Au plus **une erreur ouverte** par empreinte : index unique **partiel** `uq_erreurs_ouverte (empreinte) WHERE traitee_le IS NULL`, cible de l'`INSERT … ON CONFLICT DO UPDATE` qui regroupe les occurrences — deux occurrences simultanées ne peuvent pas ouvrir deux lignes.
+
+**Purge** : une ligne dont `derniere_occurrence` a plus de 90 jours est supprimée, traitée ou non, par le fil d'écriture au démarrage puis toutes les 24 heures. Pas de restriction de droits comme au §9 : le rôle applicatif marque (`UPDATE`) et purge (`DELETE`). Le journal n'est alimenté que sur PostgreSQL : sur SQLite (tests, démo locale), toutes les sessions partagent une connexion, qu'un second fil ne doit pas valider.
+
 ---
 
 ## 5. Index
@@ -644,6 +679,8 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `dossiers_signature` | `ix_dossiers_signature_document_id` | B-tree | Dossiers d'un document, ouverts comme clos ; garde-fous du statut et de la génération |
 | `dossiers_signature` | `uq_dossiers_signature_jeton_retour_empreinte` | unique B-tree | Rappel du fournisseur : le dossier retrouvé par l'empreinte de son jeton |
 | `dossiers_signature` | `uq_dossiers_signature_fournisseur_dossier_externe_id` | unique B-tree composite | Un identifiant du fournisseur ne désigne qu'un dossier |
+| `erreurs` | `uq_erreurs_ouverte` | unique B-tree **partiel** (`WHERE traitee_le IS NULL`) | Une erreur ouverte par empreinte — regroupement des occurrences (§4.21) |
+| `erreurs` | `ix_erreurs_derniere_occurrence` | B-tree | Purge à 90 jours et tri par défaut du journal des erreurs |
 
 Les dates du JSON d'étude sont stockées au format ISO 8601 (`AAAA-MM-JJ`) : l'ordre lexicographique des expressions indexées coïncide avec l'ordre chronologique, ce qui rend les filtres par plage efficaces sans colonne dédiée.
 
@@ -744,6 +781,7 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 | **Aucune** — valeur de toute **propriété du portail HubSpot** qu'une balise désigne (`hubspot.<provenance>.<nom>`, §4.4) : transaction, entreprise, client, signataire, payeur, intervenant — l'admin peut y choisir une adresse, une date de naissance ou toute autre propriété du portail | *(nulle part)* ; seul le **nom** de la propriété est en base, dans `balises.source` | Remplir les balises qui la désignent (GEN-02, décision §15.15) | **Lue à la génération, jamais persistée ni journalisée** (MET-18, NFR-05) : `services/contexte_etude.py::proprietes_portail` ne demande que les propriétés que les balises du type désignent (`resolution_balises.proprietes_requises`), ne reçoit **pas** de session de base et ne journalise que l'objet HubSpot d'une définition refusée. Les valeurs vivent dans `ProprietesPortail` (`services/resolution_balises.py`), structure tenue **hors** de `ContexteEtude` : `GET /api/v1/etudes/{id}/contexte` ne la sert pas, aucun schéma de sortie ne la porte, et l'audit de `document.generation` n'en garde rien. Elles n'existent ensuite que dans le **document produit**. `tests/test_contexte_intervenant.py` (`test_met18_les_proprietes_du_portail_ne_sont_ni_persistees_ni_journalisees`) sème des valeurs témoins — libellé d'option compris —, les lit, puis balaie toutes les tables et les journaux en `DEBUG`, comme pour GEN-07 |
 | **Aucune** — nom, poste, e-mail et téléphone des **contacts ETIC** (chef de projet, responsable suivi d'étude) et e-mail et téléphone du **président** (balises `president.email`, `president.telephone`, relus par `GET /directory/officers` avec les mêmes champs), et l'e-mail que la réponse des propriétaires HubSpot porte | *(nulle part)* ; ni les identifiants de propriétaire (`charge_de_qualite`, `responsable_ua`) ni l'utilisateur HubSpot ne sont écrits dans le JSON d'étude | Remplir les balises `contacts.<rôle>.<champ>` (GEN-19) | **Lus à la génération, jamais persistés ni journalisés** (NFR-05) : `services/contexte_etude.py::lire_contacts_etic` ne lit que les contacts que les balises du type emploient, ne reçoit **pas** de session de base et ne journalise que le code d'une erreur d'annuaire ; seul `userId` est retenu de la réponse des propriétaires. Les valeurs vivent dans `ContactsEtic` (`services/resolution_balises.py`), hors de `ContexteEtude`. `tests/test_contacts_etic.py` sème des valeurs témoins, les lit et les résout, puis balaie toutes les tables et les journaux en `DEBUG` ; une génération de bout en bout vérifie en plus le JSON d'étude et l'audit |
 | `hubspot_user_id` (copie) | `evenements_audit.details` des entrées `compte.liage` | Prouver *quel* utilisateur HubSpot a été lié à quel membre, et quand | Identifiant technique seul, jamais l'e-mail de rapprochement. Cette copie est **volontairement conservée** : une entrée d'audit amputée de son sujet ne prouve plus rien (NFR-04) — voir la procédure d'effacement ci-dessous |
+| Ce que les journaux du conteneur contiennent au niveau `WARNING` ou plus (identifiants techniques, nom de transaction d'une création refusée, `membre_id`) | `erreurs.message`, `erreurs.details`, `erreurs.trace` | Montrer les erreurs dans l'admin (ADM-07) | Rien de plus que les journaux : même masquage des secrets et des query strings (NFR-08). **Purgé 90 jours** après la dernière occurrence (§4.21) |
 
 **Hors base, mais à recenser aussi** :
 

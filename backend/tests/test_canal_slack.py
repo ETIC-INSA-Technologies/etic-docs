@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.integrations.base import IntegrationError
 from app.integrations.slack import SlackClient
-from app.services import audit
+from app.services import audit, notifications_slack
 from tests import HOTE_HUBSPOT
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, MOTIF_TRANSACTION_HUBSPOT
@@ -140,6 +140,16 @@ class EspaceSlack:
 
 class _Refus(Exception):  # noqa: N818
     pass
+
+
+@pytest.fixture(autouse=True)
+def alertes(monkeypatch) -> list[str]:
+    """Clés des alertes Slack demandées, sans la tâche détachée qui les poste : sa session lit
+    le canal des alertes sur la connexion SQLite partagée des tests, et sa fermeture y annulait
+    l'écriture en cours de la requête (l'audit d'un canal créé), selon l'ordre des tests."""
+    demandees: list[str] = []
+    monkeypatch.setattr(notifications_slack, "alerter", lambda cle, _texte: demandees.append(cle))
+    return demandees
 
 
 @pytest.fixture
@@ -353,7 +363,7 @@ def test_hub14_hubspot_refuse_l_identifiant_502_qui_le_dit(
 
 
 def test_hub14_un_canal_cree_est_journalise_meme_si_la_suite_echoue(
-    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack, db: Session
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack, alertes, db: Session
 ):
     """Le canal existe dans Slack : l'audit le garde, même quand l'invitation s'arrête."""
     hubspot()
@@ -362,6 +372,8 @@ def test_hub14_un_canal_cree_est_journalise_meme_si_la_suite_echoue(
     reponse = _agir(requete_carte, entetes_write, etude)
 
     assert reponse.status_code == 502, reponse.text
+    # Un scope manquant est un refus d'accès : l'alerte est demandée (INT-13).
+    assert alertes == ["acces_refuse:slack:missing_scope"]
     (evenement,) = evenements_audit(db, action=audit.ACTION_SLACK_CANAL_INTERVENANTS)
     assert evenement.details == {
         "numero": "0421",

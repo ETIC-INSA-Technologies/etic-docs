@@ -10,6 +10,7 @@ import { BalisesPage } from "./pages/BalisesPage";
 import { CorrespondanceHubSpotPage } from "./pages/CorrespondanceHubSpotPage";
 import { DepotPhasagePage } from "./pages/DepotPhasagePage";
 import { DocumentsPage } from "./pages/DocumentsPage";
+import { ErreursPage } from "./pages/ErreursPage";
 import { EtudeDetailPage } from "./pages/EtudeDetailPage";
 import { EtudesPage } from "./pages/EtudesPage";
 import { IncoherencesPage } from "./pages/IncoherencesPage";
@@ -102,6 +103,7 @@ export const routes: RouteObject[] = [
                     element: <Navigate to="/parametres/correspondance-hubspot" replace />,
                   },
                   { path: "audit", element: <AuditPage /> },
+                  { path: "erreurs", element: <ErreursPage /> },
                   { path: "*", element: <NotFoundPage /> },
                 ],
               },

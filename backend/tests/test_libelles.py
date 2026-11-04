@@ -45,6 +45,9 @@ CORRESPONDANCES: dict[str, Mapping[str, str]] = {
     "LIBELLES_ROLE": libelles.ROLES_METIER,
     "LIBELLES_TYPE_CONTRAT": libelles.TYPES_CONTRAT,
     "LIBELLES_FORMAT": libelles.FORMATS_BALISE,
+    "LIBELLES_NIVEAU_ERREUR": libelles.NIVEAUX_ERREUR,
+    "LIBELLES_DOMAINE_ERREUR": libelles.DOMAINES_ERREUR,
+    "LIBELLES_SERVICE_ERREUR": libelles.SERVICES_ERREUR,
 }
 
 
@@ -141,8 +144,9 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # Vingt-six avec les valeurs du type de contact (`TYPES_CONTACT`, SIG-02). Vingt-sept avec la
     # validité d'un intervenant (`VALIDITES_INTERVENANT`). Vingt-neuf avec les sources d'une
     # analyse et les blocs qu'elle écrit (PHA-08, PHA-09). Trente avec les valeurs de la
-    # civilité d'un contact (`CIVILITES_CONTACT`, correspondance HubSpot).
-    assert len(tables) == 30
+    # civilité d'un contact (`CIVILITES_CONTACT`, correspondance HubSpot). Trente-trois avec le
+    # journal des erreurs (ADM-07) : niveau, domaine et service d'une erreur.
+    assert len(tables) == 33
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

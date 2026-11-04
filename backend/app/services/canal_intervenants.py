@@ -42,7 +42,7 @@ from app.core import libelles
 from app.core.asynchrone import ensemble
 from app.core.config import get_settings
 from app.core.constants import PROPRIETE_CHEF_PROJET, PROPRIETE_SLACK_INTERVENANT
-from app.core.errors import AppError, conflict
+from app.core.errors import AppError, conflict, deja_journalisee
 from app.integrations import slack as integration_slack
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.integrations.hubspot import HubSpotClient
@@ -203,11 +203,13 @@ async def _enregistrer(hubspot: HubSpotClient, hubspot_deal_id: str, canal: Cana
             "canal Slack créé, identifiant non écrit dans HubSpot",
             extra={"service": erreur.service, "code": erreur.code},
         )
-        raise traduire_en_app_error(
-            erreur,
-            f"Le canal Slack #{canal.nom} existe, mais HubSpot n'a pas enregistré son "
-            "identifiant sur la transaction. Recommencez : le canal sera retrouvé par son nom.",
-            canal=canal.nom,
+        raise deja_journalisee(
+            traduire_en_app_error(
+                erreur,
+                f"Le canal Slack #{canal.nom} existe, mais HubSpot n'a pas enregistré son "
+                "identifiant sur la transaction. Recommencez : le canal sera retrouvé par son nom.",
+                canal=canal.nom,
+            )
         ) from erreur
 
 

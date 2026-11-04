@@ -20,6 +20,7 @@ from app.models.base import (
 from app.models.document import Document
 from app.models.dossier_signature import INDEX_DOSSIER_OUVERT, DossierSignature
 from app.models.empreinte_requete_carte import EmpreinteRequeteCarte
+from app.models.erreur import Erreur
 from app.models.etude import Etude
 from app.models.etude_json import EtudeJson
 from app.models.evenement_audit import EvenementAudit
@@ -45,6 +46,7 @@ __all__ = [
     "Document",
     "DossierSignature",
     "EmpreinteRequeteCarte",
+    "Erreur",
     "Etude",
     "EtudeJson",
     "EvenementAudit",

@@ -5,7 +5,7 @@ carte HubSpot (`hubspot-card/`). Le Lot 1 (socle) et le Lot 2 (documents d'étud
 leur génération, y compris composée — cahier §5.7 —, analyse du phasage technique par Claude) sont
 **livrés**. Du Lot 3 (cahier §3.4), seuls l'**envoi en signature électronique** (LiveConsent, cahier
 §6.4), le **canal Slack des intervenants**, les **notifications Slack de la signature** et les
-**alertes Slack** (cahier §6.7) sont spécifiés et livrés ; trésorerie et autres automatisations ne le sont pas. Les recettes de bout en
+**alertes Slack** (cahier §6.7), et le **journal des erreurs** (cahier §8.7), sont spécifiés et livrés ; trésorerie et autres automatisations ne le sont pas. Les recettes de bout en
 bout (cahier §13.2, §13.4, §13.5) restent à jouer sur les services réels. Un point non livré porte un
 marqueur `TODO(Lot <n> — …§<section>)` (Lot 2 : avec son exigence, `TODO(Lot 2 — <exigence>,
 §<section>)`) ; un endpoint non livré répond `501`.

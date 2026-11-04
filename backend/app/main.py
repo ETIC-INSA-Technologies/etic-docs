@@ -36,7 +36,7 @@ from app.core.limitation_debit import (
     LimitationDebitMiddleware,
     reponse_debit_depasse,
 )
-from app.core.logging import CorrelationIdMiddleware, configure_logging
+from app.core.logging import HORS_JOURNAL_ERREURS, CorrelationIdMiddleware, configure_logging
 from app.integrations.base import (
     IntegrationError,
     fermer_clients_partages,
@@ -44,7 +44,12 @@ from app.integrations.base import (
 )
 from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
 from app.schemas.common import HealthOut
-from app.services import analyse_phasage, correspondance_hubspot, notifications_slack
+from app.services import (
+    analyse_phasage,
+    correspondance_hubspot,
+    journal_erreurs,
+    notifications_slack,
+)
 from app.services.signature import suivi as suivi_signature
 
 logger = logging.getLogger(__name__)
@@ -208,30 +213,41 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # avant.
     settings = get_settings()
 
-    logger.info(
-        "demarrage",
-        extra={
-            "app_env": settings.APP_ENV,
-            "auth_mode": settings.AUTH_MODE,
-            "version": VERSION_API,
-            "docs_actives": not settings.est_production,
-        },
-    )
-    # PHA-03 : une analyse de phasage `en_cours` designe une tache de fond d'un processus qui
-    # n'existe plus. Elle passe a `echouee`, relancable, plutot que de bloquer son etude
-    # derriere une analyse que personne n'achevera (NFR-06).
-    interrompues = await run_in_threadpool(analyse_phasage.echouer_les_analyses_interrompues)
-    if interrompues:
-        logger.warning(
-            "analyses de phasage interrompues par un redemarrage",
-            extra={"nombre": interrompues},
+    # ADM-07 : les avertissements et erreurs vont aussi en base, des le demarrage, pour l'admin.
+    journal_erreurs.demarrer()
+
+    try:
+        logger.info(
+            "demarrage",
+            extra={
+                "app_env": settings.APP_ENV,
+                "auth_mode": settings.AUTH_MODE,
+                "version": VERSION_API,
+                "docs_actives": not settings.est_production,
+            },
         )
-    # Noms propres au portail HubSpot (`hubspot.*`) : relus en base et mis en vigueur avant la
-    # première requête — le client HubSpot les lit sans session.
-    await run_in_threadpool(correspondance_hubspot.charger_au_demarrage)
-    # SIG-05 : balayage de secours des dossiers de signature ouverts, qui rattrape un rappel
-    # perdu. Aucun quand la signature est desactivee, ni dans la suite de tests (periode nulle).
-    balayage = suivi_signature.demarrer_balayage()
+        # PHA-03 : une analyse de phasage `en_cours` designe une tache de fond d'un processus qui
+        # n'existe plus. Elle passe a `echouee`, relancable, plutot que de bloquer son etude
+        # derriere une analyse que personne n'achevera (NFR-06).
+        interrompues = await run_in_threadpool(analyse_phasage.echouer_les_analyses_interrompues)
+        if interrompues:
+            logger.warning(
+                "analyses de phasage interrompues par un redemarrage",
+                extra={"nombre": interrompues},
+            )
+        # Noms propres au portail HubSpot (`hubspot.*`) : relus en base et mis en vigueur avant
+        # la première requête — le client HubSpot les lit sans session.
+        await run_in_threadpool(correspondance_hubspot.charger_au_demarrage)
+        # SIG-05 : balayage de secours des dossiers de signature ouverts, qui rattrape un rappel
+        # perdu. Aucun quand la signature est desactivee, ni dans la suite de tests (periode
+        # nulle).
+        balayage = suivi_signature.demarrer_balayage()
+    except BaseException:
+        # Un demarrage qui echoue est l'incident a ne pas perdre : journalise ici, et ecrit
+        # avec ce qui le precede avant que le processus meure (uvicorn le journalise trop tard).
+        logger.exception("demarrage en echec")
+        journal_erreurs.arreter()
+        raise
 
     try:
         yield
@@ -245,6 +261,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await fermer_clients_partages()
         await app.state.auth.fermer()
         logger.info("arret")
+        # Dernier : ce que l'arret a journalise est encore ecrit (bloquant, quelques secondes au
+        # plus — le processus se termine, plus rien n'attend la boucle).
+        journal_erreurs.arreter()
 
 
 def create_app() -> FastAPI:
@@ -307,6 +326,7 @@ def create_app() -> FastAPI:
                 "http_status": erreur.http_status,
                 # `message` est une cle reservee de `LogRecord` : le diagnostic part sous `detail`.
                 "detail": exc.message,
+                HORS_JOURNAL_ERREURS: exc.journalisee,
             },
         )
         return reponse_erreur(erreur.code, erreur.message, erreur.http_status, erreur.details)

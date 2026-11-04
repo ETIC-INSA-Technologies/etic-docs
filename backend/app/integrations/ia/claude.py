@@ -79,7 +79,7 @@ import httpx2
 from pydantic import ValidationError
 
 from app.core.chronometrage import duree_ms
-from app.core.logging import get_correlation_id
+from app.core.logging import HORS_JOURNAL_ERREURS, get_correlation_id
 from app.integrations.base import (
     STATUTS_ACCES_REFUSE,
     IntegrationError,
@@ -233,6 +233,8 @@ class FournisseurIAClaude:
                     "explication": exc.message_amont,
                     "request_id": exc.details.get("request_id"),
                     "duree_ms": duree_ms(debut),
+                    # L'appelant inscrit l'échec au journal des erreurs (`analyse_phasage`).
+                    HORS_JOURNAL_ERREURS: True,
                 },
             )
             raise

@@ -382,6 +382,8 @@ class FournisseurSignatureLiveConsent:
                 chemin,
                 service=SERVICE_SIGNATURE,
                 budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+                # Signalé ci-dessous, un `403` précisé : son diagnostic est celui qu'on lit.
+                signaler_refus=False,
                 headers={"Content-Type": "application/json"},
                 json={
                     "username": self._username,
@@ -391,13 +393,17 @@ class FournisseurSignatureLiveConsent:
             )
         except IntegrationError as exc:
             if exc.status == 403:
-                raise IntegrationError(
+                precisee = IntegrationError(
                     SERVICE_SIGNATURE,
                     "acces_refuse",
                     "LiveConsent refuse l'authentification depuis cette adresse IP : la faire "
                     "autoriser pour la clé API auprès du support LiveConsent.",
                     403,
-                ) from exc
+                )
+                signaler_acces_refuse(precisee)
+                raise precisee from exc
+            if exc.status in STATUTS_ACCES_REFUSE:
+                signaler_acces_refuse(exc)
             raise
         corps = _objet(reponse, chemin)
         valeur = corps.get("authorization_token")

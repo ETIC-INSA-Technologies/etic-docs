@@ -551,6 +551,41 @@ ACTEURS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Gravité d'une erreur du journal des erreurs (`core/constants.py::NIVEAUX_ERREUR`).
+NIVEAUX_ERREUR: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "warning": "Avertissement",
+        "error": "Erreur",
+        "critical": "Critique",
+    }
+)
+
+#: Domaine fonctionnel d'une erreur (`core/constants.py::DOMAINES_ERREUR`).
+DOMAINES_ERREUR: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "signature": "Signature électronique",
+        "slack": "Slack",
+        "phasage": "Phasage",
+        "generation": "Documents",
+        "synchronisation": "Synchronisation HubSpot",
+        "authentification": "Connexion et droits",
+        "api": "Requêtes",
+        "systeme": "Système",
+    }
+)
+
+#: Service externe en cause dans une erreur (`core/constants.py::SERVICES_ERREUR`).
+SERVICES_ERREUR: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "hubspot": "HubSpot",
+        "google": "Google",
+        "slack": "Slack",
+        "signature": "Signature électronique",
+        "ia": "IA",
+        "etic_members": "ETIC Members",
+    }
+)
+
 
 def libelle(table: Mapping[str, str], valeur: str) -> str:
     """Libellé de `valeur`, ou la valeur elle-même si la table ne la connaît pas.
