@@ -53,7 +53,8 @@ rejouer referait payer la même analyse. Avant les en-têtes, le middleware
 SDK ne rejoue plus rien.
 
 **Journalisation (PHA-07, NFR-08).** Chaque appel écrit une ligne portant le modèle servi,
-la consommation de jetons et la durée de l'appel (`duree_ms`, la mesure de NFR-10) —
+la consommation de jetons et la durée de l'appel (`duree_ms`, la mesure de NFR-10) ; un échec,
+son code et, pour un refus, l'explication du fournisseur et l'identifiant de la requête —
 **jamais** le contenu du document, le contexte, le résultat ni la clé. La clé n'est ni
 journalisée ni mise en `repr` : elle ne sort de la base que par
 `services/parametres.py::cle_api_ia`, le temps d'un appel.
@@ -82,6 +83,7 @@ from app.core.logging import get_correlation_id
 from app.integrations.base import (
     STATUTS_ACCES_REFUSE,
     IntegrationError,
+    lire_enveloppe_erreur,
     max_retries_externe,
     signaler_acces_refuse,
 )
@@ -125,6 +127,9 @@ _TIMEOUT_CONNEXION_SECONDES: Final[float] = 5.0
 #: Plafond de la réponse, réflexion comprise. Une fiche d'extraction complète tient très en
 #: deçà ; ce plafond n'est là que pour borner une réponse aberrante.
 MAX_JETONS_REPONSE: Final[int] = 16_000
+
+#: Longueur gardée de l'explication d'un refus : de quoi la lire, pas de quoi remplir les logs.
+_LONGUEUR_MAX_EXPLICATION: Final[int] = 500
 
 #: Délai de lecture de la liste des modèles : une réponse courte, attendue par un écran.
 _DELAI_CATALOGUE_SECONDES: Final[float] = 10.0
@@ -225,6 +230,8 @@ class FournisseurIAClaude:
                     "correlation_id": get_correlation_id(),
                     "modele_demande": self.modele,
                     "code": exc.code,
+                    "explication": exc.message_amont,
+                    "request_id": exc.details.get("request_id"),
                     "duree_ms": duree_ms(debut),
                 },
             )
@@ -411,9 +418,18 @@ class FournisseurIAClaude:
         )
 
 
-def _panne(code: str, message: str, status: int | None = None) -> IntegrationError:
+def _panne(
+    code: str,
+    message: str,
+    status: int | None = None,
+    *,
+    details: dict[str, Any] | None = None,
+    message_amont: str | None = None,
+) -> IntegrationError:
     """Toute défaillance porte le nom du service (NFR-06, NFR-08)."""
-    return IntegrationError(NOM_FOURNISSEUR, code, message, status)
+    return IntegrationError(
+        NOM_FOURNISSEUR, code, message, status, details=details, message_amont=message_amont
+    )
 
 
 #: Ce que le SDK et son transport lèvent sur une défaillance — traduit par `_panne_sdk`.
@@ -446,8 +462,22 @@ def _traduire_sdk(exc: BaseException, *, delai: str) -> IntegrationError:
         # fournisseur la refuse. Un administrateur doit la vérifier, pas la saisir.
         return _panne("cle_api_invalide", "La clé API est refusée par le fournisseur.", 401)
     if isinstance(exc, anthropic.APIStatusError):
+        # `error.message` est la seule trace de **pourquoi** une requête est refusée (schéma
+        # trop complexe, document illisible, requête trop longue) : sans lui, tout `400` se
+        # ressemble. Le fournisseur y décrit la requête sans recopier le document : il peut
+        # être journalisé (NFR-05), tronqué.
+        _, message, _ = lire_enveloppe_erreur(exc.body, NOM_FOURNISSEUR)
+        explication = (message or "").strip()[:_LONGUEUR_MAX_EXPLICATION] or None
+        # Aucun code machine ne distingue un schéma refusé (trop complexe, trop d'unions ou de
+        # champs facultatifs) d'un document illisible : tous deux sont `invalid_request_error`.
+        # Le message, lui, nomme le schéma — et redéposer le PDF n'y changerait rien.
+        schema_refuse = exc.status_code == 400 and "schema" in (explication or "").lower()
         return _panne(
-            f"http_{exc.status_code}", f"Réponse {exc.status_code} du fournisseur.", exc.status_code
+            "schema_refuse" if schema_refuse else f"http_{exc.status_code}",
+            f"Réponse {exc.status_code} du fournisseur.",
+            exc.status_code,
+            details={"request_id": exc.request_id} if exc.request_id else None,
+            message_amont=explication,
         )
     return _panne("network_error", f"Erreur réseau vers le fournisseur : {type(exc).__name__}.")
 

@@ -12,7 +12,9 @@ Trois principes, tous issus de PHA-02 :
   manquant** dans `manques` (champ concerné et raison). Les feuilles extractibles sont donc
   *obligatoires et nullables* (`str | None` sans valeur par défaut) : le fournisseur doit
   émettre un `null` explicite, il ne peut pas se taire en omettant la clé. Des semaines ne
-  sont jamais converties en dates.
+  sont jamais converties en dates. Seule exception de forme, les textes libres facultatifs
+  (`TexteFacultatif`) : le fournisseur les voit comme de simples chaînes et écrit une chaîne
+  vide pour « absent », que la validation ramène à `None`.
 - **Le schéma est vérifié deux fois.** La sortie structurée du fournisseur garantit la
   *forme* (types, clés, énumérations) ; elle ne garantit **pas** les contraintes fines — le
   SDK Anthropic déplace `ge`, `min_length` et consorts dans la `description` du schéma JSON
@@ -37,7 +39,14 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    WithJsonSchema,
+    model_validator,
+)
 
 from app.schemas.etude_json import DateISO
 
@@ -49,6 +58,39 @@ from app.schemas.etude_json.v6 import (
     TypeClient,
     pourcentage_acompte_admis,
 )
+
+
+def _vide_en_none(valeur: Any) -> Any:
+    """Une chaîne vide ou blanche est un texte absent : `None`, comme un `null` explicite."""
+    if isinstance(valeur, str) and not valeur.strip():
+        return None
+    return valeur
+
+
+# Texte libre que le document peut ne pas donner : `None` en Python, chaîne côté IA.
+#
+# La sortie structurée du fournisseur borne le nombre de champs à type union (« texte ou
+# null ») d'une requête ; au-delà, l'API refuse le schéma entier (`400`). Les textes libres
+# sont les plus nombreux et les plus faciles à décrire autrement : le schéma envoyé les déclare
+# simples chaînes, la chaîne vide vaut absence, et la validation la ramène à `None`. Le modèle
+# Python, le JSON d'étude et les résultats conservés ne changent pas.
+TexteFacultatif = Annotated[
+    Annotated[str, Field(max_length=LONGUEUR_MAX_TEXTE)] | None,
+    BeforeValidator(_vide_en_none),
+    WithJsonSchema({"type": "string", "maxLength": LONGUEUR_MAX_TEXTE}),
+]
+TexteCourtFacultatif = Annotated[
+    Annotated[str, Field(max_length=LONGUEUR_MAX_COURTE)] | None,
+    BeforeValidator(_vide_en_none),
+    WithJsonSchema({"type": "string", "maxLength": LONGUEUR_MAX_COURTE}),
+]
+
+
+def _texte_absent_vide(description: str) -> Any:
+    """Le `Field` d'un `TexteFacultatif` : le fournisseur ne peut plus écrire `null`, sa
+    description lui dit comment dire « absent »."""
+    return Field(description=f"{description} Chaîne vide si le document ne le dit pas.")
+
 
 #: Chemin d'un manque et sa raison : assez long pour être lisible, assez court pour qu'une
 #: réponse verbeuse ne remplisse pas la base.
@@ -147,17 +189,12 @@ class ResultatExtraction(_Bloc):
 class SyntheseExtraite(_Bloc):
     """Synthèse de l'étude — pendant du bloc `synthese` du JSON d'étude."""
 
-    description: str | None = Field(
-        max_length=LONGUEUR_MAX_TEXTE,
-        description="Description courte de l'étude, telle que le document la présente.",
+    description: TexteFacultatif = _texte_absent_vide(
+        "Description courte de l'étude, telle que le document la présente."
     )
-    objectifs: str | None = Field(
-        max_length=LONGUEUR_MAX_TEXTE,
-        description="Objectifs de l'étude énoncés par le document.",
-    )
-    limites: str | None = Field(
-        max_length=LONGUEUR_MAX_TEXTE,
-        description="Limites et exclusions du périmètre énoncées par le document.",
+    objectifs: TexteFacultatif = _texte_absent_vide("Objectifs de l'étude énoncés par le document.")
+    limites: TexteFacultatif = _texte_absent_vide(
+        "Limites et exclusions du périmètre énoncées par le document."
     )
 
 
@@ -178,9 +215,8 @@ class PhaseExtraite(_Bloc):
         max_length=LONGUEUR_MAX_COURTE,
         description="Titre de la phase tel qu'il est écrit dans le document.",
     )
-    description: str | None = Field(
-        max_length=LONGUEUR_MAX_TEXTE,
-        description="Ce que le document décrit du contenu de la phase.",
+    description: TexteFacultatif = _texte_absent_vide(
+        "Ce que le document décrit du contenu de la phase."
     )
     #: Nombre de JEH de la phase, tous intervenants confondus.
     nb_jeh: int | None = Field(
@@ -271,19 +307,15 @@ class _ElementExtrait(_Bloc):
         max_length=LONGUEUR_MAX_COURTE,
         description="Nom tel qu'il est écrit dans le document.",
     )
-    fonctionnalites: str | None = Field(
-        max_length=LONGUEUR_MAX_TEXTE, description="Fonctionnalités décrites par le document."
+    fonctionnalites: TexteFacultatif = _texte_absent_vide(
+        "Fonctionnalités décrites par le document."
     )
-    utilisation: str | None = Field(
-        max_length=LONGUEUR_MAX_TEXTE, description="Usage prévu, décrit par le document."
+    utilisation: TexteFacultatif = _texte_absent_vide("Usage prévu, décrit par le document.")
+    ressources: TexteFacultatif = _texte_absent_vide(
+        "Ressources nécessaires, si le document les cite."
     )
-    ressources: str | None = Field(
-        max_length=LONGUEUR_MAX_TEXTE,
-        description="Ressources nécessaires, si le document les cite.",
-    )
-    format: str | None = Field(
-        max_length=LONGUEUR_MAX_COURTE,
-        description="Format de livraison, si le document le précise.",
+    format: TexteCourtFacultatif = _texte_absent_vide(
+        "Format de livraison, si le document le précise."
     )
 
 

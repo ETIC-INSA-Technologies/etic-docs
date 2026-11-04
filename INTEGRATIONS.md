@@ -1190,6 +1190,12 @@ validation Pydantic du backend (`app/schemas/extraction_phasage.py`), qui rejett
 `reponse_invalide`. C'est ce que PHA-02 demande : « garanti par la sortie structurée, **puis vérifié**
 par la validation Pydantic ».
 
+**Complexité du schéma.** L'API refuse en `400` un schéma de plus de 16 champs à type union (« type
+ou `null` ») ou de plus de 24 champs facultatifs. Les textes libres facultatifs partent donc en
+simples chaînes, la chaîne vide valant absence et redevenant `null` à la validation ; un test borne
+les deux comptes. Un `400` dont le message nomme le schéma sort en `schema_refuse`, pas en
+`http_400` : l'utilisateur n'est pas invité à redéposer un document qui n'y est pour rien.
+
 **Ce que ce tableau n'a pas prouvé — à constater en recette (cahier §13.4).** Il est lu dans la
 documentation et dans le SDK, et exercé contre un **double** du client : aucun test ne sort sur le
 réseau, donc aucun test ne dit ce que l'API répond. Quatre points attendent un appel réel — les
@@ -1286,7 +1292,9 @@ les blocs attendus.
 - **Indisponibilité** → `IntegrationError(service="claude", …)` → analyse à l'état `echouee`,
   relançable (NFR-06, PHA-03). Une réponse reçue mais rejetée (tronquée, refusée, hors schéma) sort
   en `ReponseRejeteeError`, qui porte modèle et consommation : l'appel est compté sur l'analyse et
-  journalisé (PHA-07). Chaque échec écrit une ligne `ia.analyse.echec` (modèle, code).
+  journalisé (PHA-07). Chaque échec écrit une ligne `ia.analyse.echec` (modèle, code) ; une réponse
+  HTTP en erreur y ajoute l'explication du fournisseur (`error.message`, tronqué) et l'identifiant
+  de la requête, à retrouver dans les logs de sa console.
 
 **À CONFIRMER — avant la mise en service du Lot 2** : les conditions de traitement des données du
 fournisseur (conservation, usage des contenus transmis), à vérifier et consigner ici (risque 14.11,

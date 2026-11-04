@@ -397,7 +397,9 @@ def _code_erreur_client(status: int) -> str:
     }.get(status, f"http_{status}")
 
 
-def _enveloppe_erreur(corps: Any, service: str) -> tuple[str | None, str | None, dict[str, Any]]:
+def lire_enveloppe_erreur(
+    corps: Any, service: str
+) -> tuple[str | None, str | None, dict[str, Any]]:
     """`(code, message, details)` de l'enveloppe `{"error": {…}}` d'un corps décodé (`_corps`),
     ou `(None, None, {})`.
 
@@ -479,7 +481,7 @@ async def _appel_unique(
 
     status = reponse.status_code
     if status in _STATUTS_REESSAYABLES or status >= 500:
-        code_amont, message_amont, details_amont = _enveloppe_erreur(_corps(reponse), service)
+        code_amont, message_amont, details_amont = lire_enveloppe_erreur(_corps(reponse), service)
         raise _ErreurReessayable(
             IntegrationError(
                 service,
@@ -495,7 +497,7 @@ async def _appel_unique(
         # 4xx métier : erreur de contrat (scope, champ inconnu, ressource absente). La rejouer
         # ne peut pas la corriger et masquerait le vrai défaut.
         corps = _corps(reponse)
-        code_amont, message_amont, details_amont = _enveloppe_erreur(corps, service)
+        code_amont, message_amont, details_amont = lire_enveloppe_erreur(corps, service)
         code = code_amont or _code_erreur_client(status)
         _journaliser(
             logging.WARNING,

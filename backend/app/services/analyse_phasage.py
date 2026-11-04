@@ -189,6 +189,9 @@ MESSAGES_ECHEC_IA: Final[Mapping[str, str]] = {
         "Le service d'analyse a refusé de traiter ce document. Vérifiez qu'il s'agit bien "
         "d'un phasage technique."
     ),
+    "schema_refuse": (
+        "Le service d'analyse refuse le format de fiche demandé : signalez-le à un administrateur."
+    ),
     "http_400": (
         "Le service d'analyse ne parvient pas à lire ce PDF : il est peut-être protégé, "
         "endommagé ou trop long. Déposez une version lisible du phasage."

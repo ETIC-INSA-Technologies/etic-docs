@@ -50,8 +50,9 @@ Un JEH (Journée Étude Homme) est l'unité de charge de travail employée par c
 il se compte en unités entières.
 
 RÈGLE ABSOLUE — n'écris que ce que le document écrit.
-- Tout champ dont la valeur n'est pas écrite dans le document reste nul, et fait l'objet d'une \
-entrée dans la liste des manques.
+- Tout champ dont la valeur n'est pas écrite dans le document reste nul — un texte, vide —, et \
+fait l'objet d'une entrée dans la liste des manques. Jamais de texte de remplacement \
+(« non précisé », « N/A »).
 - Tu ne déduis rien, tu ne complètes rien, tu ne calcules rien, tu ne « rends pas service » en \
 proposant une valeur plausible. Un champ manquant signalé vaut infiniment mieux qu'un champ \
 rempli par supposition : une personne relira ton résultat et corrigera le document, à condition \

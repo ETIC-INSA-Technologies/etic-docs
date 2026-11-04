@@ -23,6 +23,7 @@ import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+import anthropic
 import httpx2
 import pytest
 
@@ -86,9 +87,14 @@ class _Fournisseur:
             lambda: httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=flux)
         )
 
-    def echouer(self, status: int, code: str = "server_error") -> None:
+    def echouer(self, status: int, code: str = "server_error", message: str | None = None) -> None:
+        erreur = {"type": code} if message is None else {"type": code, "message": message}
         self.reponses.append(
-            lambda: httpx2.Response(status, json={"type": "error", "error": {"type": code}})
+            lambda: httpx2.Response(
+                status,
+                json={"type": "error", "error": erreur},
+                headers={"request-id": "req_test"},
+            )
         )
 
     def expirer(self) -> None:
@@ -408,6 +414,33 @@ async def test_pha02_le_schema_attendu_est_impose_au_fournisseur(
     }
 
 
+def test_pha02_le_schema_reste_sous_les_limites_de_la_sortie_structuree() -> None:
+    """La sortie structurée refuse en `400` un schéma de plus de 16 champs à type union ou de
+    plus de 24 champs facultatifs (documentation Anthropic, « Schema complexity limits »).
+
+    Les textes libres facultatifs partent en simples chaînes (`TexteFacultatif`) : sans eux,
+    le schéma en comptait 26, et toute analyse échouait.
+    """
+    schema = anthropic.transform_schema(ExtractionPhasage)
+    unions = facultatifs = 0
+    a_parcourir: list[Any] = [schema]
+    while a_parcourir:
+        noeud = a_parcourir.pop()
+        if isinstance(noeud, list):
+            a_parcourir.extend(noeud)
+            continue
+        if not isinstance(noeud, dict):
+            continue
+        requis = set(noeud.get("required", []))
+        for nom, propriete in noeud.get("properties", {}).items():
+            facultatifs += nom not in requis
+            unions += "anyOf" in propriete or isinstance(propriete.get("type"), list)
+        a_parcourir.extend(noeud.values())
+
+    assert unions <= 16
+    assert facultatifs <= 24
+
+
 async def test_pha02_le_modele_ecrit_les_manques_apres_la_fiche(
     fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
 ) -> None:
@@ -596,6 +629,41 @@ async def test_int09_une_cle_refusee_est_distinguee_d_une_cle_absente(
 
     assert capture.value.code == "cle_api_invalide"
     assert capture.value.status == 401
+
+
+async def test_un_refus_garde_l_explication_du_fournisseur(
+    fournisseur: FournisseurIAClaude,
+    claude_simule: _Fournisseur,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Un `400` sans son explication ne dit pas ce qu'il faut corriger : elle est journalisée
+    avec l'identifiant de la requête, à retrouver dans la console du fournisseur."""
+    claude_simule.echouer(400, "invalid_request_error", "The PDF specified was not valid.")
+
+    with (
+        caplog.at_level(logging.INFO, logger="app.integrations.ia.claude"),
+        pytest.raises(IntegrationError) as capture,
+    ):
+        await fournisseur.analyser(_demande())
+
+    assert capture.value.code == "http_400"
+    assert capture.value.message_amont == "The PDF specified was not valid."
+    (ligne,) = [r for r in caplog.records if r.getMessage() == "ia.analyse.echec"]
+    assert ligne.explication == "The PDF specified was not valid."
+    assert ligne.request_id == "req_test"
+
+
+async def test_un_schema_refuse_est_nomme(
+    fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
+) -> None:
+    """Un schéma refusé n'est pas un PDF illisible : redéposer le document n'y changerait rien."""
+    claude_simule.echouer(400, "invalid_request_error", "Schema is too complex for compilation.")
+
+    with pytest.raises(IntegrationError) as capture:
+        await fournisseur.analyser(_demande())
+
+    assert capture.value.code == "schema_refuse"
+    assert capture.value.status == 400
 
 
 async def test_un_modele_inconnu_est_nomme(claude_simule: _Fournisseur) -> None:
