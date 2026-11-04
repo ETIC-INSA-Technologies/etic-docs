@@ -14,8 +14,9 @@ class ParametreOut(BaseModel):
     """Un paramètre persisté. `valeur` est un JSON libre (scalaire ou objet).
 
     **Sauf un secret d'intégration** (clé API du fournisseur d'IA, ADM-04) : sa valeur porte
-    un chiffré, jamais sérialisé. L'API en rend `{"secret": true, "apercu": "sk-ant…"}` —
-    les premiers caractères, suivis de points, tels qu'ils s'affichent (NFR-02).
+    un chiffré, jamais sérialisé. L'API en rend `{"secret": true, "apercu":
+    "sk-ant-api03-1FL...ZwAA"}` — l'aperçu de la Console du fournisseur, tel qu'il s'affiche
+    (NFR-02).
     """
 
     model_config = ConfigDict(from_attributes=True)

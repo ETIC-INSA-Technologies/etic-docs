@@ -29,6 +29,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Final
@@ -40,18 +41,19 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.core.config import get_settings, lire_cle_chiffrement
 
-#: Nombre de premiers caractères d'un secret montrés dans son aperçu (NFR-02, ADM-04).
-#: Six suffisent à reconnaître le préfixe d'une clé (`sk-ant`) et à confirmer qu'on a bien
-#: enregistré une clé Claude ; la partie aléatoire, elle, vient bien après.
-LONGUEUR_APERCU: Final[int] = 6
+#: Caractères de la partie aléatoire montrés au début et à la fin de l'aperçu (NFR-02,
+#: ADM-04) : ceux que la Console du fournisseur d'IA affiche, pour reconnaître la clé d'un
+#: coup d'œil dans sa liste de clés.
+_DEBUT_APERCU: Final[int] = 3
+_FIN_APERCU: Final[int] = 4
 
-#: Longueur en deçà de laquelle un secret n'exhibe **aucun** caractère : sur une valeur
-#: courte, six caractères en découvriraient une part appréciable.
-_LONGUEUR_MIN_APERCU: Final[int] = 2 * LONGUEUR_APERCU
+#: Partie aléatoire en deçà de laquelle un secret n'exhibe **aucun** caractère : l'aperçu
+#: n'en montre jamais plus du quart (une clé du fournisseur en compte près de cent).
+_LONGUEUR_MIN_APERCU: Final[int] = 4 * (_DEBUT_APERCU + _FIN_APERCU)
 
-#: Points de suite de l'aperçu : la valeur servie est prête à afficher, la présentation n'a
-#: pas à la reconstruire.
-_SUITE_APERCU: Final[str] = "…"
+#: Points de suspension de l'aperçu, ceux de la Console. Ils ne figurent dans aucune clé :
+#: une valeur qui les porte est un aperçu renvoyé, jamais une clé saisie.
+SUITE_APERCU: Final[str] = "..."
 
 #: Champs de l'enveloppe d'un secret rangée dans une colonne JSON.
 CHAMP_CHIFFRE: Final[str] = "chiffre"
@@ -140,17 +142,32 @@ class Chiffreur:
 # --------------------------------------------------------------------------------------
 
 
-def apercu(clair: str) -> str:
-    """Premiers caractères d'un secret, suivis de points — tout ce qui peut en être montré."""
-    debut = clair[:LONGUEUR_APERCU] if len(clair) >= _LONGUEUR_MIN_APERCU else ""
-    return debut + _SUITE_APERCU
+def apercu(clair: str, *, prefixe_type: re.Pattern[str] | None = None) -> str:
+    """Tout ce qui peut être montré d'un secret : `sk-ant-api03-1FL...ZwAA`.
+
+    Le préfixe de type que reconnaît `prefixe_type` — commun à toutes les clés d'un
+    fournisseur, il ne distingue rien —, puis les trois premiers et les quatre derniers
+    caractères de la partie aléatoire.
+    """
+    prefixe = prefixe_type.match(clair) if prefixe_type else None
+    type_ = prefixe.group() if prefixe else ""
+    aleatoire = clair[len(type_) :]
+    if len(aleatoire) < _LONGUEUR_MIN_APERCU:
+        return SUITE_APERCU
+    return type_ + aleatoire[:_DEBUT_APERCU] + SUITE_APERCU + aleatoire[-_FIN_APERCU:]
 
 
-def enveloppe(clair: str, *, chiffreur: Chiffreur, lie_a: str) -> dict[str, str]:
+def enveloppe(
+    clair: str,
+    *,
+    chiffreur: Chiffreur,
+    lie_a: str,
+    prefixe_type: re.Pattern[str] | None = None,
+) -> dict[str, str]:
     """Secret prêt à être stocké : son chiffré, et l'aperçu qui sera le seul à s'afficher."""
     return {
         CHAMP_CHIFFRE: chiffreur.chiffrer(clair, lie_a=lie_a),
-        CHAMP_APERCU: apercu(clair),
+        CHAMP_APERCU: apercu(clair, prefixe_type=prefixe_type),
         CHAMP_CLE: identifiant_cle(),
     }
 
@@ -175,7 +192,7 @@ def vue_publique(valeur: Any) -> Any:
         return valeur
     return {
         CHAMP_SECRET: True,
-        CHAMP_APERCU: valeur.get(CHAMP_APERCU, _SUITE_APERCU),
+        CHAMP_APERCU: valeur.get(CHAMP_APERCU, SUITE_APERCU),
         CHAMP_LISIBLE: valeur.get(CHAMP_CLE) == identifiant_cle(),
     }
 

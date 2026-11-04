@@ -308,9 +308,11 @@ const FRAIS_GESTION = {
 };
 
 /** Ce que l'API renvoie d'un secret : jamais le clair, seulement l'aperçu (NFR-02). */
+const APERCU = "sk-ant-api03-1FL...ZwAA";
+
 const CLE_API = {
   cle: "ia.cle_api",
-  valeur: { secret: true, apercu: "sk-ant…" },
+  valeur: { secret: true, apercu: APERCU },
   updated_at: "2026-09-20T09:00:00Z",
 };
 
@@ -353,7 +355,7 @@ function simulerReglages(
         const cle = decodeURIComponent(url.split("/parametres/")[1] ?? "");
         const valeur = (JSON.parse(String(init.body)) as { valeur: unknown }).valeur;
         ecritures.push({ cle, valeur });
-        const servie = cle === CLE_API.cle ? { secret: true, apercu: "sk-ant…" } : valeur;
+        const servie = cle === CLE_API.cle ? { secret: true, apercu: APERCU } : valeur;
         const ligne = { cle, valeur: servie, updated_at: "2026-09-23T09:00:00Z" };
         const index = lignes.findIndex((existante) => existante.cle === cle);
         if (index === -1) lignes.push(ligne);
@@ -599,7 +601,7 @@ describe("clé API du fournisseur d'IA : écriture seule (ADM-04, NFR-02)", () =
     rendrePage(<ParametresPage />, "/parametres");
 
     expect(await screen.findByText("Clé enregistrée")).toBeDefined();
-    expect(screen.getByText("sk-ant…")).toBeDefined();
+    expect(screen.getByText(APERCU)).toBeDefined();
 
     const champ = (await screen.findByLabelText("Remplacer la clé API")) as HTMLInputElement;
     // Le champ part vide : il ne porte ni la clé (que l'API ne rend pas) ni son
@@ -617,7 +619,7 @@ describe("clé API du fournisseur d'IA : écriture seule (ADM-04, NFR-02)", () =
 
   it("montre une clé chiffrée avec une autre clé serveur comme à ressaisir", async () => {
     simulerReglages([
-      { ...CLE_API, valeur: { secret: true, apercu: "sk-ant…", lisible: false } },
+      { ...CLE_API, valeur: { secret: true, apercu: APERCU, lisible: false } },
       MODELE,
     ]);
     rendrePage(<ParametresPage />, "/parametres");

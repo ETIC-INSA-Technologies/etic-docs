@@ -566,6 +566,8 @@ def test_adm04_un_prix_du_jeh_ecrit_hors_api_est_ignore(db: Session) -> None:
 # --- Clé API du fournisseur d'IA : écriture seule et chiffrée (ADM-04, NFR-02, INT-09) ------
 
 _CLE_API = "sk-ant-api03-jeton-de-test-que-rien-ne-doit-restituer"
+#: Son aperçu, celui de la Console du fournisseur.
+_APERCU = "sk-ant-api03-jet...tuer"
 
 
 def _enregistrer_cle_api(client, entetes_manage, valeur: str = _CLE_API):
@@ -591,7 +593,7 @@ def test_nfr02_la_cle_api_n_est_jamais_restituee_en_clair(
     liste = client.get("/api/v1/parametres", headers=entetes_manage)
     servi = [ligne for ligne in liste.json() if ligne["cle"] == parametres.CLE_IA_CLE_API]
     assert [ecriture.json()["valeur"]] == [ligne["valeur"] for ligne in servi]
-    assert ecriture.json()["valeur"] == {"secret": True, "apercu": "sk-ant…", "lisible": True}
+    assert ecriture.json()["valeur"] == {"secret": True, "apercu": _APERCU, "lisible": True}
     assert _CLE_API not in ecriture.text
     assert _CLE_API not in liste.text
     # Ni en clair en base, ni lisible : la colonne ne porte qu'un chiffré (NFR-02).
@@ -609,8 +611,9 @@ def test_nfr04_la_valeur_d_un_secret_n_entre_pas_au_journal(
     À la rotation, ni la nouvelle valeur ni l'ancienne : l'entrée dit qu'elle a changé, qui
     l'a changée et quand, ce qui suffit à diagnostiquer un incident.
     """
+    remplacante = "sk-ant-api03-la-cle-qui-remplace-la-premiere"
     _enregistrer_cle_api(client, entetes_manage)
-    _enregistrer_cle_api(client, entetes_manage, "sk-ant-api03-la-cle-qui-remplace-la-premiere")
+    _enregistrer_cle_api(client, entetes_manage, remplacante)
 
     entrees = evenements_audit(db, action="parametre.modification")
     assert [entree.details["creation"] for entree in entrees] == [True, False]
@@ -618,29 +621,59 @@ def test_nfr04_la_valeur_d_un_secret_n_entre_pas_au_journal(
         assert entree.cible_id == parametres.CLE_IA_CLE_API
         assert entree.details["valeur_avant"] in (None, VALEUR_REDIGEE)
         assert entree.details["valeur_apres"] == VALEUR_REDIGEE
-    assert not base_contient("sk-ant-api03")
+    # Le préfixe de type est dans l'aperçu ; la partie aléatoire, hors de ses bords, nulle part.
+    assert not base_contient("on-de-test-que-rien-ne-doit-resti")
+    assert not base_contient("cle-qui-remplace-la-premi")
 
 
-def test_nfr02_l_apercu_ne_montre_que_les_premiers_caracteres(client, entetes_manage) -> None:
-    """« Le champ affiche ses premiers caractères suivis de points » : six, pas davantage —
-    de quoi reconnaître le préfixe d'une clé, rien de sa partie aléatoire."""
+def test_nfr02_l_apercu_est_celui_de_la_console_du_fournisseur(client, entetes_manage) -> None:
+    """L'aperçu est celui que la Console du fournisseur affiche dans sa liste de clés : le
+    préfixe de type, trois caractères de la partie aléatoire, des points, ses quatre derniers.
+    Le préfixe étant commun à toutes les clés, c'est le reste qui les distingue."""
     apercu = _enregistrer_cle_api(client, entetes_manage).json()["valeur"]["apercu"]
 
-    assert apercu == _CLE_API[:6] + "…"
-    assert len(apercu.rstrip("…")) == 6
+    assert apercu == _APERCU
+
+
+@pytest.mark.parametrize(
+    ("clair", "attendu"),
+    [
+        ("sk-ant-admin01-1FLabcdefghijklmnopqrstuvwxZwAA", "sk-ant-admin01-1FL...ZwAA"),
+        ("sk-ant-usr-1FLabcdefghijklmnopqrstuvwxZwAA", "sk-ant-usr-1FL...ZwAA"),
+        ("jeton-sans-prefixe-connu-assez-long", "jet...long"),
+        # Partie aléatoire trop courte, préfixe de type exclu : rien n'en est montré.
+        ("sk-ant-api03-encore-trop-courte-ici", "..."),
+    ],
+    ids=["admin", "usr", "sans_prefixe", "aleatoire_courte"],
+)
+def test_nfr02_l_apercu_saute_le_seul_prefixe_de_type(
+    client, entetes_manage, clair, attendu
+) -> None:
+    reponse = _enregistrer_cle_api(client, entetes_manage, clair)
+
+    assert reponse.json()["valeur"]["apercu"] == attendu
 
 
 def test_nfr02_un_secret_court_ne_devoile_aucun_caractere() -> None:
-    """Sur une valeur courte, six caractères en découvriraient une part appréciable : la
+    """Sur une valeur courte, sept caractères en découvriraient une part appréciable : la
     règle vaut pour tout secret à venir, pas seulement pour la clé du fournisseur d'IA."""
-    assert apercu("sk-court") == "…"
-    assert apercu(_CLE_API) == "sk-ant…"
+    assert apercu("sk-court") == "..."
+    assert apercu("x" * 27) == "..."
+    assert apercu("x" * 28) == "xxx...xxxx"
 
 
 @pytest.mark.parametrize(
     "valeur",
-    ["", "   ", "sk-court", 1, None, {"secret": True, "apercu": "sk-ant…"}],
-    ids=["vide", "blancs", "trop_courte", "entier", "null", "apercu_renvoye"],
+    [
+        "",
+        "   ",
+        "sk-court",
+        1,
+        None,
+        {"secret": True, "apercu": _APERCU},
+        _APERCU,
+    ],
+    ids=["vide", "blancs", "trop_courte", "entier", "null", "apercu_renvoye", "apercu_saisi"],
 )
 def test_nfr02_une_cle_api_inexploitable_est_refusee(
     client, entetes_manage, db: Session, valeur
@@ -723,7 +756,7 @@ def test_nfr02_une_cle_api_chiffree_avec_une_autre_cle_est_a_ressaisir(
 
     assert liste.status_code == 200, liste.text
     [servi] = [ligne for ligne in liste.json() if ligne["cle"] == parametres.CLE_IA_CLE_API]
-    assert servi["valeur"] == {"secret": True, "apercu": "sk-ant…", "lisible": False}
+    assert servi["valeur"] == {"secret": True, "apercu": _APERCU, "lisible": False}
 
 
 # --- Modèle du fournisseur d'IA (ADM-04, INT-09) --------------------------------------------

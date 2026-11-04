@@ -18,9 +18,9 @@ laisser croire à un réglage qui n'a pas l'effet attendu.
 
 Un **secret d'intégration** réglé par un administrateur (la clé API du fournisseur d'IA) est
 en **écriture seule** : chiffré au repos (`core/chiffrement.py`, NFR-02), il n'est jamais
-restitué en clair — ni par l'API, ni par le journal d'audit, ni par les logs. Seuls ses
-premiers caractères s'affichent. Son clair ne se relit que par son accesseur (`cle_api_ia`),
-pour l'appel sortant qui en a besoin.
+restitué en clair — ni par l'API, ni par le journal d'audit, ni par les logs. Seul son
+aperçu s'affiche, au format de la Console du fournisseur (`chiffrement.apercu`). Son clair
+ne se relit que par son accesseur (`cle_api_ia`), pour l'appel sortant qui en a besoin.
 """
 
 from __future__ import annotations
@@ -35,7 +35,13 @@ from sqlalchemy import not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal
-from app.core.chiffrement import Chiffreur, dechiffrer_enveloppe, enveloppe, est_enveloppe
+from app.core.chiffrement import (
+    SUITE_APERCU,
+    Chiffreur,
+    dechiffrer_enveloppe,
+    enveloppe,
+    est_enveloppe,
+)
 from app.core.constants import (
     DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
     DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
@@ -182,6 +188,12 @@ _CHIFFREUR: Final[Chiffreur] = Chiffreur(contexte=_CONTEXTE_SECRETS, prefixe="v1
 
 #: Clés dont la valeur est un secret : chiffrée à l'écriture, liée à sa clé, jamais restituée.
 _CLES_SECRETES: Final[frozenset[str]] = frozenset({CLE_IA_CLE_API})
+
+#: Préfixe de type d'un secret (`sk-ant-api03-`, `sk-ant-admin01-`…), gardé tel quel dans
+#: son aperçu, comme le fait la Console du fournisseur (`chiffrement.apercu`).
+_PREFIXES_TYPE: Final[dict[str, re.Pattern[str]]] = {
+    CLE_IA_CLE_API: re.compile(r"\Ask-ant-[a-z]+\d*-"),
+}
 
 #: Préfixes réservés → message du refus `400` opposé aux routes génériques. Rempli à l'import
 #: par chaque module propriétaire (`reserver_prefixe`), comme `_VALIDATEURS` l'est ici.
@@ -399,11 +411,14 @@ def _valider_cle_api(cle: str, valeur: Any) -> None:
     """Une clé API est une chaîne, jamais l'aperçu que l'écran vient d'afficher.
 
     Le champ étant en écriture seule, l'écran renvoie un aperçu là où il afficherait une
-    valeur : l'accepter effacerait la clé enregistrée par sa propre représentation. Le refus
-    ne cite **jamais** la valeur soumise, qui finirait dans les `details` de la réponse.
+    valeur : l'accepter effacerait la clé enregistrée par sa propre représentation. Ses points
+    de suspension, qu'aucune clé ne porte, le trahissent. Le refus ne cite **jamais** la
+    valeur soumise, qui finirait dans les `details` de la réponse.
     """
-    if not isinstance(valeur, str) or not (
-        _LONGUEUR_MIN_CLE_API <= len(valeur.strip()) <= _LONGUEUR_MAX_CLE_API
+    if (
+        not isinstance(valeur, str)
+        or not (_LONGUEUR_MIN_CLE_API <= len(valeur.strip()) <= _LONGUEUR_MAX_CLE_API)
+        or SUITE_APERCU in valeur
     ):
         raise champ_refuse(
             "valeur",
@@ -826,7 +841,12 @@ def _valeur_a_stocker(cle: str, valeur: Any) -> Any:
     if validateur is not None:
         validateur(cle, valeur)
     if cle in _CLES_SECRETES:
-        return enveloppe(str(valeur).strip(), chiffreur=_CHIFFREUR, lie_a=cle)
+        return enveloppe(
+            str(valeur).strip(),
+            chiffreur=_CHIFFREUR,
+            lie_a=cle,
+            prefixe_type=_PREFIXES_TYPE.get(cle),
+        )
     return valeur
 
 

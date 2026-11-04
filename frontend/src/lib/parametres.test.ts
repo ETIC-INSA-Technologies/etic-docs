@@ -144,21 +144,23 @@ describe("signature électronique et alertes Slack", () => {
   });
 });
 
+const APERCU = "sk-ant-api03-1FL...ZwAA";
+
 describe("clé API et modèle du fournisseur d'IA (ADM-04)", () => {
   it("ne voit un secret que dans la forme servie par l'API", () => {
-    expect(apercuSecret({ secret: true, apercu: "sk-ant…" })).toBe("sk-ant…");
+    expect(apercuSecret({ secret: true, apercu: APERCU })).toBe(APERCU);
     // Enregistré mais sans aperçu exploitable : rien à montrer, et surtout
     // rien à inventer.
     expect(apercuSecret({ secret: true })).toBeNull();
-    for (const valeur of [null, "sk-ant-123", 12, ["secret"], { apercu: "sk-ant…" }]) {
+    for (const valeur of [null, "sk-ant-123", 12, ["secret"], { apercu: APERCU }]) {
       expect(apercuSecret(valeur)).toBeNull();
     }
   });
 
   it("ne voit un secret à ressaisir que si l'API le dit illisible", () => {
-    expect(secretARessaisir({ secret: true, apercu: "sk-ant…", lisible: false })).toBe(true);
-    expect(secretARessaisir({ secret: true, apercu: "sk-ant…", lisible: true })).toBe(false);
-    expect(secretARessaisir({ secret: true, apercu: "sk-ant…" })).toBe(false);
+    expect(secretARessaisir({ secret: true, apercu: APERCU, lisible: false })).toBe(true);
+    expect(secretARessaisir({ secret: true, apercu: APERCU, lisible: true })).toBe(false);
+    expect(secretARessaisir({ secret: true, apercu: APERCU })).toBe(false);
     expect(secretARessaisir({ lisible: false })).toBe(false);
     expect(secretARessaisir(null)).toBe(false);
   });
@@ -167,6 +169,7 @@ describe("clé API et modèle du fournisseur d'IA (ADM-04)", () => {
     expect(cleApiValide("sk-ant-")).toBe(false);
     expect(cleApiValide(` ${"sk-ant-api03".padEnd(40, "x")} `)).toBe(true);
     expect(cleApiValide("x".repeat(501))).toBe(false);
+    expect(cleApiValide(APERCU.padEnd(40, "x"))).toBe(false);
   });
 
   it("refuse ce que le serveur refuse comme modèle", () => {

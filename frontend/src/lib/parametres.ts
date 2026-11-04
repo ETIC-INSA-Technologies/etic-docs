@@ -137,7 +137,7 @@ export function canalSlackValide(texte: string): boolean {
  * Aperçu d'un secret servi par l'API, ou `null` si la valeur n'en est pas un.
  *
  * Un secret d'intégration n'est jamais renvoyé en clair (NFR-02) : sa valeur
- * arrive sous la forme `{"secret": true, "apercu": "sk-ant…"}`. Le contrat
+ * arrive sous la forme `{"secret": true, "apercu": "sk-ant-api03-1FL...ZwAA"}`. Le contrat
  * généré type `valeur` en `unknown` — cette forme se reconnaît donc à
  * l'exécution, et l'aperçu est la SEULE chose qui puisse s'afficher.
  */
@@ -188,11 +188,18 @@ export function adressePresidentDepuisValeur(valeur: unknown): AdressePresident 
 export const LONGUEUR_MIN_CLE_API = 16;
 export const LONGUEUR_MAX_CLE_API = 500;
 
+/** Points de suspension d'un aperçu, copiés de `SUITE_APERCU` : aucune clé ne les porte. */
+const SUITE_APERCU = "...";
+
 /** Vrai si le serveur acceptera cette clé API — longueur mesurée sans les espaces
- *  de bord, qu'il retire lui aussi avant de chiffrer. */
+ *  de bord, qu'il retire lui aussi avant de chiffrer ; jamais un aperçu recopié. */
 export function cleApiValide(texte: string): boolean {
   const saisie = texte.trim();
-  return saisie.length >= LONGUEUR_MIN_CLE_API && saisie.length <= LONGUEUR_MAX_CLE_API;
+  return (
+    saisie.length >= LONGUEUR_MIN_CLE_API &&
+    saisie.length <= LONGUEUR_MAX_CLE_API &&
+    !saisie.includes(SUITE_APERCU)
+  );
 }
 
 /** Copie de `_MOTIF_MODELE_IA` : identifiant de modèle, sans espace (`claude-opus-5`). */
