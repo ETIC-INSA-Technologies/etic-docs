@@ -56,6 +56,7 @@ from app.core.constants import (
     INCOHERENCE_TYPE_CONTRADICTOIRE,
 )
 from app.core.horloge import en_utc
+from app.core.logging import HORS_JOURNAL_ERREURS
 from app.models import Etude, Incoherence
 from app.schemas.etude import IncoherencePrevue
 from app.schemas.incoherence import IncoherenceOut
@@ -294,6 +295,9 @@ def _ouvrir(
             "nature": constat.nature,
             "hubspot_deal_id": hubspot_deal_id,
             "etude_id": constat.etude_id,
+            # Un état des données, traité et levé depuis sa page, pas un incident à marquer
+            # traité une seconde fois dans le journal des erreurs.
+            HORS_JOURNAL_ERREURS: True,
         },
     )
     return incoherence

@@ -38,6 +38,7 @@ from app.core.constants import (
     ValiditeIntervenant,
 )
 from app.core.errors import CODE_NOT_FOUND, AppError, not_found
+from app.core.logging import HORS_JOURNAL_ERREURS
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import (
     CLE_TYPE_CONTRAT_PORTAIL,
@@ -655,7 +656,8 @@ async def verifier_transactions(
     if introuvables:
         logger.warning(
             "études dont la transaction HubSpot est introuvable",
-            extra={"nb_etudes": introuvables},
+            # Chacune est une incohérence `transaction_introuvable`, traitée depuis sa page.
+            extra={"nb_etudes": introuvables, HORS_JOURNAL_ERREURS: True},
         )
     return BilanVerification(
         etudes_verifiees=len(resultats),

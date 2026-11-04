@@ -34,7 +34,7 @@ from app.integrations.base import (
 )
 from app.models import Erreur
 from app.schemas import erreur as schemas_erreur
-from app.services import journal_erreurs
+from app.services import incoherences, journal_erreurs
 from app.services.journal_erreurs import (
     JournalErreurs,
     domaine_du_logger,
@@ -122,6 +122,28 @@ def test_une_exception_donne_son_service_son_code_et_sa_trace(
     assert erreur.code == "erreur_drive"
     assert erreur.trace is not None
     assert "IntegrationError" in erreur.trace
+
+
+def test_une_incoherence_detectee_n_y_entre_pas(
+    journal: JournalErreurs, db: Session, make_etude
+) -> None:
+    """Elle se traite et se lève depuis sa page : pas une seconde fois dans le journal."""
+    etude = make_etude(numero="0421")
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=incoherences.NATURES_ETUDE_EXISTANTE,
+        constats=[
+            incoherences.Constat(
+                nature="numero_divergent",
+                etude_id=etude.id,
+                details={"numero_en_base": etude.numero, "numero_derive": "0999"},
+            )
+        ],
+    )
+    db.commit()
+
+    assert journal.vider() == 0
 
 
 def test_ce_que_le_journal_ecrit_de_lui_meme_n_y_entre_pas(

@@ -354,7 +354,8 @@ l'écrit dans sa propre session et purge le journal. Message, `extra` et trace y
 masquage que la ligne JSON (`contexte_masque`, `trace_masquee`, qui formate la trace une fois
 pour les deux). Ni ce que le journal écrit de lui-même ni ce qui se journalise dans son fil n'y
 entre, ni une ligne dont l'`extra` porte `HORS_JOURNAL_ERREURS` (`core/logging.py`) : elle reste
-dans les logs du conteneur. **Un incident, une ligne, inscrite par qui le traite** : les échecs
+dans les logs du conteneur — ainsi d'une incohérence détectée (`services/incoherences.py`), qui se
+traite et se lève depuis sa page. **Un incident, une ligne, inscrite par qui le traite** : les échecs
 que journalisent les clients d'`integrations/` (tentatives, refus, échec final) en restent
 exclus — un `404` attendu, un refus que l'appelant guérit ne sont pas des incidents. L'appelant
 inscrit l'échec avec son contexte (service et code dans l'`extra`), ou le laisse remonter : le
