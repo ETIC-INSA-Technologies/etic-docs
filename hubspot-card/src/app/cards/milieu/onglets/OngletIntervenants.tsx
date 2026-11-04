@@ -1,7 +1,8 @@
 /**
  * Onglet « Intervenants » de la carte d'étude (HUB-03, HUB-09, HUB-12) : un tableau des
  * intervenants de l'étude — fiche contact, JEH, taux de rétribution, documents — avec, sur chaque
- * ligne, la génération de son document (le RM, type imposé quand il est seul).
+ * ligne, un menu « … » qui ouvre la génération de son document (le RM, type imposé quand il est
+ * seul).
  *
  * Les taux se règlent **en place** (GEN-08, HUB-12) : une colonne pré-remplie, un pas de 1 %, un
  * seul « Enregistrer les taux » pour les taux modifiés. Ils sont lus à l'affichage de l'onglet
@@ -49,7 +50,7 @@ import type {
 } from '../../hooks/useRetribution.ts';
 import { AlerteExport } from '../Communs.tsx';
 import { DocumentsCompacts } from '../documents/TableauDocuments.tsx';
-import { BoutonNouveauDocument } from '../generation/FenetreUnique.tsx';
+import { MenuNouveauDocument } from '../generation/FenetreUnique.tsx';
 
 const SANS_INTERVENANT =
   'Aucun intervenant sur cette étude. Associez-les à la transaction dans ' +
@@ -60,7 +61,11 @@ const SANS_INTERVENANT =
  * et ses flèches en prennent l'essentiel. Elle n'est tenue que si aucune colonne n'est en `max` :
  * une colonne à 100 % ramène les autres à leur minimum, qui coupait `55`.
  */
-const LARGEUR_TAUX = 120;
+const LARGEUR_TAUX = 140;
+
+/** Largeurs fixes des colonnes Validité et JEH : en `min`, elles prenaient l'espace en trop. */
+const LARGEUR_VALIDITE = 100;
+const LARGEUR_JEH = 48;
 
 interface ProprietesOngletIntervenants {
   intervenants: IntervenantCarte[];
@@ -221,8 +226,8 @@ export function OngletIntervenants({
         <TableHead>
           <TableRow>
             <TableHeader width="min">Intervenant</TableHeader>
-            <TableHeader width="min">Validité</TableHeader>
-            <TableHeader width="min">JEH</TableHeader>
+            <TableHeader width={LARGEUR_VALIDITE}>Validité</TableHeader>
+            <TableHeader width={LARGEUR_JEH}>JEH</TableHeader>
             {reglage ? (
               <TableHeader width={LARGEUR_TAUX}>Taux (%)</TableHeader>
             ) : null}
@@ -246,7 +251,7 @@ export function OngletIntervenants({
                     {nom}
                   </Link>
                 </TableCell>
-                <TableCell width="min">
+                <TableCell width={LARGEUR_VALIDITE}>
                   {/* HubSpot muet : rien plutôt qu'une validité devinée. */}
                   {intervenant.validite !== null ? (
                     <StatusTag
@@ -257,9 +262,10 @@ export function OngletIntervenants({
                     </StatusTag>
                   ) : null}
                 </TableCell>
-                <TableCell width="min">
-                  {/* Pas de JEH connus : un zéro se lirait comme une répartition nulle. */}
-                  <Text>
+                <TableCell width={LARGEUR_JEH}>
+                  {/* Pas de JEH connus : un zéro se lirait comme une répartition nulle. En ligne :
+                      un paragraphe garde sa marge basse et remonte au-dessus des autres cellules. */}
+                  <Text inline>
                     {intervenant.nb_jeh === null ? '—' : intervenant.nb_jeh}
                   </Text>
                 </TableCell>
@@ -276,7 +282,7 @@ export function OngletIntervenants({
                 </TableCell>
                 {types.length > 0 ? (
                   <TableCell width="min">
-                    <BoutonNouveauDocument
+                    <MenuNouveauDocument
                       types={types}
                       testId={`nouveau-intervenant-${id}`}
                       cible={{

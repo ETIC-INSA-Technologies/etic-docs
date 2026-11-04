@@ -739,7 +739,7 @@ describe('carte d’étude', () => {
       rendu.maybeFindByTestId(LoadingButton, 'enregistrer-taux'),
     ).toBeNull();
     expect(
-      rendu.maybeFindByTestId(Button, 'nouveau-intervenant-101'),
+      rendu.maybeFindByTestId(Dropdown.ButtonItem, 'nouveau-intervenant-101'),
     ).toBeNull();
     expect(lireRetribution).not.toHaveBeenCalled();
   });
@@ -1075,9 +1075,9 @@ describe('fenêtre de génération unique', () => {
     expect(rendu.findByTestId(Button, 'nouveau-document-etude').text).toBe(
       'Nouveau document',
     );
-    expect(rendu.findByTestId(Button, 'nouveau-intervenant-101').text).toBe(
-      'Nouveau RM',
-    );
+    expect(
+      rendu.findByTestId(Dropdown.ButtonItem, 'nouveau-intervenant-101').text,
+    ).toBe('Nouveau RM');
 
     rendu.find(Modal, { id: ID_FENETRE_ALICE }).trigger('onOpen');
 
@@ -1183,6 +1183,16 @@ describe('erreurs dans l’onglet de l’action', () => {
 
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'intervenants');
+    // Le document s'y nomme par son seul code, qui porte le lien Drive.
+    expect(
+      onglet(rendu, 'intervenants').find(Link, avecTexte('RM')),
+    ).toBeTruthy();
+    expect(
+      onglet(rendu, 'intervenants').maybeFind(
+        Link,
+        avecTexte('3732_RM_Martin.docx'),
+      ),
+    ).toBeNull();
     onglet(rendu, 'intervenants')
       .find(LoadingButton, avecTexte('Exporter'))
       .trigger('onClick');

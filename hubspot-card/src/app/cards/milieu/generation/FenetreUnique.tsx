@@ -13,7 +13,7 @@
  * ce réglage y est offert : une incohérence qui ne ferme que les écritures en place le retire.
  */
 
-import { Button, useExtensionActions } from '@hubspot/ui-extensions';
+import { Button, Dropdown, useExtensionActions } from '@hubspot/ui-extensions';
 import {
   createContext,
   useCallback,
@@ -226,5 +226,31 @@ export function BoutonNouveauDocument({
     >
       {libelleNouveau(types)}
     </Button>
+  );
+}
+
+/** La même génération, en entrée d'un menu « … » de ligne : rien sans type à proposer. */
+export function MenuNouveauDocument({
+  types,
+  cible,
+  testId,
+}: {
+  types: TypeGenerable[];
+  cible: BaseCible;
+  testId?: string;
+}) {
+  const fenetrePour = useFenetreGeneration();
+  if (types.length === 0) {
+    return null;
+  }
+  return (
+    <Dropdown buttonText="…" buttonSize="xs" variant="transparent">
+      <Dropdown.ButtonItem
+        testId={testId}
+        overlay={fenetrePour(cibleDepuisTypes(cible, types))}
+      >
+        {libelleNouveau(types)}
+      </Dropdown.ButtonItem>
+    </Dropdown>
   );
 }

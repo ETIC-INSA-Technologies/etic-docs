@@ -6,7 +6,7 @@
  * statut, le suivi de la signature électronique (SIG-09).
  *
  * Les mêmes cellules servent aux documents d'un intervenant, en lignes compactes dans la colonne
- * Documents de son tableau (`DocumentsCompacts`) ; le statut, le lien Drive et celui du PDF sont
+ * Documents de son tableau (`DocumentsCompacts`), où le code du type porte le lien Drive ; le statut, le lien Drive et celui du PDF sont
  * ceux de l'aperçu de la barre latérale (`components/CellulesDocument.tsx`, `LienPdf.tsx`).
  *
  * Ce qu'un document propose, le serveur le décide : seul un document `genere` s'exporte (GEN-05),
@@ -214,10 +214,30 @@ export function MenuDocument({ document }: ProprietesDocument) {
   );
 }
 
-/** Le code affiché, précédé de « ↳ » pour un avenant rangé sous son origine. */
-function CodeDocument({ ligne }: { ligne: LigneDocument<DocumentCarte> }) {
+/**
+ * Le code affiché, précédé de « ↳ » pour un avenant rangé sous son origine ; avec `lien`, le
+ * code porte le lien Drive du document.
+ */
+function CodeDocument({
+  ligne,
+  lien = false,
+}: {
+  ligne: LigneDocument<DocumentCarte>;
+  lien?: boolean;
+}) {
   const code = codeAffiche(ligne.document);
-  return <Text>{ligne.sousSonOrigine ? `↳ ${code}` : code}</Text>;
+  if (!lien) {
+    return <Text>{ligne.sousSonOrigine ? `↳ ${code}` : code}</Text>;
+  }
+  const lienCode = <LienDocument document={ligne.document} texte={code} />;
+  return ligne.sousSonOrigine ? (
+    <Flex direction="row" gap="extra-small" align="center">
+      <Text inline>↳</Text>
+      {lienCode}
+    </Flex>
+  ) : (
+    lienCode
+  );
 }
 
 interface ProprietesTableauDocuments {
@@ -303,11 +323,8 @@ export function DocumentsCompacts({
           align="center"
           wrap="wrap"
         >
-          <CodeDocument ligne={ligne} />
-          <LienDocument
-            document={ligne.document}
-            texte={ligne.document.nom_fichier}
-          />
+          {/* Le code seul, en lien vers le Drive : le nom du fichier élargissait la colonne. */}
+          <CodeDocument ligne={ligne} lien />
           <StatutEtSignature document={ligne.document} />
           <CellulePdf document={ligne.document} />
           <MenuDocument document={ligne.document} />
