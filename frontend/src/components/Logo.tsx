@@ -1,5 +1,5 @@
 import logoEtic from "../assets/etic-logo.svg";
-import logoEticDocs from "../assets/etic-docs-clair.svg";
+import logoEticDocs from "../assets/etic-docs.svg";
 
 /**
  * Marques affichées par l'admin — POINT UNIQUE d'emploi des logos.
@@ -10,8 +10,8 @@ import logoEticDocs from "../assets/etic-docs-clair.svg";
  *   • `LogoEticDocs` — le logo de l'application, partout où c'est ETIC Docs lui-même
  *     qui parle (colonne de navigation, page de profil).
  *
- * L'onglet du navigateur, lui, porte la variante SOMBRE : `public/favicon.svg` est une
- * copie à l'identique d'`assets/etic-docs-sombre.svg` — un second fichier est inévitable,
+ * L'onglet du navigateur porte le même logo : `public/favicon.svg` est une copie à
+ * l'identique d'`assets/etic-docs.svg` — un second fichier est inévitable,
  * `index.html` le référençant en dur avant le bundle, donc hors de portée d'un import.
  * Retoucher le logo oblige à modifier les deux.
  *
@@ -22,9 +22,6 @@ import logoEticDocs from "../assets/etic-docs-clair.svg";
  *
  * Les deux logos sont DÉCORATIFS (`alt=""`) : un libellé textuel les accompagne
  * partout, et un `alt` le répéterait aux lecteurs d'écran.
- *
- * La variante sombre ne sert QUE de favicon : l'interface est en thème clair (CHA-01,
- * aucun `prefers-color-scheme` dans le front) et n'a donc pas d'emploi pour elle.
  */
 
 interface ProprietesLogo {

@@ -790,10 +790,11 @@ en **data router** (`createBrowserRouter`).
   leur dessin, pas au thème.
 - **Marques** : `components/Logo.tsx` est le point unique d'emploi des logos. `LogoEtic` (le logo
   de l'association) n'apparaît que sur l'écran de connexion, avant d'entrer dans l'outil ;
-  `LogoEticDocs` partout où c'est l'application qui parle. L'onglet du navigateur porte la variante
-  **sombre** : `public/favicon.svg` est une copie à l'identique d'`assets/etic-docs-sombre.svg` —
-  `index.html` le référence en dur avant le bundle, hors de portée d'un import. Retoucher le logo,
-  c'est donc toucher aux **deux** fichiers. La variante sombre ne sert **que** de favicon.
+  `LogoEticDocs` partout où c'est l'application qui parle. L'onglet du navigateur porte le même
+  logo : `public/favicon.svg` est une copie à l'identique d'`assets/etic-docs.svg` — `index.html`
+  le référence en dur avant le bundle, hors de portée d'un import. Le logo de l'app HubSpot,
+  `hubspot-card/src/app/logo-etic-docs.png`, en est le rendu 512 × 512 (HubSpot refuse le SVG).
+  Retoucher le logo, c'est donc toucher aux **trois** fichiers.
 - **Cadrage : aucune marge dans le fichier.** Un `viewBox` épouse son dessin, la taille se règle
   en CSS. Les logos ETIC Docs sont mis au carré (l'onglet, les favoris et les tuiles d'écran
   d'accueil en ont besoin), le logo ETIC, en paysage, cadré au plus près. Les dimensions
