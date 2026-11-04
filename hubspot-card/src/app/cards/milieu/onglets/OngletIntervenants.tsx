@@ -16,13 +16,13 @@
 
 import {
   Alert,
+  AutoGrid,
   Button,
   Flex,
   Link,
   LoadingButton,
   LoadingSpinner,
   NumberInput,
-  StatusTag,
   Table,
   TableBody,
   TableCell,
@@ -38,6 +38,7 @@ import {
   type CanalSlack,
   type IntervenantCarte,
 } from '../../api/types.ts';
+import { Pastille } from '../../components/CellulesDocument.tsx';
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
 import { lienFicheContact } from '../../config.ts';
@@ -57,14 +58,19 @@ const SANS_INTERVENANT =
   'HubSpot, puis rafraîchissez la synchro.';
 
 /**
- * Largeur de la colonne des taux, en pixels : le champ remplit sa cellule. Elle n'est tenue que si
- * aucune colonne n'est en `max` : une colonne à 100 % ramène les autres à leur minimum, qui
- * coupait `55`.
+ * Largeur de la colonne des taux, en pixels. Elle n'est tenue que si aucune colonne n'est en
+ * `max` : une colonne à 100 % ramène les autres à leur minimum.
  */
 const LARGEUR_TAUX = 90;
 
-/** Largeurs fixes des colonnes Validité et JEH : en `min`, elles prenaient l'espace en trop. */
-const LARGEUR_VALIDITE = 100;
+/**
+ * Largeur du champ du taux, de quoi lire `100` : sans largeur imposée, le `NumberInput` se réduit
+ * à son minimum et ne montre que le premier chiffre de `55`. Le SDK ne lui en donne pas ; une
+ * grille à colonne fixe la lui impose.
+ */
+const LARGEUR_CHAMP_TAUX = 64;
+
+/** Largeur fixe de la colonne JEH : en `min`, elle prenait l'espace en trop. */
 const LARGEUR_JEH = 48;
 
 interface ProprietesOngletIntervenants {
@@ -158,26 +164,28 @@ function CelluleTaux({
   }
   return (
     // Un champ simple : les flèches d'un `StepperInput` masquaient la valeur dans la colonne.
-    <NumberInput
-      // L'en-tête de colonne nomme le champ ; la ligne, l'intervenant.
-      label=""
-      name={`taux-${ligne.hubspot_contact_id}`}
-      testId={`taux-${ligne.hubspot_contact_id}`}
-      value={ligne.valeur ?? undefined}
-      min={0}
-      max={100}
-      precision={0}
-      readOnly={retribution.actionEnCours !== null}
-      // `onChange` n'arrive qu'à la sortie du champ : sans `onInput`, « Enregistrer les taux »
-      // resterait grisé au premier clic qui suit la frappe. La valeur en cours de frappe peut
-      // être incomplète (d'où sa dépréciation) : `reglerTaux` la borne et ignore un champ vide.
-      onInput={(valeur) => {
-        retribution.reglerTaux(ligne.hubspot_contact_id, valeur);
-      }}
-      onChange={(valeur) => {
-        retribution.reglerTaux(ligne.hubspot_contact_id, valeur);
-      }}
-    />
+    <AutoGrid columnWidth={LARGEUR_CHAMP_TAUX}>
+      <NumberInput
+        // L'en-tête de colonne nomme le champ ; la ligne, l'intervenant.
+        label=""
+        name={`taux-${ligne.hubspot_contact_id}`}
+        testId={`taux-${ligne.hubspot_contact_id}`}
+        value={ligne.valeur ?? undefined}
+        min={0}
+        max={100}
+        precision={0}
+        readOnly={retribution.actionEnCours !== null}
+        // `onChange` n'arrive qu'à la sortie du champ : sans `onInput`, « Enregistrer les taux »
+        // resterait grisé au premier clic qui suit la frappe. La valeur en cours de frappe peut
+        // être incomplète (d'où sa dépréciation) : `reglerTaux` la borne et ignore un champ vide.
+        onInput={(valeur) => {
+          retribution.reglerTaux(ligne.hubspot_contact_id, valeur);
+        }}
+        onChange={(valeur) => {
+          retribution.reglerTaux(ligne.hubspot_contact_id, valeur);
+        }}
+      />
+    </AutoGrid>
   );
 }
 
@@ -232,7 +240,6 @@ export function OngletIntervenants({
         <TableHead>
           <TableRow>
             <TableHeader width="min">Intervenant</TableHeader>
-            <TableHeader width={LARGEUR_VALIDITE}>Validité</TableHeader>
             <TableHeader width={LARGEUR_JEH}>JEH</TableHeader>
             {reglage ? (
               <TableHeader width={LARGEUR_TAUX}>Taux (%)</TableHeader>
@@ -245,28 +252,22 @@ export function OngletIntervenants({
           {intervenants.map((intervenant) => {
             const id = intervenant.hubspot_contact_id;
             const nom = nomIntervenant(intervenant.nom, id);
+            const fiche = lienFicheContact(portalId, id);
             return (
               <TableRow key={id}>
                 <TableCell width="min">
-                  <Link
-                    href={{
-                      url: lienFicheContact(portalId, id),
-                      external: true,
-                    }}
-                  >
-                    {nom}
-                  </Link>
-                </TableCell>
-                <TableCell width={LARGEUR_VALIDITE}>
-                  {/* HubSpot muet : rien plutôt qu'une validité devinée. */}
-                  {intervenant.validite !== null ? (
-                    <StatusTag
-                      variant={varianteValidite(intervenant.validite)}
-                      hollow
-                    >
-                      {intervenant.validite_libelle}
-                    </StatusTag>
-                  ) : null}
+                  <Flex direction="row" align="center" gap="extra-small">
+                    <Link href={{ url: fiche, external: true }}>{nom}</Link>
+                    {/* Sa validité en pastille, le libellé en infobulle. HubSpot muet : rien
+                        plutôt qu'une validité devinée. */}
+                    {intervenant.validite !== null ? (
+                      <Pastille
+                        lien={fiche}
+                        variante={varianteValidite(intervenant.validite)}
+                        infobulle={`Validité : ${intervenant.validite_libelle ?? ''}`}
+                      />
+                    ) : null}
+                  </Flex>
                 </TableCell>
                 <TableCell width={LARGEUR_JEH}>
                   {/* Pas de JEH connus : un zéro se lirait comme une répartition nulle. En ligne :

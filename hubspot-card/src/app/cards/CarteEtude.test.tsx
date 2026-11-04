@@ -980,13 +980,23 @@ it('affiche la validité de chaque intervenant, rien si HubSpot n’a pas répon
   const rendu = await rendreEtude();
   choisirOnglet(rendu, 'intervenants');
 
-  await rendu.waitFor(() => rendu.find(StatusTag, avecTexte('Invalide')));
-  expect(rendu.find(StatusTag, avecTexte('Invalide')).props.variant).toBe(
-    'danger',
+  // Une pastille seule à côté du nom, le libellé en infobulle.
+  await rendu.waitFor(() =>
+    onglet(rendu, 'intervenants').find(
+      Tooltip,
+      avecTexte('Validité : Invalide'),
+    ),
   );
-  expect(rendu.findAll(StatusTag).map((etiquette) => etiquette.text)).toEqual([
-    'Invalide',
-  ]);
+  expect(
+    onglet(rendu, 'intervenants')
+      .findAll(StatusTag)
+      .map((etiquette) => [etiquette.props.variant, etiquette.text]),
+  ).toEqual([['danger', null]]);
+  expect(
+    onglet(rendu, 'intervenants')
+      .findAll(Tooltip)
+      .map((bulle) => bulle.text),
+  ).toEqual(['Validité : Invalide']);
 });
 
 describe('canal Slack des intervenants (HUB-14)', () => {
