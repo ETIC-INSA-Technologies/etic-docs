@@ -95,7 +95,8 @@ class EspaceSlack:
 
     def _conversations_info(self, arguments):
         canal = self.canaux.get(arguments["channel"])
-        if canal is None or (canal["is_private"] and "BOT" not in self.membres_canal[canal["id"]]):
+        # L'app n'a que les scopes des canaux publics : un canal privé lui est introuvable.
+        if canal is None or canal["is_private"]:
             raise _Refus("channel_not_found")
         return {"channel": self._canal(canal["id"])}
 
@@ -413,7 +414,7 @@ def test_hub14_canal_enregistre_public_le_bot_le_rejoint(
         ({"archive": True}, "canal_slack_archive"),
         (None, "canal_slack_inaccessible"),
     ],
-    ids=["prive-sans-l-app", "archive", "supprime"],
+    ids=["prive", "archive", "supprime"],
 )
 def test_hub14_canal_enregistre_inutilisable_refuse_sans_en_creer(
     requete_carte, liaison_carte, entetes_write, etude, hubspot, slack, canal, raison
@@ -428,18 +429,6 @@ def test_hub14_canal_enregistre_inutilisable_refuse_sans_en_creer(
     assert erreur(reponse)["details"]["raison"] == raison
     assert "conversations.create" not in slack.methodes()
     assert "conversations.invite" not in slack.methodes()
-
-
-def test_hub14_canal_prive_ou_l_app_est_invitee_est_repris(
-    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack
-):
-    hubspot(slack_intervenant_id="C-PRIVE")
-    slack.ajouter_canal("C-PRIVE", "intervenant0421", prive=True, bot=True)
-
-    reponse = _agir(requete_carte, entetes_write, etude)
-
-    assert reponse.status_code == 200, reponse.text
-    assert slack.membres_canal["C-PRIVE"] == {"BOT", "U-CHEF", "U-JEANNE"}
 
 
 def test_hub14_une_invitation_refusee_est_rapportee_par_nom(

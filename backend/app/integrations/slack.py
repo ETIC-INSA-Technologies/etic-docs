@@ -174,8 +174,8 @@ class SlackClient:
     # ------------------------------------------------------------------ canaux
 
     async def canal(self, canal_id: str) -> CanalSlack:
-        """`conversations.info` — un canal privé dont le bot n'est pas membre lui est
-        invisible : `channel_not_found`, comme un canal supprimé."""
+        """`conversations.info` d'un canal **public** — un canal supprimé ou privé est
+        introuvable pour l'app (`channel_not_found`)."""
         reponse = await self._appeler("GET", "conversations.info", params={"channel": canal_id})
         return _canal(reponse.get("channel"))
 

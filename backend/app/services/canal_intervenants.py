@@ -7,9 +7,9 @@ Un bouton de l'onglet « Intervenants » de la carte. **Dans l'ordre** :
    carte — la transaction lue, `slack_intervenant_id` compris, sert ensuite sans être relue ;
 3. **le canal** :
 
-   - la transaction en désigne un (`slack_intervenant_id`) : il est lu, jamais remplacé. Public,
-     le bot le rejoint s'il n'y est pas ; privé sans le bot — Slack le cache alors comme un canal
-     supprimé — ou archivé, l'action est refusée (`409`) avec la correction à faire ;
+   - la transaction en désigne un (`slack_intervenant_id`) : il est lu, jamais remplacé. Le bot
+     le rejoint s'il n'y est pas ; introuvable pour l'app (supprimé, ou privé) ou archivé, l'action
+     est refusée (`409`) avec la correction à faire ;
    - aucun : un canal **public** `intervenant<identifiant d'étude>` est créé (création **jamais
      rejouée**). Nom déjà pris, ou issue incertaine (délai, réseau, `5xx`), le canal public de ce
      nom est cherché et repris ; introuvable, refus. Son identifiant est ensuite écrit dans la
@@ -140,18 +140,17 @@ async def lire_lien(hubspot_deal_id: str) -> str | None:
 async def _reprendre(slack: SlackClient, canal_id: str) -> CanalSlack:
     """Le canal que désigne la transaction, le bot dedans — ou un refus qui dit quoi faire.
 
-    Un canal privé dont le bot n'est pas membre lui est invisible : Slack répond
-    `channel_not_found`, comme pour un canal supprimé. Un canal vu sans le bot est donc public."""
+    L'app ne voit que les canaux publics : un canal supprimé, ou privé, lui est introuvable
+    (`channel_not_found`)."""
     try:
         canal = await slack.canal(canal_id)
     except IntegrationError as erreur:
         if erreur.code != "channel_not_found":
             raise
         raise conflict(
-            "Le canal Slack enregistré sur cette transaction est inaccessible à l'app « ETIC "
-            "Docs ». S'il est privé, invitez-y l'app « ETIC Docs », puis recommencez. S'il a été "
-            f"supprimé, videz la propriété « {_LIBELLE_PROPRIETE} » de la transaction pour en "
-            "créer un nouveau.",
+            "Le canal Slack enregistré sur cette transaction est introuvable pour l'app « ETIC "
+            f"Docs ». Videz la propriété « {_LIBELLE_PROPRIETE} » de la transaction, puis "
+            "recommencez : un nouveau canal sera créé.",
             raison=RAISON_CANAL_INACCESSIBLE,
         ) from erreur
     if canal.archive:
@@ -185,9 +184,8 @@ async def _creer(slack: SlackClient, nom: str) -> tuple[CanalSlack, bool]:
                 raise
             raise conflict(
                 f"Le nom #{nom} est déjà pris dans Slack par un canal privé ou archivé, que "
-                "l'app « ETIC Docs » ne peut pas reprendre. Renommez ce canal dans Slack, ou "
-                f"renseignez son identifiant dans la propriété « {_LIBELLE_PROPRIETE} » de la "
-                "transaction, puis recommencez.",
+                "l'app « ETIC Docs » ne peut pas reprendre. Renommez ce canal dans Slack, puis "
+                "recommencez.",
                 raison=RAISON_NOM_INDISPONIBLE,
                 canal=nom,
             ) from erreur
