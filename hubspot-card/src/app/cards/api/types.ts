@@ -850,8 +850,6 @@ export interface TauxRetribution {
 export interface FenetreRetribution {
   etude_id: number;
   taux: TauxRetribution[];
-  /** Pas de reglage du controle, en points de pourcentage. */
-  pas_pourcent: number;
   seuil_usuel_min_pourcent: number;
   seuil_usuel_max_pourcent: number;
   /** Phrase de l'avertissement de GEN-08, a afficher pour chaque taux inhabituel. */

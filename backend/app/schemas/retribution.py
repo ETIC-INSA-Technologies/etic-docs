@@ -50,8 +50,6 @@ class FenetreRetributionOut(BaseModel):
 
     etude_id: int
     taux: list[TauxRetributionOut] = Field(default_factory=list)
-    #: Pas de réglage du contrôle, en points de pourcentage.
-    pas_pourcent: int = 1
     seuil_usuel_min_pourcent: int = TAUX_RETRIBUTION_USUEL_MIN_POURCENT
     seuil_usuel_max_pourcent: int = TAUX_RETRIBUTION_USUEL_MAX_POURCENT
     #: Phrase de l'avertissement de GEN-08, à afficher pour chaque taux `inhabituel`.

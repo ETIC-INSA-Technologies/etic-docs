@@ -93,7 +93,6 @@ def test_la_fenetre_sert_un_taux_par_intervenant_de_l_etude(
     fenetre = reponse.json()
     assert {ligne["hubspot_contact_id"] for ligne in fenetre["taux"]} == {INTERVENANT, AUTRE}
     assert all(ligne["taux_pourcent"] is None for ligne in fenetre["taux"])
-    assert fenetre["pas_pourcent"] == 1
     assert (fenetre["seuil_usuel_min_pourcent"], fenetre["seuil_usuel_max_pourcent"]) == (50, 60)
 
 

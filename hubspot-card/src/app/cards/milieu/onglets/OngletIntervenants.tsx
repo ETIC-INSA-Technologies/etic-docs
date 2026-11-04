@@ -4,7 +4,7 @@
  * ligne, un menu « … » qui ouvre la génération de son document (le RM, type imposé quand il est
  * seul).
  *
- * Les taux se règlent **en place** (GEN-08, HUB-12) : une colonne pré-remplie, un pas de 1 %, un
+ * Les taux se règlent **en place** (GEN-08, HUB-12) : une colonne pré-remplie, en % entiers, un
  * seul « Enregistrer les taux » pour les taux modifiés. Ils sont lus à l'affichage de l'onglet
  * (`EtudeMilieu`), précédés d'une synchronisation côté serveur ; un taux inhabituel avertit sans
  * bloquer. Le réglage est une écriture : la colonne n'existe pas pour qui ne peut pas écrire.
@@ -21,8 +21,8 @@ import {
   Link,
   LoadingButton,
   LoadingSpinner,
+  NumberInput,
   StatusTag,
-  StepperInput,
   Table,
   TableBody,
   TableCell,
@@ -57,11 +57,11 @@ const SANS_INTERVENANT =
   'HubSpot, puis rafraîchissez la synchro.';
 
 /**
- * Largeur de la colonne des taux, en pixels : le champ à flèches remplit sa cellule, et ses marges
- * et ses flèches en prennent l'essentiel. Elle n'est tenue que si aucune colonne n'est en `max` :
- * une colonne à 100 % ramène les autres à leur minimum, qui coupait `55`.
+ * Largeur de la colonne des taux, en pixels : le champ remplit sa cellule. Elle n'est tenue que si
+ * aucune colonne n'est en `max` : une colonne à 100 % ramène les autres à leur minimum, qui
+ * coupait `55`.
  */
-const LARGEUR_TAUX = 140;
+const LARGEUR_TAUX = 90;
 
 /** Largeurs fixes des colonnes Validité et JEH : en `min`, elles prenaient l'espace en trop. */
 const LARGEUR_VALIDITE = 100;
@@ -157,7 +157,8 @@ function CelluleTaux({
     );
   }
   return (
-    <StepperInput
+    // Un champ simple : les flèches d'un `StepperInput` masquaient la valeur dans la colonne.
+    <NumberInput
       // L'en-tête de colonne nomme le champ ; la ligne, l'intervenant.
       label=""
       name={`taux-${ligne.hubspot_contact_id}`}
@@ -166,8 +167,13 @@ function CelluleTaux({
       min={0}
       max={100}
       precision={0}
-      stepSize={retribution.fenetre.pas_pourcent}
       readOnly={retribution.actionEnCours !== null}
+      // `onChange` n'arrive qu'à la sortie du champ : sans `onInput`, « Enregistrer les taux »
+      // resterait grisé au premier clic qui suit la frappe. La valeur en cours de frappe peut
+      // être incomplète (d'où sa dépréciation) : `reglerTaux` la borne et ignore un champ vide.
+      onInput={(valeur) => {
+        retribution.reglerTaux(ligne.hubspot_contact_id, valeur);
+      }}
       onChange={(valeur) => {
         retribution.reglerTaux(ligne.hubspot_contact_id, valeur);
       }}

@@ -12,10 +12,10 @@ import {
   NumberInput,
   Select,
   StatusTag,
-  StepperInput,
   Tab,
   Tabs,
   Text,
+  Tooltip,
 } from '@hubspot/ui-extensions';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -180,7 +180,6 @@ function fenetreRetribution(taux: number, inhabituel: boolean) {
         inhabituel,
       },
     ],
-    pas_pourcent: 1,
     seuil_usuel_min_pourcent: 50,
     seuil_usuel_max_pourcent: 60,
     message_inhabituel: 'Taux hors de l’intervalle usuel.',
@@ -780,12 +779,11 @@ describe('réglages en place', () => {
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'intervenants');
     expect(rendu.find(Tabs).props.selected).toBe('intervenants');
-    await rendu.waitFor(() => rendu.findByTestId(StepperInput, 'taux-101'));
-    expect(rendu.findByTestId(StepperInput, 'taux-101').props.value).toBe(55);
+    await rendu.waitFor(() => rendu.findByTestId(NumberInput, 'taux-101'));
+    expect(rendu.findByTestId(NumberInput, 'taux-101').props.value).toBe(55);
 
-    rendu
-      .findByTestId(StepperInput, 'taux-101')
-      .trigger('onChange', 45 as never);
+    // La frappe suffit, sans quitter le champ : `onChange` n'arrive qu'à sa sortie.
+    rendu.findByTestId(NumberInput, 'taux-101').trigger('onInput', 45 as never);
     // 45 % avertit, sans bloquer.
     await rendu.waitFor(() =>
       rendu.find(Alert, { title: 'Taux inhabituel : Alice Martin' }),
@@ -821,7 +819,7 @@ describe('réglages en place', () => {
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'intervenants');
     await vi.waitFor(() => expect(appelsPour(lireRetribution, rendu)).toBe(1));
-    await rendu.waitFor(() => rendu.findByTestId(StepperInput, 'taux-101'));
+    await rendu.waitFor(() => rendu.findByTestId(NumberInput, 'taux-101'));
 
     rendu.findByTestId(LoadingButton, 'rafraichir-synchro').trigger('onClick');
 
@@ -842,7 +840,7 @@ describe('réglages en place', () => {
 
     rendu.findByTestId(Button, 'relire-taux').trigger('onClick');
 
-    await rendu.waitFor(() => rendu.findByTestId(StepperInput, 'taux-101'));
+    await rendu.waitFor(() => rendu.findByTestId(NumberInput, 'taux-101'));
     expect(appelsPour(lireRetribution, rendu)).toBe(2);
     expect(rendu.maybeFindByTestId(Button, 'relire-taux')).toBeNull();
   });
@@ -1060,7 +1058,7 @@ describe('canal Slack des intervenants (HUB-14)', () => {
 
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'intervenants');
-    await rendu.waitFor(() => rendu.findByTestId(StepperInput, 'taux-101'));
+    await rendu.waitFor(() => rendu.findByTestId(NumberInput, 'taux-101'));
 
     expect(rendu.maybeFindByTestId(LoadingButton, 'canal-slack')).toBeNull();
     expect(appelsPour(chargerCanalSlack, rendu)).toBe(0);
@@ -1197,9 +1195,17 @@ describe('erreurs dans l’onglet de l’action', () => {
         avecTexte('3732_RM_Martin.docx'),
       ),
     ).toBeNull();
-    onglet(rendu, 'intervenants')
-      .find(LoadingButton, avecTexte('Exporter'))
-      .trigger('onClick');
+    // Une pastille seule, le libellé en infobulle ; l'export passe par le menu « … ».
+    expect(
+      onglet(rendu, 'intervenants').find(Tooltip, avecTexte('Brouillon')),
+    ).toBeTruthy();
+    expect(
+      onglet(rendu, 'intervenants').maybeFind(
+        LoadingButton,
+        avecTexte('Exporter'),
+      ),
+    ).toBeNull();
+    rendu.findByTestId(Dropdown.ButtonItem, 'export-9').trigger('onClick');
 
     const titre = { title: 'Service externe indisponible' };
     await rendu.waitFor(() => onglet(rendu, 'intervenants').find(Alert, titre));

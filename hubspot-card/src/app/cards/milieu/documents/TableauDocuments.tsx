@@ -5,9 +5,11 @@
  * relancer ou annuler l'envoi, supprimer). Les avenants sont rangés sous leur origine. Sous le
  * statut, le suivi de la signature électronique (SIG-09).
  *
- * Les mêmes cellules servent aux documents d'un intervenant, en lignes compactes dans la colonne
- * Documents de son tableau (`DocumentsCompacts`), où le code du type porte le lien Drive ; le statut, le lien Drive et celui du PDF sont
- * ceux de l'aperçu de la barre latérale (`components/CellulesDocument.tsx`, `LienPdf.tsx`).
+ * Les documents d'un intervenant tiennent chacun sur une ligne de la colonne Documents de son
+ * tableau (`DocumentsCompacts`) : le code du type porte le lien Drive, le statut se réduit à sa
+ * pastille (le détail en infobulle) et toutes les actions, premier export compris, sont dans le
+ * menu « … ». Le statut, le lien Drive et celui du PDF sont ceux de l'aperçu de la barre latérale
+ * (`components/CellulesDocument.tsx`, `LienPdf.tsx`).
  *
  * Ce qu'un document propose, le serveur le décide : seul un document `genere` s'exporte (GEN-05),
  * un avenant ne se propose que parmi `types_avenant_possibles`, une action de signature que
@@ -40,6 +42,7 @@ import {
 } from '../../avenants.ts';
 import {
   LienDocument,
+  PastilleStatut,
   StatutDocument,
 } from '../../components/CellulesDocument.tsx';
 import { LienPdf } from '../../components/LienPdf.tsx';
@@ -55,17 +58,40 @@ interface ProprietesDocument {
   document: DocumentCarte;
 }
 
+/** ETIC Docs n'exporte que ce qu'il a produit (GEN-05), et seulement s'il n'a pas de PDF. */
+function premierExportPossible(
+  document: DocumentCarte,
+  ecritureOuverte: boolean,
+): boolean {
+  return (
+    document.origine === 'genere' &&
+    document.lien_pdf === null &&
+    ecritureOuverte
+  );
+}
+
+function ExportPdfEnCours() {
+  return <LoadingSpinner label="Export du PDF…" size="extra-small" />;
+}
+
+function LienPdfSigne({ document }: ProprietesDocument) {
+  const lien = document.signature?.lien_pdf_signe;
+  return lien ? (
+    <Link href={{ url: lien, external: true }}>PDF signé</Link>
+  ) : null;
+}
+
 /** Le PDF du document : son lien, son export s'il n'existe pas encore, ou rien. */
-export function CellulePdf({ document }: ProprietesDocument) {
+function CellulePdf({ document }: ProprietesDocument) {
   const { ecritureOuverte, exportPdfEnCours, exporterPdf } = useEtude();
   if (exportPdfEnCours === document.id) {
-    return <LoadingSpinner label="Export du PDF…" size="extra-small" />;
+    return <ExportPdfEnCours />;
   }
   if (document.lien_pdf !== null) {
     return <LienPdf document={document} libelle="PDF" />;
   }
-  // ETIC Docs n'exporte que ce qu'il a produit (GEN-05) ; un seul export à la fois.
-  if (document.origine === 'genere' && ecritureOuverte) {
+  // Un seul export à la fois : les autres attendent, grisés.
+  if (premierExportPossible(document, ecritureOuverte)) {
     return (
       <LoadingButton
         variant="secondary"
@@ -88,7 +114,44 @@ export function CellulePdf({ document }: ProprietesDocument) {
  * « Signataire : à signer »), le motif d'un retour en brouillon (refus, expiration, annulation)
  * et le lien du PDF signé.
  */
-export function StatutEtSignature({ document }: ProprietesDocument) {
+function StatutEtSignature({ document }: ProprietesDocument) {
+  const { suivi, motif } = suiviSignature(document);
+  if (
+    suivi.length === 0 &&
+    motif === null &&
+    !document.signature?.lien_pdf_signe
+  ) {
+    return <StatutDocument document={document} />;
+  }
+  return (
+    <Flex direction="column" gap="flush">
+      <StatutDocument document={document} />
+      {suivi.map((ligne) => (
+        <Text key={ligne.ordre} variant="microcopy">
+          {ligne.texte}
+        </Text>
+      ))}
+      {motif !== null ? <Text variant="microcopy">{motif}</Text> : null}
+      <LienPdfSigne document={document} />
+    </Flex>
+  );
+}
+
+/** Le statut entier sur une ligne, pour l'infobulle de la pastille : libellé, suivi, motif. */
+function statutEntier(document: DocumentCarte): string {
+  const { suivi, motif } = suiviSignature(document);
+  return [
+    document.statut_libelle,
+    ...suivi.map((ligne) => ligne.texte),
+    ...(motif !== null ? [motif] : []),
+  ].join(' · ');
+}
+
+/** Le suivi de la signature d'un document : une ligne par signataire, et le motif de sa fin. */
+function suiviSignature(document: DocumentCarte): {
+  suivi: { ordre: number; texte: string }[];
+  motif: string | null;
+} {
   const signature = document.signature;
   const suivi = [...(signature?.signataires ?? [])]
     .sort((a, b) => a.ordre - b.ordre)
@@ -108,39 +171,29 @@ export function StatutEtSignature({ document }: ProprietesDocument) {
         .filter((partie) => partie !== null && partie !== '')
         .join(' : ')
     : null;
-  if (suivi.length === 0 && motif === null && !signature?.lien_pdf_signe) {
-    return <StatutDocument document={document} />;
-  }
-  return (
-    <Flex direction="column" gap="flush">
-      <StatutDocument document={document} />
-      {suivi.map((ligne) => (
-        <Text key={ligne.ordre} variant="microcopy">
-          {ligne.texte}
-        </Text>
-      ))}
-      {motif !== null ? <Text variant="microcopy">{motif}</Text> : null}
-      {signature?.lien_pdf_signe ? (
-        <Link href={{ url: signature.lien_pdf_signe, external: true }}>
-          PDF signé
-        </Link>
-      ) : null}
-    </Flex>
-  );
+  return { suivi, motif };
 }
 
 /**
  * Menu « … » d'un document : réexporter un PDF déjà produit, faire l'un des avenants que le
  * serveur dit possibles (`types_avenant_possibles`), envoyer en signature, relancer ou annuler un
  * envoi — les seules actions que le serveur sert (`signature.actions`) —, supprimer un document
- * que le serveur dit `supprimable` (HUB-13) ; écriture ouverte. Rien quand aucune entrée n'est
+ * que le serveur dit `supprimable` (HUB-13) ; écriture ouverte. Avec `exportPdf`, il porte aussi
+ * le premier export, là où aucune colonne PDF ne le propose. Rien quand aucune entrée n'est
  * proposée.
  */
-export function MenuDocument({ document }: ProprietesDocument) {
+export function MenuDocument({
+  document,
+  exportPdf = false,
+}: ProprietesDocument & { exportPdf?: boolean }) {
   const { ecritureOuverte, generationOuverte, exportPdfEnCours, exporterPdf } =
     useEtude();
   const fenetrePour = useFenetreGeneration();
 
+  const premierExport =
+    exportPdf &&
+    premierExportPossible(document, ecritureOuverte) &&
+    exportPdfEnCours === null;
   const reexport =
     document.origine === 'genere' &&
     document.lien_pdf !== null &&
@@ -152,6 +205,7 @@ export function MenuDocument({ document }: ProprietesDocument) {
   const suppression = ecritureOuverte && document.supprimable;
 
   if (
+    !premierExport &&
     !reexport &&
     avenants.length === 0 &&
     signature.length === 0 &&
@@ -166,6 +220,16 @@ export function MenuDocument({ document }: ProprietesDocument) {
       variant="transparent"
       testId={`menu-document-${document.id}`}
     >
+      {premierExport ? (
+        <Dropdown.ButtonItem
+          testId={`export-${document.id}`}
+          onClick={() => {
+            exporterPdf(document.id);
+          }}
+        >
+          Exporter en PDF
+        </Dropdown.ButtonItem>
+      ) : null}
       {reexport ? (
         <Dropdown.ButtonItem
           onClick={() => {
@@ -303,6 +367,34 @@ export function TableauDocuments({
   );
 }
 
+/**
+ * Un document d'intervenant sur une seule ligne, pour ne pas étirer celle de son tableau : son
+ * code en lien Drive, la pastille de son statut, ses PDF en liens, et toutes ses actions — export
+ * compris — dans son menu « … ».
+ */
+function LigneDocumentCompacte({
+  ligne,
+}: {
+  ligne: LigneDocument<DocumentCarte>;
+}) {
+  const { exportPdfEnCours } = useEtude();
+  const document = ligne.document;
+  return (
+    <Flex direction="row" gap="small" align="center">
+      <CodeDocument ligne={ligne} lien />
+      <PastilleStatut document={document} infobulle={statutEntier(document)} />
+      {/* Pendant un (ré)export, pas de lien vers le PDF qu'il remplace. */}
+      {exportPdfEnCours === document.id ? (
+        <ExportPdfEnCours />
+      ) : (
+        <LienPdf document={document} libelle="PDF" />
+      )}
+      <LienPdfSigne document={document} />
+      <MenuDocument document={document} exportPdf />
+    </Flex>
+  );
+}
+
 /** Les documents d'un intervenant, une ligne chacun, dans une cellule de son tableau. */
 export function DocumentsCompacts({
   documents,
@@ -316,19 +408,7 @@ export function DocumentsCompacts({
   return (
     <Flex direction="column" gap="extra-small">
       {lignes.map((ligne) => (
-        <Flex
-          key={ligne.document.id}
-          direction="row"
-          gap="small"
-          align="center"
-          wrap="wrap"
-        >
-          {/* Le code seul, en lien vers le Drive : le nom du fichier élargissait la colonne. */}
-          <CodeDocument ligne={ligne} lien />
-          <StatutEtSignature document={ligne.document} />
-          <CellulePdf document={ligne.document} />
-          <MenuDocument document={ligne.document} />
-        </Flex>
+        <LigneDocumentCompacte key={ligne.document.id} ligne={ligne} />
       ))}
     </Flex>
   );

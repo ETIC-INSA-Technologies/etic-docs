@@ -7,7 +7,7 @@
  * Sans hook ni action : l'aperçu les monte sans tirer la carte d'étude.
  */
 
-import { Link, StatusTag } from '@hubspot/ui-extensions';
+import { Link, StatusTag, Tooltip } from '@hubspot/ui-extensions';
 
 import type { DocumentResume } from '../api/types.ts';
 import { varianteStatut } from '../format.ts';
@@ -24,6 +24,34 @@ export function StatutDocument({ document }: ProprietesStatutDocument) {
     <StatusTag variant={varianteStatut(document.statut)} hollow>
       {document.statut_libelle}
     </StatusTag>
+  );
+}
+
+/**
+ * Le statut réduit à sa pastille, pour tenir sur la ligne du document ; le statut entier, rédigé
+ * par l'appelant, passe dans l'infobulle. Le SDK n'en pose une que sur un lien, un bouton ou une
+ * étiquette : la pastille est un lien vers le Drive, dont le clic est neutralisé.
+ */
+export function PastilleStatut({
+  document,
+  infobulle,
+}: {
+  /* Même nom que dans les listes de documents ; aucun accès au DOM n'est en jeu. */
+  // eslint-disable-next-line @hubspot/ui-extensions/no-dom-access
+  document: Pick<DocumentResume, 'statut' | 'lien_drive'>;
+  infobulle: string;
+}) {
+  return (
+    <Link
+      href={{ url: document.lien_drive, external: false }}
+      preventDefault
+      variant="dark"
+      overlay={<Tooltip>{infobulle}</Tooltip>}
+    >
+      <StatusTag variant={varianteStatut(document.statut)} hollow>
+        {''}
+      </StatusTag>
+    </Link>
   );
 }
 

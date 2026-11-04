@@ -4819,11 +4819,6 @@ export interface components {
              */
             message_inhabituel: string;
             /**
-             * Pas Pourcent
-             * @default 1
-             */
-            pas_pourcent: number;
-            /**
              * Seuil Usuel Max Pourcent
              * @default 60
              */

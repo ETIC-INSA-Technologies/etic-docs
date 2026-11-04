@@ -448,7 +448,7 @@ place, sauf la génération (cahier §7.1, §15.31).
 |---|---|---|
 | En-tête | numéro, fraîcheur, « Rafraîchir la synchro » (HUB-04 : offert à tout compte `write`, incohérence ou non — c'est elle qui lève une incohérence corrigée dans HubSpot ; un renommage lui répond `study_number_mismatch`), « Ouvrir l'admin » (`manage`, HUB-05) ; une ligne dit pourquoi des actions manquent ; puis le bandeau des incohérences et sa correction, les échecs de l'en-tête, l'avertissement GEN-12 | `milieu/EnTeteEtude.tsx`, `milieu/EtudeMilieu.tsx` |
 | **Documents** | « Nouveau document » (types de cible étude), le tableau Type · Document · Statut · PDF · « … » (« Réexporter en PDF », « Faire un … » par avenant possible, actions de signature ; « Exporter » dans la colonne PDF tant qu'il n'y en a pas), avenants sous leur origine (« ↳ »), avis de liste incomplète ; puis les livrables, chacun avec « Nouveau PVFR » et ses documents | `milieu/onglets/OngletDocuments.tsx`, `milieu/documents/` |
-| **Intervenants** | tableau Intervenant · JEH · Taux (%) · Documents · « Nouveau RM » ; taux réglés en place, lus à l'affichage de l'onglet, un seul « Enregistrer les taux » ; si l'app Slack est configurée, « Ouvrir le canal Slack » et le bouton « Canal Slack » (HUB-14), avec le bilan de son dernier clic | `milieu/onglets/OngletIntervenants.tsx`, `hooks/useRetribution.ts`, `hooks/useCanalSlack.ts` |
+| **Intervenants** | tableau Intervenant · Validité · JEH · Taux (%) · Documents · menu « … » (« Nouveau RM ») ; un document par ligne : son code en lien Drive, la pastille de son statut (le détail en infobulle), ses PDF et le menu « … » de toutes ses actions ; taux réglés en place, lus à l'affichage de l'onglet, un seul « Enregistrer les taux » ; si l'app Slack est configurée, « Ouvrir le canal Slack » et le bouton « Canal Slack » (HUB-14), avec le bilan de son dernier clic | `milieu/onglets/OngletIntervenants.tsx`, `hooks/useRetribution.ts`, `hooks/useCanalSlack.ts` |
 | **Contenu** | lecture seule du JSON d'étude en vigueur : tags des totaux (phases, JEH, prix), puis des blocs dépliables fermés — Phases, Livrables, Éléments à fournir par le client, Synthèse — rendus comme l'aperçu d'une analyse (`components/BlocsContenu.tsx`, partagé) ; lu à chaque affichage de l'onglet et relu sous lui après une resynchronisation (`GET /carte/contenu`). Absent pour une convention cadre | `milieu/onglets/OngletContenu.tsx`, `hooks/useContenu.ts`, `components/BlocsContenu.tsx` |
 | **Analyse** (identifiant d'onglet `phasage`) | `StepIndicator` Dépôt → Analyse → À vérifier → Appliqué et tout le parcours, dans l'onglet : dépôt d'un PDF ou analyse d'une PC, d'une CE ou d'un BC de l'étude (confirmée quand une analyse ouverte serait abandonnée), source affichée, « À compléter » (bloquants comptés, facultatifs repliés, chaque ligne ouvre la correction de son seul élément), « Ce qui change », « Mis à jour dans HubSpot », « Appliquer » grisé tant qu'un manque bloque. Absent pour une convention cadre | `milieu/onglets/OngletPhasage.tsx`, `components/phasage/`, `hooks/usePhasage.ts` |
 | **Trésorerie** | règle de chaque frais saisie en place (% ou €, équivalent pendant la saisie), pré-remplie avec la règle effective, lue avec les frais de la transaction HubSpot à l'affichage de l'onglet ; l'onglet dit que ces règles s'appliquent à chaque import du phasage, et montre le montant total sans frais (« tiré du phasage » ou « saisi dans HubSpot »), les frais, le montant total et le montant actuel de la transaction ; « Enregistrer dans HubSpot » enregistre les règles et écrit les montants, puis relit le contexte (bandeau des incohérences) ; puis les documents FA/FI/FS, sans action ni génération | `milieu/onglets/OngletTresorerie.tsx`, `hooks/useFrais.ts` |
@@ -579,10 +579,11 @@ prévoit **CHA-02** (« la charte s'applique dans les limites permises par le SD
 demandée se traduit par le choix des composants : `Tile`, `Table`, `StatusTag`, `EmptyState`,
 `ErrorState`, `Alert`. Le SDK n'a qu'un niveau de titre et deux tailles de texte : la hiérarchie
 d'une section est fixée une fois, dans `components/Section.tsx`. Le SDK n'offre pas de curseur :
-chaque taux de rétribution se règle par un `StepperInput` borné de 0 à 100, au pas servi par le
-backend (`pas_pourcent`, 1 %). Les seuils d'avertissement et leur message sont **servis par le
-backend** (`seuil_usuel_min_pourcent`, `seuil_usuel_max_pourcent`, `message_inhabituel`) : aucun
-n'est écrit dans la carte, et un taux hors seuils avertit **sans bloquer**.
+chaque taux de rétribution se saisit dans un `NumberInput` borné de 0 à 100, en % entiers (sans
+les flèches d'un `StepperInput`, qui masquaient la valeur dans sa colonne). Les seuils
+d'avertissement et leur message sont **servis par le backend** (`seuil_usuel_min_pourcent`,
+`seuil_usuel_max_pourcent`, `message_inhabituel`) : aucun n'est écrit dans la carte, et un taux
+hors seuils avertit **sans bloquer**.
 
 ---
 
