@@ -6,7 +6,7 @@
 
 | Sujet | Source de vérité |
 |---|---|
-| Décisions et exigences d'intégration (INT-01 à INT-09, AUTH-03 à AUTH-07, AUTH-09) | `CAHIER_DES_CHARGES.md` §4, §6 |
+| Décisions et exigences d'intégration (INT-01 à INT-10, AUTH-03 à AUTH-07, AUTH-09) | `CAHIER_DES_CHARGES.md` §4, §6 |
 | Modules, signatures, politique de retries | `ARCHITECTURE.md` §5, §6 |
 | Variables d'environnement et secrets | `.env.example` |
 | SSO ETIC Members | `docs/etic-members/AUTHENTICATION.md` — **non dupliqué ici** |
@@ -61,20 +61,21 @@ parce qu'ils peuvent changer sans nous prévenir.
 
 ### 1.2 Scopes demandés — lecture, et écriture des montants et des lignes (INT-02, NFR-03)
 
-ETIC Docs **lit** le CRM (INT-02) et n'y **écrit** que deux choses : les montants d'une transaction,
-dont HubSpot est le seul stockage (cahier §15.39), et ses **lignes**, stockage des phases vendues
-(cahier §15.41). Il ne modifie ni contact ni entreprise, aucune autre propriété de la
-transaction, et ne génère aucune facture (cahier §6.5).
+ETIC Docs **lit** le CRM (INT-02) et n'y **écrit** que trois choses : les montants d'une
+transaction, dont HubSpot est le seul stockage (cahier §15.39), l'identifiant de son **canal Slack
+des intervenants** (`slack_intervenant_id`, cahier HUB-14, §15.49), et ses **lignes**, stockage des
+phases vendues (cahier §15.41). Il ne modifie ni contact ni entreprise, aucune autre propriété de
+la transaction, et ne génère aucune facture (cahier §6.5).
 
 | Scope | Pourquoi il est nécessaire |
 |---|---|
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** (`POST /crm/objects/2026-09/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/objects/2026-09/deals/batch/read`, lecture elle aussi), qui vérifie que la transaction de chaque étude existe encore puis lit à la génération les propriétés que désignent les balises (§1.5). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
-| `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `montant_total_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par un calcul unique (cahier MET-19, §15.39) et trois gestes : l'application du phasage (PHA-06), la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`phasage.montants`, `frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation sur la transaction écrite ; sans propriété qui change, rien n'est envoyé ni resynchronisé. **Une écriture refusée fait échouer le geste** (§1.6) : ce qui était déjà passé dans HubSpot est défait, rien n'est enregistré dans ETIC Docs, et l'application du phasage, la correction, la fixation et l'alignement répondent `502` en nommant la cause (statut `401` : jeton invalide, à corriger par un administrateur ; `403` : droit manquant ; `404` : transaction ou ligne introuvable ; `429` : HubSpot surchargé, réessayer plus tard ; autre `4xx` : valeur refusée ; sinon service indisponible). Un refus `400` `PROPERTY_DOESNT_EXIST` — propriété absente du portail, correspondance HubSpot qui ne désigne plus rien — est rédigé à part (`ProprieteInconnueError`) : le geste répond `409 conflict` en nommant la propriété et en renvoyant à la page Correspondance HubSpot, suivi de l'état de la remise en état ; le détail par propriété est cherché dans les chaînes du corps, à la racine ou sous `errors[]`. Une panne de la resynchronisation qui suit une écriture acceptée laisse HubSpot juste et le JSON en retard d'une synchronisation, que la suivante rattrape ; l'application le dit dans son `avertissement`. Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39), et le commercial les saisir à la main alors que le phasage les détermine (§15.39). |
+| `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `montant_total_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par un calcul unique (cahier MET-19, §15.39) et trois gestes : l'application du phasage (PHA-06), la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`phasage.montants`, `frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation sur la transaction écrite ; sans propriété qui change, rien n'est envoyé ni resynchronisé. **Une écriture refusée fait échouer le geste** (§1.6) : ce qui était déjà passé dans HubSpot est défait, rien n'est enregistré dans ETIC Docs, et l'application du phasage, la correction, la fixation et l'alignement répondent `502` en nommant la cause (statut `401` : jeton invalide, à corriger par un administrateur ; `403` : droit manquant ; `404` : transaction ou ligne introuvable ; `429` : HubSpot surchargé, réessayer plus tard ; autre `4xx` : valeur refusée ; sinon service indisponible). Un refus `400` `PROPERTY_DOESNT_EXIST` — propriété absente du portail, correspondance HubSpot qui ne désigne plus rien — est rédigé à part (`ProprieteInconnueError`) : le geste répond `409 conflict` en nommant la propriété et en renvoyant à la page Correspondance HubSpot, suivi de l'état de la remise en état ; le détail par propriété est cherché dans les chaînes du corps, à la racine ou sous `errors[]`. Une panne de la resynchronisation qui suit une écriture acceptée laisse HubSpot juste et le JSON en retard d'une synchronisation, que la suivante rattrape ; l'application le dit dans son `avertissement`. Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39), et le commercial les saisir à la main alors que le phasage les détermine (§15.39). **Seule autre propriété écrite** : `slack_intervenant_id` (nom réglable dans la correspondance HubSpot), l'identifiant du canal Slack des intervenants, écrit **une fois**, à la création du canal par « Canal Slack » (HUB-14, §8.3), jamais remplacé ni vidé par ETIC Docs. Refusée, l'action répond `502` en disant que le canal existe et qu'un nouveau clic le retrouvera par son nom. Justification : c'est le seul stockage du lien entre l'étude et son canal (cahier §15.49) — sans lui, un second clic ne saurait pas quel canal reprendre. |
 | `crm.objects.line_items.read` | **Lire les lignes** de la transaction à chaque resynchronisation : leurs associations (`GET /crm/objects/2026-09/deals/{id}/associations/line_items`, §1.5) puis leurs propriétés par lecture groupée (`POST /crm/objects/2026-09/line_items/batch/read`, lecture malgré le verbe). Elles alimentent le bloc `lignes` du JSON et les champs des phases (cahier §15.41). Refusé (`403`) : **la resynchronisation échoue**, donc toute action qui la précède (MET-10). |
 | `crm.objects.line_items.write` | **Tenir les lignes** de la transaction (§1.6) : création, modification groupée, archivage, par les mêmes gestes que les montants (application du phasage, correction de la fenêtre de génération, fixation des frais, alignement des montants) — cahier §15.41. Demandé pour cela seul. |
 | `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03). Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07) et celles que désignent les balises — client, signataire, payeur, intervenant —, par lecture groupée (`POST /crm/objects/2026-09/contacts/batch/read`, §1.5). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée (raison sociale, coordonnées de facturation) ; lire les **définitions** des propriétés d'entreprise (`GET /crm/properties/2026-09/companies`) — liste proposée à l'admin pour une balise, vérification à l'enregistrement, libellé d'une option — et, à la génération, les propriétés d'entreprise que désignent les balises (`POST /crm/objects/2026-09/companies/batch/read`). |
-| `crm.objects.owners.read` | **Contacts ETIC** (GEN-19). `charge_de_qualite` et `responsable_ua` contiennent un **identifiant de propriétaire** HubSpot, pas un identifiant d'utilisateur, alors que l'annuaire ETIC Members retrouve un membre par son identifiant d'utilisateur (`hubspot_id`). La conversion passe par `GET /crm/owners/2026-09/{ownerId}`, qui sert le `userId` (§1.5). Refusé (`403`) : la génération qui emploie une balise de contact ETIC est refusée avec une donnée manquante qui renvoie à un administrateur. |
+| `crm.objects.owners.read` | **Contacts ETIC** (GEN-19). `charge_de_qualite` et `responsable_ua` contiennent un **identifiant de propriétaire** HubSpot, pas un identifiant d'utilisateur, alors que l'annuaire ETIC Members retrouve un membre par son identifiant d'utilisateur (`hubspot_id`). La conversion passe par `GET /crm/owners/2026-09/{ownerId}`, qui sert le `userId` (§1.5). Refusé (`403`) : la génération qui emploie une balise de contact ETIC est refusée avec une donnée manquante qui renvoie à un administrateur. Le même appel sert l'**e-mail et le nom du chef de projet** à « Canal Slack » (HUB-14, §8.3), qui l'y invite : lus à l'instant, jamais mis en cache ni conservés. |
 
 Soit **sept** scopes, déclarés dans `hubspot-card/src/app/app-hsmeta.json` (`requiredScopes`) —
 `backend/tests/test_contrat_carte.py` vérifie que cette table et le fichier concordent. L'app étant
@@ -93,7 +94,7 @@ action d'ETIC Docs (§7 n° 25). Deux précisions qui évitent d'en demander un 
 
 | Scope écarté | Raison |
 |---|---|
-| Tout autre scope `*.write` | ETIC Docs ne modifie que les montants d'une transaction (`crm.objects.deals.write`) et ses lignes (`crm.objects.line_items.write`) : ni contact, ni entreprise, ni autre objet (cahier §6.1, §6.5, §15.39, §15.41). |
+| Tout autre scope `*.write` | ETIC Docs ne modifie que les montants d'une transaction et l'identifiant de son canal Slack des intervenants (`crm.objects.deals.write`) et ses lignes (`crm.objects.line_items.write`) : ni contact, ni entreprise, ni autre objet (cahier §6.1, §6.5, §15.39, §15.41). |
 | `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Non demandés ; minimisation RGPD (NFR-05). **À CONSTATER EN RECETTE** (cahier §13.4, §7 n° 9) : la génération d'un document intervenant lit des propriétés de contact (GEN-07) dont certaines — `date_of_birth`, `nationalite`, `n__de_securite_social` — **peuvent** être classées sensibles dans le portail d'ETIC. Les tests simulent HubSpot, où un scope manquant s'est rendu, pas refusé : seule la réponse du **vrai** portail tranchera. Si la génération d'un RM sur un contact réel les rend vides ou répond `403`, le scope correspondant est demandé et justifié ici (INT-02) — et l'absence de propriété continue de faire refuser la génération (GEN-04), jamais produire un document à trous. Même réserve pour une **balise** posée sur une propriété sensible (§7 n° 14). |
 | `crm.objects.quotes.read` | Les devis (objet des factures « FE… », qui copient les lignes à leur création) relèvent du **Lot 3** (cahier §7.4) : à demander alors, et seulement s'il les utilise (INT-02). |
 | `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes). La documentation HubSpot de `GET /crm/properties/2026-09/{deals\|companies\|contacts}` (options comprises) et de `GET /crm/associations/2026-09/deals/contacts/labels` les ouvre à **l'un** d'une liste de scopes qui comprend `crm.objects.*.read`, déjà accordés : aucun scope de schéma n'est demandé pour la correspondance HubSpot ni pour les balises (à constater, §7 n° 13 et 14). La resynchronisation (MET-09) **ne les utilise pas** : elle lit des libellés d'association servis en ligne et des propriétés numériques et de date dont la **valeur brute** suffit ; seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Si le portail refuse les définitions (`403`), une balise sur une liste de choix imprime la **valeur interne** de l'option plutôt que de bloquer, et l'admin ne peut pas lister les propriétés (`502`) — le serveur accepte alors une balise sur la seule forme du nom. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
@@ -194,14 +195,15 @@ seule.**
   pour un autre portail, le nom interne des propriétés **personnalisées** de transaction
   (`type_de_contrat`, `montant_total_sans_frais`, `frais_de_gestion`, `eco_participation`,
   `nombre_de_jeh`, `date_signature`, `date_de_fin`, `charge_de_qualite`, `responsable_ua`) et de
-  contact (`civilite_contact`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`,
-  `n__de_securite_social`), les **valeurs** de la propriété type de contrat qui désignent `CE`, `CC`
-  et `BC`, et le **libellé d'association** de chaque rôle (clés `hubspot.*` de `parametres`,
+  contact (`civilite_contact`, `type_de_contact`, `adresse`, `code_postal`, `date_of_birth`,
+  `nationalite`, `n__de_securite_social`), les **valeurs** de la propriété type de contrat qui
+  désignent `CE`, `CC` et `BC` et celle de la propriété type de contact qui dit un intervenant
+  valide, et le **libellé d'association** de chaque rôle (clés `hubspot.*` de `parametres`,
   `DATABASE.md` §4.8). Les propriétés standard (`dealname`, `amount`, `closedate`, `firstname`,
   `email`, `name`…) ne se règlent pas. Le client **demande** les noms réglés et **rend tout sous sa
-  forme canonique** — propriétés sous leur nom, type de contrat en code, libellés d'association
-  sous le libellé d'ETIC qu'ils remplacent (un libellé d'ETIC remplacé, encore employé sur le
-  portail, est écarté) ; la recherche de CC filtre sur la propriété et la valeur réglées. Un type
+  forme canonique** — propriétés sous leur nom, type de contrat en code, type de contact en valeur
+  d'ETIC (`intervenant valide`), libellés d'association sous le libellé d'ETIC qu'ils remplacent
+  (une valeur ou un libellé d'ETIC remplacé, encore employé sur le portail, est écarté) ; la recherche de CC filtre sur la propriété et la valeur réglées. Un type
   de contrat qui ne se traduit pas (vide, inconnu, ou code remplacé) vaut `None`, et le refus
   `invalid_contract_type` cite le nom de la propriété, la valeur brute et les valeurs attendues du
   portail. À l'enregistrement, seuls les noms modifiés sont vérifiés, en **une lecture par nature,
@@ -355,6 +357,7 @@ seule.**
   | `firstname`, `lastname` — **contacts** intervenants cités par les JSON d'étude | prénom et nom | nulle part : lus en direct à chaque `GET /api/v1/etudes/intervenants`, qui nomme les options du filtre intervenant de la liste des études. HubSpot indisponible ou lent (5 s) : liste servie sans les noms |
   | `firstname`, `lastname` — **contacts** intervenants affichés par la carte | prénom et nom | nulle part : lus en direct (lecture groupée) à chaque contexte servi à la carte, pour nommer les intervenants (HUB-03). Ni stockés, ni journalisés ; HubSpot indisponible ou lent (2,5 s) : chaque intervenant est désigné par son identifiant |
   | `civilite_contact` (« Civilité contact ») — **contact**, liste de choix, options `M.` (Monsieur) et `Mme.` (Madame) | civilité du client, du signataire, du payeur et des intervenants (cahier §15.21) | nulle part : lue avec les autres propriétés des contacts du contexte (même lecture groupée), imprimée par `<personne>.civilite` (« M. », « Mme ») et `<personne>.civilite_longue` (« Monsieur », « Madame »). Vide ou autre option → donnée manquante (GEN-04). `civilite`, texte libre du portail, n'est pas lue |
+  | `type_de_contact` (« Type de contact ») — **contact** de l'intervenant, liste de choix (`prospect/client`, `intervenant invalide`, `intervenant valide`, `intervenant alumni`, `partenaire`, `autre`) | le dossier de l'intervenant est-il validé ? | nulle part : lue à l'aperçu et à l'envoi en signature d'un RM, RMAV ou RMRU, avec le nom et l'e-mail du signataire (même lecture groupée) ; toute autre valeur que `intervenant valide` refuse l'envoi (cahier SIG-02, §15.48). Jamais écrite par ETIC Docs |
   | `firstname`, `lastname`, `email`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social` — **contact** de l'intervenant, avec `civilite_contact` | identité de l'intervenant dans un document intervenant (GEN-07) | nulle part : lues à la génération, **jamais persistées** (MET-18, NFR-05), elles ne figurent que dans les documents générés. Noms internes relevés sur le portail ; classement « sensible » **à constater en recette** (§1.2, §7 n° 9) |
   | **Toute propriété** de la transaction, de son entreprise ou d'un contact (client, signataire, payeur, intervenant) qu'une **balise** désigne | ce que l'admin a choisi d'imprimer | nulle part : lue à chaque génération d'un type dont une balise la désigne, sous son nom du portail, jamais persistée ni journalisée. La liste n'est pas fixée par le code : l'admin l'étend balise par balise |
 
@@ -1247,6 +1250,91 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 
 ---
 
+## 8. Slack
+
+Client : `backend/app/integrations/slack.py` (`ARCHITECTURE.md` §6), sur le socle commun
+(`integrations/base.py`, §0). Un seul usage : le **canal des intervenants** d'une étude (cahier
+§6.7, INT-10, HUB-14), créé ou repris par le bouton « Canal Slack » de l'onglet Intervenants de la
+carte (`services/canal_intervenants.py`). ETIC Docs ne poste aucun message et ne retire personne
+d'un canal.
+
+### 8.1 Dispositif et authentification
+
+Une **app Slack dédiée, « ETIC Docs »**, installée dans l'espace de travail de la
+Junior-Entreprise — distincte du bot des automatisations n8n, pour que ses droits se lisent et se
+révoquent seuls. Création et installation : `EXPLOITATION.md` §1. Son **jeton de bot** (`xoxb-…`)
+est la variable `SLACK_BOT_TOKEN` : jamais en base, jamais journalisé, porté par chaque appel
+(`Authorization: Bearer`) et jamais par le client HTTP partagé. Vide : l'action n'est pas proposée
+sur la carte (`canal_slack_disponible`) et l'API la refuse (`409 slack_desactive`). Un jeton
+d'utilisateur (`xoxp-…`), qui agirait au nom d'une personne, est refusé au démarrage.
+
+Base : `https://slack.com/api/<méthode>` (API Web). Lectures en `GET` à paramètres de requête,
+écritures en `POST` à corps JSON (`Content-Type: application/json; charset=utf-8`).
+
+### 8.2 Scopes demandés (moindre privilège)
+
+| Scope Slack | Usage |
+|---|---|
+| `channels:manage` | `conversations.create` — créer le canal **public** des intervenants ; et `conversations.invite` dans un canal public. |
+| `channels:join` | `conversations.join` — le bot entre dans le canal public que désigne la transaction s'il n'y est pas (canal créé à la main ou par un autre outil). |
+| `channels:read` | `conversations.info` d'un canal public, et `conversations.list` (canaux publics non archivés) pour retrouver le canal par son nom. |
+| `groups:read` | `conversations.info` d'un canal **privé** dont l'app est membre — un canal créé hors d'ETIC Docs, où un membre l'a invitée. |
+| `groups:write` | `conversations.invite` dans ce canal privé. |
+| `users:read` | Prérequis de `users.lookupByEmail` (lecture de l'utilisateur rendu : actif, robot). |
+| `users:read.email` | `users.lookupByEmail` — retrouver un membre par l'e-mail de sa fiche HubSpot. |
+
+Soit sept scopes de bot. **Non demandés** : `chat:write` (aucun message n'est posté),
+`channels:history` et `groups:history` (aucun message n'est lu), `users:write`, `admin.*`, tout
+scope d'utilisateur. Un scope ajouté impose de réinstaller l'app (`EXPLOITATION.md` §1).
+
+### 8.3 Opérations
+
+1. **Canal enregistré** (`slack_intervenant_id` sur la transaction, §1.2) — `conversations.info`.
+   Public sans le bot : `conversations.join`. Archivé : refus `409 canal_slack_archive`. Privé
+   sans l'app : Slack le cache au bot et répond `channel_not_found`, comme pour un canal supprimé ;
+   refus `409 canal_slack_inaccessible`, qui dit d'inviter l'app « ETIC Docs » dans le canal, ou
+   de vider la propriété s'il a été supprimé. **Jamais de second canal** pour une transaction qui
+   en désigne un.
+2. **Pas de canal** — `conversations.create` (`name` : `intervenant<identifiant d'étude>`, cahier
+   §5.1.1 — `intervenant3732`, `intervenant41171` pour le BC 1 de la CC 4117 ; `is_private:
+   false`). **Jamais rejoué** (`rejouable=False`, §0). Nom déjà pris (`name_taken`) ou issue
+   incertaine (délai, réseau, réponse hors contrat, `5xx`) : le canal public non archivé de ce nom
+   est cherché par `conversations.list` (paginé par `cursor`, 1000 par page — la méthode est
+   limitée en débit —, 10 pages au plus) et repris —
+   `conversations.join` si le bot n'y est pas ; introuvable après `name_taken`, refus
+   `409 nom_canal_slack_indisponible` (un canal privé ou archivé porte ce nom). Puis l'identifiant
+   est écrit dans la transaction (§1.2) ; refusé, `502` : le clic suivant retrouvera le canal par
+   son nom.
+3. **Invités** — le chef de projet (e-mail du propriétaire HubSpot de `charge_de_qualite`, §1.2)
+   et chaque intervenant du bloc Personnes (e-mail de sa fiche contact), chacun cherché par
+   `users.lookupByEmail` — une même adresse une seule fois ; `users_not_found`, un compte
+   désactivé ou un robot valent « introuvable ». Puis un `conversations.invite` **par personne**,
+   tous lancés ensemble : `already_in_channel` n'est pas une erreur ; tout autre refus propre à la
+   personne (compte invité, restreint…) est rapporté sous son nom, sans arrêter les autres.
+
+### 8.4 Erreurs, rejeu, journalisation
+
+- Slack répond `200` même quand il refuse : `{"ok": false, "error": "<code>"}` devient une
+  `IntegrationError(service="slack", code=<code>)`, non rejouée. Jeton refusé ou droit manquant
+  (`invalid_auth`, `token_revoked`, `missing_scope`, `not_allowed_token_type`…) : erreur d'accès
+  refusé (statut `403`, comme chez tout tiers), rendue en `502` rédigé qui demande à un
+  administrateur de vérifier l'installation de l'app ; il arrête l'action, comme une panne pendant
+  les invitations.
+- `429` : `Retry-After` respecté, dans le budget d'un appel interactif (8 s,
+  `BUDGET_APPEL_INTERACTIF_SECONDES`) ; `5xx`, délai et réseau : politique commune (§0). Sont
+  rejoués les lectures, `conversations.join` et `conversations.invite` — idempotents, une
+  répétition ne change rien —, jamais `conversations.create`.
+- Journaux : méthode Slack et code d'erreur seulement — ni jeton, ni corps, ni argument. Aucun
+  e-mail ni identifiant Slack de personne n'est journalisé ni conservé (MET-18, NFR-05) ; l'e-mail
+  n'est transmis qu'à `users.lookupByEmail`. Le journal d'audit (`slack.canal_intervenants`) garde
+  le canal, créé ou repris, et des **nombres** de personnes ; un canal créé y entre même si la
+  suite échoue. Un canal retrouvé par son nom après une création d'issue incertaine compte comme
+  créé.
+
+**À CONFIRMER — à la mise en service** (§7 n° 26) : aucun appel n'a été fait au vrai Slack.
+
+---
+
 ## 7. Récapitulatif des points à confirmer
 
 Numéros stables : ils sont cités ailleurs (code, autres documents). Un point tranché quitte le
@@ -1279,3 +1367,4 @@ API à activer (§3.2).
 | 23 | **LiveConsent** (Lot 3) — à obtenir ou constater, le client n'ayant parlé qu'à l'API simulée : (a) le tarif associatif de 1 € l'envoi vaut-il pour une demande créée par l'API, l'API est-elle comprise dans l'abonnement, et une demande à deux destinataires compte-t-elle pour un envoi ; (b) un compte de test (URL de base, clé développeur) pour la recette sans envoi payant ; (c) origine et unité de `coordinates_type=pdf` (bas-gauche, en points ?), point que désigne `signature_position` (coin ou centre de la signature) et taille par défaut ; (d) `phone`, marqué obligatoire, peut-il être omis avec `code_delivery=email` (le client ne l'envoie que s'il est connu) ; (e) *constaté en production* : `recipients_status` **n'est pas** rendu dans l'ordre de création — l'ordre du suivi se déduit du rôle (`recipient_unique_id`), le président d'abord ; (f) forme de `archive_checksum` (non vérifiée) et nombre de PDF de l'archive des certificats (un seul attendu) ; (g) adresses IP d'où partent les rappels, et autorisation de l'IP du VPS pour la clé (`403` sinon) ; (h) limite de créations par heure ; (i) recherche par référence (`retrouver`) : `request_id_type=unique_submit_id` passé en **en-tête** comme `request_id` (et non en query string), la réponse porte bien `request_id`, une référence inconnue rend `404` (tout autre code est traité comme une recherche en échec, le dossier restant ouvert pour le balayage) ; (j) corps des réponses de `/request/abandon` et `/request/addextratime` (le client n'en exige rien, et lit `expire_date` s'il y est) | Avant la recette du Lot 3 — (a) à (d), (g) auprès du support LiveConsent ; (f), (h) sur le compte de test | §4, `integrations/signature/liveconsent.py` |
 | 24 | **Version datée `2026-09` de l'API HubSpot** (§1.5) — chemins et champs relevés dans la référence de HubSpot, jamais exercés sur un portail : (a) la lecture des associations sert toujours `toObjectId`, `associationTypes[].label` et `paging.next.after` ; (b) la lecture de la transaction avec `associations=companies` sert toujours `associations.companies.results[].id` (n° 17) ; (c) les libellés d'association et les propriétaires (`userId`) arrivent sous les mêmes champs ; (d) dans les 90 jours qui suivent le déploiement, l'alerte « Fin du support API » de la page du projet dans HubSpot (Développement > Projets > etic-docs) disparaît. **Action pour Lino** si la carte n'affiche plus les intervenants ou leurs rôles après le déploiement : coller les journaux du backend (erreur HubSpot, statut) | Premier passage de la carte et première génération sur le compte de test 52197696, puis en production | §1.5, `integrations/hubspot.py::VERSION_API_HUBSPOT` |
 | 25 | **Lignes de la transaction** (§1.2, §1.5, §1.6, cahier §15.41) — jamais exercées sur un portail, les tests simulant HubSpot : (a) les chemins `…/line_items`, `…/line_items/batch/read`, `…/batch/update`, `…/batch/archive` et `deals/{id}/associations/line_items` existent dans l'API datée `2026-09` sous ces formes ; (b) le **type d'association 20** (ligne → transaction, `HUBSPOT_DEFINED`) crée bien l'association à la création unitaire ; (c) l'effet d'une **remise de 100 %** (`hs_discount_percentage`) sur le `amount` de la ligne (attendu : 0) et sur l'`amount` de la transaction, que ETIC Docs écrit lui-même ; (d) **octroi à constater**, existence tranchée : les scopes granulaires `crm.objects.line_items.read` et `.write` existent pour une app de projet (documentation HubSpot des scopes, « available to all accounts » ; `e-commerce` y est déprécié) ; `hs project validate` ne le prouve pas, il accepte aussi un scope inventé — l'upload, puis l'octroi effectif, restent à constater. **Action pour Lino** : après `/deployer-carte prod`, faire approuver les deux scopes par un super-administrateur (portail, *Applications connectées*), puis lancer une resynchronisation d'étude (attendu : pas de `403`) ; coller les journaux du backend si elle échoue | Première resynchronisation et première application d'un phasage sur le compte de test 52197696, puis en production | §1.2, §1.5, §1.6, `integrations/hubspot.py::lignes_transaction`, `creer_ligne`, `modifier_lignes`, `supprimer_lignes` |
+| 26 | **Slack** (cahier §6.7) — le client n'a parlé qu'à un espace simulé : (a) les sept scopes de §8.2 suffisent, et aucun n'est de trop (`groups:write` pour inviter dans un canal privé où l'app est membre) ; (b) `conversations.info` d'un canal privé sans l'app répond `channel_not_found` (le refus le suppose) ; (c) `conversations.create` avec `is_private: false` dans un JSON accepté tel quel ; (d) `users.lookupByEmail` rend `users_not_found` pour un e-mail inconnu, et un invité multicanal ou un compte restreint fait refuser `conversations.invite` (code à relever, rapporté par nom) ; (e) le lien `https://slack.com/app_redirect?channel=<id>` ouvre le canal depuis la carte. **Action pour Lino** : créer et installer l'app (`EXPLOITATION.md` §1), poser `SLACK_BOT_TOKEN`, puis cliquer « Canal Slack » sur une transaction de test (attendu : canal `intervenant<n°>` créé, identifiant écrit dans `slack_intervenant_id`, chef de projet et intervenants invités) et une seconde fois (attendu : canal repris, rien créé) ; coller les journaux du backend en cas d'échec | Mise en service de l'app Slack | §8, `integrations/slack.py` |

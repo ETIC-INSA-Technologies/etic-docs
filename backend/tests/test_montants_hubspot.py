@@ -576,7 +576,7 @@ class _HubSpotFactice:
         if panne is not None:
             raise panne
 
-    async def transaction(self, deal_id: str) -> dict[str, Any]:
+    async def transaction(self, deal_id: str, **_options: Any) -> dict[str, Any]:
         return {"id": deal_id, "properties": dict(self.proprietes)}
 
     async def lignes_transaction(self, _deal_id: str) -> list[dict[str, Any]]:

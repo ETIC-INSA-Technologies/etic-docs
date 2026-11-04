@@ -1399,6 +1399,7 @@ def test_gen17_la_carte_garde_la_fenetre_de_generation_ouverte_sur_un_phasage_in
         "retribution",
         "import_document",
         "frais_etude",
+        "canal_slack",
     ]
 
     apercu = requete_carte(

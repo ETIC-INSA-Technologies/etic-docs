@@ -26,6 +26,7 @@ from app.core.horloge import maintenant
 from app.integrations import signature as integration_signature
 from app.integrations.base import IntegrationError
 from app.integrations.drive import FichierDrive, lien_fichier
+from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspondance
 from app.integrations.signature.base import (
     DossierSignature as EtatSignature,
 )
@@ -67,7 +68,12 @@ CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
     (
         INTERVENANT,
         ("Intervenant.e",),
-        {"firstname": "Jeanne", "lastname": "Temoinintervenante", "email": "jeanne@etic.test"},
+        {
+            "firstname": "Jeanne",
+            "lastname": "Temoinintervenante",
+            "email": "jeanne@etic.test",
+            "type_de_contact": "intervenant valide",
+        },
     ),
 )
 #: Le PDF exporté : les deux directives d'emplacement, en texte blanc (SIG-03).
@@ -252,6 +258,77 @@ def test_sig02_un_rm_part_a_son_intervenant(
         ("president", PRESIDENT_ANNUAIRE["email"]),
         ("intervenant", "jeanne@etic.test"),
     ]
+
+
+def _intervenant(type_de_contact: str | None) -> tuple[tuple[str, tuple[str, ...], dict], ...]:
+    """Les contacts de `CONTACTS`, l'intervenant portant ce type de contact (absent si `None`)."""
+    signataire, (identifiant, libelles, proprietes) = CONTACTS
+    proprietes = {cle: valeur for cle, valeur in proprietes.items() if cle != "type_de_contact"}
+    if type_de_contact is not None:
+        proprietes["type_de_contact"] = type_de_contact
+    return signataire, (identifiant, libelles, proprietes)
+
+
+@pytest.mark.parametrize("code", ["RM", "RMAV", "RMRU"])
+@pytest.mark.parametrize(
+    ("type_de_contact", "lu"),
+    [
+        ("intervenant invalide", " (type de contact : « intervenant invalide »)"),
+        ("intervenant alumni", " (type de contact : « intervenant alumni »)"),
+        (None, ""),
+    ],
+)
+def test_sig02_un_intervenant_non_valide_ne_signe_pas_de_document_de_mission(
+    client, entetes_manage, db, pret, sources, document_genere, code, type_de_contact, lu
+) -> None:
+    sources(contacts=_intervenant(type_de_contact))
+    document = document_genere(code, hubspot_contact_id=INTERVENANT)
+
+    reponse = _envoyer(client, entetes_manage, document)
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "signataire_manquant"
+    assert corps["message"] == (
+        f"Jeanne Temoinintervenante n'est pas « intervenant valide » dans HubSpot{lu} : faites "
+        "valider son dossier d'intervenant, puis renvoyez."
+    )
+    assert _dossiers(db, document) == []
+
+
+def test_sig02_la_valeur_intervenant_valide_suit_la_correspondance(
+    client, entetes_manage, db, pret, sources, document_genere
+) -> None:
+    """Sur un portail qui nomme autrement la valeur, c'est la sienne qui fait l'intervenant
+    valide ; la valeur d'ETIC, remplacée, n'y vaut plus rien."""
+    installer_correspondance(
+        CorrespondanceHubSpot(valeurs_type_contact={"intervenant valide": "Validé"})
+    )
+    sources(contacts=_intervenant("intervenant valide"))
+    refuse = document_genere("RM", hubspot_contact_id=INTERVENANT)
+
+    reponse = _envoyer(client, entetes_manage, refuse)
+
+    assert reponse.status_code == 409, reponse.text
+    assert "n'est pas « Validé » dans HubSpot" in erreur(reponse)["message"]
+
+    sources(contacts=_intervenant("Validé"))
+    accepte = document_genere("RM", hubspot_contact_id=INTERVENANT)
+    assert _envoyer(client, entetes_manage, accepte).status_code == 200
+
+
+def test_sig02_l_apercu_dit_l_intervenant_non_valide(
+    client, entetes_manage, pret, sources, document_genere
+) -> None:
+    sources(contacts=_intervenant("intervenant invalide"))
+    document = document_genere("RM", hubspot_contact_id=INTERVENANT)
+
+    reponse = client.get(
+        f"/api/v1/documents/{document.id}/signature/apercu", headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert "n'est pas « intervenant valide »" in reponse.text
 
 
 def test_sig02_un_rm_sans_intervenant_designe(

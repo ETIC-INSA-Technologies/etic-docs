@@ -9,7 +9,8 @@
    pendant la resynchronisation ; sa demande part à l'adresse de signature fixe quand le
    paramètre `signature.adresse_president` est coché), puis la contrepartie — le contact de
    rôle « Signataire » (règle « un et un seul » de `resolution_balises.contact_unique`) ou
-   l'intervenant du document. Un signataire manquant refuse l'envoi, avec la correction à faire ;
+   l'intervenant du document, que son type de contact HubSpot doit dire intervenant valide. Un
+   signataire manquant ou non valide refuse l'envoi, avec la correction à faire ;
 4. PDF à jour (GEN-05) : exporté, et les emplacements des signatures cherchés dans les octets
    que l'export rend (SIG-03, `emplacements.trouver_emplacements`) ;
 5. **le dossier est créé `envoye` avant l'appel au prestataire** et validé : l'index unique
@@ -47,6 +48,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core import libelles, natures
 from app.core.asynchrone import ensemble
+from app.core.constants import PROPRIETE_TYPE_CONTACT, TYPE_CONTACT_INTERVENANT_VALIDE
 from app.core.db import nom_contrainte
 from app.core.errors import AppError, conflict, external_service_unavailable
 from app.core.horloge import en_utc, maintenant
@@ -54,7 +56,11 @@ from app.integrations import signature as integration_signature
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_SIGNATURE, IntegrationError
 from app.integrations.drive import DriveClient, client_drive_partage
-from app.integrations.hubspot import HubSpotClient
+from app.integrations.hubspot import (
+    PROPRIETES_CONTACT_INTERVENANT_SIGNATAIRE,
+    HubSpotClient,
+    correspondance_active,
+)
 from app.integrations.signature.base import (
     ROLE_PRESIDENT,
     DemandeSignature,
@@ -215,6 +221,22 @@ def _sans_email(prevu: SignatairePrevu, debut: str) -> SignatairePrevu:
     )
 
 
+def _intervenant_non_valide(prevu: SignatairePrevu, proprietes: dict[str, Any]) -> SignatairePrevu:
+    """Un intervenant que son type de contact ne dit pas valide ne signe pas de document de
+    mission (SIG-02) : le refus cite la valeur attendue, telle que sur le portail, et la
+    valeur lue."""
+    attendu = correspondance_active().valeur_type_contact(TYPE_CONTACT_INTERVENANT_VALIDE)
+    # Vide, ou valeur d'ETIC remplacée sur ce portail (rendue `None`) : rien à citer.
+    actuel = texte_hubspot(proprietes, PROPRIETE_TYPE_CONTACT)
+    lu = f" (type de contact : « {actuel} »)" if actuel else ""
+    return replace(
+        prevu,
+        email=None,
+        refus=f"{prevu.nom_complet or "L'intervenant"} n'est pas « {attendu} » dans "
+        f"HubSpot{lu} : faites valider son dossier d'intervenant, puis renvoyez.",
+    )
+
+
 async def _contrepartie(document: Document, hubspot: HubSpotClient) -> SignatairePrevu:
     """Le second signataire (SIG-02) : le contact « Signataire » de la transaction, un et un seul,
     ou l'intervenant que désigne le document."""
@@ -229,7 +251,11 @@ async def _contrepartie(document: Document, hubspot: HubSpotClient) -> Signatair
                 refus="Aucun intervenant désigné pour ce document : régénérez-le pour son "
                 "intervenant.",
             )
-        proprietes = (await hubspot.contacts([contact_id])).get(contact_id)
+        proprietes = (
+            await hubspot.contacts(
+                [contact_id], proprietes=PROPRIETES_CONTACT_INTERVENANT_SIGNATAIRE
+            )
+        ).get(contact_id)
         if proprietes is None:
             return SignatairePrevu(
                 2,
@@ -237,6 +263,7 @@ async def _contrepartie(document: Document, hubspot: HubSpotClient) -> Signatair
                 refus="L'intervenant de ce document n'est plus dans HubSpot (contact supprimé ou "
                 "fusionné) : régénérez le document pour l'intervenant actuel.",
             )
+        valide = proprietes.get(PROPRIETE_TYPE_CONTACT) == TYPE_CONTACT_INTERVENANT_VALIDE
         sans_email = "L'intervenant n'a pas d'adresse e-mail dans HubSpot"
     else:
         bruts = await hubspot.contacts_associes(document.etude.hubspot_deal_id)
@@ -244,6 +271,7 @@ async def _contrepartie(document: Document, hubspot: HubSpotClient) -> Signatair
         if isinstance(trouve, str):
             return SignatairePrevu(2, role, refus=trouve)
         proprietes = trouve.proprietes
+        valide = True
         libelle = roles_hubspot.libelle_hubspot(role)
         sans_email = f"Le contact « {libelle} » n'a pas d'adresse e-mail dans HubSpot"
     prevu = SignatairePrevu(
@@ -253,6 +281,8 @@ async def _contrepartie(document: Document, hubspot: HubSpotClient) -> Signatair
         nom=texte_hubspot(proprietes, "lastname"),
         email=texte_hubspot(proprietes, "email"),
     )
+    if not valide:
+        return _intervenant_non_valide(prevu, proprietes)
     return prevu if prevu.email is not None else _sans_email(prevu, sans_email)
 
 
@@ -579,9 +609,7 @@ def _issue_incertaine(exc: Exception) -> bool:
     (`4xx`) ou refus avant tout appel (configuration, demande invalide)."""
     if not isinstance(exc, IntegrationError):
         return True
-    if exc.code in _CODES_SANS_APPEL:
-        return False
-    return exc.status is None or exc.status >= 500
+    return exc.code not in _CODES_SANS_APPEL and exc.issue_incertaine
 
 
 async def _apres_echec_envoi(

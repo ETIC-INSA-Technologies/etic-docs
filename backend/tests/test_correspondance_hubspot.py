@@ -7,7 +7,8 @@ Trois familles de tests :
   journal d'audit, routes génériques fermées aux clés `hubspot.*` ;
 - la **mise en vigueur** : au commit de l'écriture, au démarrage, jamais avant ;
 - la **traduction à la frontière** : le client HubSpot demande les noms réglés et rend tout sous
-  sa forme canonique — noms de propriétés, type de contrat en code, libellés d'association ;
+  sa forme canonique — noms de propriétés, type de contrat en code, type de contact en valeur
+  canonique, libellés d'association ;
   `roles_hubspot` et `numero_etude` gardent leurs tables fixes.
 """
 
@@ -46,6 +47,8 @@ CLE_CE = "hubspot.type_contrat.ce"
 CLE_CC = "hubspot.type_contrat.cc"
 CLE_BC = "hubspot.type_contrat.bc"
 CLE_SIGNATAIRE = "hubspot.association.signataire"
+CLE_TYPE_CONTACT = "hubspot.propriete_contact.type_de_contact"
+CLE_INTERVENANT_VALIDE = "hubspot.type_contact.intervenant_valide"
 
 
 def _proprietes(
@@ -101,9 +104,11 @@ def test_sans_reglage_les_noms_d_etic_sont_en_vigueur(client, entetes_manage) ->
         "propriete_contact",
         "propriete_ligne",
         "type_contrat",
+        "type_contact",
         "association",
     }
-    assert len(entrees) == 9 + 6 + 3 + 3 + 4
+    assert entrees[CLE_INTERVENANT_VALIDE]["valeur"] == "intervenant valide"
+    assert len(entrees) == 10 + 7 + 3 + 3 + 1 + 4
     assert reponse.json()["avertissements"] == []
 
 
@@ -241,6 +246,33 @@ def test_les_valeurs_du_type_de_contrat_sont_verifiees_dans_les_options(
         "CC": "Cadre",
         "BC": "BdC",
     }
+
+
+def test_la_valeur_intervenant_valide_est_verifiee_dans_les_options_du_type_de_contact(
+    client, entetes_manage, respx_router: respx.MockRouter
+) -> None:
+    options = [{"label": libelle, "value": libelle} for libelle in ("Validé", "Non validé")]
+    contacts = _proprietes(
+        respx_router, "contacts", "statut_contact", options={"statut_contact": options}
+    )
+
+    refus = client.put(
+        CHEMIN,
+        json={"valeurs": {CLE_TYPE_CONTACT: "statut_contact", CLE_INTERVENANT_VALIDE: "Valide"}},
+        headers=entetes_manage,
+    )
+    assert refus.status_code == 422
+    assert list(_erreurs_par_champ(refus)) == [f"body.valeurs.{CLE_INTERVENANT_VALIDE}"]
+
+    reponse = client.put(
+        CHEMIN,
+        json={"valeurs": {CLE_TYPE_CONTACT: "statut_contact", CLE_INTERVENANT_VALIDE: "Validé"}},
+        headers=entetes_manage,
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert contacts.call_count == 2
+    assert correspondance_active().valeurs_type_contact == {"intervenant valide": "Validé"}
+    assert correspondance_active().proprietes_contact == {"type_de_contact": "statut_contact"}
 
 
 def test_un_libelle_d_association_inconnu_est_refuse(
@@ -620,6 +652,38 @@ async def test_les_proprietes_de_contact_sont_rendues_sous_leur_nom_canonique(
     assert "ssn" in demandees
     assert "n__de_securite_social" not in demandees
     assert contacts == {"7": {"n__de_securite_social": "1850775123456"}}
+
+
+@pytest.mark.parametrize(
+    ("brut", "canonique"),
+    [
+        ("Validé", "intervenant valide"),
+        (" Validé ", "intervenant valide"),
+        ("Non validé", "Non validé"),
+        # Remplacée sur ce portail, la valeur canonique n'y désigne plus un intervenant valide.
+        ("intervenant valide", None),
+    ],
+)
+async def test_le_type_de_contact_est_rendu_en_valeur_canonique(
+    respx_router: respx.MockRouter, brut: str, canonique: str | None
+) -> None:
+    respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/contacts/batch/read"
+    ).mock(
+        return_value=httpx.Response(
+            200, json={"results": [{"id": "7", "properties": {"statut_contact": brut}}]}
+        )
+    )
+    installer_correspondance(
+        CorrespondanceHubSpot(
+            proprietes_contact={"type_de_contact": "statut_contact"},
+            valeurs_type_contact={"intervenant valide": "Validé"},
+        )
+    )
+
+    contacts = await HubSpotClient().contacts(["7"], proprietes=("type_de_contact",))
+
+    assert contacts == {"7": {"type_de_contact": canonique}}
 
 
 async def test_les_libelles_d_association_sont_rendus_sous_leur_libelle_d_etic(

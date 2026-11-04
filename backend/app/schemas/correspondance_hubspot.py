@@ -7,7 +7,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 CategorieCorrespondance = Literal[
-    "propriete_transaction", "propriete_contact", "propriete_ligne", "type_contrat", "association"
+    "propriete_transaction",
+    "propriete_contact",
+    "propriete_ligne",
+    "type_contrat",
+    "type_contact",
+    "association",
 ]
 
 

@@ -26,6 +26,7 @@ import type {
   DemandeLivrables,
   DemandePhases,
 } from '../../api/types.ts';
+import { pluriel } from '../../format.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
 import { EditeurCorrections } from '../corrections/EditeurCorrections.tsx';
@@ -38,14 +39,6 @@ interface ProprietesCorrection {
   generation: EtatGeneration;
   nomsIntervenants: ReadonlyMap<string, string>;
   occupe: boolean;
-}
-
-function pluriel(
-  nombre: number,
-  singulier: string,
-  plurielDuMot: string,
-): string {
-  return `${nombre} ${nombre > 1 ? plurielDuMot : singulier}`;
 }
 
 /** « Corriger les phases, les livrables et les éléments client » : les listes servies. */

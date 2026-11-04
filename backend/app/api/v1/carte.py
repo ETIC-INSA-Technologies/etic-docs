@@ -37,6 +37,7 @@ from app.auth import depot_phasage
 from app.auth.deps import Principal, get_principal_carte, get_principal_carte_action
 from app.core import chronometrage, libelles
 from app.core.asynchrone import ensemble
+from app.core.config import get_settings
 from app.core.constants import (
     FAMILLE_AUTRE,
     FAMILLE_COMMERCIAL,
@@ -55,6 +56,7 @@ from app.integrations.drive import client_drive_partage, lien_fichier
 from app.models import Document, DossierSignature, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
     AnalyseCarteOut,
+    CanalSlackCarteOut,
     CarteContexteOut,
     CarteDocumentsOut,
     ContenuEtudeCarteOut,
@@ -69,6 +71,7 @@ from app.schemas.carte import (
     FraicheurCarteOut,
     IncoherenceCarteOut,
     IntervenantCarteOut,
+    LienCanalSlackCarteOut,
     LivrableSectionCarteOut,
     RepartitionCarteIn,
     ResumeCarteOut,
@@ -102,6 +105,7 @@ from app.services import (
     alignement_hubspot,
     analyse_phasage,
     avenants,
+    canal_intervenants,
     creation_etude,
     documents,
     etat_phasage,
@@ -503,6 +507,7 @@ def _contexte_out(
         documents=lecture.documents,
         types_generables=lecture.types_generables,
         phasage_attendu=etude is not None and analyse_phasage.attend_un_phasage(etude),
+        canal_slack_disponible=get_settings().slack_disponible,
     )
 
 
@@ -1290,6 +1295,48 @@ async def frais_fixation(
         request=request,
     )
     return await run_in_threadpool(frais.frais_out, db, modele)
+
+
+@router.get("/canal-slack", summary="Lien du canal Slack des intervenants (HUB-14)")
+async def canal_slack_lecture(
+    db: SessionDb, principal: Carte, hubspot_deal_id: DealId
+) -> LienCanalSlackCarteOut:
+    """Le canal que désigne la transaction (`slack_intervenant_id`), lu dans HubSpot sans appel
+    à Slack. Route distincte de `/contexte`, que l'ouverture de la carte n'a pas à attendre : la
+    carte la lit à l'affichage de l'onglet Intervenants, si l'app Slack est configurée
+    (`canal_slack_disponible`). Refus : `409 slack_desactive` ; `404` sans étude.
+    """
+    _exiger(principal, PERMISSION_READ)
+    await run_in_threadpool(_etude_de, db, hubspot_deal_id)
+    return LienCanalSlackCarteOut(lien=await canal_intervenants.lire_lien(hubspot_deal_id))
+
+
+@router.post("/canal-slack", summary="Crée ou reprend le canal Slack des intervenants (HUB-14)")
+async def canal_slack(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: TransactionHubSpotIn
+) -> CanalSlackCarteOut:
+    """Crée le canal public des intervenants de l'étude, ou reprend celui que la transaction
+    désigne, puis y invite le chef de projet et les intervenants qui n'y sont pas
+    (`services/canal_intervenants.py`). Personne n'en est retiré.
+
+    Refus : `409 slack_desactive` ; `502` / `409` de MET-10 ; `409` d'un canal inaccessible,
+    archivé, ou d'un nom pris par un canal que l'app ne voit pas ; `502` si Slack ou HubSpot est
+    indisponible, ou si HubSpot n'enregistre pas l'identifiant du canal créé.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    resultat = await canal_intervenants.creer_ou_reprendre(
+        db, etude_id=etude.id, principal=principal, request=request
+    )
+    return CanalSlackCarteOut(
+        nom=resultat.canal.nom,
+        lien=canal_intervenants.lien_canal(resultat.canal.id),
+        cree=resultat.cree,
+        invites=resultat.invites,
+        deja_membres=resultat.deja_membres,
+        introuvables=resultat.introuvables,
+        non_invites=resultat.non_invites,
+    )
 
 
 @router.post("/documents/pdf", summary="Exporte un document généré en PDF (HUB-10, GEN-05)")

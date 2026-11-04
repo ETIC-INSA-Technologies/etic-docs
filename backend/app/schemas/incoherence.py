@@ -34,6 +34,7 @@ ActionMet10 = Literal[
     "apercu_generation",
     "type_client_generation",
     "synthese_cc_generation",
+    "canal_slack",
 ]
 
 #: Clés de tri de l'écran des incohérences (`?tri=`). Miroir de `services.incoherences.TRIS`.

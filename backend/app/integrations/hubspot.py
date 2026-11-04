@@ -2,8 +2,9 @@
 
 Ce module lit ce dont le socle a besoin : la transaction (dont `dealname`, d'où est dérivé le
 numéro d'étude — MET-13), ses **contacts avec les libellés d'association** (§5.2), son
-entreprise et ses **lignes** (§15.41). Il n'écrit que deux choses : les **montants** de la
-transaction, dont HubSpot est le seul stockage (§15.39, `modifier_transaction`), et ses
+entreprise et ses **lignes** (§15.41). Il n'écrit que trois choses : les **montants** de la
+transaction, dont HubSpot est le seul stockage (§15.39, `modifier_transaction`), l'identifiant
+du **canal Slack des intervenants** (`slack_intervenant_id`, HUB-14, même méthode), et ses
 **lignes**, stockage des phases vendues (§15.41, `creer_ligne`, `modifier_lignes`,
 `supprimer_lignes`). Rien d'autre n'est modifié dans le CRM.
 
@@ -27,11 +28,13 @@ portail » qu'on lui donne.
 **Scopes de l'app privée à cocher — moindre privilège (INT-02, NFR-03) :**
 
 - `crm.objects.deals.read` — lecture de la transaction et de ses associations sortantes ;
-- `crm.objects.deals.write` — écriture des seuls montants de la transaction (§15.39) ;
+- `crm.objects.deals.write` — écriture des seuls montants de la transaction (§15.39) et de
+  l'identifiant du canal Slack des intervenants (HUB-14) ;
 - `crm.objects.contacts.read` — lecture des contacts associés (batch read) ;
 - `crm.objects.companies.read` — lecture de l'entreprise associée ;
 - `crm.objects.owners.read` — contacts ETIC (GEN-19) : le propriétaire désigné sur la
-  transaction est traduit en utilisateur HubSpot (`proprietaire`) ;
+  transaction est traduit en utilisateur HubSpot (`proprietaire`) ; son e-mail invite le chef
+  de projet au canal Slack des intervenants (HUB-14) ;
 - `crm.objects.line_items.read` et `crm.objects.line_items.write` — lignes de la transaction,
   stockage des phases vendues (§15.41) : lues à chaque resynchronisation, créées, modifiées et
   supprimées avec les montants.
@@ -71,6 +74,8 @@ from app.core.constants import (
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_CIVILITE_CONTACT,
     PROPRIETE_RESPONSABLE_SUIVI,
+    PROPRIETE_SLACK_INTERVENANT,
+    PROPRIETE_TYPE_CONTACT,
     TYPES_CONTRAT,
 )
 from app.core.errors import conflict
@@ -112,6 +117,9 @@ PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     # Contacts ETIC (GEN-19) : identifiants de propriétaire, traduits à la génération seulement.
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_RESPONSABLE_SUIVI,
+    # Canal Slack des intervenants (HUB-14) : un identifiant de canal, pas une donnée de
+    # personne ; lu avec la transaction que l'action resynchronise, sans appel de plus.
+    PROPRIETE_SLACK_INTERVENANT,
     "closedate",
     "createdate",
     "hs_lastmodifieddate",
@@ -153,6 +161,13 @@ PROPRIETES_CONTACT_GENERATION: Final[tuple[str, ...]] = (
     "n__de_securite_social",
 )
 
+#: Propriétés de l'intervenant lues à l'envoi en signature d'un document de mission (SIG-02) :
+#: celles du signataire, plus son type de contact, qui doit le dire intervenant valide.
+PROPRIETES_CONTACT_INTERVENANT_SIGNATAIRE: Final[tuple[str, ...]] = (
+    *PROPRIETES_CONTACT,
+    PROPRIETE_TYPE_CONTACT,
+)
+
 #: Propriétés d'entreprise : identité et adresse de facturation, utiles à la génération (Lot 2).
 PROPRIETES_ENTREPRISE: Final[tuple[str, ...]] = (
     "hs_object_id",
@@ -177,6 +192,7 @@ PROPRIETES_TRANSACTION_PARAMETRABLES: Final[tuple[str, ...]] = (
     "date_de_fin",
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_RESPONSABLE_SUIVI,
+    PROPRIETE_SLACK_INTERVENANT,
 )
 
 #: Propriétés d'une **ligne** de transaction (§15.41), lues à chaque resynchronisation : ce que
@@ -207,9 +223,11 @@ PROPRIETES_LIGNE_PARAMETRABLES: Final[tuple[str, ...]] = (
 #: naît associée à la transaction de l'étude.
 ASSOCIATION_LIGNE_VERS_TRANSACTION: Final[int] = 20
 
-#: Propriétés **personnalisées** de contact, lues à la génération (même règle).
+#: Propriétés **personnalisées** de contact, lues à la génération et, pour le type de contact, à
+#: l'envoi en signature (même règle).
 PROPRIETES_CONTACT_PARAMETRABLES: Final[tuple[str, ...]] = (
     PROPRIETE_CIVILITE_CONTACT,
+    PROPRIETE_TYPE_CONTACT,
     "adresse",
     "code_postal",
     "date_of_birth",
@@ -240,12 +258,18 @@ class CorrespondanceHubSpot:
     proprietes_ligne: Mapping[str, str] = field(default_factory=dict)
     #: Code interne du type de contrat (`CE`, `CC`, `BC`) → valeur de la propriété sur le portail.
     valeurs_type_contrat: Mapping[str, str] = field(default_factory=dict)
+    #: Valeur canonique du type de contact (`intervenant valide`) → valeur sur le portail.
+    valeurs_type_contact: Mapping[str, str] = field(default_factory=dict)
     #: Libellé d'association d'ETIC → libellé d'association sur le portail.
     libelles_association: Mapping[str, str] = field(default_factory=dict)
 
     def valeur_type_contrat(self, code: str) -> str:
         """Valeur que prend, sur le portail, la propriété type de contrat pour `code`."""
         return self.valeurs_type_contrat.get(code, code)
+
+    def valeur_type_contact(self, canonique: str) -> str:
+        """Valeur que prend, sur le portail, la propriété type de contact pour `canonique`."""
+        return self.valeurs_type_contact.get(canonique, canonique)
 
     def type_contrat_portail(self, brut: Any) -> TypeContratPortail:
         """Le type de contrat d'une transaction tel que sur le portail : nom de la propriété,
@@ -491,6 +515,14 @@ class Proprietaire:
 
 
 @dataclass(frozen=True, slots=True)
+class CoordonneesProprietaire:
+    """L'e-mail et le « Prénom Nom » d'un propriétaire HubSpot, chacun `None` s'il manque."""
+
+    email: str | None
+    nom: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class EntrepriseAssociee:
     """L'entreprise associée à la transaction (INT-01)."""
 
@@ -619,8 +651,9 @@ class HubSpotClient:
     async def modifier_transaction(self, deal_id: str, proprietes: Mapping[str, str]) -> None:
         """Écrit des propriétés de la transaction (`PATCH`), sous leur nom canonique.
 
-        Seule écriture d'ETIC Docs dans HubSpot : les montants de l'étude, dont HubSpot est le
-        seul stockage (`services/montants_hubspot.py`, §15.39). Les noms sont traduits vers le
+        Écrit les montants de l'étude, dont HubSpot est le seul stockage
+        (`services/montants_hubspot.py`, §15.39), et l'identifiant du canal Slack des
+        intervenants (`services/canal_intervenants.py`, HUB-14). Les noms sont traduits vers le
         portail comme à la lecture. Les lectures gardées de cette transaction sont oubliées :
         la suivante relit ce qui vient d'être écrit. Une propriété inconnue du portail fait
         lever `ProprieteInconnueError`.
@@ -871,7 +904,7 @@ class HubSpotClient:
         demandes, du_portail = set(noms), set(noms_portail)
         return (
             {
-                identifiant: _canoniques(
+                identifiant: self._contact_canonique(
                     {nom: valeur for nom, valeur in valeurs.items() if nom in demandes}, inverse
                 )
                 for identifiant, valeurs in bruts.items()
@@ -1087,23 +1120,14 @@ class HubSpotClient:
 
     # ------------------------------------------------------------------ propriétaires (GEN-19)
 
-    async def proprietaire(self, owner_id: str) -> Proprietaire | None:
-        """Le propriétaire HubSpot `owner_id` et son utilisateur, ou `None` s'il est inconnu —
-        supprimé, archivé (`404`), ou désigné par un identifiant qui n'est pas numérique, auquel
-        cas rien n'est appelé.
-
-        `GET /crm/owners/2026-09/{ownerId}` (scope `crm.objects.owners.read`) : un appel par
-        propriétaire, plutôt que la liste paginée de tous les propriétaires, qui servirait le nom
-        et l'e-mail de chacun pour en garder un ou deux (NFR-05). Le `userId` est le seul champ
-        lu de la réponse ; HubSpot l'omet pour un utilisateur **désactivé** (`user_id` à `None`).
-        Un utilisateur trouvé est gardé 5 minutes (`TTL_CACHE_PROPRIETAIRES_SECONDES`). Toute
-        erreur autre que `404` est levée (`IntegrationError`).
-        """
+    async def _lire_proprietaire(self, owner_id: str) -> dict[str, Any] | None:
+        """`GET /crm/owners/2026-09/{ownerId}` (scope `crm.objects.owners.read`), ou `None` si
+        le propriétaire est inconnu — supprimé, archivé (`404`), ou désigné par un identifiant
+        qui n'est pas numérique, auquel cas rien n'est appelé. Un appel par propriétaire, plutôt
+        que la liste paginée de tous, qui servirait le nom et l'e-mail de chacun (NFR-05). Toute
+        erreur autre que `404` est levée (`IntegrationError`)."""
         if not owner_id.isdigit():
             return None
-        cle = f"{self._base_url}|{owner_id}"
-        if (en_cache := _cache_proprietaires.lire(cle)) is not None:
-            return Proprietaire(owner_id=owner_id, user_id=en_cache)
         try:
             objet = await self._appeler(
                 "GET",
@@ -1114,12 +1138,43 @@ class HubSpotClient:
             if erreur.status == 404:
                 return None
             raise
-        brut = objet.get("userId") if isinstance(objet, dict) else None
+        return objet if isinstance(objet, dict) else {}
+
+    async def proprietaire(self, owner_id: str) -> Proprietaire | None:
+        """Le propriétaire HubSpot `owner_id` et son utilisateur, ou `None` s'il est inconnu
+        (`_lire_proprietaire`).
+
+        Le `userId` est le seul champ lu de la réponse ; HubSpot l'omet pour un utilisateur
+        **désactivé** (`user_id` à `None`). Un utilisateur trouvé est gardé 5 minutes
+        (`TTL_CACHE_PROPRIETAIRES_SECONDES`).
+        """
+        cle = f"{self._base_url}|{owner_id}"
+        if owner_id.isdigit() and (en_cache := _cache_proprietaires.lire(cle)) is not None:
+            return Proprietaire(owner_id=owner_id, user_id=en_cache)
+        objet = await self._lire_proprietaire(owner_id)
+        if objet is None:
+            return None
+        brut = objet.get("userId")
         if isinstance(brut, bool) or brut is None or not str(brut).strip():
             return Proprietaire(owner_id=owner_id, user_id=None)
         utilisateur = str(brut).strip()
         _cache_proprietaires.ecrire(cle, utilisateur, TTL_CACHE_PROPRIETAIRES_SECONDES)
         return Proprietaire(owner_id=owner_id, user_id=utilisateur)
+
+    async def coordonnees_proprietaire(self, owner_id: str) -> CoordonneesProprietaire | None:
+        """L'e-mail et le nom du propriétaire `owner_id`, ou `None` s'il est inconnu
+        (`_lire_proprietaire`) — pour l'inviter au canal Slack des intervenants (HUB-14).
+        Jamais en cache : ce sont des coordonnées (NFR-05)."""
+        objet = await self._lire_proprietaire(owner_id)
+        if objet is None:
+            return None
+
+        def texte(cle: str) -> str:
+            valeur = objet.get(cle)
+            return valeur.strip() if isinstance(valeur, str) else ""
+
+        nom = " ".join(morceau for morceau in (texte("firstName"), texte("lastName")) if morceau)
+        return CoordonneesProprietaire(email=texte("email") or None, nom=nom or None)
 
     async def libelles_association_contacts(self) -> list[str]:
         """Libellés d'association transaction → contact définis sur le portail.
@@ -1179,5 +1234,20 @@ class HubSpotClient:
         noms, inverse = _traduire_noms(proprietes, self._correspondance.proprietes_contact)
         bruts = await self.proprietes_portail("contacts", ids, tuple(noms))
         return {
-            identifiant: _canoniques(valeurs, inverse) for identifiant, valeurs in bruts.items()
+            identifiant: self._contact_canonique(valeurs, inverse)
+            for identifiant, valeurs in bruts.items()
         }
+
+    def _contact_canonique(
+        self, valeurs: Mapping[str, Any], inverse: dict[str, str]
+    ) -> dict[str, Any]:
+        """Un contact sous sa forme canonique : propriétés sous leur nom, type de contact en
+        valeur canonique (`_valeur_canonique` : une valeur canonique remplacée sur ce portail ne
+        désigne plus rien et vaut `None`)."""
+        proprietes = _canoniques(valeurs, inverse)
+        brut = proprietes.get(PROPRIETE_TYPE_CONTACT)
+        if isinstance(brut, str):
+            proprietes[PROPRIETE_TYPE_CONTACT] = _valeur_canonique(
+                brut.strip(), self._correspondance.valeurs_type_contact
+            )
+        return proprietes

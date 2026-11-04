@@ -333,3 +333,29 @@ def test_signature_aucun_identifiant_dans_le_message_de_refus(
         check_startup_configuration(get_settings())
 
     assert "cle-developpeur-reelle" not in str(capture.value)
+
+
+def test_slack_facultatif_un_jeton_de_bot_est_admis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sans jeton, la production démarre sans canal Slack ; avec un jeton de bot, il est proposé."""
+    _appliquer(monkeypatch)
+    check_startup_configuration(get_settings())
+    assert get_settings().slack_disponible is False
+
+    _appliquer(monkeypatch, SLACK_BOT_TOKEN="xoxb-1-2-jeton-reel")
+    check_startup_configuration(get_settings())
+    assert get_settings().slack_disponible is True
+
+
+@pytest.mark.parametrize(
+    "jeton", ["CHANGEME_SLACK_BOT_TOKEN", "xoxp-jeton-utilisateur"], ids=["exemple", "utilisateur"]
+)
+def test_slack_jeton_d_exemple_ou_d_utilisateur_refuse(
+    monkeypatch: pytest.MonkeyPatch, jeton: str
+) -> None:
+    _appliquer(monkeypatch, SLACK_BOT_TOKEN=jeton)
+
+    with pytest.raises(RuntimeError) as capture:
+        check_startup_configuration(get_settings())
+
+    assert "SLACK_BOT_TOKEN" in str(capture.value)
+    assert jeton not in str(capture.value)

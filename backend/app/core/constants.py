@@ -377,10 +377,21 @@ OBJETS_HUBSPOT_PAR_PROVENANCE: Final[dict[str, str]] = {
 PROPRIETE_CHEF_PROJET: Final[str] = "charge_de_qualite"
 PROPRIETE_RESPONSABLE_SUIVI: Final[str] = "responsable_ua"
 
+#: Propriete de transaction (texte) qui porte l'identifiant du **canal Slack des intervenants**
+#: (HUB-14) : son seul stockage. Lue avec la transaction, ecrite a la creation du canal ; jamais
+#: copiee dans le JSON d'etude.
+PROPRIETE_SLACK_INTERVENANT: Final[str] = "slack_intervenant_id"
+
 #: Propriete **liste de choix** de la civilite d'un contact (« Civilite contact » sur le portail
 #: d'ETIC, options `M.` et `Mme.`) : celle que les balises `<personne>.civilite` impriment
 #: (decision du 2026-10-20). Pas `civilite`, un texte libre du portail, que rien ne lit.
 PROPRIETE_CIVILITE_CONTACT: Final[str] = "civilite_contact"
+
+#: Propriete **liste de choix** du type d'un contact, et la valeur qui fait d'un intervenant un
+#: intervenant valide : sans elle, ses documents de mission ne partent pas en signature
+#: (SIG-02). Noms canoniques, que la correspondance HubSpot traduit pour un autre portail.
+PROPRIETE_TYPE_CONTACT: Final[str] = "type_de_contact"
+TYPE_CONTACT_INTERVENANT_VALIDE: Final[str] = "intervenant valide"
 
 # --- Replis des parametres que lisent les balises et l'echeancier (ADM-04) -------------
 # Declares ici, et non dans `services/parametres.py` qui les reexporte : la resolution des

@@ -35,6 +35,7 @@ import {
   type AnalysePhasage,
   type ApercuGeneration,
   type ApercuSignature,
+  type CanalSlack,
   type CibleGeneration,
   type ContenuEtudeCarte,
   type ContexteCarte,
@@ -46,6 +47,7 @@ import {
   type FenetreRetribution,
   type FraisEtude,
   type JehIntervenant,
+  type LienCanalSlack,
   type LienDepot,
   type ResumeCarte,
   type TypeClient,
@@ -841,6 +843,30 @@ export interface SaisieFrais {
  */
 export function lireFrais(hubspotDealId: string): Promise<FraisEtude> {
   return appeler<FraisEtude>('/frais/lecture', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Lien du canal Slack des intervenants que designe la transaction (HUB-14), lu sans appel a Slack.
+ * A n'appeler que si `canal_slack_disponible` : sinon `409`.
+ */
+export function chargerCanalSlack(
+  hubspotDealId: string,
+): Promise<LienCanalSlack> {
+  return appeler<LienCanalSlack>('/canal-slack', {
+    parametres: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Cree le canal Slack des intervenants, ou reprend celui de la transaction, et y invite le chef
+ * de projet et les intervenants qui n'y sont pas (HUB-14). Precedee d'une synchronisation cote
+ * serveur (MET-10).
+ */
+export function creerCanalSlack(hubspotDealId: string): Promise<CanalSlack> {
+  return appeler<CanalSlack>('/canal-slack', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
   });

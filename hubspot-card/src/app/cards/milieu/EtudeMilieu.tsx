@@ -27,6 +27,7 @@ import {
   type Onglet,
   type ValeurEtude,
 } from '../contexte/ContexteEtude.tsx';
+import { useCanalSlack } from '../hooks/useCanalSlack.ts';
 import { useContenu } from '../hooks/useContenu.ts';
 import { useDossierDrive } from '../hooks/useDossierDrive.ts';
 import type { EtatCarte } from '../hooks/useEcrituresCarte.ts';
@@ -139,6 +140,10 @@ export function EtudeMilieu({
   const [onglet, setOnglet] = useState<Onglet>('documents');
   const retribution = useRetribution(hubspotDealId);
   const frais = useFrais(hubspotDealId);
+  const canalSlack = useCanalSlack(
+    hubspotDealId,
+    contexte.canal_slack_disponible && onglet === 'intervenants',
+  );
   const lienDossierDrive = useDossierDrive(
     hubspotDealId,
     contexte.documents.total,
@@ -205,7 +210,9 @@ export function EtudeMilieu({
   // Un refus pour incohérence (MET-10) : le contexte relu affiche le bandeau, et retire les
   // écritures qu'elle ferme.
   const refusIncoherence =
-    retribution.refusIncoherence || frais.refusIncoherence;
+    retribution.refusIncoherence ||
+    frais.refusIncoherence ||
+    canalSlack.refusIncoherence;
   useEffect(() => {
     if (refusIncoherence) {
       rafraichirContexte();
@@ -341,6 +348,7 @@ export function EtudeMilieu({
                 intervenants={intervenants}
                 retribution={retribution}
                 onRelire={relireTaux}
+                canalSlack={contexte.canal_slack_disponible ? canalSlack : null}
               />
             </Tab>
             {contexte.phasage_attendu ? (

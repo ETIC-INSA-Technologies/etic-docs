@@ -47,6 +47,14 @@ TYPES_CONTRAT: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Valeurs de la propriété type de contact que le code compare, sous leur nom canonique
+#: (`core/constants.TYPE_CONTACT_INTERVENANT_VALIDE`).
+TYPES_CONTACT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "intervenant valide": "Intervenant valide",
+    }
+)
+
 #: Le contrat d'une étude tel qu'un document le désigne devant sa référence (« convention d'étude
 #: 3732/CE », « bon de commande rectificatif 3985/BC1/RE1 », §5.7, §15.29) : en minuscules, au
 #: fil d'une phrase, et « convention-cadre » avec son trait d'union, comme le nom entier du CCAV.
@@ -227,7 +235,9 @@ PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
         "date_de_fin": "Date de fin d'étude",
         "charge_de_qualite": "Chef de projet",
         "responsable_ua": "Responsable suivi d'étude",
+        "slack_intervenant_id": "ID du canal Slack des intervenants",
         "civilite_contact": "Civilité contact",
+        "type_de_contact": "Type de contact",
         "adresse": "Adresse",
         "code_postal": "Code postal",
         "date_of_birth": "Date de naissance",
@@ -394,6 +404,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "document.signature_relance": "Relance des signataires",
         "document.signature_signe": "Document signé électroniquement",
         "document.signature_echec": "Signature refusée, expirée ou annulée",
+        "slack.canal_intervenants": "Canal Slack des intervenants",
     }
 )
 
@@ -406,6 +417,7 @@ SERVICES_EXTERNES: Final[Mapping[str, str]] = MappingProxyType(
         "annuaire": "ETIC Members",
         "etic_members": "ETIC Members",
         "signature": "Le service de signature électronique",
+        "slack": "Slack",
     }
 )
 

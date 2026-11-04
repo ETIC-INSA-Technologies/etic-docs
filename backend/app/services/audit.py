@@ -142,6 +142,10 @@ ACTION_DOCUMENT_SIGNATURE_RELANCE: Final[str] = "document.signature_relance"
 ACTION_DOCUMENT_SIGNATURE_SIGNE: Final[str] = "document.signature_signe"
 ACTION_DOCUMENT_SIGNATURE_ECHEC: Final[str] = "document.signature_echec"
 
+#: Canal Slack des intervenants créé ou repris depuis la carte (HUB-14) : `details.cree`, le
+#: nombre d'invités et d'introuvables — ni e-mail ni identifiant Slack de personne (MET-18).
+ACTION_SLACK_CANAL_INTERVENANTS: Final[str] = "slack.canal_intervenants"
+
 ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_DOCUMENT_IMPORT,
     ACTION_DOCUMENT_STATUT,
@@ -186,6 +190,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_DOCUMENT_SIGNATURE_RELANCE,
     ACTION_DOCUMENT_SIGNATURE_SIGNE,
     ACTION_DOCUMENT_SIGNATURE_ECHEC,
+    ACTION_SLACK_CANAL_INTERVENANTS,
 )
 
 #: Types de cible usuels (`DATABASE.md` §4.7). Liste ouverte, non contraignante.

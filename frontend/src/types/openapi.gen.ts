@@ -281,6 +281,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/canal-slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lien du canal Slack des intervenants (HUB-14)
+         * @description Le canal que désigne la transaction (`slack_intervenant_id`), lu dans HubSpot sans appel
+         *     à Slack. Route distincte de `/contexte`, que l'ouverture de la carte n'a pas à attendre : la
+         *     carte la lit à l'affichage de l'onglet Intervenants, si l'app Slack est configurée
+         *     (`canal_slack_disponible`). Refus : `409 slack_desactive` ; `404` sans étude.
+         */
+        get: operations["canal_slack_lecture_api_v1_carte_canal_slack_get"];
+        put?: never;
+        /**
+         * Crée ou reprend le canal Slack des intervenants (HUB-14)
+         * @description Crée le canal public des intervenants de l'étude, ou reprend celui que la transaction
+         *     désigne, puis y invite le chef de projet et les intervenants qui n'y sont pas
+         *     (`services/canal_intervenants.py`). Personne n'en est retiré.
+         *
+         *     Refus : `409 slack_desactive` ; `502` / `409` de MET-10 ; `409` d'un canal inaccessible,
+         *     archivé, ou d'un nom pris par un canal que l'app ne voit pas ; `502` si Slack ou HubSpot est
+         *     indisponible, ou si HubSpot n'enregistre pas l'identifiant du canal créé.
+         */
+        post: operations["canal_slack_api_v1_carte_canal_slack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/contenu": {
         parameters: {
             query?: never;
@@ -3021,6 +3054,29 @@ export interface components {
             type_document_id: number;
         };
         /**
+         * CanalSlackCarteOut
+         * @description Bilan de « Canal Slack » (HUB-14) : le canal, créé ou repris, et qui n'a pas pu y entrer.
+         *
+         *     Les personnes sont nommées pour que la carte dise qui inviter à la main ; ces noms sont lus
+         *     à l'instant dans HubSpot et ne sont pas conservés (MET-18).
+         */
+        CanalSlackCarteOut: {
+            /** Cree */
+            cree: boolean;
+            /** Deja Membres */
+            deja_membres: number;
+            /** Introuvables */
+            introuvables: string[];
+            /** Invites */
+            invites: number;
+            /** Lien */
+            lien: string;
+            /** Nom */
+            nom: string;
+            /** Non Invites */
+            non_invites: string[];
+        };
+        /**
          * CarteContexteOut
          * @description Contexte affiché par la carte pour une transaction (HUB-01, HUB-03 à HUB-06).
          *
@@ -3033,6 +3089,11 @@ export interface components {
              * @default []
              */
             avertissements: components["schemas"]["AvertissementGenerationOut"][];
+            /**
+             * Canal Slack Disponible
+             * @default false
+             */
+            canal_slack_disponible: boolean;
             correction: components["schemas"]["CorrectionOut"] | null;
             documents: components["schemas"]["CarteDocumentsOut"];
             etude: components["schemas"]["EtudeCarteOut"] | null;
@@ -4000,7 +4061,7 @@ export interface components {
              * Categorie
              * @enum {string}
              */
-            categorie: "propriete_transaction" | "propriete_contact" | "propriete_ligne" | "type_contrat" | "association";
+            categorie: "propriete_transaction" | "propriete_contact" | "propriete_ligne" | "type_contrat" | "type_contact" | "association";
             /** Cle */
             cle: string;
             /** Defaut */
@@ -4625,7 +4686,7 @@ export interface components {
          */
         IncoherenceCarteOut: {
             /** Actions Fermees */
-            actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation" | "synthese_cc_generation")[];
+            actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation" | "synthese_cc_generation" | "canal_slack")[];
             /** Comparaison */
             comparaison: components["schemas"]["LigneComparaison"][];
             /** Id */
@@ -4841,6 +4902,14 @@ export interface components {
         JetonDepotIn: {
             /** Jeton */
             jeton: string;
+        };
+        /**
+         * LienCanalSlackCarteOut
+         * @description Canal Slack des intervenants désigné par la transaction (HUB-14), lu sans appel à Slack.
+         */
+        LienCanalSlackCarteOut: {
+            /** Lien */
+            lien: string | null;
         };
         /**
          * LienDepotOut
@@ -7519,6 +7588,179 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    canal_slack_lecture_api_v1_carte_canal_slack_get: {
+        parameters: {
+            query: {
+                /** @description Transaction HubSpot. */
+                hubspot_deal_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LienCanalSlackCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    canal_slack_api_v1_carte_canal_slack_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanalSlackCarteOut"];
+                };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
             401: {

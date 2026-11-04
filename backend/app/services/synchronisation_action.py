@@ -3,10 +3,10 @@
 **Avant toute action ETIC Docs qui lit ou écrit le JSON d'étude** — génération d'un document
 (GEN-03), dépôt, revérification, complément ou application d'une analyse de phasage (§5.6),
 lecture ou confirmation de la rétribution (GEN-08), lecture ou fixation des frais, import d'un
-document —, le JSON est resynchronisé avec HubSpot. Si HubSpot est indisponible, ou si l'étude
-est incohérente avec sa transaction
-(§5.1.1), **l'action est refusée** : rien n'est écrit, et l'erreur dit quoi corriger — sauf
-les exceptions du phasage et de la fenêtre de génération, plus bas.
+document, canal Slack des intervenants (HUB-14) —, le JSON est resynchronisé avec HubSpot. Si
+HubSpot est indisponible, ou si l'étude est incohérente avec sa transaction (§5.1.1), **l'action
+est refusée** : rien n'est écrit, et l'erreur dit quoi corriger — sauf les exceptions du phasage
+et de la fenêtre de génération, plus bas.
 
 *Justification* : ces actions produisent des documents contractuels. Un devis imprimé depuis un
 JSON périmé, ou depuis une étude dont la transaction dit autre chose, est une erreur qui sort du
@@ -114,6 +114,9 @@ ACTION_CORRECTION: Final[str] = "correction_generation"
 ACTION_APERCU: Final[str] = "apercu_generation"
 ACTION_TYPE_CLIENT: Final[str] = "type_client_generation"
 ACTION_SYNTHESE_CC: Final[str] = "synthese_cc_generation"
+#: Canal Slack des intervenants (HUB-14) : il invite les intervenants du bloc Personnes, que
+#: seule une étude cohérente avec sa transaction désigne sûrement. Aucune exception.
+ACTION_CANAL_SLACK: Final[str] = "canal_slack"
 ACTIONS: Final[tuple[str, ...]] = (
     ACTION_GENERATION,
     ACTION_PHASAGE,
@@ -125,6 +128,7 @@ ACTIONS: Final[tuple[str, ...]] = (
     ACTION_APERCU,
     ACTION_TYPE_CLIENT,
     ACTION_SYNTHESE_CC,
+    ACTION_CANAL_SLACK,
 )
 
 #: Fenêtres de la génération qui écrivent ou servent le JSON sans générer (GEN-17, GEN-18,

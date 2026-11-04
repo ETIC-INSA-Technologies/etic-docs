@@ -163,6 +163,11 @@ class Settings(BaseSettings):
     # (la suite de tests). Sans objet quand la signature est desactivee.
     SIGNATURE_BALAYAGE_MINUTES: int = Field(default=60, ge=0, le=1440)
 
+    # --- Slack (INTEGRATIONS.md §8) --------------------------------------------------------
+    # Jeton de bot (`xoxb-…`) de l'app Slack « ETIC Docs », installee dans l'espace de travail.
+    # Vide : le canal Slack des intervenants n'est pas propose sur la carte, et l'API le refuse.
+    SLACK_BOT_TOKEN: str = ""
+
     # --- Appels externes (NFR-07) ---------------------------------------------------------
     EXTERNAL_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)
     EXTERNAL_MAX_RETRIES: int = Field(default=2, ge=0, le=10)
@@ -237,6 +242,11 @@ class Settings(BaseSettings):
         return self.fournisseur_signature != "aucun"
 
     @property
+    def slack_disponible(self) -> bool:
+        """Vrai si le canal Slack des intervenants est propose (un jeton de bot est configure)."""
+        return bool(self.SLACK_BOT_TOKEN.strip())
+
+    @property
     def mode_mock_interdit(self) -> bool:
         """Vrai si `AUTH_MODE=mock` est demande hors `dev` — **seule** regle, lue par les deux
         verrous (`check_startup_configuration`, `auth.deps.mode_mock_actif`).
@@ -251,6 +261,9 @@ class Settings(BaseSettings):
         """`https_only` du cookie de session : actif partout sauf en dev (pas de TLS en local)."""
         return not self.est_dev
 
+
+#: Prefixe d'un jeton de bot Slack, le seul admis dans `SLACK_BOT_TOKEN`.
+PREFIXE_JETON_BOT_SLACK: Final[str] = "xoxb-"
 
 #: Taille de la cle de chiffrement au repos : AES-256.
 OCTETS_CLE_CHIFFREMENT: Final[int] = 32
@@ -488,6 +501,23 @@ def check_startup_configuration(settings: Settings) -> None:
             problemes.append(
                 f"LIVECONSENT_API_BASE : {settings.LIVECONSENT_API_BASE!r} doit etre en HTTPS "
                 "hors dev — la cle secrete du prestataire ne transite jamais en clair."
+            )
+
+    # 10. Slack : facultatif, vide le desactive. Renseigne, ce doit etre un jeton de bot — un
+    # jeton d'utilisateur (`xoxp-`) agirait au nom d'une personne, et une valeur d'exemple
+    # echouerait a chaque clic plutot qu'au demarrage.
+    jeton_slack = settings.SLACK_BOT_TOKEN.strip()
+    if jeton_slack:
+        if not settings.est_dev and _est_placeholder(jeton_slack):
+            problemes.append(
+                "SLACK_BOT_TOKEN : variable laissee a une valeur d'exemple. Renseigner le jeton "
+                "de bot de l'app Slack, ou la laisser vide pour desactiver le canal Slack des "
+                "intervenants (EXPLOITATION.md §1)."
+            )
+        elif not jeton_slack.startswith(PREFIXE_JETON_BOT_SLACK):
+            problemes.append(
+                f"SLACK_BOT_TOKEN : ce n'est pas un jeton de bot (« {PREFIXE_JETON_BOT_SLACK}… »). "
+                "Renseigner le « Bot User OAuth Token » de l'app Slack (EXPLOITATION.md §1)."
             )
 
     if problemes:

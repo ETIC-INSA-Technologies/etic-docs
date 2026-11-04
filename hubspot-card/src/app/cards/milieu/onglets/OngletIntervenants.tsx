@@ -7,6 +7,10 @@
  * seul « Enregistrer les taux » pour les taux modifiés. Ils sont lus à l'affichage de l'onglet
  * (`EtudeMilieu`), précédés d'une synchronisation côté serveur ; un taux inhabituel avertit sans
  * bloquer. Le réglage est une écriture : la colonne n'existe pas pour qui ne peut pas écrire.
+ *
+ * Sous le tableau, le **canal Slack des intervenants** (HUB-14), si l'app Slack est configurée :
+ * son lien, et « Canal Slack », qui le crée ou y invite qui manque — une écriture, proposée
+ * comme les autres.
  */
 
 import {
@@ -27,12 +31,17 @@ import {
 } from '@hubspot/ui-extensions';
 import { useMemo } from 'react';
 
-import { CIBLE_INTERVENANT, type IntervenantCarte } from '../../api/types.ts';
+import {
+  CIBLE_INTERVENANT,
+  type CanalSlack,
+  type IntervenantCarte,
+} from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
 import { lienFicheContact } from '../../config.ts';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
-import { nomIntervenant } from '../../format.ts';
+import { nomIntervenant, pluriel } from '../../format.ts';
+import type { EtatCanalSlack } from '../../hooks/useCanalSlack.ts';
 import type {
   EtatRetribution,
   LigneRetribution,
@@ -57,6 +66,74 @@ interface ProprietesOngletIntervenants {
   retribution: EtatRetribution;
   /** Relance la lecture des taux après son échec. */
   onRelire: () => void;
+  /** Canal Slack des intervenants ; `null` si l'app Slack n'est pas configurée (HUB-14). */
+  canalSlack: EtatCanalSlack | null;
+}
+
+/** Bilan du dernier clic : le canal, qui y est entré, et qui inviter à la main. */
+function BilanCanalSlack({ bilan }: { bilan: CanalSlack }) {
+  const manques = bilan.introuvables.length + bilan.non_invites.length > 0;
+  return (
+    <Alert
+      title={`#${bilan.nom} ${bilan.cree ? 'créé' : 'à jour'}`}
+      variant={manques ? 'warning' : 'success'}
+    >
+      <Text>
+        {bilan.invites > 0
+          ? `${pluriel(bilan.invites, 'personne invitée', 'personnes invitées')}.`
+          : 'Aucune nouvelle invitation.'}
+        {bilan.deja_membres > 0
+          ? ` ${pluriel(bilan.deja_membres, 'personne', 'personnes')} déjà dans le canal.`
+          : ''}
+      </Text>
+      {bilan.introuvables.length > 0 ? (
+        <Text>Introuvables dans Slack : {bilan.introuvables.join(', ')}.</Text>
+      ) : null}
+      {bilan.non_invites.length > 0 ? (
+        <Text>
+          Invitation refusée par Slack : {bilan.non_invites.join(', ')}.
+        </Text>
+      ) : null}
+    </Alert>
+  );
+}
+
+function SectionCanalSlack({
+  canal,
+  ouvert,
+}: {
+  canal: EtatCanalSlack;
+  /** L'écriture est ouverte : le bouton est proposé. */
+  ouvert: boolean;
+}) {
+  if (!ouvert && canal.lien === null) {
+    return null;
+  }
+  return (
+    <Flex direction="column" gap="small">
+      <Flex direction="row" align="center" gap="medium" wrap="wrap">
+        {ouvert ? (
+          <LoadingButton
+            variant="secondary"
+            size="sm"
+            testId="canal-slack"
+            loading={canal.enCours}
+            disabled={canal.enCours}
+            onClick={canal.creer}
+          >
+            Canal Slack
+          </LoadingButton>
+        ) : null}
+        {canal.lien !== null ? (
+          <Link href={{ url: canal.lien, external: true }}>
+            Ouvrir le canal Slack
+          </Link>
+        ) : null}
+      </Flex>
+      {canal.erreur ? <AlerteErreur erreur={canal.erreur} /> : null}
+      {canal.bilan ? <BilanCanalSlack bilan={canal.bilan} /> : null}
+    </Flex>
+  );
 }
 
 function CelluleTaux({
@@ -96,6 +173,7 @@ export function OngletIntervenants({
   intervenants,
   retribution,
   onRelire,
+  canalSlack,
 }: ProprietesOngletIntervenants) {
   const { portalId, ecritureOuverte, typesPour, nomsIntervenants } = useEtude();
   const types = typesPour(CIBLE_INTERVENANT);
@@ -109,8 +187,18 @@ export function OngletIntervenants({
     [retribution.lignes],
   );
 
+  const sectionSlack = canalSlack ? (
+    <SectionCanalSlack canal={canalSlack} ouvert={ecritureOuverte} />
+  ) : null;
+
+  // Sans intervenant, le canal reste accessible : son lien, et le chef de projet à y inviter.
   if (intervenants.length === 0) {
-    return <EtatVide image="contacts" message={SANS_INTERVENANT} />;
+    return (
+      <Flex direction="column" gap="medium">
+        <EtatVide image="contacts" message={SANS_INTERVENANT} />
+        {sectionSlack}
+      </Flex>
+    );
   }
 
   const inhabituels = reglage
@@ -240,6 +328,8 @@ export function OngletIntervenants({
           </Flex>
         </Flex>
       ) : null}
+
+      {sectionSlack}
     </Flex>
   );
 }

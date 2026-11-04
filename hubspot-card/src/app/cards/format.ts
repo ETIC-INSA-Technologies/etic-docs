@@ -75,6 +75,15 @@ export function formaterPourcentage(valeur: number): string {
   return `${formaterNombre(valeur)} %`;
 }
 
+/** Un nombre et son mot accordé : 1 → « 1 phase », 3 → « 3 phases ». */
+export function pluriel(
+  nombre: number,
+  singulier: string,
+  plurielDuMot: string,
+): string {
+  return `${nombre} ${nombre > 1 ? plurielDuMot : singulier}`;
+}
+
 /** Variante visuelle du `StatusTag` associée à un statut (DATA-03). */
 export function varianteStatut(
   statut: StatutDocument,

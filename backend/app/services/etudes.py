@@ -31,7 +31,12 @@ from app.core.constants import (
 )
 from app.core.errors import CODE_NOT_FOUND, AppError, not_found
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
-from app.integrations.hubspot import CLE_TYPE_CONTRAT_PORTAIL, HubSpotClient, TypeContratPortail
+from app.integrations.hubspot import (
+    CLE_TYPE_CONTRAT_PORTAIL,
+    PROPRIETES_TRANSACTION,
+    HubSpotClient,
+    TypeContratPortail,
+)
 from app.models import Etude, EtudeJson, Incoherence
 from app.schemas.etude import EtudeOut, IntervenantConnu, IntervenantsConnus
 from app.services import incoherences
@@ -364,7 +369,12 @@ def chercher_par_numero(db: Session, numero: str) -> Etude | None:
 # --- Transaction HubSpot ----------------------------------------------------------------
 
 
-async def lire_transaction(client: HubSpotClient, hubspot_deal_id: str) -> dict[str, Any]:
+async def lire_transaction(
+    client: HubSpotClient,
+    hubspot_deal_id: str,
+    *,
+    proprietes: tuple[str, ...] = PROPRIETES_TRANSACTION,
+) -> dict[str, Any]:
     """Transaction HubSpot brute (`{"id", "properties"}`), ou 404 explicite.
 
     Une transaction que HubSpot ne connaît pas n'est pas une panne : sans cette traduction, le
@@ -372,7 +382,7 @@ async def lire_transaction(client: HubSpotClient, hubspot_deal_id: str) -> dict[
     une indisponibilité qui n'existe pas. Les autres échecs restent des `IntegrationError`.
     """
     try:
-        objet = await client.transaction(hubspot_deal_id)
+        objet = await client.transaction(hubspot_deal_id, proprietes=proprietes)
     except IntegrationError as erreur:
         if erreur.status == 404:
             raise not_found(

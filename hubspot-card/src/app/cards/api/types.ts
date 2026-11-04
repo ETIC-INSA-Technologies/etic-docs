@@ -209,7 +209,8 @@ export type ActionMet10 =
   | 'correction_generation'
   | 'apercu_generation'
   | 'type_client_generation'
-  | 'synthese_cc_generation';
+  | 'synthese_cc_generation'
+  | 'canal_slack';
 /** Confrontees au backend par `tests/test_contrat_carte.py`. */
 export const ACTION_APERCU = 'apercu_generation';
 export const ACTION_PHASAGE = 'analyse_phasage';
@@ -291,6 +292,11 @@ export interface ContexteCarte {
    * une convention cadre et sans etude.
    */
   phasage_attendu: boolean;
+  /**
+   * L'app Slack est configuree : l'onglet Intervenants lit le lien du canal des intervenants et
+   * propose « Canal Slack » (HUB-14).
+   */
+  canal_slack_disponible: boolean;
   /**
    * Ce que la generation qui vient d'aboutir laisse a reprendre a la main (GEN-12) : une
    * diapositive dont le texte deborde de son cadre. Vide pour toute autre reponse.
@@ -1283,4 +1289,27 @@ export interface LienDepot {
 export interface DossierDrive {
   /** Lien d'ouverture du dossier ; `null` tant qu'aucun document n'y a ete depose. */
   lien: string | null;
+}
+
+/** Canal Slack des intervenants que designe la transaction (`LienCanalSlackCarteOut`, HUB-14). */
+export interface LienCanalSlack {
+  /** Lien qui ouvre le canal dans Slack ; `null` tant qu'il n'y en a pas. */
+  lien: string | null;
+}
+
+/** Bilan de « Canal Slack » (`CanalSlackCarteOut`, HUB-14). */
+export interface CanalSlack {
+  /** Nom du canal, sans `#`. */
+  nom: string;
+  lien: string;
+  /** Le canal vient d'etre cree ; faux s'il existait deja. */
+  cree: boolean;
+  /** Personnes invitees par ce clic. */
+  invites: number;
+  /** Personnes deja membres du canal. */
+  deja_membres: number;
+  /** Personnes sans e-mail, ou inconnues de l'espace Slack, par leur nom. */
+  introuvables: string[];
+  /** Personnes dont Slack a refuse l'invitation, par leur nom. */
+  non_invites: string[];
 }

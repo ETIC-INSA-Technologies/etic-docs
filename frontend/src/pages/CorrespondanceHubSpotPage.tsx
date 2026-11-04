@@ -26,6 +26,7 @@ const CATEGORIES: { categorie: CategorieCorrespondance; titre: string }[] = [
   { categorie: "propriete_contact", titre: "Propriétés de contact" },
   { categorie: "propriete_ligne", titre: "Propriétés des lignes de transaction" },
   { categorie: "type_contrat", titre: "Valeurs du type de contrat" },
+  { categorie: "type_contact", titre: "Valeurs du type de contact" },
   { categorie: "association", titre: "Libellés d'association" },
 ];
 
@@ -57,7 +58,7 @@ function erreurLocale(entree: EntreeCorrespondance, saisie: string): string | nu
 
 /**
  * Noms propres au portail HubSpot : propriétés personnalisées, valeurs du type de
- * contrat, libellés d'association. Chaque nom vaut celui du portail d'ETIC tant
+ * contrat et du type de contact, libellés d'association. Chaque nom vaut celui du portail d'ETIC tant
  * qu'il n'est pas réglé ; le serveur vérifie sur le portail ceux qui changent, et
  * « Vérifier sur le portail » les vérifie tous, pour voir un nom renommé ou supprimé
  * côté HubSpot depuis.

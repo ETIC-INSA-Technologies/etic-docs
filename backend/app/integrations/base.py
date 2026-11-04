@@ -68,6 +68,8 @@ SERVICE_ANNUAIRE: Final[str] = "annuaire"
 #: Prestataire de signature électronique (`integrations/signature/`) : un nom neutre, qui ne
 #: change pas avec le prestataire (INT-06).
 SERVICE_SIGNATURE: Final[str] = "signature"
+#: Espace de travail Slack de la Junior-Entreprise (`integrations/slack.py`).
+SERVICE_SLACK: Final[str] = "slack"
 
 #: En-têtes d'authentification d'application d'ETIC Members (`AUTHENTICATION.md` §2.2), portés
 #: par le SSO (`auth/etic_members.py`) comme par l'annuaire (`integrations/annuaire.py`).
@@ -136,6 +138,14 @@ class IntegrationError(Exception):
         """`403` : le tiers refuse l'accès — un droit ou un scope manquant, qui se corrige dans
         un réglage et ne passe pas en réessayant."""
         return self.status == 403
+
+    @property
+    def issue_incertaine(self) -> bool:
+        """L'appel a pu aboutir chez le tiers malgré l'erreur : pas de réponse lisible (délai,
+        réseau, réponse hors contrat — statut `None`) ou un `5xx`. Un refus net (`4xx`, ou refus
+        rendu avec un `200`) n'a rien créé. Une création non rejouée cherche alors son résultat
+        avant de conclure."""
+        return self.status is None or self.status >= 500
 
 
 #: Message d'une défaillance d'intégration traduite sans message propre.

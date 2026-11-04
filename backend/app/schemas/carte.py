@@ -290,6 +290,10 @@ class CarteContexteOut(BaseModel):
     #: premier affichage. Faux pour une convention cadre et sans étude.
     phasage_attendu: bool
 
+    #: Vrai si l'app Slack est configurée : l'onglet Intervenants lit alors le lien du canal
+    #: des intervenants (`GET /carte/canal-slack`) et propose « Canal Slack » (HUB-14).
+    canal_slack_disponible: bool = False
+
     #: Avertissements de la génération que cette réponse conclut (GEN-12) : une diapositive à
     #: reprendre à la main. Vide pour toute autre réponse.
     avertissements: list[AvertissementGenerationOut] = []
@@ -335,6 +339,39 @@ class DossierDriveCarteOut(BaseModel):
     #: Lien d'ouverture du dossier `Etudes/<identifiant> - <type>` ; `null` tant qu'aucun
     #: document n'y a été déposé — le dossier naît avec le premier dépôt, pas avant.
     lien: str | None
+
+
+class LienCanalSlackCarteOut(BaseModel):
+    """Canal Slack des intervenants désigné par la transaction (HUB-14), lu sans appel à Slack."""
+
+    model_config = SORTIE_COMPLETE
+
+    #: Lien qui ouvre le canal dans Slack ; `null` tant que la transaction n'en désigne aucun.
+    lien: str | None
+
+
+class CanalSlackCarteOut(BaseModel):
+    """Bilan de « Canal Slack » (HUB-14) : le canal, créé ou repris, et qui n'a pas pu y entrer.
+
+    Les personnes sont nommées pour que la carte dise qui inviter à la main ; ces noms sont lus
+    à l'instant dans HubSpot et ne sont pas conservés (MET-18)."""
+
+    model_config = SORTIE_COMPLETE
+
+    #: Nom du canal, sans `#`.
+    nom: str
+    #: Lien qui ouvre le canal dans Slack.
+    lien: str
+    #: Vrai si le canal vient d'être créé ; faux s'il existait déjà.
+    cree: bool
+    #: Personnes invitées par cette action.
+    invites: int
+    #: Personnes trouvées déjà membres du canal.
+    deja_membres: int
+    #: Personnes sans e-mail dans HubSpot, ou qu'aucun membre de l'espace Slack ne porte.
+    introuvables: list[str]
+    #: Personnes trouvées dont Slack a refusé l'invitation (compte invité, restreint…).
+    non_invites: list[str]
 
 
 class ResumeCarteOut(BaseModel):

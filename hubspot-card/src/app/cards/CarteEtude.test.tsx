@@ -21,11 +21,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   agirSignature,
   apercevoirSignature,
+  chargerCanalSlack,
   chargerContenu,
   chargerContexte,
   chargerDossierDrive,
   chargerPhasage,
   confirmerRetribution,
+  creerCanalSlack,
   creerEtude,
   exporterPdf,
   fixerFrais,
@@ -79,6 +81,8 @@ import {
 // Les hooks tournent pour de vrai ; seul le client réseau est simulé.
 vi.mock('./api/client.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/client.ts')>()),
+  chargerCanalSlack: vi.fn(),
+  creerCanalSlack: vi.fn(),
   chargerContenu: vi.fn(),
   chargerContexte: vi.fn(),
   chargerDossierDrive: vi.fn(),
@@ -948,6 +952,82 @@ describe('réglages en place', () => {
       onglet(rendu, 'tresorerie').find(Alert, TITRE_INDISPONIBLE),
     );
     expect(appelsPour(chargerContexte, rendu)).toBe(1);
+  });
+});
+
+describe('canal Slack des intervenants (HUB-14)', () => {
+  const LIEN = 'https://slack.com/app_redirect?channel=C1';
+
+  it('crée le canal et dit qui inviter à la main', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ intervenants: [ALICE], canal_slack_disponible: true }),
+    );
+    vi.mocked(lireRetribution).mockResolvedValue(fenetreRetribution(55, false));
+    vi.mocked(chargerCanalSlack).mockResolvedValue({ lien: null });
+    vi.mocked(creerCanalSlack).mockResolvedValue({
+      nom: 'intervenant3732',
+      lien: LIEN,
+      cree: true,
+      invites: 2,
+      deja_membres: 0,
+      introuvables: ['Paul Sansmail'],
+      non_invites: [],
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'intervenants');
+    await vi.waitFor(() =>
+      expect(appelsPour(chargerCanalSlack, rendu)).toBe(1),
+    );
+    expect(
+      rendu.maybeFind(Link, avecTexte('Ouvrir le canal Slack')),
+    ).toBeNull();
+
+    rendu.findByTestId(LoadingButton, 'canal-slack').trigger('onClick');
+
+    await rendu.waitFor(() =>
+      rendu.find(Alert, { title: '#intervenant3732 créé' }),
+    );
+    expect(creerCanalSlack).toHaveBeenCalledWith(transactionDe(rendu));
+    expect(
+      rendu.find(Text, avecTexte('Introuvables dans Slack : Paul Sansmail.')),
+    ).toBeTruthy();
+    expect(
+      rendu.find(Link, avecTexte('Ouvrir le canal Slack')).props.href,
+    ).toEqual({ url: LIEN, external: true });
+  });
+
+  it('montre le lien du canal sans le bouton à un lecteur', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        intervenants: [ALICE],
+        canal_slack_disponible: true,
+        permissions: ['eticdocs.read'],
+      }),
+    );
+    vi.mocked(chargerCanalSlack).mockResolvedValue({ lien: LIEN });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'intervenants');
+
+    await rendu.waitFor(() =>
+      rendu.find(Link, avecTexte('Ouvrir le canal Slack')),
+    );
+    expect(rendu.maybeFindByTestId(LoadingButton, 'canal-slack')).toBeNull();
+  });
+
+  it('ne propose rien sans app Slack configurée', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ intervenants: [ALICE] }),
+    );
+    vi.mocked(lireRetribution).mockResolvedValue(fenetreRetribution(55, false));
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'intervenants');
+    await rendu.waitFor(() => rendu.findByTestId(StepperInput, 'taux-101'));
+
+    expect(rendu.maybeFindByTestId(LoadingButton, 'canal-slack')).toBeNull();
+    expect(appelsPour(chargerCanalSlack, rendu)).toBe(0);
   });
 });
 

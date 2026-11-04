@@ -101,6 +101,7 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
                 integrations_base.SERVICE_ANNUAIRE,
                 SERVICE_ETIC_MEMBERS,
                 integrations_base.SERVICE_SIGNATURE,
+                integrations_base.SERVICE_SLACK,
             ),
         ),
         (libelles.STATUTS_SIGNATURE, tuple(statut.value for statut in StatutSignature)),
@@ -132,7 +133,8 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # des balises (`ACTIONS_ORIGINE_DONNEE`). Vingt-deux depuis que le contrat en vigueur se
     # désigne sous toute convention (`DESIGNATIONS_CONTRAT`, §15.29). Vingt-cinq avec la
     # signature électronique (Lot 3) : statuts d'un envoi, d'un signataire, rôles des signataires.
-    assert len(tables) == 25
+    # Vingt-six avec les valeurs du type de contact (`TYPES_CONTACT`, SIG-02).
+    assert len(tables) == 26
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

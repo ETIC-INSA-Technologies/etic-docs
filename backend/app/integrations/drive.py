@@ -680,6 +680,8 @@ class DriveClient(ClientGoogle):
         try:
             brut = await self._appeler(_copier, http_error, "copier un fichier")
         except IntegrationError as exc:
+            # Délai, réseau ou `5xx` seulement : une erreur de configuration (statut `None`
+            # elle aussi) n'a rien tenté, et ne doit pas lancer la recherche d'une copie.
             if exc.code in {"timeout", "network_error"} or (exc.status or 0) >= 500:
                 await self._jeter_copie_incertaine(dossier_id=dossier_id, marque=marque)
             raise

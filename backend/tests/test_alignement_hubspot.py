@@ -457,7 +457,7 @@ def test_une_transaction_fusionnee_ne_revendique_plus_son_etude(make_etude):
     etude = make_etude(numero="4117", hubspot_deal_id="DEAL-A")
 
     class _HubSpotFusion:
-        async def transaction(self, deal_id: str) -> dict[str, Any]:
+        async def transaction(self, deal_id: str, **_options: Any) -> dict[str, Any]:
             return {
                 "id": "DEAL-B",
                 "properties": {"dealname": "4117 - EDF", "type_de_contrat": "CE"},
