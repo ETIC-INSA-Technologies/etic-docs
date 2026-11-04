@@ -14,12 +14,12 @@ class JetonLiage(CreatedAtMixin, Base):
     """Un liage de compte demandé par la carte, de l'émission du lien à sa confirmation.
 
     Ligne créée par la garde de la carte quand une requête **signée** arrive sans liaison
-    (c'est la signature qui fixe `hubspot_user_id`), réclamée par `/auth/login?liage=…`,
+    (c'est la signature qui fixe `hubspot_user_id`), réclamée par `/auth/liage?jeton=…`,
     supprimée à la confirmation, à l'annulation ou à l'abandon — et, faute de quoi, purgée une
     fois `expire_at` passé, à la première écriture suivante sur cette table
     (`auth/liage_carte.py`).
 
-    **Usage unique garanti par la base** : `/auth/login` réclame la ligne par un `UPDATE …
+    **Usage unique garanti par la base** : `/auth/liage` réclame la ligne par un `UPDATE …
     WHERE consomme_at IS NULL AND expire_at > now` conditionnel ; une seule requête le voit
     aboutir, quel que soit le nombre de processus, et un redémarrage n'oublie rien.
 
@@ -49,7 +49,7 @@ class JetonLiage(CreatedAtMixin, Base):
         sa.DateTime(timezone=True), nullable=False, index=True
     )
 
-    #: Ouverture du lien par `/auth/login` — `NULL` tant qu'il n'a pas servi.
+    #: Ouverture du lien par `/auth/liage` — `NULL` tant qu'il n'a pas servi.
     consomme_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage

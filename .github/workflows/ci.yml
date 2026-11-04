@@ -487,7 +487,7 @@ jobs:
       - name: Le conteneur backend migre, seede et répond sur /health
         # Le chemin d'un déploiement : `docker-entrypoint.py` attend la base, joue
         # `alembic upgrade head` et le seed avec les rôles d'ETIC Data, puis passe la main à
-        # uvicorn, dont le lifespan vérifie la configuration (`check_startup_configuration`) —
+        # uvicorn, dont la fabrique vérifie la configuration (`check_startup_configuration`) —
         # ici celle de `APP_ENV=dev` : les exigences propres à la production (secrets réels,
         # HTTPS, origines CORS) n'y sont pas éprouvées. `--network host` : la base du service
         # est sur localhost.
@@ -497,6 +497,7 @@ jobs:
             --env APP_ENV=dev \
             --env SESSION_SECRET="$(openssl rand -hex 32)" \
             --env ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            --env ETIC_APP_SECRET="$(openssl rand -hex 32)" \
             --env DATABASE_URL_OWNER --env DATABASE_URL \
             eticdocs-api:ci
           trap 'docker rm --force eticdocs-api-ci > /dev/null' EXIT

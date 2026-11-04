@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import {
   enregistrerCorrespondance,
   lireCorrespondance,
@@ -10,7 +10,7 @@ import type { CorrespondanceHubSpot, VerificationCorrespondance } from "../types
 const cleCorrespondance = ["correspondance-hubspot"] as const;
 
 export function useCorrespondanceHubspot() {
-  return useQuery<CorrespondanceHubSpot, ApiError>({
+  return useQuery<CorrespondanceHubSpot, ErreurApi>({
     queryKey: cleCorrespondance,
     queryFn: ({ signal }) => lireCorrespondance(signal),
   });
@@ -20,7 +20,7 @@ export function useCorrespondanceHubspot() {
  *  sans relire. Ses avertissements restent sur la mutation, pour l'affichage. */
 export function useEnregistrerCorrespondance() {
   const queryClient = useQueryClient();
-  return useMutation<CorrespondanceHubSpot, ApiError, Record<string, string>>({
+  return useMutation<CorrespondanceHubSpot, ErreurApi, Record<string, string>>({
     mutationFn: (valeurs) => enregistrerCorrespondance(valeurs),
     onSuccess: (correspondance) => {
       queryClient.setQueryData(cleCorrespondance, { ...correspondance, avertissements: [] });
@@ -32,7 +32,7 @@ export function useEnregistrerCorrespondance() {
  *  résultat reste sur la mutation. Ses variables sont les valeurs vérifiées (clé →
  *  valeur), que la page compare à celles en vigueur — le serveur n'en a pas besoin. */
 export function useVerifierCorrespondance() {
-  return useMutation<VerificationCorrespondance, ApiError, Record<string, string>>({
+  return useMutation<VerificationCorrespondance, ErreurApi, Record<string, string>>({
     mutationFn: () => verifierCorrespondance(),
   });
 }

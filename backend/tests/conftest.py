@@ -33,18 +33,15 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from etic_auth import AuthEtic
+from etic_auth.members import CHEMIN_INTROSPECT, CHEMIN_ME, CHEMIN_REVOKE, CHEMIN_TOKEN
 from fastapi import FastAPI
 from sqlalchemy import Table, delete, insert, select
 from sqlalchemy.orm import Session
+from starlette.requests import Request
 from starlette.testclient import TestClient
 
-from app.auth.deps import Principal, entetes_mock
-from app.auth.etic_members import (
-    CHEMIN_INTROSPECT,
-    CHEMIN_TOKEN,
-    vider_cache_droits,
-    vider_cache_introspection,
-)
+from app.auth.deps import Principal, entetes_mock, get_principal, principal_mock
 from app.auth.hubspot_signature import EN_TETE_HORODATAGE, EN_TETE_SIGNATURE_V3
 from app.core.config import check_startup_configuration, get_settings
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
@@ -83,6 +80,10 @@ from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive
 #: `fournisseur_signature()` en dev, purgée entre deux tests.
 FOURNISSEUR_SIGNATURE: FournisseurSignatureFactice = FACTICE_PARTAGE
 
+#: Authentifications des applications construites par la suite (`application`) : leurs caches
+#: d'introspection et de droits sont purgés entre deux tests.
+AUTHENTIFICATIONS: list[AuthEtic] = []
+
 
 def _purger_etats_globaux() -> None:
     """Remet à zéro tout ce qui survit à une requête.
@@ -92,8 +93,8 @@ def _purger_etats_globaux() -> None:
     le suivant — deux sources d'échecs qui ne dépendent que de l'ordre de collecte.
     """
     get_settings.cache_clear()
-    vider_cache_introspection()
-    vider_cache_droits()
+    for auth in AUTHENTIFICATIONS:
+        auth.client.vider_caches()
     vider_cache_officiers()
     vider_cache_definitions()
     vider_cache_proprietaires()
@@ -155,10 +156,24 @@ def fournisseur_signature() -> FournisseurSignatureFactice:
     return FOURNISSEUR_SIGNATURE
 
 
+async def _principal_admin_de_test(request: Request) -> Principal:
+    """Principal d'une route de l'admin dans la suite : celui des en-têtes `X-Mock-*` de la
+    requête (`entetes_manage`…), sinon celui de la vraie session (`get_principal`).
+
+    L'admin n'a aucun mode « mock » hors des tests : `etic_auth` n'en offre pas, et cette
+    dérogation n'existe que par `dependency_overrides`, posée ici. Elle laisse aux tests de la
+    session (`sso`) le vrai chemin, et aux autres une identité par requête.
+    """
+    return principal_mock(request, origine="admin") or await get_principal(request)
+
+
 @pytest.fixture(scope="session")
 def application() -> FastAPI:
     """Application construite **une fois par session** (`ARCHITECTURE.md` §11)."""
-    return create_app()
+    app = create_app()
+    AUTHENTIFICATIONS.append(app.state.auth)
+    app.dependency_overrides[get_principal] = _principal_admin_de_test
+    return app
 
 
 @pytest.fixture(scope="session")
@@ -180,13 +195,15 @@ def client(_client_session: TestClient) -> Iterator[TestClient]:
     `check_startup_configuration` (NFR-02) est rejoué ici : chaque test vérifie au passage que
     la configuration de la suite — environnement modifié par le test compris — est valide,
     comme le faisait le `lifespan` d'un client par test. Les cookies (session de l'admin,
-    liaison de la carte) ne passent pas d'un test à l'autre, et le pool HTTP partagé
-    (`fermer_clients_partages`) est fermé à la fin du test, comme à l'arrêt de l'application.
+    liaison de la carte) ne passent pas d'un test à l'autre, et les pools HTTP sortants
+    (`fermer_clients_partages`, celui d'`etic_auth`) sont fermés à la fin du test, comme à
+    l'arrêt de l'application.
     """
     check_startup_configuration(get_settings())
     yield _client_session
     _client_session.cookies.clear()
     _client_session.portal.call(fermer_clients_partages)
+    _client_session.portal.call(_client_session.app.state.auth.fermer)
 
 
 @pytest.fixture
@@ -897,6 +914,130 @@ def route_token(respx_router: respx.MockRouter) -> respx.Route:
 def route_introspect(respx_router: respx.MockRouter) -> respx.Route:
     """`POST /sso/introspect` d'ETIC Members — la validation du jeton d'une session, à simuler."""
     return respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_INTROSPECT)
+
+
+#: Jetons que rend le SSO simulé (`sso`), pour les retrouver dans les appels amont.
+JETON_ACCES = "jeton-acces-du-membre"
+JETON_RAFRAICHISSEMENT = "jeton-rafraichissement-du-membre"
+
+
+def reponse_jeton(
+    membre_id: str,
+    *,
+    acces: str = JETON_ACCES,
+    rafraichissement: str = JETON_RAFRAICHISSEMENT,
+    expires_in: int = 3600,
+    email: str = "membre@etic-insa.com",
+    nom: str = "Camille Membre",
+) -> dict[str, Any]:
+    """Corps de `POST /sso/token` (`AUTHENTICATION.md` §3.3, §5)."""
+    return {
+        "access_token": acces,
+        "token_type": "Bearer",
+        "expires_in": expires_in,
+        "refresh_token": rafraichissement,
+        "refresh_expires_in": 2_592_000,
+        "member": {"id": membre_id, "email": email, "display_name": nom},
+    }
+
+
+def reponse_introspection(
+    membre_id: str,
+    *,
+    permissions: tuple[str, ...] = (),
+    statut: str = "active",
+    email: str | None = "membre@etic-insa.com",
+    nom: str | None = "Camille Membre",
+    is_superadmin: bool = False,
+) -> dict[str, Any]:
+    """Corps de `POST /sso/introspect` pour un jeton actif (`AUTHENTICATION.md` §3.4)."""
+    return {
+        "active": True,
+        "member_id": membre_id,
+        "email": email,
+        "display_name": nom,
+        "status": statut,
+        "permissions": list(permissions),
+        "is_superadmin": is_superadmin,
+        "app_code": "eticdocs",
+    }
+
+
+class SSOSimule:
+    """ETIC Members simulé pour la connexion de l'admin (`etic_auth`) : routes amont et flux.
+
+    `connecter` déroule ce que fait un navigateur — `/auth/login`, puis le retour au
+    `/auth/callback` avec le `state` reçu — contre les réponses déclarées par `membre`. Le
+    cookie de session reste dans le client de test.
+    """
+
+    def __init__(self, routeur: respx.MockRouter, token: respx.Route, introspect: respx.Route):
+        self.token = token
+        self.introspect = introspect
+        #: `GET /me` au nom du membre : préférences d'interface, lues par `/auth/me`.
+        self.profil = routeur.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_ME).mock(
+            return_value=httpx.Response(200, json={"preferences": {"theme": "system"}})
+        )
+        self.revoke = routeur.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_REVOKE).mock(
+            return_value=httpx.Response(200)
+        )
+
+    def membre(
+        self,
+        membre_id: str = "M-1",
+        *,
+        permissions: tuple[str, ...] = (),
+        statut: str = "active",
+        email: str = "membre@etic-insa.com",
+        nom: str = "Camille Membre",
+        is_superadmin: bool = False,
+        expires_in: int = 3600,
+    ) -> None:
+        """Déclare le membre que le SSO connecte : échange de code et introspection."""
+        self.token.mock(
+            return_value=httpx.Response(
+                200, json=reponse_jeton(membre_id, expires_in=expires_in, email=email, nom=nom)
+            )
+        )
+        self.introspect.mock(
+            return_value=httpx.Response(
+                200,
+                json=reponse_introspection(
+                    membre_id,
+                    permissions=permissions,
+                    statut=statut,
+                    email=email,
+                    nom=nom,
+                    is_superadmin=is_superadmin,
+                ),
+            )
+        )
+
+    @staticmethod
+    def retour(client: TestClient, depart: httpx.Response) -> httpx.Response:
+        """Retour d'ETIC Members au callback, avec le `state` de `depart` (302 du login)."""
+        assert depart.status_code == 302, depart.text
+        state = httpx.URL(depart.headers["location"]).params["state"]
+        return client.get(
+            "/api/v1/auth/callback",
+            params={"code": "code-sso", "state": state},
+            follow_redirects=False,
+        )
+
+    def connecter(self, client: TestClient, membre_id: str = "M-1", **membre: Any) -> None:
+        """Ouvre une session de l'admin pour `membre_id` (options : celles de `membre`)."""
+        self.membre(membre_id, **membre)
+        retour = self.retour(client, client.get("/api/v1/auth/login", follow_redirects=False))
+        assert retour.status_code == 302, retour.text
+        assert "erreur=" not in retour.headers["location"], retour.headers["location"]
+
+
+@pytest.fixture
+def sso(
+    respx_router: respx.MockRouter, route_token: respx.Route, route_introspect: respx.Route
+) -> SSOSimule:
+    """ETIC Members simulé pour ouvrir une vraie session de l'admin (`SSOSimule`)."""
+    return SSOSimule(respx_router, route_token, route_introspect)
 
 
 #: Route d'ETIC Members qui rend les droits d'un membre à une application (AUTH-06).

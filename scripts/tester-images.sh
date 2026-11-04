@@ -131,6 +131,7 @@ docker run --detach --name "$api" --network "$suffixe" --publish 127.0.0.1::8000
   --env APP_ENV=dev \
   --env SESSION_SECRET="$(openssl rand -hex 32)" \
   --env ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+  --env ETIC_APP_SECRET="$(openssl rand -hex 32)" \
   --env DATABASE_URL_OWNER="postgresql+psycopg://eticdocs_owner:owner-ci@$base:5432/eticdocs" \
   --env DATABASE_URL="postgresql+psycopg://eticdocs_app:app-ci@$base:5432/eticdocs" \
   "$api" > /dev/null

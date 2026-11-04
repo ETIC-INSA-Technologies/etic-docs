@@ -13,7 +13,7 @@ relecture se fait ensuite, en tâche de fond (`BackgroundTasks`). Débit limité
 `core/limitation_debit.py::REGLES_DEBIT` : le middleware applique le plafond par IP ; ici, un
 jeton connu est décompté au plafond global, un jeton inconnu au plafond par IP des échecs —
 des jetons au hasard ne peuvent donc pas priver les vrais rappels du global. Requête `GET` : le
-contrôle d'origine des écritures (`auth/origine.py`) ne la concerne pas.
+contrôle d'origine des écritures (`etic_auth`, `auth/sso.py`) ne la concerne pas.
 """
 
 from __future__ import annotations

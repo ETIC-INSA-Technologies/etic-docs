@@ -1,5 +1,5 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import {
   type EditionEtudeJson,
   type OptionsSuppressionEtude,
@@ -81,7 +81,7 @@ export function useEtudes(filtres: ParamsEtudes) {
  */
 export function useEtudeParNumero(numero: string) {
   const valide = estIdentifiantEtude(numero);
-  return useQuery<Paginated<Etude>, ApiError, Etude | null>({
+  return useQuery<Paginated<Etude>, ErreurApi, Etude | null>({
     queryKey: clesEtudes.parNumero(numero),
     queryFn: ({ signal }) => listerEtudes({ numero, limit: 1 }, signal),
     enabled: valide,
@@ -92,7 +92,7 @@ export function useEtudeParNumero(numero: string) {
 /** Options du filtre par intervenant. Les noms viennent de HubSpot à chaque lecture : la
  *  liste est gardée quelques minutes plutôt que relue à chaque retour sur la page. */
 export function useIntervenants() {
-  return useQuery<IntervenantsConnus, ApiError>({
+  return useQuery<IntervenantsConnus, ErreurApi>({
     queryKey: clesEtudes.intervenants(),
     queryFn: ({ signal }) => listerIntervenants(signal),
     staleTime: 5 * 60_000,
@@ -100,7 +100,7 @@ export function useIntervenants() {
 }
 
 export function useEtude(id: string) {
-  return useQuery<Etude, ApiError>({
+  return useQuery<Etude, ErreurApi>({
     queryKey: clesEtudes.detail(id),
     queryFn: ({ signal }) => getEtude(id, signal),
     enabled: id !== "",
@@ -108,7 +108,7 @@ export function useEtude(id: string) {
 }
 
 export function useEtudeJson(id: string) {
-  return useQuery<EtudeJson, ApiError>({
+  return useQuery<EtudeJson, ErreurApi>({
     queryKey: clesEtudes.json(id),
     queryFn: ({ signal }) => getEtudeJson(id, signal),
     enabled: id !== "",
@@ -121,7 +121,7 @@ export function useEtudeJson(id: string) {
  * cache, et surtout pas le payload simulé, qui n'est pas l'état persisté.
  */
 export function useSimulerEtudeJson(id: string) {
-  return useMutation<SimulationEtudeJson, ApiError, EditionEtudeJson>({
+  return useMutation<SimulationEtudeJson, ErreurApi, EditionEtudeJson>({
     mutationFn: (edition) => simulerEtudeJson(id, edition),
   });
 }
@@ -131,7 +131,7 @@ export function useSimulerEtudeJson(id: string) {
  *  envoyé, sinon l'écran afficherait des champs calculés obsolètes. */
 export function useEnregistrerEtudeJson(id: string) {
   const queryClient = useQueryClient();
-  return useMutation<EtudeJson, ApiError, EditionEtudeJson>({
+  return useMutation<EtudeJson, ErreurApi, EditionEtudeJson>({
     mutationFn: (edition) => enregistrerEtudeJson(id, edition),
     onSuccess: (json) => {
       queryClient.setQueryData(clesEtudes.json(id), json);
@@ -146,7 +146,7 @@ export function useEnregistrerEtudeJson(id: string) {
 /** MET-09 — une incohérence avec la transaction revient en 409, consignée côté serveur. */
 export function useResynchroniserEtude(id: string) {
   const queryClient = useQueryClient();
-  return useMutation<EtudeJson, ApiError, void>({
+  return useMutation<EtudeJson, ErreurApi, void>({
     mutationFn: () => resynchroniserEtude(id),
     onSuccess: (json) => {
       queryClient.setQueryData(clesEtudes.json(id), json);
@@ -164,7 +164,7 @@ export function useResynchroniserEtude(id: string) {
  */
 export function useSupprimerEtude(id: string) {
   const queryClient = useQueryClient();
-  return useMutation<null, ApiError, OptionsSuppressionEtude>({
+  return useMutation<null, ErreurApi, OptionsSuppressionEtude>({
     mutationFn: (options) => supprimerEtude(id, options),
     onSuccess: () => {
       for (const queryKey of [clesEtudes.detail(id), clesEtudes.json(id), clesIncoherences.tout()])
@@ -181,7 +181,7 @@ export function useSupprimerEtude(id: string) {
  */
 export function useCreerEtude() {
   const queryClient = useQueryClient();
-  return useMutation<Etude, ApiError, string>({
+  return useMutation<Etude, ErreurApi, string>({
     mutationFn: creerEtude,
     onSettled: () => invaliderCles(queryClient, clesEtudes.tout(), clesIncoherences.tout()),
   });

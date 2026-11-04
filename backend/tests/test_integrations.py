@@ -8,6 +8,7 @@ court-circuiterait.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 
 import httpx
@@ -55,6 +56,27 @@ async def _appeler(service: str = SERVICE) -> object:
 
 
 # --- NFR-07 : timeout ---------------------------------------------------------------------
+
+
+def test_cache_court_evince_les_entrees_expirees(monkeypatch: pytest.MonkeyPatch) -> None:
+    cache: base.CacheCourt[int] = base.CacheCourt(taille_max=2)
+    cache.ecrire("vieille", 1, ttl=1)
+    cache.ecrire("recente", 2, ttl=30)
+    horloge = time.monotonic() + 5
+    monkeypatch.setattr("app.integrations.base.time.monotonic", lambda: horloge)
+
+    cache.ecrire("nouvelle", 3, ttl=30)
+
+    assert cache.lire("vieille") is None
+    assert cache.lire("recente") == 2
+
+
+def test_cache_court_borne() -> None:
+    cache: base.CacheCourt[int] = base.CacheCourt(taille_max=3)
+    for i in range(10):
+        cache.ecrire(str(i), i, ttl=30)
+    assert len(cache) <= 3
+    assert cache.lire("9") == 9
 
 
 def test_les_clients_partagent_un_seul_contexte_tls() -> None:
@@ -860,11 +882,11 @@ async def test_auth07_un_siege_demande_absent_de_la_reponse_est_hors_contrat(
 async def test_l_annuaire_reutilise_les_connexions_d_etic_members(
     respx_router: respx.MockRouter,
 ) -> None:
-    """Le rapprochement de compte ne rouvre pas de connexion TLS : l'annuaire partage le pool
-    du SSO. Les identifiants d'application voyagent avec chaque appel, jamais dans le pool."""
-    from app.auth.etic_members import EN_TETE_SECRET_APPLICATION
+    """Le rapprochement de compte ne rouvre pas de connexion TLS : les clients de l'annuaire
+    partagent un pool. Les identifiants d'application voyagent avec chaque appel, jamais dans le
+    pool."""
     from app.integrations.annuaire import CHEMIN_ANNUAIRE, AnnuaireClient
-    from app.integrations.base import client_http_partage
+    from app.integrations.base import EN_TETE_SECRET_APPLICATION, client_http_partage
     from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
 
     route = respx_router.route(

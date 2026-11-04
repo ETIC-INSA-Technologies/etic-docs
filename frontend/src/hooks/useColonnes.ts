@@ -1,6 +1,6 @@
+import { useAuth } from "@etic-insa/auth";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { useAuth } from "../auth/context";
 
 /** Côté de la ligne survolée où une colonne glissée est déposée. */
 export type CoteDepot = "avant" | "apres";

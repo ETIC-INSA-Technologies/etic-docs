@@ -1,5 +1,5 @@
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import {
   corrigerAvantGeneration,
   enregistrerAcompte,
@@ -77,7 +77,7 @@ export type CibleGeneration = Omit<GenerationSimulation, "etude_id">;
  */
 export function useSimulerGeneration(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
-  return useMutation<ApercuGeneration, ApiError, CibleGeneration>({
+  return useMutation<ApercuGeneration, ErreurApi, CibleGeneration>({
     mutationKey: cleGeneration(etudeId, "simulation"),
     mutationFn: (cible) =>
       simulerGeneration({ etude_id: Number(etudeId), ...cible } satisfies GenerationSimulation),
@@ -95,7 +95,7 @@ export type ChoixAcompte = Pick<AcompteGeneration, "actif" | "pourcentage">;
  */
 export function useEnregistrerAcompte(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
-  return useMutation<ApercuGeneration, ApiError, CibleGeneration & ChoixAcompte>({
+  return useMutation<ApercuGeneration, ErreurApi, CibleGeneration & ChoixAcompte>({
     mutationKey: cleGeneration(etudeId, "acompte"),
     mutationFn: (corps) =>
       enregistrerAcompte({ etude_id: Number(etudeId), ...corps } satisfies AcompteGeneration),
@@ -109,7 +109,7 @@ export function useEnregistrerAcompte(etudeId: string) {
  */
 export function useEnregistrerTypeClient(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
-  return useMutation<ApercuGeneration, ApiError, CibleGeneration & { type_client: TypeClient }>({
+  return useMutation<ApercuGeneration, ErreurApi, CibleGeneration & { type_client: TypeClient }>({
     mutationKey: cleGeneration(etudeId, "type_client"),
     mutationFn: (corps) =>
       enregistrerTypeClient({
@@ -129,7 +129,7 @@ type SaisieSyntheseCc = Pick<SyntheseCcGeneration, "description" | "objectifs">;
  */
 export function useEnregistrerSyntheseCc(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
-  return useMutation<ApercuGeneration, ApiError, CibleGeneration & SaisieSyntheseCc>({
+  return useMutation<ApercuGeneration, ErreurApi, CibleGeneration & SaisieSyntheseCc>({
     mutationKey: cleGeneration(etudeId, "synthese_cc"),
     mutationFn: (corps) =>
       enregistrerSyntheseCc({
@@ -148,7 +148,7 @@ export function useCorrigerAvantGeneration(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
   return useMutation<
     CorrectionGeneration,
-    ApiError,
+    ErreurApi,
     Omit<CorrectionGenerationEcriture, "etude_id">
   >({
     mutationKey: cleGeneration(etudeId, "correction"),
@@ -169,7 +169,7 @@ export function useCorrigerAvantGeneration(etudeId: string) {
  */
 export function useGenererDocument(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
-  return useMutation<DocumentGenere, ApiError, CibleGeneration & { confirmation: boolean }>({
+  return useMutation<DocumentGenere, ErreurApi, CibleGeneration & { confirmation: boolean }>({
     mutationKey: cleGeneration(etudeId, "generation"),
     mutationFn: (corps) =>
       genererDocument({ etude_id: Number(etudeId), ...corps } satisfies GenerationEcriture),
@@ -185,7 +185,7 @@ export function useGenererDocument(etudeId: string) {
  */
 export function useExporterPdf() {
   const queryClient = useQueryClient();
-  return useMutation<Document, ApiError, number>({
+  return useMutation<Document, ErreurApi, number>({
     mutationFn: exporterPdf,
     onSuccess: () => invaliderDocuments(queryClient),
   });

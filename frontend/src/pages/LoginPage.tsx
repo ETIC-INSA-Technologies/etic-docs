@@ -1,6 +1,5 @@
+import { lireErreurConnexion, useAuth } from "@etic-insa/auth";
 import { Navigate, useLocation } from "react-router-dom";
-import { demarrerSso } from "../api/auth";
-import { useAuth } from "../auth/context";
 import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
 import { LogoEtic } from "../components/Logo";
@@ -12,11 +11,17 @@ import { Skeleton } from "../components/Skeleton";
  * Il n'y a ni champ mot de passe, ni compte local, ni « mot de passe oublié » :
  * ETIC Members est l'unique source de vérité des identités. Ne rien ajouter ici
  * qui ressemble à une authentification locale.
+ *
+ * Un échec du SSO revient ici avec `?erreur=<code>` (backend `etic_auth`) : seul
+ * le code transite par l'URL, le texte est rédigé par `lireErreurConnexion`.
+ * Après une déconnexion, l'écran attend le clic : relancer le SSO tout seul
+ * reconnecterait aussitôt, la session ETIC Members étant toujours ouverte.
  */
 export function LoginPage() {
-  const { me, chargement, erreur, rafraichir } = useAuth();
+  const { me, chargement, erreur, rafraichir, seConnecter } = useAuth();
   const location = useLocation();
   const retour = (location.state as { retour?: string } | null)?.retour ?? "/documents";
+  const echec = lireErreurConnexion(location.search);
 
   if (chargement) {
     return (
@@ -40,6 +45,16 @@ export function LoginPage() {
           <h1 className="text-lg font-semibold text-ink">ETIC Docs — Administration</h1>
         </div>
 
+        {echec && (
+          <p
+            role="alert"
+            className="mt-4 rounded-md border border-warn/30 bg-warn/5 px-3 py-2 text-sm text-ink"
+            data-testid="erreur-connexion"
+          >
+            {echec.message}
+          </p>
+        )}
+
         {erreur && (
           <div className="mt-4">
             <ErrorState erreur={erreur} onReessayer={rafraichir} compact />
@@ -49,7 +64,7 @@ export function LoginPage() {
         <Button
           variante="primaire"
           className="mt-6 w-full"
-          onClick={() => demarrerSso(retour)}
+          onClick={() => seConnecter(retour)}
           data-testid="bouton-sso"
         >
           Se connecter avec ETIC Members

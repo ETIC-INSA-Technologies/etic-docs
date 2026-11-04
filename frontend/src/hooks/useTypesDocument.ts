@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import {
   configurerAvenants,
   creerTypeDocument,
@@ -36,7 +36,7 @@ import type {
 
 /** Liste NON paginée au contrat : le hook rend un tableau, pas `{ items }`. */
 export function useTypesDocument(params: ParamsTypesDocument = {}) {
-  return useQuery<TypeDocument[], ApiError>({
+  return useQuery<TypeDocument[], ErreurApi>({
     queryKey: clesTypesDocument.liste(params),
     queryFn: ({ signal }) => listerTypesDocument(params, signal),
   });
@@ -58,7 +58,7 @@ const FRAICHEUR_TEMPLATE_MS = 30_000;
  * même lecture.
  */
 function optionsBalisesTemplate(id: number, typeContrat: TypeContrat | null) {
-  return queryOptions<BalisesTemplate, ApiError>({
+  return queryOptions<BalisesTemplate, ErreurApi>({
     queryKey: clesTypesDocument.balisesTemplate(id, typeContrat),
     queryFn: ({ signal }) => lireBalisesTemplate(id, typeContrat, signal),
     retry: false,
@@ -114,7 +114,7 @@ export function useLecturesTemplates(type: TypeDocument): LecturesTemplates {
  * retarder l'état dégradé. Aucune écriture du référentiel ne l'invalide.
  */
 export function useTemplatesDrive() {
-  return useQuery<TemplateDrive[], ApiError>({
+  return useQuery<TemplateDrive[], ErreurApi>({
     queryKey: clesTypesDocument.templates(),
     queryFn: ({ signal }) => listerTemplatesDrive(signal),
     staleTime: 30_000,
@@ -125,7 +125,7 @@ export function useTemplatesDrive() {
 /** Lien du dossier Templates du Drive. L'identifiant d'un dossier ne change pas : lu une fois
  *  par session ; sans Google, l'écran se passe du lien plutôt que d'afficher une erreur. */
 export function useDossierTemplates() {
-  return useQuery<DossierTemplates, ApiError>({
+  return useQuery<DossierTemplates, ErreurApi>({
     queryKey: clesTypesDocument.dossierTemplates(),
     queryFn: ({ signal }) => obtenirDossierTemplates(signal),
     staleTime: Infinity,
@@ -145,7 +145,7 @@ function useInvalidationReferentiel() {
 export function useCreerTypeDocument() {
   const queryClient = useQueryClient();
   const invalider = useInvalidationReferentiel();
-  return useMutation<TypeDocument, ApiError, TypeDocumentCreation>({
+  return useMutation<TypeDocument, ErreurApi, TypeDocumentCreation>({
     mutationFn: creerTypeDocument,
     onSuccess: (type) => {
       invalider();
@@ -157,7 +157,7 @@ export function useCreerTypeDocument() {
 /** Modification partielle, archivage compris (`archive: true`). */
 export function useModifierTypeDocument() {
   const invalider = useInvalidationReferentiel();
-  return useMutation<TypeDocument, ApiError, { id: number; corps: TypeDocumentMaj }>({
+  return useMutation<TypeDocument, ErreurApi, { id: number; corps: TypeDocumentMaj }>({
     mutationFn: ({ id, corps }) => modifierTypeDocument(id, corps),
     onSuccess: invalider,
   });
@@ -165,7 +165,7 @@ export function useModifierTypeDocument() {
 
 export function useSupprimerTypeDocument() {
   const invalider = useInvalidationReferentiel();
-  return useMutation<null, ApiError, number>({
+  return useMutation<null, ErreurApi, number>({
     mutationFn: supprimerTypeDocument,
     onSuccess: invalider,
   });
@@ -176,7 +176,7 @@ export function useSupprimerTypeDocument() {
 export function useConfigurerAvenants() {
   const queryClient = useQueryClient();
   const invalider = useInvalidationReferentiel();
-  return useMutation<TypeDocument, ApiError, { id: number; corps: AvenantsTypeEcriture }>({
+  return useMutation<TypeDocument, ErreurApi, { id: number; corps: AvenantsTypeEcriture }>({
     mutationFn: ({ id, corps }) => configurerAvenants(id, corps),
     onSuccess: () => {
       invalider();
@@ -194,7 +194,7 @@ export function useConfigurerAvenants() {
 export function useRemplacerBalisesType(id: number) {
   const queryClient = useQueryClient();
   const invalider = useInvalidationReferentiel();
-  return useMutation<Balise[], ApiError, number[]>({
+  return useMutation<Balise[], ErreurApi, number[]>({
     mutationFn: (baliseIds) => remplacerBalisesType(id, baliseIds),
     onSuccess: (balises) => {
       const balisesIds = balises.map((balise) => balise.id);

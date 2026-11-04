@@ -19,12 +19,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1 import api_v1
-from app.auth.origine import ControleOrigineMiddleware, origine_de
-from app.auth.session import DUREE_SESSION_SECONDES, secret_session
+from app.auth.sso import construire_auth
 from app.core.config import check_startup_configuration, get_settings
 from app.core.errors import (
     CODE_PAYLOAD_TOO_LARGE,
@@ -55,8 +53,6 @@ logger = logging.getLogger(__name__)
 # la suite de tests et l'export OpenAPI tournent depuis l'arbre source, sans installation.
 # A garder alignee avec `[project].version` de `pyproject.toml`.
 VERSION_API: Final[str] = "0.1.0"
-
-NOM_COOKIE_SESSION: Final[str] = "eticdocs_session"
 
 # Plafonds de taille du corps de requete (413). Le cas general est du JSON d'administration
 # (JSON d'etude, parametres, balises) : quelques Ko, 1 Mo laisse deux ordres de grandeur de marge.
@@ -207,13 +203,10 @@ class EntetesSecuriteMiddleware:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Cycle de vie : la configuration est validee AVANT de servir la moindre requete."""
-    # Les journaux sont deja configures par `create_app()`, que `--factory` appelle avant.
+    """Cycle de vie : reprises au demarrage, taches de fond, fermeture des clients sortants."""
+    # Journaux configures et configuration verifiee par `create_app()`, que `--factory` appelle
+    # avant.
     settings = get_settings()
-
-    # Aucune ressource n'est ouverte avant ce controle : une application qui repond « healthy »
-    # avec des sessions forgeables ou sans secret HubSpot est le pire mode de panne (NFR-02).
-    check_startup_configuration(settings)
 
     logger.info(
         "demarrage",
@@ -247,19 +240,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             balayage.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await balayage
-        # Pool de connexions vers ETIC Members (`integrations/base.py::client_http_partage`).
+        # Pools de connexions sortants : annuaire (`integrations/base.py::client_http_partage`)
+        # et SSO d'ETIC Members (`etic_auth`).
         await fermer_clients_partages()
+        await app.state.auth.fermer()
         logger.info("arret")
 
 
 def create_app() -> FastAPI:
     """Construit l'application ETIC Docs.
 
-    Utilisable sans environnement configure (export OpenAPI, `ARCHITECTURE.md` §8) : la
-    verification des secrets a lieu dans le `lifespan`, pas ici.
+    La configuration est verifiee **d'abord** (`check_startup_configuration`, NFR-02) : la
+    session de l'admin (`auth/sso.py`) a besoin de ses secrets des la construction, et une
+    application qui repond « healthy » avec des sessions forgeables ou sans secret HubSpot est
+    le pire mode de panne. L'export OpenAPI (`scripts/export_openapi.py`) pose donc des valeurs
+    factices avant d'appeler cette fabrique.
     """
     settings = get_settings()
     configure_logging(settings.LOG_LEVEL)
+    check_startup_configuration(settings)
+    auth = construire_auth(settings)
 
     # `/docs`, `/redoc` et `/openapi.json` sont desactives en production (§7). Le contrat d'API
     # reste disponible hors ligne via `scripts/export_openapi.py`.
@@ -313,7 +313,7 @@ def create_app() -> FastAPI:
 
     # Middlewares — `add_middleware` empile en tete : le DERNIER ajoute est le PLUS EXTERNE.
     # L'ordre ci-dessous produit donc, de l'exterieur vers l'interieur (§7) :
-    #   en-tetes de securite > CORS > session > correlation > controle d'origine > limiteur de
+    #   en-tetes de securite > CORS > correlation > session > controle d'origine > limiteur de
     #   debit > limite de taille > filet > routeur.
     #
     # La limite de taille est la plus interne des cinq de §7 a dessein : la reponse 413 traverse
@@ -328,27 +328,14 @@ def create_app() -> FastAPI:
     # Limiteur de debit (`core/limitation_debit.py`) : juste a l'interieur de la correlation, pour
     # que le 429 porte son `X-Request-ID` et traverse CORS comme le 413 ci-dessus.
     app.add_middleware(LimitationDebitMiddleware)
-    # Anti-CSRF des ecritures par cookie (`auth/origine.py`) : juste a l'interieur de la
-    # correlation, pour que son 403 porte un `X-Request-ID` et traverse CORS.
-    app.add_middleware(
-        ControleOrigineMiddleware,
-        nom_cookie=NOM_COOKIE_SESSION,
-        origines=[*settings.origines_cors, origine_de(settings.ADMIN_BASE_URL)],
-    )
+    # Session de l'admin (`auth/sso.py`, `etic_auth`) : le controle d'origine des ecritures par
+    # cookie (anti-CSRF), puis le cookie de session qui l'enveloppe ; les routes
+    # `/api/v1/auth/{login,callback,me,preferences,logout}` et le gestionnaire de ses erreurs.
+    # Juste a l'interieur de la correlation : le 403 d'origine porte un `X-Request-ID` et
+    # traverse CORS.
+    app.state.auth = auth
+    auth.installer(app)
     app.add_middleware(CorrelationIdMiddleware)
-    app.add_middleware(
-        SessionMiddleware,
-        # Le cookie est signe, pas chiffre : il ne porte qu'une cle opaque et l'etat transitoire
-        # du SSO, les jetons ETIC Members restent en base (`auth/session.py`, AUTH-01).
-        secret_key=secret_session(),
-        session_cookie=NOM_COOKIE_SESSION,
-        max_age=DUREE_SESSION_SECONDES,
-        same_site="lax",
-        # `lax` et non `strict` : le retour du SSO ETIC Members est une navigation cross-site
-        # (redirection depuis admin.etic-insa.com) et `strict` n'enverrait pas le cookie,
-        # perdant le `state` anti-CSRF stocke en session (AUTH-01).
-        https_only=settings.cookie_https_uniquement,
-    )
     app.add_middleware(
         CORSMiddleware,
         # Liste explicite, jamais `*` : le cookie de session part avec les requetes autorisees.

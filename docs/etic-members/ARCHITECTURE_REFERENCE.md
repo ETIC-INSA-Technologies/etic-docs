@@ -1,6 +1,10 @@
 # Architecture et choix techniques d'ETIC Members — référence pour une application sœur
 
-> **v1.1.1** — 2026-10-19 · toute `1.1.x` décrit les mêmes conventions
+> **v1.1.2** — 2026-10-21 · toute `1.1.x` décrit les mêmes conventions
+>
+> `1.1.2` : limiteur de débit — une requête refusée par un plafond n'est décomptée dans aucun
+> autre (une seule IP saturait le global pour tous) ; sur les chemins à secret d'application,
+> global et plafond par application sont décomptés après vérification du secret.
 >
 > `1.1.1` : documentation alignée sur le code, **conventions inchangées**. Précisions : CORS
 > global restreint aux origines du SPA d'administration ; limiteur de débit par chemin exact
@@ -216,9 +220,10 @@ l'état final.
   changement de route : une page qui plante garde la navigation) → les pages.
 - **TanStack Query** pour tout le serveur-state (`retry: 1`, `refetchOnWindowFocus: false`),
   un hook par ressource (`useMembers`, `usePoles`…) au-dessus d'un module `api/*.ts`.
-- Un **client HTTP unique** (`api/client.ts`) : ajoute le `Bearer`, parse l'enveloppe d'erreur
-  et lève une `ApiError { status, code, message, details }`, émet un événement global sur 401.
-  Les médias authentifiés passent par `apiFetchBlob` + object URL (un `<img src>` ne peut pas
+- Un **client HTTP unique** (`api/client.ts`), configuré sur `creerClientHttp` de
+  `@etic-insa/auth` : ajoute le `Bearer`, parse l'enveloppe d'erreur et lève une
+  `ErreurApi { status, code, message, details }`, émet un événement global sur 401.
+  Les médias authentifiés passent par `api.lireBlob` + object URL (un `<img src>` ne peut pas
   porter d'en-tête `Authorization`).
 - **Types dérivés de l'OpenAPI** : `npm run gen:api` interroge `create_app().openapi()` *sans
   démarrer de serveur* et produit `src/types/openapi.gen.ts`, **commité** ; `src/types/api.ts`
@@ -264,9 +269,16 @@ l'état final.
   d'exception non gérée et par les tâches de fond.
 - **Middlewares** (`main.py`, du plus interne au plus externe) : limite de taille du corps
   (413, plafond relu dans `app_settings`), rate limiting en mémoire à fenêtre glissante sur une
-  liste de chemins non authentifiés ou protégés par le seul secret d'application (**deux
-  plafonds : par IP *et* global par endpoint** ; réponse `429` dans l'enveloppe standard,
-  `code: rate_limited`, `details.retry_after_seconds` et en-tête `Retry-After`). La règle est
+  liste de chemins non authentifiés ou protégés par le seul secret d'application (**plafonds
+  par IP *et* global par endpoint**, plus **par application** sur les chemins à secret ;
+  réponse `429` dans l'enveloppe standard, `code: rate_limited`,
+  `details.retry_after_seconds` et en-tête `Retry-After`). Une requête n'est décomptée que si
+  elle passe tous les plafonds lus au même moment : refusée par son IP, elle ne remplit pas le
+  global (sinon une seule IP coupe le chemin pour tous). Sur les chemins à secret, le
+  middleware n'applique que le plafond par IP ; global et plafond par application sont
+  décomptés par la dépendance d'authentification, **une fois le secret vérifié** — un botnet
+  sans secret ne peut plus faire refuser les satellites, et le secret (256 bits, SHA-256 +
+  SELECT indexé) rend une requête aux identifiants faux bon marché. La règle est
   cherchée par **chemin exact** : un chemin paramétré (`/api/ext/v1/directory/members/{id}`) ou
   absent de la liste (`/api/ext/v1/me`, `/api/ext/v1/me/permissions`) n'est pas plafonné.
   Puis CORS **global**, restreint aux origines du SPA d'administration (`ALLOWED_ORIGINS`), et
@@ -336,18 +348,18 @@ Backend :
   `grant_permission`, `auth_headers`) : un test lisible ne construit pas ses lignes à la main.
 - Les tests visent la **couche service et l'API**, pas les détails d'implémentation.
 
-Frontend : `vitest` (jsdom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
+Frontend : `vitest` (happy-dom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
 
 CI (GitHub Actions), deux jobs — un par écosystème, pour n'installer les dépendances qu'une
 fois — dont chaque contrôle **bloque** (et s'exécute même si un précédent a échoué) :
-1. **backend** : `ruff check` + `ruff format --check` + `pytest` + **`pip-audit`** sur l'arbre
-   résolu (le backend n'a pas de lockfile) ;
+1. **backend** : `ruff check` + `ruff format --check` + `pytest` + **`pip-audit`** sur
+   `backend/uv.lock` exporté (le lock que l'image installe, hashes compris) ;
 2. **frontend** : `oxlint` + **contrat d'API** (régénération de `openapi.gen.ts` +
    `git diff --exit-code`) + `tsc -b` + `vitest` + `vite build` + `npm audit --omit=dev
    --audit-level=high`.
 
 Un scan qu'on peut ignorer n'est pas un scan : toute exception est documentée en commentaire
-avec sa justification d'atteignabilité (aucune à ce jour). `scripts/test-all.sh` rejoue les
+avec sa justification d'atteignabilité (aucune à ce jour). `scripts/verifier.sh` rejoue les
 deux jobs en local.
 
 Dependabot est branché sur les deux écosystèmes.
@@ -389,7 +401,7 @@ Dependabot est branché sur les deux écosystèmes.
 - `models/base.py` (types portables, `TimestampMixin`, `uuid_pk`) et la stratégie de test
   SQLite en mémoire ;
 - la génération des types front depuis l'OpenAPI + le job CI de contrat ;
-- le client HTTP unique, `ApiError`, `AuthContext` / `hasPermission` / `RequirePermission` ;
+- le client HTTP unique (`creerClientHttp`, `ErreurApi` de `@etic-insa/auth`), `AuthContext` / `hasPermission` / `RequirePermission` ;
 - la trilogie permission → transaction → audit, et `server_events` séparé du journal d'actions ;
 - les middlewares de sécurité, la garde de démarrage sur les secrets, la désactivation de
   `/docs` en production ;

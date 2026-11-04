@@ -79,7 +79,7 @@ implémentation de l'une d'elles est une régression. Les règles métier sont d
 | `services/differences_analyse.py` — ce qui change à l'application (PHA-09) | **Réel + testé** — module **pur** : différences par bloc entre le payload projeté et le JSON en vigueur (phases par numéro, livrables et éléments client par nom, acompte, type de client), propriétés HubSpot que l'application mettra à jour — montants du calcul unique, dates du document — contre les reflets du JSON, et avertissement d'un montant total imprimé qui diffère du montant écrit ; valeurs rédigées, sans appel externe |
 | `auth/depot_phasage.py` — lien de dépôt (AUTH-09) | **Réel + testé** — jeton à usage unique tranché par la base, rattaché à une étude et à un membre, porté par le **fragment** de l'URL (jamais journalisé) ; lu sans être consommé pour servir le contexte de l'étude à la page ; à cette lecture comme au dépôt, les droits du membre sont relus dans ETIC Members |
 | `auth/jeton_usage_unique.py` — liens de liage et de dépôt | **Réel + testé** — aléa de 256 bits dont seule l'empreinte est en base, réclamation par `UPDATE` conditionnel, lecture sans réclamation aux mêmes conditions, purge à chaque écriture ; un jeton hors de la forme attendue est refusé sans lire la base et journalisé par sa forme seule, jamais sa valeur |
-| `auth/origine.py` — anti-CSRF des écritures par cookie | **Réel + testé** — une méthode non sûre qui porte le cookie de session exige `Sec-Fetch-Site: same-origin` ou un `Origin` admis, sinon `403` (`raison: origine_non_admise`) ; carte et page de dépôt exemptées |
+| `auth/sso.py` — session de l'admin par `etic_auth` (AUTH-01) | **Réel + testé** — bibliothèque partagée `etic-insa-auth`, réglée depuis les `Settings` sans variable propre ; anti-CSRF des écritures par cookie compris (`403`, `raison: origine_non_admise`), carte et page de dépôt exemptées. Session réelle vérifiée de bout en bout sur la démo (faux ETIC Members) ; jamais en production : premier consommateur serveur de la bibliothèque |
 | `services/generation/` — génération des documents (§5.5, §5.7) | **Réel + testé**. Préparation (contrôles, template, contexte, résolution), fenêtres que le serveur décide (correction, acompte, type de client, synthèse d'une CC), écriture, export PDF ; `__init__` réexporte ce qu'appellent les routes. Règles : **une** lecture de `etudes_json` par génération, après la resynchronisation (MET-10) ; la composition est rejouée **à blanc** dès l'aperçu, si bien que ce qu'elle refuserait est refusé **avant** la copie (les mêmes refus restent à l'écriture en garde-fou). `fenetre.enregistrer_fenetre` est **la** séquence unique des fenêtres qui écrivent le JSON : contrôles **avant** HubSpot et toute écriture, puis MET-10, écriture, `commit` et aperçu recalculé sans seconde resynchronisation. `preparation.conditions_meme_cible` est la cible de GEN-06, partagée par la régénération et le refus d'une cible en signature. Après la copie, tout échec est compensé (corbeille, NFR-06) ; une balise relevée et restée en clair est un refus ; un brouillon régénéré est remplacé par un `UPDATE` conditionnel sur son statut ; deux **premières** générations simultanées de la même cible : l'index unique partiel `uq_documents_brouillon_genere` (`DATABASE.md` §4.5) refuse la seconde (`409 brouillon_concurrent`), copie compensée |
 | `services/retribution.py` — rétribution des intervenants (GEN-08) | **Réel + testé** — sur le modèle des frais : lecture et confirmation précédées de MET-10, taux inhabituel accepté et journalisé. Fraction ↔ pourcentage par `core/taux.py` seul, partagé avec le journal et les balises. La génération ne règle pas le taux : un taux absent est une donnée manquante (GEN-04) |
 | `services/montants_hubspot.py` — montants et lignes écrits dans HubSpot (MET-19, PHA-06, HUB-11, §5.1.1, §15.39, §15.41) | **Réel + testé** — **seul** module, avec ceux qui l'appellent (`analyse_phasage.py` à l'application, `generation/correction.py`, `frais.py`, `alignement_hubspot.py`), à écrire dans HubSpot, par `HubSpotClient.modifier_transaction` (scope `crm.objects.deals.write`, montants) et, dans le même geste, les lignes de la transaction que lui prépare `lignes_hubspot.py` (`HubSpotClient.creer_ligne`, `modifier_lignes`, `supprimer_lignes`, scope `crm.objects.line_items.write`). Tient la **règle effective** des frais et sa provenance (`regles_effectives` : enregistrée dans le bloc `regles_frais`, sinon le montant que porte la transaction, sinon le pourcentage par défaut), le **calcul unique** des montants (`montants_cibles`, `proprietes_cibles`) et l'**écart unique** avec HubSpot (`ecart`), que l'écriture envoie et que rédigent le bouton d'alignement et l'aperçu du phasage (`annoncer`, calculé une fois par aperçu) — montants et dates y sont des propriétés de la cible, que lit une seule table (`PROPRIETES_ECRITES` : lecture, comparaison, texte écrit, rédaction) ; la transaction **projetée** (`transaction_projetee`) est celle contre laquelle l'application d'un phasage se contrôle. **Une seule écriture** pour les quatre gestes (`ecrire`, qui calcule la cible depuis le modèle, et y joint les dates de signature et de fin qu'une analyse de document écrit — PHA-09, défaites comme les montants) : elle n'écrit que les lignes et les propriétés qui changent, journalise chacune des deux écritures **avant** le premier appel à HubSpot (`flush`), et **possède la transaction de la base du geste** — elle valide ce que le geste y a écrit avec l'audit une fois HubSpot écrit, l'annule sur un refus ou une validation en échec ; l'appelant valide la resynchronisation de MET-10 avant d'écrire, et ne valide ni n'annule rien d'autre —, supprime ensuite les lignes en trop (après la validation, `INTEGRATIONS.md` §1.6), puis resynchronise sur la transaction écrite, sans la relire ; rien ne change, rien n'est resynchronisé. Une remise en état défait l'écriture interrompue, pas à pas, en ordre inverse ; une création à l'effet incertain fait relire les lignes une fois. Les verrous du geste (analyse appliquée, ligne du JSON corrigée) sont tenus pendant les appels à HubSpot, bornés par leurs délais : c'est ce qui garde le geste exclusif. **Tout ou rien** : un refus de HubSpot est défait dans HubSpot, la base est annulée et le geste répond `502` en nommant la cause (§15.39) ; seule une panne de la resynchronisation qui suit laisse le geste réussi (`retard_admis` : l'application du phasage et la correction l'admettent, la première en avertissant ; la fixation des frais et l'alignement la lèvent) ; l'étude n'a aucune copie des montants, le bloc `transaction` du JSON étant leur reflet. La tolérance prix des phases / total signé, `coherence_json.tolerance_prix_total`, est l'arrondi au centime du prix du JEH (0,005 € par JEH facturé) |
@@ -138,7 +138,8 @@ etic-docs/
     preparer-worktree.sh     # relie venv et node_modules d'un worktree au checkout principal
     tester-migration.sh      # cycle upgrade / downgrade / upgrade sur PostgreSQL (Docker)
     synchro-contrats-members.sh  # compare et recopie les contrats d'ETIC Members
-    demo-locale.sh, demo_proxy_mock.py  # admin local avec données de démo (skill /demo-locale)
+    demo-locale.sh, faux_etic_members.py  # admin local avec données de démo (skill /demo-locale)
+    demo_proxy_mock.py       # en-têtes de droits de la carte locale (carte_locale.py)
     carte-locale.sh          # backend local + hs project dev du compte de test (skill /voir-carte)
   backend/
     pyproject.toml           # deps + ruff + pytest
@@ -187,7 +188,8 @@ Séquence obligatoire de toute mutation sensible :
 Python **3.12** (`backend/.python-version`, l'image `python:3.12-slim`), dépendances figées par
 **uv** dans `backend/uv.lock` — CI, image et venv local installent ce lock.
 FastAPI, Pydantic v2 + `pydantic-settings`, SQLAlchemy 2.x (`Mapped`/`mapped_column`), Alembic,
-`psycopg` v3, `httpx`, `tenacity`, `itsdangerous`, `google-api-python-client` + `google-auth`,
+`psycopg` v3, `httpx`, `tenacity`, `etic-insa-auth` (session de l'admin, §5.1),
+`google-api-python-client` + `google-auth`,
 `python-multipart`, `pypdf`, `anthropic` (SDK officiel du fournisseur d'IA, INT-08 — il embarque son
 propre client HTTP, `httpx2`, distinct du `httpx` des autres intégrations, §6).
 Dev : `pytest`, `pytest-xdist`, `respx`, `ruff` (lint **et** format, ligne à **100**), `pip-audit`.
@@ -200,9 +202,11 @@ Les **codes d'erreur machine** sont en anglais ; les **messages utilisateurs** e
 
 `Settings` (`pydantic-settings`, `.env`), lue par `get_settings()` (mis en cache).
 `check_startup_configuration(settings)` lève une erreur si un secret requis est absent ou resté au
-placeholder du dépôt ; elle est appelée dans le `lifespan` **avant** que l'app serve la moindre
+placeholder du dépôt ; `create_app` l'appelle **en premier**, avant de construire la session de
+l'admin qui a besoin de ses secrets (`auth/sso.py`), donc avant que l'app serve la moindre
 requête (NFR-02) : une API qui répond « healthy » avec des sessions forgeables est le pire mode de
-panne.
+panne. L'export OpenAPI (`scripts/export_openapi.py`) pose pour cela des secrets factices, et lui
+seul.
 
 Variables (toutes documentées dans `.env.example`) :
 
@@ -212,13 +216,13 @@ Variables (toutes documentées dans `.env.example`) :
 | `LOG_LEVEL` | niveau des logs structurés (NFR-08) |
 | `DATABASE_URL` | base `eticdocs`, rôle **applicatif** `eticdocs_app` (`DATABASE.md` §9) |
 | `DATABASE_URL_OWNER` | rôle **propriétaire** `eticdocs_owner`, réservé aux migrations Alembic (DDL) ; absente en exécution normale, `alembic/env.py` retombe alors sur `DATABASE_URL`. C'est cette séparation qui garantit **au niveau base** que l'application ne peut ni modifier ni supprimer une entrée d'audit (NFR-04) |
-| `SESSION_SECRET` | signature du cookie de session de l'admin — son seul usage |
-| `ENCRYPTION_KEY` | chiffrement au repos (jetons de session, clé API du fournisseur d'IA) : 32 octets en hexadécimal (`openssl rand -hex 32`), **exigée hors dev**, **distincte** de `SESSION_SECRET` (démarrage refusé sinon). Aucune ancienne clé n'est lue : la changer ferme les sessions et impose de ressaisir la clé Claude |
+| `SESSION_SECRET` | signature du cookie de session de l'admin — son seul usage ; 32 caractères au moins, **exigé partout**, `dev` compris |
+| `ENCRYPTION_KEY` | chiffrement au repos (jetons de session, clé API du fournisseur d'IA) : 32 octets en hexadécimal (`openssl rand -hex 32`), **exigée partout**, `dev` compris, **distincte** de `SESSION_SECRET` (démarrage refusé sinon). Aucune ancienne clé n'est lue : la changer ferme les sessions et impose de ressaisir la clé Claude |
 | `ADMIN_BASE_URL` | base des liens profonds (HUB-05) et du `redirect_uri` du SSO |
 | `CORS_ORIGINS` | origines autorisées du front admin (CSV) |
 | `ETIC_MEMBERS_API`, `ETIC_MEMBERS_AUTHORIZE_URL` | API et URL d'autorisation d'ETIC Members ; HTTPS exigé hors `dev` |
 | `ETIC_APP_CODE` | `eticdocs` |
-| `ETIC_APP_SECRET` | secret d'application ETIC Members — **jamais** côté navigateur |
+| `ETIC_APP_SECRET` | secret d'application ETIC Members — **jamais** côté navigateur ; exigé partout, `dev` compris |
 | `HUBSPOT_APP_SECRET` | secret client de l'app privée — vérification de signature v3 (AUTH-03) |
 | `HUBSPOT_PRIVATE_APP_TOKEN` | jeton de l'app privée (lecture CRM, INT-01/INT-02 ; écriture des montants, `services/montants_hubspot.py`) |
 | `HUBSPOT_API_BASE` | `https://api.hubapi.com` |
@@ -234,7 +238,7 @@ Variables (toutes documentées dans `.env.example`) :
 | `EXTERNAL_TIMEOUT_SECONDS` | timeout par défaut des appels externes (NFR-07), lectures Google comprises |
 | `EXTERNAL_MAX_RETRIES` | tentatives supplémentaires (NFR-07) |
 | `GOOGLE_TIMEOUT_COPIE_SECONDS`, `GOOGLE_TIMEOUT_LOT_SECONDS`, `GOOGLE_TIMEOUT_EXPORT_SECONDS` | délais d'une copie de template, d'un lot Docs ou Slides et d'un export PDF — les trois appels lourds, **jamais rejoués** ; bornés sous 90 s |
-| `AUTH_MODE` | `etic_members` (défaut) \| `mock` — **`mock` réservé aux tests**, refusé si `APP_ENV=prod` |
+| `AUTH_MODE` | `etic_members` (défaut) \| `mock` — **`mock` réservé aux tests et à la carte locale**, refusé hors `APP_ENV=dev` ; il ne fixe que les droits d'une requête de carte (en-têtes `X-Mock-*`), jamais la session de l'admin |
 
 `AUTH_MODE=mock` ne désactive **jamais** la vérification de signature HubSpot en production
 (NFR-01) : la garde de démarrage rejette `APP_ENV=prod` combiné à un mode de contournement.
@@ -305,8 +309,9 @@ minute, IP lue dans `scope["client"]` (déjà réécrit par `uvicorn --proxy-hea
   plafond par IP borne une source (l'IP est celle du navigateur) ; le global, propre à la route et
   large, ne protège que le serveur — serré, quelques IP sans jeton suffiraient à bloquer tous les
   dépôts légitimes. Sa lecture préalable (`…/depot/contexte`) a les mêmes plafonds, ses compteurs.
-- `/api/v1/auth/login` (anonyme, démarre un SSO) et `/api/v1/incoherences/verifier` (relit dans
-  HubSpot la transaction de chaque étude) ont leurs plafonds propres.
+- `/api/v1/auth/login` (anonyme, démarre un SSO), `/api/v1/auth/liage` (anonyme, réclame en base
+  le jeton du lien de liage) et `/api/v1/incoherences/verifier` (relit dans HubSpot la transaction
+  de chaque étude) ont leurs plafonds propres.
 
 Compteurs en mémoire du processus (contrainte d'un seul worker, §12), purgés entre deux tests.
 
@@ -422,49 +427,56 @@ Contrat : `docs/etic-members/AUTHENTICATION.md` ; ce qu'ETIC Docs en fait (`stat
 `INTEGRATIONS.md` §2.2. **Rien n'en est dupliqué ni deviné.** Ce qui suit est la conception
 propre à ETIC Docs.
 
-Flux : `/api/v1/auth/login` (`state` et `code_verifier` mémorisés en session) → autorisation ETIC
-Members → `/api/v1/auth/callback` (échange du code serveur-à-serveur) → **session du satellite**. Le
-jeton d'accès n'est jamais décodé : identité et droits viennent des réponses JSON d'ETIC Members.
+**La session de l'admin est celle de la bibliothèque partagée des applications ETIC**,
+`etic-insa-auth` (module `etic_auth`, dépôt `etic-packages`), en version exacte dans
+`backend/pyproject.toml`. ETIC Docs n'en réimplémente rien : flux SSO (`state`, PKCE S256, `suivant`
+restreint à un chemin relatif), session serveur, introspection à chaque requête et son cache,
+coalescence, verrou et budget du rafraîchissement, révocation, contrôle d'origine des écritures et
+routes `/api/v1/auth/login`, `/callback`, `/me`, `/preferences`, `/logout` sont les siens ; son
+comportement observable est décrit dans `INTEGRATIONS.md` §2.2. Le jeton d'accès n'est jamais
+décodé : identité et droits viennent des réponses JSON d'ETIC Members.
 
-Session, en deux étages (`auth/session.py`) :
+Ce qu'ETIC Docs règle (`auth/sso.py`, `construire_auth`, appelé par `create_app` après
+`check_startup_configuration`) :
 
-- **Cookie** `eticdocs_session` (`SessionMiddleware`, `httponly`, `SameSite=Lax`, `Secure` hors
-  `dev`). Il est **signé, pas chiffré** — un décodage base64 en livre le contenu : il ne porte donc
-  que l'état transitoire du SSO et du liage et une **clé opaque** de session.
-- **Session serveur**, table `sessions_admin` (`DATABASE.md` §4.10) : jetons d'ETIC Members
-  **chiffrés au repos** (`core/chiffrement.py`, AES-256-GCM, clé dérivée de `ENCRYPTION_KEY` par
-  HKDF et liée à la ligne), plus l'empreinte de la clé du cookie et les échéances. La primitive est
-  partagée avec les secrets d'intégration des paramètres (`DATABASE.md` §4.8), chaque usage avec son
-  **contexte HKDF** : la même clé d'infrastructure ne chiffre jamais deux choses avec la même clé
-  dérivée. `ENCRYPTION_KEY` est **dédiée** au chiffrement, `SESSION_SECRET` ne fait que signer :
-  chacun tourne sans casser l'autre. Une session devenue indéchiffrable est supprimée (on se
-  reconnecte). Clé neuve à chaque connexion ; durée absolue de 12 h, **jamais prolongée** ; sessions
-  échues purgées à chaque ouverture. Le secret d'application ne quitte jamais le backend.
-
-Rafraîchissement proactif, introspection à chaque requête et son cache, coalescence des appels
-concurrents, budget des appels bloquants : comportement observable dans `INTEGRATIONS.md` §2.2.
-Ce qui relève de la conception :
-
-- **Verrous et caches en mémoire du processus** — verrou de rafraîchissement par session, cache
-  d'introspection (borné en taille), appel amont partagé par les requêtes concurrentes : ils ne
-  valent que pour un **worker unique** (§12).
-- Rafraîchissement : session relue sous verrou pour ne jamais représenter un jeton déjà consommé ;
-  les deux jetons remplacés dans une transaction propre. ETIC Members injoignable alors que le
-  jeton vit encore : requête servie, rafraîchissement reporté.
-- Un jeton actif émis pour une autre application est traité comme inactif. Déconnexion :
-  révocation amont au mieux, puis suppression de la session serveur — un cookie copié avant ne
-  rouvre rien.
-- Statut : seul `active` passe ; `alumni` et `disabled` sont refusés comme côté carte
-  (`verifier_statut_membre`, décision au §5.2).
-- Transport : un client HTTP **partagé** par base d'URL (`integrations/base.py`, §6), keep-alive
-  long — la carte s'ouvre à quelques minutes d'intervalle, pas en rafale —, fermé au `lifespan`,
-  partagé avec l'annuaire et HubSpot ; les identifiants d'application sont passés à chaque appel,
-  jamais portés par le client. Le budget des appels bloquants (`BUDGET_APPEL_INTERACTIF_SECONDES`)
-  compte les nouvelles tentatives : un `Retry-After` long rend un `502` immédiat.
+- **Aucune variable propre** : `ConfigSSO` est construit depuis les `Settings` (§3.2) —
+  `ADMIN_BASE_URL` comme adresse de l'application (`redirect_uri` =
+  `{ADMIN_BASE_URL}/api/v1/auth/callback`), `SESSION_SECRET` pour signer le cookie,
+  `ENCRYPTION_KEY` pour chiffrer les jetons, `EXTERNAL_TIMEOUT_SECONDS` et
+  `EXTERNAL_MAX_RETRIES` pour le transport, `CORS_ORIGINS` comme origines admises, l'identifiant
+  de corrélation en `X-Request-ID`. L'instance vit dans `app.state.auth` (`auth_de(request)`).
+- **Cookie** : `__Host-etic_session` en HTTPS (`Secure`, `Path=/`, sans `Domain` : un autre
+  sous-domaine d'etic-insa.com ne peut ni le poser ni l'écraser), `eticdocs_session` sans HTTPS
+  (poste de développement, démo) — le nom par défaut sans HTTPS serait partagé par toutes les
+  applications ETIC lancées sur `127.0.0.1`. `httponly`, `SameSite=Lax`, **signé, pas chiffré** :
+  il ne porte que l'état transitoire du SSO, le liage en attente (§5.2) et une **clé opaque**.
+- **Session serveur**, table `sessions_admin` (`DATABASE.md` §4.10), tenue par
+  `StockageSQLAlchemy` dans sa propre transaction par écriture : jetons **chiffrés au repos**
+  (AES-256-GCM, clé dérivée d'`ENCRYPTION_KEY` par HKDF sous le contexte de la bibliothèque, liée
+  à la ligne), empreinte de la clé du cookie, échéances. Le contexte HKDF diffère de celui des
+  secrets d'intégration (`DATABASE.md` §4.8) : la même clé d'infrastructure ne chiffre jamais deux
+  choses avec la même clé dérivée. `ENCRYPTION_KEY` est **dédiée** au chiffrement,
+  `SESSION_SECRET` ne fait que signer : chacun tourne sans casser l'autre. Clé neuve à chaque
+  connexion ; durée absolue de 12 h, **jamais prolongée**.
+- **Droits** : `implications=IMPLICATIONS_PERMISSIONS` (`manage ⇒ write ⇒ read`) ; statut : seul
+  `active` passe, et dès le retour du SSO — un `alumni` ou un `disabled` n'obtient pas de session et
+  revient sur `/login?erreur=account_alumni` (ou `account_disabled`).
+- **Contrôle d'origine** (anti-CSRF entre sous-domaines same-site) : une méthode non sûre qui
+  porte le cookie exige `Sec-Fetch-Site: same-origin` ou un `Origin` admis, sinon `403`
+  (`raison: origine_non_admise`) ; la carte (`/api/v1/carte`) et la page de dépôt
+  (`/api/v1/phasage/depot`) en sont exemptées (`CHEMINS_SANS_COOKIE`).
+- **Échec du SSO** : la bibliothèque renvoie vers la page de connexion de l'admin,
+  `/login?erreur=<code>`, avec le seul code machine.
+- **Verrous et caches en mémoire du processus** (verrou de rafraîchissement, caches
+  d'introspection et de droits) : ils ne valent que pour un **worker unique** (§12).
+- **Deux clients HTTP vers ETIC Members** : celui de la bibliothèque (SSO, introspection, droits de
+  la carte, préférences), fermé au `lifespan` par `auth.fermer()` ; celui de `integrations/base.py`
+  pour l'annuaire et l'inscription du liage (§6).
 
 Liage depuis la carte (AUTH-05) : la confirmation qui écrit la liaison locale (§5.2) inscrit aussi
-l'identifiant HubSpot sur la fiche du membre, avec **son** jeton d'accès (`INTEGRATIONS.md` §2.4).
-Au mieux : un refus amont est journalisé et ne défait pas le liage local.
+l'identifiant HubSpot sur la fiche du membre, avec **son** jeton d'accès, obtenu par
+`AuthEtic.au_nom_du_membre` (`INTEGRATIONS.md` §2.4). Au mieux : un refus amont est journalisé et
+ne défait pas le liage local.
 
 Les seams de l'autorisation (`auth/deps.py`) :
 
@@ -480,21 +492,22 @@ class Principal:
 
     def a_permission(self, code: str) -> bool: ...
 
-async def get_principal(request: Request, db: Session) -> Principal: ...  # session admin
+async def get_principal(request: Request) -> Principal: ...  # session admin, par etic_auth
 def require_permission(code: str) -> Callable[..., Awaitable[Principal]]: ...  # sur get_principal
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 ```
 
 `require_permission` est la **dépendance de garde unique** des routes de l'admin : aucune route
-protégée « à la main » dans un handler — les routeurs de l'admin importent l'alias `Gestion`. La
-carte a sa propre garde, `get_principal_carte` (§5.2). Les gardes restent `async` (elles attendent
-ETIC Members) et passent tout accès base par `run_in_threadpool` (§3.5). La session admin est lue
-par la session de base de la requête ; seules les écritures qui doivent survivre à son rollback
-(rafraîchissement, suppression de session) ont leur propre transaction. Le `403` porte
-`details.required_permission`. Les permissions d'un superadministrateur arrivent déjà développées —
-le joker `*` n'apparaît jamais. Les trois droits sont **cumulatifs** (`manage ⇒ write ⇒ read`) :
-`Principal.permissions_effectives` applique `IMPLICATIONS_PERMISSIONS`, et c'est cette liste
-développée que `a_permission` consulte et que `/auth/me` et la carte reçoivent. Prévoir
+protégée « à la main » dans un handler — les routeurs de l'admin importent l'alias `Gestion`.
+`get_principal` traduit le principal d'`etic_auth` en `Principal` d'ETIC Docs (`origine="admin"`),
+que partagent la carte, le dépôt et les services. La carte a sa propre garde,
+`get_principal_carte` (§5.2). Les gardes restent `async` (elles attendent ETIC Members) et passent
+tout accès base par `run_in_threadpool` (§3.5). Le `403` porte `details.required_permission`. Les
+permissions d'un superadministrateur arrivent déjà développées — le joker `*` n'apparaît jamais.
+Les trois droits sont **cumulatifs** (`manage ⇒ write ⇒ read`) : la bibliothèque développe la
+liste de la session, `Principal.permissions_effectives` applique `IMPLICATIONS_PERMISSIONS` à celle
+de la carte, et c'est cette liste développée que `a_permission` consulte et que `/auth/me` et la
+carte reçoivent. Prévoir
 `permissions: []` : tout membre actif peut se connecter, l'identité ne confère aucun droit.
 **Le serveur fait autorité, toujours** ; les gardes côté interface sont cosmétiques.
 
@@ -529,15 +542,16 @@ sans `write` et le lien « Ouvrir l'admin » sans `manage` (HUB-05). Chaque liag
 > révocation comme l'introspection côté admin) ; une panne sort en `502`, **jamais** en droits
 > vides. Contrat et raisons : `INTEGRATIONS.md` §2.3.
 
-> **Décision — statut du membre lié** (`verifier_statut_membre`, appliquée aussi à l'admin, §5.1).
-> Un membre `disabled` ou `alumni` peut être lié (le rapprochement cherche tous statuts
-> confondus, `INTEGRATIONS.md` §2.3) ; c'est à sa première requête que son statut est vu. Seul
-> `active` passe : `disabled` → `account_disabled` (403) ; `alumni` → `account_alumni` (403) — le
-> contrat laisse le choix, ETIC Docs **refuse** : un ancien membre n'a pas vocation à agir sur les
-> études d'ETIC, et le code est distinct parce que le message l'est ; tout autre statut → refus,
-> un statut inconnu ne vaut pas « actif ». Une liaison qui désigne un membre supprimé d'ETIC
-> Members donne `account_link_stale` (409) : une incohérence entre les deux systèmes, qu'un
-> administrateur tranche.
+> **Décision — statut du membre lié** (`AuthEtic.verifier_statut`, la même règle que la session
+> de l'admin, §5.1). Un membre `disabled` ou `alumni` peut être lié (le rapprochement cherche tous
+> statuts confondus, `INTEGRATIONS.md` §2.3) ; c'est à sa première requête que son statut est vu.
+> Seul `active` passe : `disabled` → `account_disabled` (403) ; `alumni` → `account_alumni` (403) —
+> le contrat laisse le choix, ETIC Docs **refuse** : un ancien membre n'a pas vocation à agir sur
+> les études d'ETIC, et le code est distinct parce que le message l'est ; tout autre statut →
+> refus, un statut inconnu ne vaut pas « actif ». Une liaison qui désigne un membre supprimé d'ETIC
+> Members donne `account_link_stale` (409) : la bibliothèque lève `MembreInconnu` (un `502` par
+> défaut), `resoudre_droits_carte` le traduit — une incohérence entre les deux systèmes, qu'un
+> administrateur tranche, pas une panne.
 
 > **Décision — l'e-mail n'est jamais un critère de liaison silencieuse (AUTH-04).** Seul le
 > `hubspot_id`, inscrit sur la fiche ETIC Members au terme d'un liage SSO, lie sans interaction ;
@@ -575,14 +589,23 @@ sans `write` et le lien « Ouvrir l'admin » sans `manage` (HUB-05). Chaque liag
 > enregistrée dans une ligne `jetons_liage` (`DATABASE.md` §4.11 ; `auth/liage_carte.py`, orchestré
 > par `services/liaisons_compte.py`) :
 >
-> 1. `/auth/login?liage=…` vérifie le jeton et **réclame** sa ligne par un `UPDATE` conditionnel :
->    usage unique garanti par la base. Le cookie ne reçoit que la référence de la ligne ;
-> 2. `/auth/callback` ouvre la session puis affiche une **page de confirmation** (l'utilisateur est
->    dans un onglet ouvert depuis HubSpot) — e-mail et identifiant HubSpot relus dans la ligne,
->    compte ETIC Members connecté, « Lier » et « Annuler ». Rien n'est encore écrit ;
+> 1. `GET /auth/liage?jeton=…` vérifie le jeton et **réclame** sa ligne par un `UPDATE`
+>    conditionnel : usage unique garanti par la base. Le cookie ne reçoit que la référence de la
+>    ligne, puis le navigateur part se connecter
+>    (`/auth/login?suivant=/api/v1/auth/liage/confirmation`) — la connexion d'`etic_auth`, sans
+>    point d'extension ni paramètre propre au liage ;
+> 2. au retour du SSO, `GET /auth/liage/confirmation` affiche une **page de confirmation**
+>    (l'utilisateur est dans un onglet ouvert depuis HubSpot) — e-mail et identifiant HubSpot relus
+>    dans la ligne, compte ETIC Members de la session, « Lier » et « Annuler ». Rien n'est encore
+>    écrit ;
 > 3. `POST /auth/liage/confirmer` (jeton anti-CSRF de la page, CSP propre) supprime la ligne, écrit
 >    la liaison et l'inscrit chez ETIC Members ; `POST /auth/liage/annuler` supprime la ligne sans
 >    rien lier.
+>
+> Un échec du SSO dans cet onglet atterrit, comme toute connexion, sur `/login?erreur=<code>` de
+> l'admin ; sans session, la page de confirmation refuse ensuite et abandonne le liage. La
+> déconnexion vide le cookie, liage en attente compris, sans supprimer la ligne : elle part à son
+> échéance (10 min), purgée à la première écriture suivante.
 >
 > La confirmation n'est pas décorative : le jeton est un porteur, et sans elle un lien transmis
 > par un tiers liait son compte HubSpot au compte ETIC Members de celui qui l'ouvrait. L'e-mail
@@ -591,7 +614,7 @@ sans `write` et le lien « Ouvrir l'admin » sans `manage` (HUB-05). Chaque liag
 > **Décision — le liage s'ouvre dans un onglet, jamais dans une iframe (AUTH-05).** Le SSO
 > ETIC Members n'est pas embarquable : `frame-ancestors 'none'`, Google refuse d'être framé, et la
 > session ETIC Members vit en `localStorage`, partitionné dans une iframe tierce — trois obstacles
-> structurels. La carte ouvre donc `/api/v1/auth/login` dans un onglet (`Link` externe), **jamais
+> structurels. La carte ouvre donc `/api/v1/auth/liage` dans un onglet (`Link` externe), **jamais
 > par `openIframeModal`**. L'onglet ne rend pas la main à l'extension : c'est l'utilisateur qui
 > signale son retour, et le backend réinterrogé qui fait foi.
 
@@ -682,8 +705,8 @@ Un routeur par feature, avec son `prefix`/`tags`. Corps et réponses exacts : l'
 | Route | Garde | Exigence et règles |
 |---|---|---|
 | `GET /health` | — | DEP-01 |
-| `GET /api/v1/auth/login` → 302 · `GET /api/v1/auth/callback` · `GET /api/v1/auth/me` · `POST /api/v1/auth/logout` | session | AUTH-01 |
-| `POST /api/v1/auth/liage/confirmer` · `POST /api/v1/auth/liage/annuler` (pages HTML, seuls écrans servis par l'API) | `confirmer` : session ouverte au callback + jeton de confirmation de la page · `annuler` : aucune (oublie la demande, ne donne rien) | AUTH-05 — seul « confirmer » écrit la liaison |
+| `GET /api/v1/auth/login?suivant` → 302 · `GET /api/v1/auth/callback` → 302 (échec : `/login?erreur=<code>`) · `GET /api/v1/auth/me` · `PATCH /api/v1/auth/preferences` · `POST /api/v1/auth/logout` | session (`etic_auth`, §5.1 ; `logout` sans garde) | AUTH-01 — routes de la bibliothèque, hors du routeur `api_v1` : sans l'enveloppe d'erreur déclarée dans l'OpenAPI |
+| `GET /api/v1/auth/liage?jeton` → 302 vers `/auth/login` · `GET /api/v1/auth/liage/confirmation` · `POST /api/v1/auth/liage/confirmer` · `POST /api/v1/auth/liage/annuler` (pages HTML, seuls écrans servis par l'API) | `liage` : jeton du lien · `confirmation` : session · `confirmer` : session + jeton de confirmation de la page · `annuler` : aucune (oublie la demande, ne donne rien) | AUTH-05 — seul « confirmer » écrit la liaison |
 | `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `manage` | AUTH-08 |
 | `GET /api/v1/etudes/intervenants` | `manage` | ADM-01, MET-16 — options du filtre `intervenant` ; noms lus dans HubSpot sans stockage, servie sans eux si HubSpot est indisponible. Déclarée **avant** `/{etude_id}` |
 | `POST /api/v1/etudes` | `manage` | §5.1.1 — création depuis l'identifiant de transaction |
@@ -752,10 +775,12 @@ Middlewares (`main.py`, du plus interne au plus externe) :
   les deux routes de dépôt ont donc un chemin **statique**, l'étude voyageant dans le formulaire ou
   le jeton, les plafonds étant indexés par `(méthode, chemin)` exact ;
 - limitation de débit (`429`, §3.3) ;
-- contrôle d'origine des écritures par cookie (`403`, `auth/origine.py`) — `SameSite=Lax`
+- contrôle d'origine des écritures par cookie (`403`, `etic_auth`, §5.1) — `SameSite=Lax`
   laisse partir le cookie depuis tout sous-domaine d'`etic-insa.com`, et un multipart n'a pas de
   preflight ;
-- `CorrelationIdMiddleware`, `SessionMiddleware`, CORS **restreint** aux origines du front ;
+- cookie de session (`SessionMiddleware`, posé par `etic_auth` avec le contrôle d'origine) ;
+- `CorrelationIdMiddleware` — le `403` d'origine porte donc un `X-Request-ID` —, CORS
+  **restreint** aux origines du front ;
 - en-têtes de sécurité (`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP). HSTS est posé par l'application :
   le Traefik de Dokploy redirige HTTP → HTTPS mais n'envoie pas cet en-tête.
@@ -769,7 +794,8 @@ Middlewares (`main.py`, du plus interne au plus externe) :
 React 19 + TypeScript + **Vite**, **Tailwind CSS**, **TanStack Query v5**, `react-router-dom` v7
 en **data router** (`createBrowserRouter`).
 
-- Arborescence de routes : `Root` (providers) → routes publiques (`/login`, `/auth/callback`) →
+- Arborescence de routes : `Root` (providers) → route publique `/login` (un échec du SSO y
+  revient avec `?erreur=<code>`) →
   `ProtectedRoute` → `AccesAdmin` → `Layout` → `PageBoundary` (ErrorBoundary remontée à chaque
   changement de route : une page qui plante garde la navigation) → pages.
 - Pages : `/etudes`, `/etudes/:id` (JSON d'étude, phasage et génération — **lien profond de
@@ -781,14 +807,23 @@ en **data router** (`createBrowserRouter`).
   n'a pas de session, son jeton fixe à lui seul l'étude et le membre ; elle lit d'abord le contexte
   de l'étude pour pré-remplir son champ, sans consommer le lien. Seule page embarquable, dans
   une fenêtre HubSpot (§5.2).
-- **Client HTTP unique** `api/client.ts` : `credentials: "include"`, parse l'enveloppe d'erreur et
-  lève `ApiError { status, code, message, details }`, émet un événement global sur 401.
+- **Session côté navigateur : `@etic-insa/auth`** (`etic-packages`, version exacte dans
+  `package.json`, le même contrat que `etic_auth` côté serveur). `AuthProvider` (dans `Root`, sous
+  le routeur) constate la session par `GET /api/v1/auth/me` et l'efface sur un 401 signalé ;
+  `ProtectedRoute` est un `SessionRequise` à trois états (chargement, panne avec
+  « Réessayer », absence de session → `/login` en mémorisant la page) ; `useAuth` donne `me`,
+  `aPermission`, `estSuperadmin`, `seConnecter`, `deconnecter` (et `theme`, `changerTheme`, que
+  l'interface n'emploie pas encore) ; `LoginPage` rédige l'échec du SSO par
+  `lireErreurConnexion`.
+- **Client HTTP unique** `api/client.ts` : `creerClientHttp` de la bibliothèque,
+  `credentials: "include"` ; toute requête qui n'aboutit pas lève `ErreurApi { status, code,
+  message, details }`, et un 401 est signalé à l'`AuthProvider` (`signalerNonAuthentifie`).
 - Un hook TanStack Query par ressource (`useEtudes`, `useDocuments`…) au-dessus d'un module
   `api/*.ts`. `retry: 1`, `refetchOnWindowFocus: false`.
-- `AuthContext` expose `me`, `peutAdministrer`, `isSuperadmin`, `logout`. `AccesAdmin` rend la
-  page de profil (`ProfilPage` : identité, droits, déconnexion) à tout membre sans `eticdocs.manage`,
-  quelle que soit l'URL (AUTH-08) : les pages n'ont **aucune** variante lecture seule ni garde de
-  droit. **Cosmétique** : le serveur fait autorité.
+- `AccesAdmin` (`SiPermission`) rend la page de profil (`ProfilPage` : identité, droits,
+  déconnexion) à tout membre sans `eticdocs.manage`, quelle que soit l'URL (AUTH-08) : les pages
+  n'ont **aucune** variante lecture seule ni garde de droit. **Cosmétique** : le serveur fait
+  autorité.
 - **Types dérivés de l'OpenAPI** : `npm run gen:api` interroge `create_app().openapi()` *sans
   démarrer de serveur* et produit `src/types/openapi.gen.ts`, **commité** ; `src/types/api.ts` est
   une façade qui ré-exporte sous des noms métier. La CI régénère et exige `git diff --exit-code`,
@@ -892,7 +927,12 @@ nécessaire. `tests/__init__.py` pose l'environnement **avant** tout import de `
 singleton de settings capturés à l'import ; un paquet s'initialise avant ses modules, ce que ruff ne
 peut pas réordonner). `conftest.py` construit l'app et ouvre son `TestClient` (donc son `lifespan`)
 **une fois par session** ; la fixture `client` rejoue `check_startup_configuration` à chaque test,
-vide les cookies et ferme le pool HTTP partagé. Entre chaque test, il vide les tables et purge les
+vide les cookies et ferme les pools HTTP sortants. **Identité de l'admin** : `etic_auth` n'a aucun
+mode « mock » ; le `conftest` pose, par `dependency_overrides` seulement, une dérogation sur
+`get_principal` qui lit les en-têtes `X-Mock-*` de la requête (`entetes_manage`…), sinon la vraie
+session. Les tests de la session elle-même (`/auth/*`, liage) passent par un ETIC Members simulé
+au niveau HTTP (fixture `sso`) : connexion, callback, introspection, rafraîchissement réels.
+Entre chaque test, il vide les tables et purge les
 **états globaux** (cache de settings, caches d'introspection, de droits et des intégrations,
 compteurs de la limitation de débit, doubles des fournisseurs) : tout état global d'un module a sa
 fonction de purge, appelée là. Les tests qui lisent les sources du front ou de la carte portent le
@@ -984,10 +1024,10 @@ Ce que le code en attend :
 **Contrainte : un seul worker uvicorn** (`backend/Dockerfile`, sans `--workers`). Plusieurs états
 vivent en mémoire du processus et ne sont justes que s'il est unique :
 
-- les verrous de rafraîchissement de session (`auth/deps.py`) — sans eux, deux workers rejouent le
+- les verrous de rafraîchissement de session (`etic_auth`) — sans eux, deux workers rejouent le
   même jeton de rotation, à usage unique, et ETIC Members révoque toute la chaîne ;
-- les caches d'introspection et de droits, avec leurs registres d'appels en vol
-  (`auth/etic_members.py`), et le cache des officiers (`integrations/annuaire.py`) — dupliqués, ils
+- les caches d'introspection et de droits, avec leurs appels en vol (`etic_auth`), et le cache des
+  officiers (`integrations/annuaire.py`) — dupliqués, ils
   multiplient les appels amont sans rien casser ;
 - les compteurs de la limitation de débit — répartis sur N workers, chaque plafond est multiplié
   par N ;

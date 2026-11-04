@@ -70,8 +70,8 @@ class RegleDebit:
 # Chemins limités : ce qui est joignable sans compte, ou coûteux en appels amont. Une clé qui se
 # termine par `/` couvre tout le sous-arbre, et ses routes partagent **un seul** compteur.
 #
-# /api/v1/auth/login : anonyme ; chaque appel écrit en session, touche la base (liage abandonné)
-#   et démarre un aller-retour SSO vers ETIC Members. Mêmes valeurs que
+# /api/v1/auth/login : anonyme ; chaque appel écrit en session et démarre un aller-retour SSO
+#   vers ETIC Members. Mêmes valeurs que
 #   `/api/v1/auth/sso/authorize` côté ETIC Members (30/300) : un navigateur légitime n'y passe
 #   qu'une poignée de fois par session.
 # /api/v1/carte/ : signée par HubSpot, mais chaque requête coûte un appel HubSpot et, cache de
@@ -90,10 +90,13 @@ class RegleDebit:
 #   suffisent largement ; au-delà, c'est un double-clic répété ou un script.
 REGLES_DEBIT: Final[dict[str, RegleDebit]] = {
     "/api/v1/auth/login": RegleDebit(par_ip=30, par_chemin=300),
+    # Entrée du liage de carte (AUTH-05) : anonyme comme `/login`, vers lequel elle renvoie, et
+    # elle réclame en base le jeton du lien. Mêmes plafonds, compteurs distincts.
+    "/api/v1/auth/liage": RegleDebit(par_ip=30, par_chemin=300),
     "/api/v1/carte/": RegleDebit(par_ip=60, par_chemin=120, global_apres_verification=True),
     "/api/v1/incoherences/verifier": RegleDebit(par_ip=5, par_chemin=10),
-    # Page de dépôt du phasage (AUTH-09) : la seule route **anonyme** hors `/auth/login`, et
-    # la seule qui reçoive un fichier sans session ni signature. Le plafond par IP borne les
+    # Page de dépôt du phasage (AUTH-09) : anonyme comme `/auth/login` et `/auth/liage`, et
+    # la seule route qui reçoive un fichier sans session ni signature. Le plafond par IP borne les
     # essais d'une source : l'IP est ici celle du navigateur, pas celle d'un relais partagé.
     # Le global, lui, est **propre à la route et large** : le flux légitime est de quelques
     # dépôts par jour, et un global serré (60/min) se saturait avec six IP, sans aucun jeton,

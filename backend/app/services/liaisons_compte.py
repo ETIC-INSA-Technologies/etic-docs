@@ -25,11 +25,9 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.auth import liage_carte
-from app.auth import session as session_satellite
-from app.auth.etic_members import SERVICE as SERVICE_ETIC_MEMBERS
-from app.auth.etic_members import EticMembersClient
 from app.auth.liaison import lier_par_sso
-from app.integrations.base import IntegrationError
+from app.integrations.annuaire import AnnuaireClient
+from app.integrations.base import SERVICE_ANNUAIRE, IntegrationError
 from app.models import LiaisonCompte
 
 logger = logging.getLogger(__name__)
@@ -40,23 +38,25 @@ _IDENTIFIANT_UTILISATEUR_HUBSPOT: Final = re.compile(r"[0-9]+")
 
 
 def memoriser_liage_demande(request: Request, jeton: str) -> None:
-    """Deuxième temps : le navigateur ouvre `/auth/login?liage=…` (AUTH-05).
+    """Deuxième temps : le navigateur ouvre `/api/v1/auth/liage?jeton=…` (AUTH-05).
 
-    Le jeton est vérifié et sa ligne réclamée ici, avant la redirection vers ETIC Members :
-    mieux vaut refuser un lien périmé ou rejoué tout de suite qu'après un aller-retour SSO
-    complet. Seule la référence de la ligne entre dans le cookie.
+    Un liage laissé plus tôt dans ce navigateur est d'abord abandonné, ligne comprise. Le jeton
+    est ensuite vérifié et sa ligne réclamée, avant la redirection vers ETIC Members : mieux
+    vaut refuser un lien périmé ou rejoué tout de suite qu'après un aller-retour SSO complet.
+    Seule la référence de la ligne entre dans le cookie.
     """
-    session_satellite.memoriser_liage(request, liage_carte.consommer_jeton(jeton))
+    abandonner_liage(request)
+    liage_carte.memoriser(request, liage_carte.consommer_jeton(jeton))
 
 
 def abandonner_liage(request: Request) -> None:
     """Oublie le liage en cours de ce navigateur : cookie **et** ligne `jetons_liage`.
 
-    Appelé à chaque `/auth/login` (une connexion n'hérite pas d'un liage abandonné), à tout
-    échec du retour SSO, à l'annulation et à une confirmation refusée. La ligne supprimée
-    emporte l'e-mail HubSpot : il n'attend pas la purge des lignes échues.
+    Appelé à chaque nouvelle demande de liage, à l'annulation, à une confirmation refusée et
+    quand la page de confirmation ne peut plus s'afficher. La ligne supprimée emporte l'e-mail
+    HubSpot : il n'attend pas la purge des lignes échues.
     """
-    jeton_id = session_satellite.abandonner_liage(request)
+    jeton_id = liage_carte.oublier(request)
     if jeton_id is not None:
         liage_carte.clore(jeton_id)
 
@@ -65,10 +65,10 @@ def preparer_confirmation(request: Request) -> tuple[liage_carte.DemandeLiage, s
     """Troisième temps, au retour du SSO : `(demande, jeton de confirmation)`, ou `None`.
 
     La demande — identifiant et e-mail HubSpot — est relue dans sa ligne, jamais dans le
-    cookie. `None` si le liage a échu entre-temps, côté cookie ou côté base : il est alors
-    abandonné, et l'utilisateur le relance depuis la carte.
+    cookie. `None` s'il n'y a pas de liage en cours, ou s'il a échu entre-temps, côté cookie ou
+    côté base : il est alors abandonné, et l'utilisateur le relance depuis la carte.
     """
-    en_attente = session_satellite.preparer_confirmation_liage(request)
+    en_attente = liage_carte.preparer_confirmation(request)
     if en_attente is None:
         return None
     jeton_id, jeton_confirmation = en_attente
@@ -84,7 +84,7 @@ def confirmer_liage(request: Request, jeton_confirmation: str | None) -> bool:
 
     Un refus **abandonne** le liage, ligne comprise : il ne se retente pas avec un autre jeton.
     """
-    if session_satellite.confirmer_liage(request, jeton_confirmation):
+    if liage_carte.confirmer(request, jeton_confirmation):
         return True
     abandonner_liage(request)
     return False
@@ -93,8 +93,8 @@ def confirmer_liage(request: Request, jeton_confirmation: str | None) -> bool:
 def finaliser_liage(db: Session, *, request: Request, membre_id: str) -> LiaisonCompte | None:
     """Quatrième temps : l'utilisateur a cliqué « Lier » — la liaison est écrite (AUTH-05).
 
-    Retourne `None` si aucun liage **confirmé** n'est en cours dans ce navigateur (connexion
-    normale à l'admin, confirmation rejouée) ou si sa ligne a échu : rien n'est lié.
+    Retourne `None` si aucun liage **confirmé** n'est en cours dans ce navigateur (confirmation
+    rejouée) ou si sa ligne a échu : rien n'est lié.
 
     La ligne `jetons_liage` est supprimée **d'abord**, dans sa propre transaction
     (`liage_carte.clore`) : c'est la consommation définitive — l'e-mail disparaît avec elle —,
@@ -104,7 +104,7 @@ def finaliser_liage(db: Session, *, request: Request, membre_id: str) -> Liaison
     signées suivantes du même `hubspot_user_id` sont attribuées au membre sans nouvelle
     interaction (AUTH-05).
     """
-    jeton_id = session_satellite.consommer_liage(request)
+    jeton_id = liage_carte.consommer_confirme(request)
     if jeton_id is None:
         return None
     demande = liage_carte.clore(jeton_id)
@@ -122,34 +122,34 @@ def finaliser_liage(db: Session, *, request: Request, membre_id: str) -> Liaison
 
 
 async def inscrire_liage_chez_etic_members(
-    *, access_token: str, hubspot_user_id: str, membre_id: str
+    access_token: str, *, hubspot_user_id: str, membre_id: str
 ) -> None:
     """Cinquième temps : inscrire `hubspot_id` sur la fiche du membre (`PATCH /me`, §3.10).
 
     Sans cette écriture, l'annuaire d'ETIC Members n'apprend jamais le lien, et le rapprochement
     par `hubspot_id` (`auth/liaison.py`) — seul rapprochement silencieux — ne trouve que les
-    fiches saisies à la main.
+    fiches saisies à la main. Appelé avec le jeton du membre par `AuthEtic.au_nom_du_membre`.
 
     **Au mieux, jamais bloquant** : la liaison locale est déjà écrite et reste valable. Chaque
     refus est journalisé pour qu'un administrateur tranche — `409` (le membre porte déjà une
     autre valeur, ou un autre membre porte celle-ci), `403` (scope
     `eticmembers.directory.link` absent, compte fonctionnel, membre désactivé), `422` (format :
     un défaut d'ETIC Docs), `401` (jeton du membre révoqué entre-temps : déconnexion d'ETIC
-    Members ou SSO désactivé sur l'application). Le jeton du membre n'est ni journalisé ni
-    conservé.
+    Members ou SSO désactivé sur l'application). Rien n'est levé : la session reste ouverte. Le
+    jeton du membre n'est ni journalisé ni conservé.
     """
     if not _IDENTIFIANT_UTILISATEUR_HUBSPOT.fullmatch(hubspot_user_id):
         logger.warning(
             "identifiant HubSpot non numérique : non inscrit chez ETIC Members",
-            extra={"service": SERVICE_ETIC_MEMBERS, "membre_id": membre_id},
+            extra={"service": SERVICE_ANNUAIRE, "membre_id": membre_id},
         )
         return
 
     try:
-        await EticMembersClient().inscrire_hubspot_id(access_token, hubspot_user_id)
+        await AnnuaireClient().inscrire_hubspot_id(access_token, hubspot_user_id)
     except IntegrationError as exc:
         champs = {
-            "service": SERVICE_ETIC_MEMBERS,
+            "service": SERVICE_ANNUAIRE,
             "membre_id": membre_id,
             "statut_amont": exc.status,
             "code_amont": exc.code,
@@ -166,9 +166,9 @@ async def inscrire_liage_chez_etic_members(
                 extra=champs,
             )
         elif exc.status == 401:
-            # Le jeton sort tout juste de l'échange : un 401 dit qu'il a été révoqué entre-temps
-            # (déconnexion d'ETIC Members, SSO désactivé) — ou, plus rarement, que les
-            # identifiants d'application sont refusés. Le code amont le dit dans le log.
+            # Le jeton sort tout juste de l'introspection : un 401 dit qu'il a été révoqué
+            # entre-temps (déconnexion d'ETIC Members, SSO désactivé) — ou, plus rarement, que
+            # les identifiants d'application sont refusés. Le code amont le dit dans le log.
             logger.warning(
                 "liage HubSpot refusé par ETIC Members : jeton du membre refusé",
                 extra=champs,
@@ -179,5 +179,5 @@ async def inscrire_liage_chez_etic_members(
 
     logger.info(
         "identifiant HubSpot inscrit chez ETIC Members",
-        extra={"service": SERVICE_ETIC_MEMBERS, "membre_id": membre_id},
+        extra={"service": SERVICE_ANNUAIRE, "membre_id": membre_id},
     )

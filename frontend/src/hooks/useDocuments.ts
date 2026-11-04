@@ -1,5 +1,5 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import {
   agirSignature,
   apercevoirSignature,
@@ -56,7 +56,7 @@ export function useDocumentsEtude(
     sens: "asc",
     limit: LIMITE_DOCUMENTS_ETUDE,
   };
-  return useQuery<Paginated<Document>, ApiError>({
+  return useQuery<Paginated<Document>, ErreurApi>({
     queryKey: [...clesDocuments.liste(), parametres],
     queryFn: ({ signal }) => listerDocuments(parametres, signal),
     enabled: etudeId !== null,
@@ -68,7 +68,7 @@ export function useDocumentsEtude(
  *  nouveau statut ET les transitions qu'il ouvre s'affichent. */
 export function useChangerStatutDocument() {
   const queryClient = useQueryClient();
-  return useMutation<Document, ApiError, { id: number; statut: StatutDocument }>({
+  return useMutation<Document, ErreurApi, { id: number; statut: StatutDocument }>({
     mutationFn: ({ id, statut }) => changerStatutDocument(id, statut),
     onSuccess: () => invaliderDocuments(queryClient),
   });
@@ -80,7 +80,7 @@ export function useChangerStatutDocument() {
  *  document qui a changé (signé, envoyé, régénéré) : la liste est relue, sans « Supprimer ». */
 export function useSupprimerDocument() {
   const queryClient = useQueryClient();
-  return useMutation<null, ApiError, { document: Document; confirmation: boolean }>({
+  return useMutation<null, ErreurApi, { document: Document; confirmation: boolean }>({
     mutationFn: ({ document, confirmation }) => supprimerDocument(document.id, confirmation),
     onError: (erreur) => {
       if (erreur.status === 409) invaliderDocuments(queryClient);
@@ -101,7 +101,7 @@ export function useSupprimerDocument() {
  *  sont relus, et l'étude avec ses incohérences — le signalement d'un orphelin se lève. */
 export function useRattacherLivrable() {
   const queryClient = useQueryClient();
-  return useMutation<Document, ApiError, { id: number; livrableId: string }>({
+  return useMutation<Document, ErreurApi, { id: number; livrableId: string }>({
     mutationFn: ({ id, livrableId }) => rattacherLivrable(id, livrableId),
     onSuccess: (document) => {
       invaliderDocuments(queryClient);
@@ -121,7 +121,7 @@ export function useRattacherLivrable() {
  * (MET-18). Une seconde ouverture relit l'état présent.
  */
 export function useApercuSignature(id: number, actif: boolean) {
-  return useQuery<ApercuSignature, ApiError>({
+  return useQuery<ApercuSignature, ErreurApi>({
     queryKey: ["signature-apercu", id],
     queryFn: ({ signal }) => apercevoirSignature(id, signal),
     enabled: actif,
@@ -139,7 +139,7 @@ export function useApercuSignature(id: number, actif: boolean) {
  */
 export function useActionSignature() {
   const queryClient = useQueryClient();
-  return useMutation<Document, ApiError, { id: number; action: ActionSignature }>({
+  return useMutation<Document, ErreurApi, { id: number; action: ActionSignature }>({
     mutationFn: ({ id, action }) => agirSignature(id, action),
     onSettled: () => invaliderDocuments(queryClient),
   });
@@ -156,7 +156,7 @@ export function useActionSignature() {
  */
 export function useImporterDocument() {
   const queryClient = useQueryClient();
-  return useMutation<Document, ApiError, FormData>({
+  return useMutation<Document, ErreurApi, FormData>({
     mutationFn: importerDocument,
     onSuccess: () => invaliderDocuments(queryClient),
     onSettled: (_document, _erreur, formulaire) => {

@@ -128,7 +128,13 @@ hs project install-deps && hs project dev
 - La carte n'utilise que les composants du SDK `@hubspot/ui-extensions`. En local, HubSpot
   ne signe pas les requêtes : injecter `CLIENT_SECRET` à `hs project dev`, jamais de « signature
   optionnelle » côté backend (`INTEGRATIONS.md` §1.3).
-- Pour voir l'admin avec des données fictives, sans PostgreSQL ni SSO : `scripts/demo-locale.sh`.
+- Pour voir l'admin avec des données fictives, sans PostgreSQL ni vrai ETIC Members :
+  `scripts/demo-locale.sh` — la connexion passe par un faux ETIC Members de développement
+  (`scripts/faux_etic_members.py`).
+- La session de l'admin vient de la bibliothèque partagée `etic-packages` (`etic-insa-auth` côté
+  API, `@etic-insa/auth` côté navigateur, en versions exactes) : un correctif d'authentification
+  s'y publie d'abord, puis se monte ici (`ARCHITECTURE.md` §5.1). Même en dev, l'API exige
+  `SESSION_SECRET`, `ENCRYPTION_KEY` et `ETIC_APP_SECRET`.
 
 ## Migrations
 

@@ -1,6 +1,5 @@
+import { emailDistinct, nomAffichage, useAuth } from "@etic-insa/auth";
 import { NavLink, Outlet } from "react-router-dom";
-import { useAuth } from "../auth/context";
-import { emailDistinct, nomAffichage } from "../auth/nomAffichage";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { LogoEticDocs } from "../components/Logo";
@@ -24,7 +23,7 @@ const NAVIGATION: EntreeNavigation[] = [
 ];
 
 export function Layout() {
-  const { me, isSuperadmin, logout } = useAuth();
+  const { me, estSuperadmin, deconnecter } = useAuth();
 
   const libelle = nomAffichage(me);
   const email = emailDistinct(me);
@@ -73,7 +72,7 @@ export function Layout() {
                 d'une colonne de 15rem. */}
             <p className="text-sm font-medium break-words text-ink">{libelle}</p>
             {email && <p className="mt-0.5 text-xs break-words text-muted">{email}</p>}
-            {isSuperadmin && (
+            {estSuperadmin && (
               <div className="mt-1.5">
                 <Badge ton="accent">superadmin</Badge>
               </div>
@@ -83,7 +82,7 @@ export function Layout() {
             taille="sm"
             variante="secondaire"
             className="w-full"
-            onClick={() => void logout()}
+            onClick={() => void deconnecter()}
           >
             Se déconnecter
           </Button>

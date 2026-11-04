@@ -1,10 +1,8 @@
-import { useAuth } from "../auth/context";
-import { emailDistinct, nomAffichage } from "../auth/nomAffichage";
+import { emailDistinct, nomAffichage, useAuth } from "@etic-insa/auth";
 import {
   PERMISSION_MANAGE,
   PERMISSION_READ,
   PERMISSION_WRITE,
-  hasPermission,
   libellePermission,
 } from "../auth/permissions";
 import { Badge } from "../components/Badge";
@@ -22,12 +20,12 @@ const PREFIXE_DROITS = "eticdocs.";
  * membre n'a accès à aucune donnée de l'admin, et le serveur le lui refuserait.
  */
 export function ProfilPage() {
-  const { me, logout } = useAuth();
+  const { me, aPermission, deconnecter } = useAuth();
   const libelle = nomAffichage(me);
   const email = emailDistinct(me);
   const droits = (me?.permissions ?? []).filter((code) => code.startsWith(PREFIXE_DROITS));
-  const lecteur = hasPermission(me, PERMISSION_READ);
-  const utilisateur = hasPermission(me, PERMISSION_WRITE);
+  const lecteur = aPermission(PERMISSION_READ);
+  const utilisateur = aPermission(PERMISSION_WRITE);
 
   return (
     <div className="flex min-h-screen items-center justify-center p-6">
@@ -80,7 +78,7 @@ export function ProfilPage() {
           </p>
         </div>
 
-        <Button variante="secondaire" className="mt-6 w-full" onClick={() => void logout()}>
+        <Button variante="secondaire" className="mt-6 w-full" onClick={() => void deconnecter()}>
           Se déconnecter
         </Button>
       </div>

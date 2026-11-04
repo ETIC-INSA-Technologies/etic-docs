@@ -11,7 +11,8 @@ import type {
   ParamsEtudes,
   SimulationEtudeJson,
 } from "../types/api";
-import { api, queryString } from "./client";
+import { chaineRequete } from "@etic-insa/auth";
+import { api } from "./client";
 
 /**
  * Forme d'un identifiant d'étude (cahier §5.1.1) : 4 chiffres pour une CE ou
@@ -31,7 +32,7 @@ export function estIdentifiantEtude(saisie: string): boolean {
  *  `AAAA-MM-JJ`) et `intervenant` (identifiant de contact HubSpot exact) portent sur le
  *  JSON d'étude : une étude sans JSON en est exclue. */
 export function listerEtudes(filtres: ParamsEtudes, signal?: AbortSignal) {
-  return api.get<Paginated<EtudeListe>>(`/api/v1/etudes${queryString(filtres)}`, { signal });
+  return api.get<Paginated<EtudeListe>>(`/api/v1/etudes${chaineRequete(filtres)}`, { signal });
 }
 
 /** Intervenants des JSON d'étude, avec leur nom HubSpot — options du filtre `intervenant`.
@@ -78,7 +79,7 @@ export function supprimerEtude(id: string, { confirmation, corbeilleDrive }: Opt
     confirmation: confirmation || undefined,
     corbeille_drive: corbeilleDrive || undefined,
   };
-  return api.delete<null>(`/api/v1/etudes/${encodeURIComponent(id)}${queryString(params)}`);
+  return api.delete<null>(`/api/v1/etudes/${encodeURIComponent(id)}${chaineRequete(params)}`);
 }
 
 /** Une édition du JSON : la saisie et la version sur laquelle elle a été faite — toujours

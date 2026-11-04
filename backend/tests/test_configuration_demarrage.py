@@ -248,39 +248,37 @@ def test_nfr02_cle_de_chiffrement_egale_au_secret_de_session_refusee(
     assert cle not in message
 
 
-def test_nfr02_cle_de_chiffrement_facultative_en_developpement(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("remplacements", "variable"),
+    [
+        pytest.param({"ENCRYPTION_KEY": ""}, "ENCRYPTION_KEY", id="cle_chiffrement_absente"),
+        pytest.param(
+            {"ENCRYPTION_KEY": "CHANGEME_ENCRYPTION_KEY"},
+            "ENCRYPTION_KEY",
+            id="cle_chiffrement_placeholder",
+        ),
+        pytest.param({"SESSION_SECRET": ""}, "SESSION_SECRET", id="secret_absent"),
+        pytest.param({"SESSION_SECRET": "court"}, "SESSION_SECRET", id="secret_trop_court"),
+        pytest.param({"ETIC_APP_SECRET": ""}, "ETIC_APP_SECRET", id="identifiants_application"),
+    ],
+)
+def test_nfr02_secrets_de_session_exiges_aussi_en_developpement(
+    monkeypatch: pytest.MonkeyPatch, remplacements: dict[str, str], variable: str
 ) -> None:
-    """En `dev`, une clé aléatoire par processus suffit : rien ne survit au redémarrage, mais
-    rien n'est déchiffrable par quiconque lit le dépôt."""
+    """La session de l'admin (`etic_auth`) ne se construit pas sans eux, mode `mock` compris :
+    le poste de développement et la démo les fournissent (`.env.example`)."""
     _appliquer(
         monkeypatch,
         APP_ENV="dev",
         AUTH_MODE="mock",
         CORS_ORIGINS="http://localhost:5173",
-        ENCRYPTION_KEY="",
-    )
-
-    check_startup_configuration(get_settings())
-
-
-def test_nfr02_cle_de_chiffrement_d_exemple_refusee_en_developpement(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Vide, la clé est facultative en `dev` ; laissée à la valeur d'exemple, elle serait lue
-    comme une vraie clé et ferait échouer la première session : refusée dès le démarrage."""
-    _appliquer(
-        monkeypatch,
-        APP_ENV="dev",
-        AUTH_MODE="mock",
-        CORS_ORIGINS="http://localhost:5173",
-        ENCRYPTION_KEY="CHANGEME_ENCRYPTION_KEY",
+        **remplacements,
     )
 
     with pytest.raises(RuntimeError) as capture:
         check_startup_configuration(get_settings())
 
-    assert "ENCRYPTION_KEY n'est pas de l'hexadecimal" in str(capture.value)
+    assert variable in str(capture.value)
 
 
 def test_signature_factice_sans_identifiants_admise_en_developpement(

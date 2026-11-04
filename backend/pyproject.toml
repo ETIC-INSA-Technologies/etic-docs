@@ -28,10 +28,12 @@ dependencies = [
   # (`integrations/base.py`) — dependance de httpx, declaree parce que nous l'importons.
   "certifi>=2024.2",
   "tenacity>=9.1,<10",
-  # Signature du cookie de session Starlette (SessionMiddleware) — dependance implicite de
-  # Starlette, declaree explicitement parce que c'est nous qui l'utilisons (AUTH-01).
-  "itsdangerous>=2.2,<3",
-  # Chiffrement AES-GCM des jetons ETIC Members en base (sessions_admin, AUTH-01).
+  # Connexion de l'admin a ETIC Members (SSO, session serveur, droits) : bibliotheque partagee
+  # des applications ETIC (`etic-packages`, AUTH-01). Version exacte : chaque correctif
+  # d'authentification est une montee relue, et le front (`@etic-insa/auth`) suit le meme
+  # contrat. `[sqlalchemy]` : sessions dans la table `sessions_admin`.
+  "etic-insa-auth[sqlalchemy]==0.4.0",
+  # Chiffrement AES-GCM des secrets d'integration en base (parametres, NFR-02).
   "cryptography>=45,<51",
   # Parsing multipart : import de documents (ADM-02).
   "python-multipart>=0.0.20,<0.1",

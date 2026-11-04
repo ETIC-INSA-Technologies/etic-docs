@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError } from "../../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import { estIdentifiantEtude } from "../../api/etudes";
 import { useDocumentsEtude, useImporterDocument } from "../../hooks/useDocuments";
 import { useEtudeJson, useEtudeParNumero, useIntervenants } from "../../hooks/useEtudes";
@@ -365,7 +365,7 @@ const REFUS_INTERVENANT: Record<string, { titre: string; message: string }> = {
 function refusDocumentParent(erreur: unknown): string | null {
   const refus = refusChamp(erreur, "document_parent_id", ["document_parent_non_signe"]);
   if (refus !== null) return refus;
-  return erreur instanceof ApiError &&
+  return erreur instanceof ErreurApi &&
     erreur.status === 404 &&
     erreur.details?.["document_parent_id"] !== undefined
     ? erreur.message
@@ -379,7 +379,7 @@ function ErreurImport({
   erreur: unknown;
   documentIntervenant: boolean;
 }) {
-  if (erreur instanceof ApiError) {
+  if (erreur instanceof ErreurApi) {
     const motif = erreursChamps(erreur).find(
       (champ) => champ.chemin === "body.hubspot_contact_id" && champ.type !== null,
     );
@@ -390,7 +390,7 @@ function ErreurImport({
     // document, ou le Drive indisponible, l'état commun le dit sans se tromper de cause.
     if (
       documentIntervenant &&
-      erreur.estServiceExterneIndisponible &&
+      erreur.serviceIndisponible &&
       erreur.details?.["service"] === "hubspot"
     ) {
       return (

@@ -1,4 +1,4 @@
-import type { ApiError } from "../../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import { Button } from "../Button";
 import { ErrorState } from "../ErrorState";
 
@@ -20,7 +20,7 @@ export function BarreEnregistrement({
   incomplet?: boolean;
   mutation: { isPending: boolean; isSuccess: boolean };
   /** Erreur à afficher en bandeau — `null` quand elle est déjà sous le champ qu'elle vise. */
-  erreur: ApiError | null;
+  erreur: ErreurApi | null;
   onEnregistrer: () => void;
   onAnnuler: () => void;
 }) {

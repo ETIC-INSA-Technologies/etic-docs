@@ -8,9 +8,9 @@ leurs accès base par `run_in_threadpool`. Ces tests le vérifient en notant cha
 SQL émise depuis un thread qui fait tourner une boucle.
 
 Première partie : les gardes, sous des routes qui ne font elles-mêmes aucun accès base
-(`/auth/me`, route de sonde de la carte). Seconde partie : un échantillon des routes de l'admin
-et de la carte, gardes comprises — en mode `mock`, la garde de l'admin ne lit pas la base, et
-tout le SQL relevé est celui de la route.
+(`/auth/me` d'`etic_auth`, route de sonde de la carte). Seconde partie : un échantillon des
+routes de l'admin et de la carte, gardes comprises — sous les en-têtes de test, la garde de
+l'admin ne lit pas la base, et tout le SQL relevé est celui de la route.
 """
 
 from __future__ import annotations
@@ -28,10 +28,11 @@ from sqlalchemy import event, text
 from starlette.testclient import TestClient
 
 from app.auth.deps import Principal, get_principal_carte
-from app.auth.etic_members import CHEMIN_REVOKE
+from app.auth.sso import construire_auth
+from app.core.config import get_settings
 from app.core.constants import PERMISSION_READ
 from app.core.db import SessionDb, engine
-from tests import HOTE_ETIC_MEMBERS, PORTAIL_HUBSPOT
+from tests import PORTAIL_HUBSPOT
 from tests.aides import chemin_avec_params
 from tests.conftest import (
     CHEMIN_CARTE_CONTEXTE,
@@ -39,13 +40,10 @@ from tests.conftest import (
     CHEMIN_CARTE_ETUDES,
     CHEMIN_CARTE_RESYNC,
     USER_ID_CARTE,
+    SSOSimule,
+    reponse_jeton,
 )
-from tests.test_auth_session_serveur import (
-    _connecter,
-    _echoir_jeton_acces,
-    _introspection,
-    _reponse_jeton,
-)
+from tests.test_auth_session_serveur import _echoir_jeton_acces
 
 CHEMIN_SONDE_CARTE = "/api/v1/carte/sonde"
 CHEMIN_SQL_SUR_LA_BOUCLE = "/sql-sur-la-boucle"
@@ -86,6 +84,8 @@ def _releve_sql() -> Iterator[ReleveSql]:
 def _application_de_sonde() -> FastAPI:
     """Application minimale : une route gardée par la carte, une route fautive de contrôle."""
     application = FastAPI()
+    # Les droits de la carte passent par le client d'ETIC Members de l'application.
+    application.state.auth = construire_auth(get_settings())
 
     @application.get(CHEMIN_SONDE_CARTE)
     async def sonde(principal: Annotated[Principal, Depends(get_principal_carte)]) -> dict:
@@ -116,9 +116,8 @@ def test_le_releve_voit_un_acces_base_sur_la_boucle(client_sonde: TestClient) ->
 # --- Session admin (`get_principal`) ------------------------------------------------------
 
 
-def test_session_admin_lue_hors_de_la_boucle(client, route_token, route_introspect) -> None:
-    _connecter(client, route_token)
-    route_introspect.mock(return_value=httpx.Response(200, json=_introspection()))
+def test_session_admin_lue_hors_de_la_boucle(client, sso: SSOSimule) -> None:
+    sso.connecter(client)
 
     with _releve_sql() as releve:
         assert client.get("/api/v1/auth/me").status_code == 200
@@ -127,23 +126,28 @@ def test_session_admin_lue_hors_de_la_boucle(client, route_token, route_introspe
     assert releve.sur_la_boucle == []
 
 
-def test_rafraichissement_hors_de_la_boucle(client, route_token, route_introspect) -> None:
-    _connecter(client, route_token)
+def test_rafraichissement_hors_de_la_boucle(client, sso: SSOSimule) -> None:
+    sso.connecter(client)
     _echoir_jeton_acces()
-    route_token.mock(return_value=httpx.Response(200, json=_reponse_jeton("jwt-2", "refresh-2")))
-    route_introspect.mock(return_value=httpx.Response(200, json=_introspection()))
+    sso.token.mock(
+        return_value=httpx.Response(
+            200, json=reponse_jeton("M-1", acces="a-2", rafraichissement="r-2")
+        )
+    )
 
     with _releve_sql() as releve:
         assert client.get("/api/v1/auth/me").status_code == 200
 
-    assert route_token.call_count == 2  # échange du code, puis rafraîchissement
+    assert sso.token.call_count == 2  # échange du code, puis rafraîchissement
     assert releve.sur_la_boucle == []
 
 
-def test_session_fermee_hors_de_la_boucle(client, route_token, route_introspect) -> None:
-    _connecter(client, route_token)
-    route_introspect.mock(return_value=httpx.Response(200, json={"active": False}))
-    route_token.mock(
+def test_session_fermee_hors_de_la_boucle(client, sso: SSOSimule) -> None:
+    sso.connecter(client)
+    # L'introspection faite au retour du SSO est en cache : le jeton devient inactif ensuite.
+    client.app.state.auth.client.vider_caches()
+    sso.introspect.mock(return_value=httpx.Response(200, json={"active": False}))
+    sso.token.mock(
         return_value=httpx.Response(400, json={"error": {"code": "invalid_grant", "message": ""}})
     )
 
@@ -296,11 +300,8 @@ def test_modification_d_un_type_hors_de_la_boucle(
     )
 
 
-def test_deconnexion_hors_de_la_boucle(client, route_token, respx_router) -> None:
-    _connecter(client, route_token)
-    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_REVOKE).mock(
-        return_value=httpx.Response(200, json={})
-    )
+def test_deconnexion_hors_de_la_boucle(client, sso: SSOSimule) -> None:
+    sso.connecter(client)
 
     _hors_de_la_boucle(lambda: client.post("/api/v1/auth/logout"), 200)
 

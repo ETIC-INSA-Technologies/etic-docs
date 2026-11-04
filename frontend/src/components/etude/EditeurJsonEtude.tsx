@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ApiError } from "../../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import { useBlocageNavigation } from "../../hooks/useBlocageNavigation";
 import { useEnregistrerEtudeJson, useSimulerEtudeJson } from "../../hooks/useEtudes";
 import { erreursChamps } from "../../lib/erreurs";
@@ -43,7 +43,7 @@ function cheminsDivergents(a: unknown, b: unknown, prefixe = ""): string[] {
 /** Le `409` du verrou optimiste : le JSON a été écrit depuis le début de la saisie. */
 function estJsonModifieEntreTemps(erreur: unknown): boolean {
   return (
-    erreur instanceof ApiError &&
+    erreur instanceof ErreurApi &&
     erreur.code === "conflict" &&
     erreur.details?.["raison"] === "json_modifie_entre_temps"
   );
@@ -322,7 +322,7 @@ function JsonModifieEntreTemps({ onRecharger }: { onRecharger: () => void }) {
  *  suffit pas, l'utilisateur doit savoir QUEL champ est en cause. */
 function RejetValidation({ erreur }: { erreur: unknown }) {
   const champs =
-    erreur instanceof ApiError && erreur.code === "json_schema_invalid" ? erreursChamps(erreur) : [];
+    erreur instanceof ErreurApi && erreur.code === "json_schema_invalid" ? erreursChamps(erreur) : [];
 
   return (
     <div className="space-y-2">

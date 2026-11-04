@@ -1,9 +1,9 @@
 """Chiffrement au repos des valeurs sensibles persistées — NFR-02.
 
-Deux usages, une seule primitive : les **jetons ETIC Members** de la session serveur
-(`auth/session.py`, AUTH-01) et les **secrets d'intégration réglés par un administrateur**
-— la clé API du fournisseur d'IA (ADM-04, INT-09). Les deux sont chiffrés en AES-256-GCM
-avec une clé dérivée par HKDF-SHA256 de `ENCRYPTION_KEY`.
+Les **secrets d'intégration réglés par un administrateur** — la clé API du fournisseur d'IA
+(ADM-04, INT-09) — sont chiffrés en AES-256-GCM avec une clé dérivée par HKDF-SHA256 de
+`ENCRYPTION_KEY`. Les jetons ETIC Members de la session serveur (AUTH-01) le sont par
+`etic_auth`, avec la même clé maîtresse et son propre contexte HKDF.
 
 **Une clé dédiée, jamais `SESSION_SECRET`** : comme ETIC Members, qui chiffre ses sauvegardes
 avec une clé de 32 octets fournie en hexadécimal (`BACKUP_S3_ENCRYPTION_KEY`) et distincte de
@@ -38,12 +38,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from app.core.config import OCTETS_CLE_CHIFFREMENT, get_settings, lire_cle_chiffrement
-
-#: Repli **par processus** quand `ENCRYPTION_KEY` est vide — en dev seulement :
-#: `check_startup_configuration` l'exige ailleurs. Aléatoire plutôt que fixe : rien de
-#: déchiffrable d'un redémarrage à l'autre, ni par quiconque lit le dépôt.
-_CLE_DE_REPLI: Final[bytes] = os.urandom(OCTETS_CLE_CHIFFREMENT)
+from app.core.config import get_settings, lire_cle_chiffrement
 
 #: Nombre de premiers caractères d'un secret montrés dans son aperçu (NFR-02, ADM-04).
 #: Six suffisent à reconnaître le préfixe d'une clé (`sk-ant`) et à confirmer qu'on a bien
@@ -79,12 +74,10 @@ _OCTETS_NONCE: Final[int] = 12
 def cle_chiffrement() -> bytes:
     """Clé maîtresse dont dérivent toutes les clés de chiffrement au repos (NFR-02).
 
-    `ENCRYPTION_KEY` décodée, ou le repli du processus si elle est vide. Mal formée, elle lève
-    `ValueError` : la garde de démarrage l'a déjà refusée, et rien ne se chiffre avec une clé
-    devinée.
+    `ENCRYPTION_KEY` décodée. Absente ou mal formée, elle lève `ValueError` : la garde de
+    démarrage l'a déjà refusée, et rien ne se chiffre avec une clé devinée.
     """
-    valeur = get_settings().ENCRYPTION_KEY
-    return lire_cle_chiffrement(valeur) if valeur.strip() else _CLE_DE_REPLI
+    return lire_cle_chiffrement(get_settings().ENCRYPTION_KEY)
 
 
 def identifiant_cle() -> str:

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ApiError, CODE_RESEAU } from "../api/client";
+import { CODE_DELAI_DEPASSE, CODE_RESEAU, ErreurApi } from "@etic-insa/auth";
 import { ACCEPT_PHASAGE, TAILLE_MAX_PHASAGE_LIBELLE } from "../api/phasage";
 import { Button } from "../components/Button";
 import { ChampFichier } from "../components/ChampFichier";
@@ -293,12 +293,12 @@ const CONDUITE_GENERIQUE = {
 };
 
 function conduite(erreur: unknown): { titre: string; conduite: string; consomme: boolean } {
-  if (!(erreur instanceof ApiError)) {
+  if (!(erreur instanceof ErreurApi)) {
     return { ...CONDUITE_GENERIQUE, consomme: true };
   }
   // Le serveur n'a peut-être jamais reçu la requête : affirmer que le lien est
   // perdu serait aussi trompeur que de le dire intact.
-  if (erreur.code === CODE_RESEAU) {
+  if (erreur.code === CODE_RESEAU || erreur.code === CODE_DELAI_DEPASSE) {
     return {
       titre: "Serveur injoignable",
       conduite:
@@ -323,7 +323,7 @@ function conduite(erreur: unknown): { titre: string; conduite: string; consomme:
       consomme: true,
     };
   }
-  if (erreur.estServiceExterneIndisponible) {
+  if (erreur.serviceIndisponible) {
     return { ...CONDUITE_SERVICE_EXTERNE, consomme: true };
   }
   const raison = erreur.details?.["raison"];
@@ -333,7 +333,7 @@ function conduite(erreur: unknown): { titre: string; conduite: string; consomme:
 
 /** Lien refusé dès la lecture du contexte : rien n'a été présenté pour un dépôt, mais le lien
  *  ne servira plus — il est échu, déjà utilisé ou invalide, ou les droits ont été retirés. */
-function LienRefuse({ erreur }: { erreur: ApiError }) {
+function LienRefuse({ erreur }: { erreur: ErreurApi }) {
   const raison = erreur.details?.["raison"];
   const { titre, conduite: suite } =
     (typeof raison === "string" ? CONDUITES[raison] : undefined) ?? CONDUITE_GENERIQUE;
@@ -354,7 +354,7 @@ function LienRefuse({ erreur }: { erreur: ApiError }) {
 function RefusServeur({ erreur }: { erreur: unknown }) {
   const { titre, conduite: suite, consomme } = conduite(erreur);
   const message =
-    erreur instanceof ApiError ? erreur.message : "Le dépôt n'a pas abouti.";
+    erreur instanceof ErreurApi ? erreur.message : "Le dépôt n'a pas abouti.";
 
   return (
     <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">

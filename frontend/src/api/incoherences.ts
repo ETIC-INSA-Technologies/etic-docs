@@ -5,14 +5,15 @@ import type {
   ParamsIncoherences,
   VerificationTransactions,
 } from "../types/api";
-import { api, queryString } from "./client";
+import { chaineRequete } from "@etic-insa/auth";
+import { api } from "./client";
 
 /**
  * Une incohérence ne se corrige pas dans ETIC Docs mais dans HubSpot, et se
  * lève d'elle-même à la vérification suivante.
  */
 export function listerIncoherences(filtres: ParamsIncoherences, signal?: AbortSignal) {
-  return api.get<Paginated<Incoherence>>(`/api/v1/incoherences${queryString(filtres)}`, {
+  return api.get<Paginated<Incoherence>>(`/api/v1/incoherences${chaineRequete(filtres)}`, {
     signal,
   });
 }

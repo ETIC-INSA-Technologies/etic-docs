@@ -72,15 +72,12 @@ function rendreA(chemin: string) {
   return render(<RouterProvider router={router} />);
 }
 
-// `origine` distingue la session SSO de l'admin d'une requête signée de la
-// carte HubSpot (AUTH-03) ; le champ est REQUIS au contrat.
 const MEMBRE_READ: Me = {
   membre_id: "m-3",
   email: "lecteur@etic-insa.com",
   nom_affichage: "Dominique Lecture",
   permissions: ["eticdocs.read"],
   is_superadmin: false,
-  origine: "admin",
 };
 
 const MEMBRE_WRITE: Me = {
@@ -89,7 +86,6 @@ const MEMBRE_WRITE: Me = {
   nom_affichage: "Alex Utilisation",
   permissions: ["eticdocs.read", "eticdocs.write"],
   is_superadmin: false,
-  origine: "admin",
 };
 
 const MEMBRE_SANS_DROIT: Me = {
@@ -97,7 +93,6 @@ const MEMBRE_SANS_DROIT: Me = {
   email: "membre@etic-insa.com",
   permissions: [],
   is_superadmin: false,
-  origine: "admin",
 };
 
 describe("arborescence de routes", () => {
@@ -108,6 +103,16 @@ describe("arborescence de routes", () => {
     expect(await screen.findByTestId("bouton-sso")).toBeDefined();
     // Aucun écran métier n'a été rendu.
     expect(screen.queryByText("Explorateur de documents")).toBeNull();
+  });
+
+  it("dit pourquoi le SSO a échoué, d'après le seul code de l'URL (AUTH-01)", async () => {
+    simulerApi(null);
+    rendreA("/login?erreur=account_alumni");
+
+    expect((await screen.findByTestId("erreur-connexion")).textContent).toMatch(
+      /anciens membres/,
+    );
+    expect(screen.getByTestId("bouton-sso")).toBeDefined();
   });
 
   it("rend l'explorateur avec un état vide explicite, jamais un écran blanc (ADM-01, NFR-06)", async () => {

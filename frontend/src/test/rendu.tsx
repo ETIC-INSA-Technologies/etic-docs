@@ -20,7 +20,8 @@ import { render } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter } from "react-router-dom";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
-import { AuthProvider } from "../auth/AuthProvider";
+import { AuthProvider } from "@etic-insa/auth";
+import { PREFIXE_AUTH } from "../api/client";
 import { creerQueryClient } from "../lib/queryClient";
 import type { AnalysePhasage, EtatPhasage, Etude, EtudeJson, Me, TypeDocument } from "../types/api";
 
@@ -29,7 +30,6 @@ export const MEMBRE_MANAGE: Me = {
   email: "tresorier@etic-insa.com",
   permissions: ["eticdocs.read", "eticdocs.manage"],
   is_superadmin: false,
-  origine: "admin",
 };
 
 /** Étude et JSON d'étude cohérents, pour les tests qui rendent la page d'une étude.
@@ -225,7 +225,7 @@ export function rendrePage(element: ReactElement, chemin = "/", motif = "*") {
         path: "/",
         element: (
           <QueryClientProvider client={creerQueryClient()}>
-            <AuthProvider>
+            <AuthProvider prefixe={PREFIXE_AUTH}>
               <Outlet />
             </AuthProvider>
           </QueryClientProvider>

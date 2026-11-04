@@ -13,7 +13,7 @@
  *     afficher de la même façon : une génération refusée après un aperçu favorable (les
  *     données ont bougé entre-temps) ne doit pas se lire comme une panne.
  */
-import { ApiError } from "../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import type { DonneeManquante, TypeAvenant } from "../types/api";
 import { confirmationRequise, texte } from "./erreurs";
 import { grouperPar, type Groupe } from "./grouper";
@@ -51,7 +51,7 @@ export function grouperDonneesManquantes(
  * NFR-06 : il n'existe aucun chemin de rendu qui aboutisse à un écran vide.
  */
 export function donneesManquantesDuRefus(erreur: unknown): DonneeManquante[] {
-  if (!(erreur instanceof ApiError)) return [];
+  if (!(erreur instanceof ErreurApi)) return [];
   if (erreur.details?.["raison"] !== RAISON_DONNEES_MANQUANTES) return [];
   const entrees = erreur.details["donnees_manquantes"];
   if (!Array.isArray(entrees)) return [];
@@ -103,7 +103,7 @@ function typeAvenant(valeur: unknown): TypeAvenant | null {
  * `errors`, comme pour tout refus de champ du serveur.
  */
 export function refusConfirmation(erreur: unknown): RefusConfirmation | null {
-  if (!(erreur instanceof ApiError)) return null;
+  if (!(erreur instanceof ErreurApi)) return null;
   const champ = confirmationRequise(erreur);
   if (!champ) return null;
   return {
@@ -128,7 +128,7 @@ const RAISONS_APERCU_PERIME: ReadonlySet<unknown> = new Set([
  * jour ; tout autre refus garde l'aperçu, qu'il ne contredit pas.
  */
 export function refusRendApercuPerime(erreur: unknown): boolean {
-  if (!(erreur instanceof ApiError)) return false;
+  if (!(erreur instanceof ErreurApi)) return false;
   return (
     refusConfirmation(erreur) !== null ||
     (erreur.code === "conflict" && RAISONS_APERCU_PERIME.has(erreur.details?.["raison"]))
@@ -143,7 +143,7 @@ export function refusRendApercuPerime(erreur: unknown): boolean {
  * refus de la correction garde l'aperçu.
  */
 export function refusRepartitionASaisir(erreur: unknown): boolean {
-  if (!(erreur instanceof ApiError) || erreur.code !== "conflict") return false;
+  if (!(erreur instanceof ErreurApi) || erreur.code !== "conflict") return false;
   const ecarts = erreur.details?.["ecarts"];
   return (
     erreur.details?.["raison"] === "correction_incoherente" &&

@@ -23,7 +23,9 @@ parce qu'ils peuvent changer sans nous prévenir.
 
 - **Un seul endroit parle HTTP vers l'extérieur** : `backend/app/integrations/`. Un service
   externe ne s'appelle jamais depuis un routeur ni depuis un service métier
-  (`ARCHITECTURE.md` §2.1, §6).
+  (`ARCHITECTURE.md` §2.1, §6). **Exception nommée** : le SSO d'ETIC Members (connexion,
+  introspection, droits de la carte, préférences), porté par la bibliothèque partagée `etic_auth`
+  avec son propre client HTTP (§2.2) — mêmes règles de timeout, de rejeu et de journalisation.
 - **Aucun appel sans timeout** (NFR-07) : `EXTERNAL_TIMEOUT_SECONDS`, défaut `10`. Google a en
   plus un délai par appel lourd (copie, lot, export : §3.3).
 - **Retries bornés** (NFR-07) : `EXTERNAL_MAX_RETRIES`, défaut `2` tentatives supplémentaires,
@@ -477,13 +479,14 @@ Chaque appel à `/api/ext/v1` porte les deux en-têtes d'application
 
 ### 2.2 SSO de l'admin web (AUTH-01, AUTH-02)
 
-Flux et endpoints : `AUTHENTICATION.md` §3 ; implémentation : `ARCHITECTURE.md` §5.1.
-Points d'attention propres à ETIC Docs :
+Flux et endpoints : `AUTHENTICATION.md` §3 ; implémentation : la bibliothèque `etic_auth`
+(`etic-insa-auth`), réglée par ETIC Docs (`ARCHITECTURE.md` §5.1). Ce qui suit est le
+comportement observable, dont ETIC Docs répond :
 
 - **`redirect_uri` identique octet pour octet** entre `/authorize`, `POST /sso/token` et l'URL
   **enregistrée dans l'admin ETIC Members** — ETIC Members la compare caractère par caractère
-  (`AUTHENTICATION.md` §2.1, §5). ETIC Docs la construit en un seul endroit,
-  `app/api/v1/auth.py` :
+  (`AUTHENTICATION.md` §2.1, §5). Elle se déduit d'`ADMIN_BASE_URL` en un seul endroit
+  (`ConfigSSO.redirect_uri`, `auth/sso.py`) :
 
   ```
   {ADMIN_BASE_URL}/api/v1/auth/callback
@@ -513,25 +516,38 @@ Points d'attention propres à ETIC Docs :
   unauthenticated`. L'introspection répond toujours `200` et n'est volontairement pas un oracle de
   validité : ne pas essayer d'en déduire la cause.
 - **Jetons côté serveur uniquement** (`AUTHENTICATION.md` §3.3, §6) : table `sessions_admin`,
-  chiffrés au repos ; le cookie `eticdocs_session` n'en contient aucun — il est signé, pas chiffré.
+  chiffrés au repos ; le cookie (`__Host-etic_session`, `eticdocs_session` sans HTTPS) n'en
+  contient aucun — il est signé, pas chiffré.
 - **Rafraîchissement proactif** 5 min avant l'échéance, sous verrou, une seule fois par jeton
   (§3.8) ; **révocation** du jeton de rafraîchissement à la déconnexion (§3.9).
-- **`alumni` refusé** (`account_alumni`, 403) côté admin comme côté carte : ETIC Members rend un
-  jeton actif à un ancien membre, la décision appartient au satellite.
-- **Sobriété** : client HTTP partagé (keep-alive), un seul appel amont pour des requêtes
-  concurrentes sur le même jeton, budget de 8 s par appel bloquant une requête utilisateur.
+- **Statut vérifié dès le retour du SSO** : le jeton tout juste émis est introspecté avant
+  d'ouvrir la session. Un `alumni` (`account_alumni`) ou un `disabled` (`account_disabled`) n'en
+  obtient pas, son jeton de rafraîchissement est révoqué, et le navigateur revient sur
+  `/login?erreur=<code>` de l'admin — comme pour tout échec du SSO, avec le seul code machine.
+  Même règle côté carte (§2.3) : ETIC Members rend un jeton actif à un ancien membre, la décision
+  appartient au satellite.
+- **Préférences d'interface** (`AUTHENTICATION.md` §3.6) : `/api/v1/auth/me` relit
+  `GET /api/ext/v1/me` au nom du membre à chaque appel, pour servir `preferences.theme` ; ETIC
+  Members indisponible, il les rend `null` sans échouer. `PATCH /api/v1/auth/preferences` relaie
+  `PATCH /api/ext/v1/me/preferences`. Le jeton du membre suffit, sans scope.
+- **Sobriété** : client HTTP de la bibliothèque, partagé (keep-alive), distinct de celui de
+  l'annuaire ; un seul appel amont pour des requêtes concurrentes sur le même jeton, budget de
+  8 s par appel bloquant une requête utilisateur. Délai et nouvelles tentatives :
+  `EXTERNAL_TIMEOUT_SECONDS` et `EXTERNAL_MAX_RETRIES`, lus au démarrage.
 - **URL d'autorisation** : `https://auth.etic-insa.com/api/v1/auth/sso/authorize` — la seule
   page d'autorisation.
 - **Traduction des erreurs sur le code amont** (`error.code`, §7) : `invalid_grant` (échange ou
   rafraîchissement) → `401 relancer_authorize` ; `invalid_request` (jeton ou code en query string
   sur n'importe quelle route `/sso/*`, PKCE mal formé) → `502` + log `error`, jamais une
   déconnexion ; `401` d'application (message uniforme : code inconnu ou secret faux) et `403
-  application_revoked` → `502` + alerte `critical` ; `403 member_disabled` à l'échange → `403`
-  « compte désactivé » ; `500 server_misconfigured` → `502` + alerte `critical`, session
-  conservée ; `rate_limited`, autre `5xx`, timeout → `502`, session conservée.
-- **Limites de débit d'ETIC Members** (`AUTHENTICATION.md` §2.3, par IP / global par minute) :
-  `/sso/introspect` 600 / 3000, `/sso/token` et `/sso/revoke` 30 / 200, `/authz/permissions`
-  120 / 600. Toutes les instances d'ETIC Docs sortent par la même IP. Un `429` (`error.code =
+  application_revoked` → `502` + alerte `critical` ; `403 member_disabled` à l'échange → `403
+  account_disabled` ; `500 server_misconfigured` → `502` + alerte `critical`, **jamais rejoué**,
+  session conservée ; `rate_limited`, autre `5xx`, timeout → `502`, session conservée.
+- **Limites de débit d'ETIC Members** (`AUTHENTICATION.md` §2.3, par IP / par application /
+  global par minute) : `/sso/introspect` 600 / 600 / 3000, `/sso/token` et `/sso/revoke`
+  30 / 30 / 200, `/authz/permissions` 120 / 120 / 600. Toutes les instances d'ETIC Docs sortent
+  par la même IP, sous le même code d'application : le plafond par application ne réduit donc pas
+  ce qu'ETIC Docs peut faire. Un `429` (`error.code =
   "rate_limited"`, `details.retry_after_seconds`, en-tête `Retry-After`) est rejoué en respectant
   `Retry-After` (plafonné à 60 s, dans le budget de 8 s des appels bloquants), puis sort en `502` :
   **jamais** une déconnexion, la session est conservée. L'échange de code et le rafraîchissement
@@ -573,19 +589,23 @@ X-Application-Code / X-Application-Secret — et rien d'autre
 - **Un `disabled` est un `200` avec `permissions: []`**, pas une erreur : la carte doit pouvoir
   dire « compte désactivé » plutôt que ressembler à une panne.
 - **`404` → `account_link_stale` (409)**, pas un `502` : le `member_id` vient de notre propre
-  table, donc un membre inconnu signale une liaison orpheline, qu'un rejeu ne corrigerait pas.
-- **Cache mémoire de 30 s par membre**, comme le recommande le contrat : l'ouverture de la carte
-  puis les écritures qui la suivent coûtent un seul appel sortant. ETIC Members plafonne
-  cette route (120 req/min par IP) et dédoublonne ses traces d'audit par (application, membre).
+  table, donc un membre inconnu signale une liaison orpheline, qu'un rejeu ne corrigerait pas. La
+  bibliothèque le signale par `MembreInconnu`, qu'ETIC Docs traduit.
+- **Cache mémoire de 30 s par membre** (`etic_auth`), comme le recommande le contrat : l'ouverture
+  de la carte puis les écritures qui la suivent coûtent un seul appel sortant. ETIC Members plafonne
+  cette route (120 req/min par IP et par application) et dédoublonne ses traces d'audit par
+  (application, membre).
 - **Aucun repli permissif** : une panne sort en `502`, jamais en droits vides. « Service
   indisponible » et « aucun droit » ne doivent pas se confondre.
 
 ### 2.4 Annuaire (AUTH-07)
 
-Un seul module parle à l'annuaire (`integrations/annuaire.py`, `ARCHITECTURE.md` §6). Même
-transport que le SSO : le pool HTTP partagé vers ETIC Members, les deux en-têtes d'application
-portés par chaque appel, et le budget de rejeu de 8 s — le rapprochement de compte bloque une
-requête de la carte.
+Un seul module parle à l'annuaire (`integrations/annuaire.py`, `ARCHITECTURE.md` §6), avec le
+pool HTTP partagé d'`integrations/base.py` (le SSO a le sien, §2.2), les deux en-têtes
+d'application portés par chaque appel, et le budget de rejeu de 8 s — le rapprochement de compte
+bloque une requête de la carte. Il porte aussi la seule écriture, l'inscription de `hubspot_id`
+au liage (`PATCH /me`, ci-dessous), appelée avec le jeton du membre que lui passe
+`AuthEtic.au_nom_du_membre`.
 
 | Appel | Usage | Exigence |
 |---|---|---|
@@ -1435,3 +1455,4 @@ API à activer (§3.2).
 | 24 | **Version datée `2026-09` de l'API HubSpot** (§1.5) — chemins et champs relevés dans la référence de HubSpot, jamais exercés sur un portail : (a) la lecture des associations sert toujours `toObjectId`, `associationTypes[].label` et `paging.next.after` ; (b) la lecture de la transaction avec `associations=companies` sert toujours `associations.companies.results[].id` (n° 17) ; (c) les libellés d'association et les propriétaires (`userId`) arrivent sous les mêmes champs ; (d) dans les 90 jours qui suivent le déploiement, l'alerte « Fin du support API » de la page du projet dans HubSpot (Développement > Projets > etic-docs) disparaît. **Action pour Lino** si la carte n'affiche plus les intervenants ou leurs rôles après le déploiement : coller les journaux du backend (erreur HubSpot, statut) | Premier passage de la carte et première génération sur le compte de test 52197696, puis en production | §1.5, `integrations/hubspot.py::VERSION_API_HUBSPOT` |
 | 25 | **Lignes de la transaction** (§1.2, §1.5, §1.6, cahier §15.41) — jamais exercées sur un portail, les tests simulant HubSpot : (a) les chemins `…/line_items`, `…/line_items/batch/read`, `…/batch/update`, `…/batch/archive` et `deals/{id}/associations/line_items` existent dans l'API datée `2026-09` sous ces formes ; (b) le **type d'association 20** (ligne → transaction, `HUBSPOT_DEFINED`) crée bien l'association à la création unitaire ; (c) l'effet d'une **remise de 100 %** (`hs_discount_percentage`) sur le `amount` de la ligne (attendu : 0) et sur l'`amount` de la transaction, que ETIC Docs écrit lui-même ; (d) **octroi à constater**, existence tranchée : les scopes granulaires `crm.objects.line_items.read` et `.write` existent pour une app de projet (documentation HubSpot des scopes, « available to all accounts » ; `e-commerce` y est déprécié) ; `hs project validate` ne le prouve pas, il accepte aussi un scope inventé — l'upload, puis l'octroi effectif, restent à constater. **Action pour Lino** : après `/deployer-carte prod`, faire approuver les deux scopes par un super-administrateur (portail, *Applications connectées*), puis lancer une resynchronisation d'étude (attendu : pas de `403`) ; coller les journaux du backend si elle échoue | Première resynchronisation et première application d'un phasage sur le compte de test 52197696, puis en production | §1.2, §1.5, §1.6, `integrations/hubspot.py::lignes_transaction`, `creer_ligne`, `modifier_lignes`, `supprimer_lignes` |
 | 26 | **Slack** (cahier §6.7) — le client n'a parlé qu'à un espace simulé : (a) les six scopes de §8.2 suffisent, et aucun n'est de trop ; (b) `conversations.info` d'un canal privé répond `channel_not_found` sous ces scopes (le refus le suppose) ; (c) `conversations.create` avec `is_private: false` dans un JSON accepté tel quel ; (d) `users.lookupByEmail` rend `users_not_found` pour un e-mail inconnu, et un invité multicanal ou un compte restreint fait refuser `conversations.invite` (code à relever, rapporté par nom) ; (e) le lien `https://slack.com/app_redirect?channel=<id>` ouvre le canal depuis la carte ; (f) `chat.postMessage` dans un canal public sans le bot répond `not_in_channel` (et non `channel_not_found`), et les canaux d'étude créés par n8n sont publics ou privés (privés : y inviter l'app). **Action pour Lino** : créer et installer l'app (`EXPLOITATION.md` §1), poser `SLACK_BOT_TOKEN`, puis cliquer « Canal Slack » sur une transaction de test (attendu : canal `intervenant<n°>` créé, identifiant écrit dans `slack_intervenant_id`, chef de projet et intervenants invités) et une seconde fois (attendu : canal repris, rien créé) ; envoyer en signature un document d'une transaction dont `slack_canal_etude_id` est renseigné (attendu : message « Envoyé en signature » dans le canal d'étude, puis « Signé par toutes les parties » avec le lien du PDF) ; coller les journaux du backend en cas d'échec (`notification Slack non envoyée` et son code) | Mise en service de l'app Slack | §8, `integrations/slack.py` |
+| 27 | **Session de l'admin par `etic_auth`** (§2.2) — ETIC Docs est le premier consommateur serveur de la bibliothèque, exercée seulement contre un ETIC Members simulé (tests, démo locale) : (a) connexion, déconnexion et liage de la carte de bout en bout derrière Traefik, cookie `__Host-etic_session` accepté (HTTPS, `Path=/`, sans `Domain`) ; (b) rafraîchissement au bout d'une heure de session (jeton de 3600 s) ; (c) le client HTTP de la bibliothèque, sans le contexte TLS partagé d'`integrations/base.py`, joint `auth.etic-insa.com` depuis le VPS (`SSL_CERT_FILE` n'est lu que si le VPS en dépend) ; (d) `/auth/me` relit `GET /api/ext/v1/me` à chaque chargement de l'admin : charge acceptable pour ETIC Members. **Action pour Lino** : après le push, se reconnecter à l'admin, rester connecté plus d'une heure, se déconnecter, puis dérouler un liage depuis la carte du compte de test ; coller les journaux du backend en cas d'échec | Premier déploiement après le passage à `etic_auth` | §2.2, `backend/app/auth/sso.py` |

@@ -20,7 +20,6 @@ from typing import get_args
 
 import pytest
 
-from app.auth.etic_members import SERVICE as SERVICE_ETIC_MEMBERS
 from app.core import constants, libelles
 from app.core.errors import external_service_unavailable
 from app.integrations import base as integrations_base
@@ -31,6 +30,9 @@ from app.services import audit
 from tests.test_messages_utilisateur import MOTIF_INTERDIT
 
 pytestmark = pytest.mark.croise
+
+#: `details.service` des erreurs `502` du SSO, posé par `etic_auth` (`erreurs.py`).
+SERVICE_ETIC_MEMBERS = "etic_members"
 
 #: Module des options de l'admin.
 LIBELLES_FRONT = Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "libelles.ts"

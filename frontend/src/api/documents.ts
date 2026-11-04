@@ -10,7 +10,8 @@ import type {
   ParamsDocuments,
   StatutDocument,
 } from "../types/api";
-import { api, queryString } from "./client";
+import { chaineRequete } from "@etic-insa/auth";
+import { api } from "./client";
 
 /**
  * Filtres COMBINABLES de l'explorateur (ADM-01, `ParamsDocuments`), DÉRIVÉS du contrat.
@@ -22,7 +23,7 @@ import { api, queryString } from "./client";
  * `type` est un CODE de type (`CE`, `FA`…), pas un identifiant.
  */
 export function listerDocuments(filtres: ParamsDocuments, signal?: AbortSignal) {
-  return api.get<Paginated<Document>>(`/api/v1/documents${queryString(filtres)}`, { signal });
+  return api.get<Paginated<Document>>(`/api/v1/documents${chaineRequete(filtres)}`, { signal });
 }
 
 /** DATA-03 — transitions contrôlées par la machine à états du backend :
@@ -38,7 +39,7 @@ export function changerStatutDocument(id: number, statut: StatutDocument) {
  *  `confirmation`, le supprime. */
 export function supprimerDocument(id: number, confirmation = false) {
   const params = { confirmation: confirmation || undefined };
-  return api.delete<null>(`/api/v1/documents/${id}${queryString(params)}`);
+  return api.delete<null>(`/api/v1/documents/${id}${chaineRequete(params)}`);
 }
 
 /** MET-20 — rattache un document de livrable à un autre livrable de son étude ; un livrable
@@ -77,5 +78,5 @@ export function agirSignature(id: number, action: ActionSignature) {
  * donc lui aussi, plutôt que de laisser partir un import voué à l'échec.
  */
 export function importerDocument(formulaire: FormData) {
-  return api.post<Document>("/api/v1/documents", undefined, { bodyBrut: formulaire });
+  return api.post<Document>("/api/v1/documents", formulaire);
 }

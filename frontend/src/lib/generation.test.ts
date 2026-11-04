@@ -8,7 +8,7 @@
  *     l'avenant suggéré.
  */
 import { describe, expect, it } from "vitest";
-import { ApiError } from "../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import {
   donneesManquantesDuRefus,
   grouperDonneesManquantes,
@@ -51,7 +51,7 @@ describe("données manquantes groupées par provenance", () => {
 
 describe("refus d'une génération faute de données", () => {
   it("relit la liste que porte le refus, telle que le serveur la rédige", () => {
-    const erreur = new ApiError(409, "conflict", "Refus.", {
+    const erreur = new ErreurApi(409, "conflict", "Refus.", {
       raison: "donnees_manquantes",
       donnees_manquantes: [
         {
@@ -78,10 +78,10 @@ describe("refus d'une génération faute de données", () => {
   });
 
   it("ignore un refus d'une autre nature, et une entrée inexploitable", () => {
-    expect(donneesManquantesDuRefus(new ApiError(409, "conflict", "Autre chose."))).toEqual([]);
+    expect(donneesManquantesDuRefus(new ErreurApi(409, "conflict", "Autre chose."))).toEqual([]);
     expect(
       donneesManquantesDuRefus(
-        new ApiError(409, "conflict", "Refus.", {
+        new ErreurApi(409, "conflict", "Refus.", {
           raison: "donnees_manquantes",
           // Sans libellé ni phrase d'action, la ligne n'apprendrait rien : elle est écartée
           // plutôt que d'afficher un vide.
@@ -95,7 +95,7 @@ describe("refus d'une génération faute de données", () => {
 
 describe("refus qui attend une confirmation", () => {
   it("se reconnaît à son motif machine et porte l'avenant suggéré", () => {
-    const erreur = new ApiError(422, "validation_error", "Document déjà signé.", {
+    const erreur = new ErreurApi(422, "validation_error", "Document déjà signé.", {
       errors: [
         {
           loc: ["body", "confirmation"],
@@ -113,12 +113,12 @@ describe("refus qui attend une confirmation", () => {
   });
 
   it("ne confond pas un autre refus de validation avec lui", () => {
-    const erreur = new ApiError(422, "validation_error", "Champ invalide.", {
+    const erreur = new ErreurApi(422, "validation_error", "Champ invalide.", {
       errors: [{ loc: ["body", "hubspot_contact_id"], type: "intervenant_hors_etude", msg: "Non." }],
     });
 
     expect(refusConfirmation(erreur)).toBeNull();
-    expect(refusConfirmation(new ApiError(409, "conflict", "Refus."))).toBeNull();
+    expect(refusConfirmation(new ErreurApi(409, "conflict", "Refus."))).toBeNull();
   });
 });
 
@@ -129,11 +129,11 @@ describe("refusRendApercuPerime", () => {
     "avenant_concurrent",
     "numero_intervenant_concurrent",
   ])("reconnaît le conflit %s", (raison) => {
-    expect(refusRendApercuPerime(new ApiError(409, "conflict", "Refus.", { raison }))).toBe(true);
+    expect(refusRendApercuPerime(new ErreurApi(409, "conflict", "Refus.", { raison }))).toBe(true);
   });
 
   it("reconnaît la confirmation requise", () => {
-    const erreur = new ApiError(422, "validation_error", "Signé.", {
+    const erreur = new ErreurApi(422, "validation_error", "Signé.", {
       errors: [{ loc: ["body", "confirmation"], type: "confirmation_requise", msg: "Signé." }],
     });
     expect(refusRendApercuPerime(erreur)).toBe(true);
@@ -141,14 +141,14 @@ describe("refusRendApercuPerime", () => {
 
   it("laisse l'aperçu pour un autre refus", () => {
     expect(
-      refusRendApercuPerime(new ApiError(409, "conflict", "Refus.", { raison: "donnees_manquantes" })),
+      refusRendApercuPerime(new ErreurApi(409, "conflict", "Refus.", { raison: "donnees_manquantes" })),
     ).toBe(false);
-    expect(refusRendApercuPerime(new ApiError(409, "conflict", "Refus."))).toBe(false);
+    expect(refusRendApercuPerime(new ErreurApi(409, "conflict", "Refus."))).toBe(false);
     expect(refusRendApercuPerime(new Error("réseau"))).toBe(false);
     // Une correction refusée relance l'aperçu elle-même (`refusRepartitionASaisir`).
     expect(
       refusRendApercuPerime(
-        new ApiError(409, "conflict", "Refus.", { raison: "correction_incoherente" }),
+        new ErreurApi(409, "conflict", "Refus.", { raison: "correction_incoherente" }),
       ),
     ).toBe(false);
   });
@@ -158,7 +158,7 @@ describe("refusRepartitionASaisir", () => {
   const omission = { raison: "correction_incoherente", ecarts: ["repartition_a_saisir"] };
 
   it("reconnaît une correction qui omet un intervenant ajouté dans HubSpot", () => {
-    expect(refusRepartitionASaisir(new ApiError(409, "conflict", "Refus.", omission))).toBe(true);
+    expect(refusRepartitionASaisir(new ErreurApi(409, "conflict", "Refus.", omission))).toBe(true);
   });
 
   it.each([
@@ -166,7 +166,7 @@ describe("refusRepartitionASaisir", () => {
     ["un autre écart", { raison: "correction_incoherente", ecarts: ["autre"] }],
     ["un refus sans écart", { raison: "correction_incoherente" }],
   ])("ignore %s", (_cas, details) => {
-    expect(refusRepartitionASaisir(new ApiError(409, "conflict", "Refus.", details))).toBe(false);
+    expect(refusRepartitionASaisir(new ErreurApi(409, "conflict", "Refus.", details))).toBe(false);
   });
 
   it("ignore une erreur qui n'est pas un refus de l'API", () => {

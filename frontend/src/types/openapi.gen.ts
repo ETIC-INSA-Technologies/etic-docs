@@ -29,19 +29,37 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Retour du SSO : vérifie le state, échange le code, ouvre la session
-         * @description Vérifie le `state`, échange le code serveur-à-serveur, ouvre la session (AUTH-01).
-         *
-         *     Le `state` est vérifié **avant** l'échange : un code présenté sans `state` valide — ou
-         *     périmé — n'est même pas soumis à ETIC Members. L'échange présente le `code_verifier` PKCE
-         *     mémorisé avec lui.
-         *
-         *     Quand le SSO a été lancé depuis la carte HubSpot, l'identité HubSpot déposée au login et
-         *     le membre qui vient de s'authentifier sont enfin connus au même endroit (AUTH-05). Rien
-         *     n'est lié pour autant : l'onglet affiche la **page de confirmation**, et seul son bouton
-         *     « Lier » (`POST /auth/liage/confirmer`) écrit la liaison.
+         * Callback
+         * @description Retour du SSO : `state` vérifié **avant** l'échange, code échangé, statut du
+         *     membre vérifié, session ouverte. Un échec renvoie à la page de connexion avec son
+         *     seul code machine — l'écran est rédigé côté front, une chaîne venue de l'URL n'a
+         *     rien à y faire.
          */
         get: operations["callback_api_v1_auth_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/liage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Démarre le liage de compte demandé depuis la carte HubSpot
+         * @description 302 vers la connexion ETIC Members, retour sur la page de confirmation (AUTH-05).
+         *
+         *     Le jeton est vérifié et sa ligne **réclamée** ici — usage unique, garanti par la base ; un
+         *     lien périmé ou déjà ouvert répond `400 invalid_request`. Seule la référence de la ligne
+         *     entre dans le cookie, où la page de confirmation ira la chercher une fois le membre connu.
+         */
+        get: operations["demarrer_liage_api_v1_auth_liage_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -74,6 +92,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/liage/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Page de confirmation du liage de compte, au retour du SSO
+         * @description L'identité HubSpot déposée par `/auth/liage` et le membre qui vient de se connecter
+         *     sont enfin connus au même endroit (AUTH-05). Rien n'est lié pour autant : seul le bouton
+         *     « Lier » de cette page (`POST /auth/liage/confirmer`) écrit la liaison.
+         */
+        get: operations["page_confirmation_liage_api_v1_auth_liage_confirmation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/liage/confirmer": {
         parameters: {
             query?: never;
@@ -87,11 +127,11 @@ export interface paths {
          * Confirme le liage de compte demandé depuis la carte HubSpot
          * @description Bouton « Lier » de la page de confirmation : **seul** point qui écrit la liaison.
          *
-         *     Exige le jeton de confirmation de la page (anti-CSRF, en plus de `SameSite=Lax`) et la
-         *     session ouverte au callback : le membre lié est celui de cette session, jamais une valeur
-         *     du formulaire. Le liage local écrit, l'identifiant HubSpot est aussi inscrit chez ETIC
-         *     Members avec le jeton du membre (`AUTHENTICATION.md` §3.10) — au mieux : un refus amont ne
-         *     défait pas le liage local.
+         *     Exige le jeton de confirmation de la page (anti-CSRF, en plus de `SameSite=Lax` et du
+         *     contrôle d'origine) et une session admise : le membre lié est celui de cette session,
+         *     jamais une valeur du formulaire. Le liage local écrit, l'identifiant HubSpot est aussi
+         *     inscrit chez ETIC Members avec le jeton du membre (`AUTHENTICATION.md` §3.10) — au mieux :
+         *     un refus amont ne défait pas le liage local.
          */
         post: operations["confirmer_liage_api_v1_auth_liage_confirmer_post"];
         delete?: never;
@@ -108,13 +148,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Démarre le SSO ETIC Members
-         * @description 302 vers ETIC Members avec un `state` anti-CSRF (AUTH-01).
-         *
-         *     `liage` est présent quand l'utilisateur arrive depuis la carte HubSpot : le jeton est
-         *     vérifié et sa ligne **réclamée** ici — usage unique, garanti par la base —, et la référence
-         *     de cette ligne est déposée dans la session, où le callback ira la chercher une fois le
-         *     membre connu (AUTH-05, `auth/liage_carte.py`).
+         * Login
+         * @description Envoie le navigateur vers ETIC Members, avec `state` et PKCE.
          */
         get: operations["login_api_v1_auth_login_get"];
         put?: never;
@@ -135,16 +170,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ferme la session du satellite
-         * @description Ferme la session : révocation du jeton de rafraîchissement, session serveur supprimée.
-         *
-         *     Sans garde d'authentification : se déconnecter d'une session déjà expirée doit réussir,
-         *     pas renvoyer 401. La révocation (`AUTHENTICATION.md` §3.9) est au mieux — une panne d'ETIC
-         *     Members n'empêche pas de se déconnecter —, la suppression de la session serveur, elle, est
-         *     certaine : un cookie copié avant la déconnexion ne rouvre plus rien.
-         *
-         *     La session ETIC Members elle-même n'est pas touchée — ETIC Docs est un satellite, il ne
-         *     déconnecte pas l'utilisateur du SSO central.
+         * Logout
+         * @description Ferme la session. Sans garde : se déconnecter d'une session expirée réussit.
+         *     La session ETIC Members, elle, reste ouverte : l'application est un satellite.
          */
         post: operations["logout_api_v1_auth_logout_post"];
         delete?: never;
@@ -161,13 +189,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Identité et droits de la session courante
-         * @description Profil de la session (AUTH-01, AUTH-08).
-         *
-         *     Ouvert à **tout** membre authentifié, avec ou sans droit ETIC Docs : c'est ce qui permet à
-         *     l'admin d'afficher sa page de profil à un membre qui n'a pas `eticdocs.manage`. L'interface
-         *     en déduit quel écran rendre ; ce choix est **cosmétique** — toutes les routes de données de
-         *     l'admin exigent `manage` via `require_permission`, et le serveur fait autorité.
+         * Me
+         * @description Identité, droits et préférences d'interface de la session. Les préférences
+         *     sont relues chez ETIC Members : un thème changé ailleurs s'applique ici au
+         *     prochain chargement.
          */
         get: operations["me_api_v1_auth_me_get"];
         put?: never;
@@ -176,6 +201,26 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Preferences
+         * @description Enregistre le thème chez ETIC Members : il vaut pour toute la suite.
+         */
+        patch: operations["preferences_api_v1_auth_preferences_patch"];
         trace?: never;
     };
     "/api/v1/balises": {
@@ -4900,6 +4945,11 @@ export interface components {
             /** Type Document Id */
             type_document_id: number;
         };
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
         /**
          * HealthOut
          * @description Reponse de `GET /health` (DEP-01).
@@ -5423,11 +5473,7 @@ export interface components {
         };
         /**
          * MeOut
-         * @description Identité et droits de la session courante (`GET /api/v1/auth/me`).
-         *
-         *     Les permissions sont servies pour que l'interface choisisse entre l'admin et la page de
-         *     profil (AUTH-08). Ce choix est **cosmétique** : le serveur fait autorité, toujours, via
-         *     `require_permission` (`ARCHITECTURE.md` §5.1).
+         * @description `GET {prefixe}/me` : identité et droits de la session, pour choisir quoi afficher.
          */
         MeOut: {
             /** Email */
@@ -5441,13 +5487,9 @@ export interface components {
             membre_id: string;
             /** Nom Affichage */
             nom_affichage?: string | null;
-            /**
-             * Origine
-             * @enum {string}
-             */
-            origine: "admin" | "carte";
             /** Permissions */
             permissions?: string[];
+            preferences?: components["schemas"]["Preferences"] | null;
         };
         /**
          * ModeleIAOut
@@ -5518,14 +5560,8 @@ export interface components {
             secretaire_general?: components["schemas"]["Officier"] | null;
             tresorier?: components["schemas"]["Officier"] | null;
         };
-        /**
-         * OkResponse
-         * @description Accuse de reception d'une action sans corps de reponse utile.
-         *
-         *     Prefere a un `204 No Content` : le front utilise un client HTTP unique qui parse toujours un
-         *     corps JSON (`ARCHITECTURE.md` §8), et une reponse vide y est un cas particulier de plus.
-         */
-        OkResponse: {
+        /** OkOut */
+        OkOut: {
             /**
              * Ok
              * @default true
@@ -5928,6 +5964,26 @@ export interface components {
             libelle: string;
             /** Membre Du Ca */
             membre_du_ca: boolean;
+        };
+        /**
+         * Preferences
+         * @description Préférences d'interface partagées par toute la suite (§3.6).
+         */
+        Preferences: {
+            /**
+             * Theme
+             * @default system
+             * @enum {string}
+             */
+            theme: "system" | "light" | "dark";
+        };
+        /** PreferencesIn */
+        PreferencesIn: {
+            /**
+             * Theme
+             * @enum {string}
+             */
+            theme: "system" | "light" | "dark";
         };
         /**
          * PrixJehDefautOut
@@ -6862,6 +6918,19 @@ export interface components {
             /** Libelle */
             libelle: string;
         };
+        /** ValidationError */
+        ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
+        };
         /**
          * VerificationCorrespondanceOut
          * @description Vérification de toute la correspondance sur le portail. `ecarts` vide : tout y existe,
@@ -7010,11 +7079,39 @@ export interface operations {
     };
     callback_api_v1_auth_callback_get: {
         parameters: {
-            query: {
-                /** @description Code d'autorisation à usage unique. */
-                code: string;
-                /** @description Anti-CSRF émis au login. */
+            query?: {
+                code?: string | null;
                 state?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    demarrer_liage_api_v1_auth_liage_get: {
+        parameters: {
+            query: {
+                /** @description Jeton de liage émis par la carte HubSpot. */
+                jeton: string;
             };
             header?: never;
             path?: never;
@@ -7095,6 +7192,89 @@ export interface operations {
         };
     };
     annuler_liage_api_v1_auth_liage_annuler_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    page_confirmation_liage_api_v1_auth_liage_confirmation_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -7269,8 +7449,6 @@ export interface operations {
             query?: {
                 /** @description Chemin relatif de retour. */
                 suivant?: string | null;
-                /** @description Jeton de liage émis par la carte HubSpot (AUTH-05). */
-                liage?: string | null;
             };
             header?: never;
             path?: never;
@@ -7285,67 +7463,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7365,70 +7489,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OkResponse"];
-                };
-            };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
         };
@@ -7451,67 +7512,37 @@ export interface operations {
                     "application/json": components["schemas"]["MeOut"];
                 };
             };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
+        };
+    };
+    preferences_api_v1_auth_preferences_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["Preferences"];
                 };
             };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

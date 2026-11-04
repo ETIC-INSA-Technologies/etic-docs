@@ -1,4 +1,4 @@
-import { ApiError } from "../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 
 /** Une entrée de `details.errors[]` : champ refusé et motif du refus. */
 interface ErreurChamp {
@@ -14,19 +14,19 @@ interface ErreurChamp {
  *  unique du serveur (`core/errors.py::TYPE_CONFIRMATION_REQUISE`). */
 const TYPE_CONFIRMATION_REQUISE = "confirmation_requise";
 
-/** Une chaîne non vide d'un détail d'erreur, ou `null` : les détails d'une `ApiError` sont
+/** Une chaîne non vide d'un détail d'erreur, ou `null` : les détails d'une `ErreurApi` sont
  *  du JSON libre, et un champ absent, vide ou d'un autre type ne s'affiche pas. */
 export function texte(valeur: unknown): string | null {
   return typeof valeur === "string" && valeur.trim() !== "" ? valeur : null;
 }
 
 /**
- * Détail d'un refus de validation (`details.errors[]` d'une `ApiError`), tel que le
+ * Détail d'un refus de validation (`details.errors[]` d'une `ErreurApi`), tel que le
  * serveur le sert pour un corps refusé (422) : `[{ loc, msg, type }]`. Vide pour toute
  * autre erreur ; une entrée mal formée donne des champs vides plutôt qu'une exception.
  */
 export function erreursChamps(erreur: unknown): ErreurChamp[] {
-  if (!(erreur instanceof ApiError)) return [];
+  if (!(erreur instanceof ErreurApi)) return [];
   const entrees = erreur.details?.["errors"];
   if (!Array.isArray(entrees)) return [];
   return entrees.map((entree) => {
@@ -47,7 +47,7 @@ export function refusChamp(
   champ: string,
   raisons: readonly string[] = [],
 ): string | null {
-  if (!(erreur instanceof ApiError)) return null;
+  if (!(erreur instanceof ErreurApi)) return null;
   const refus = erreursChamps(erreur).find((entree) => entree.chemin === `body.${champ}`);
   if (refus) return refus.msg ?? erreur.message;
   const raison = erreur.details?.["raison"];

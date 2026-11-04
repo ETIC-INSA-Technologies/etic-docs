@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError } from "../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader } from "../components/Card";
 import { ErrorState } from "../components/ErrorState";
@@ -114,7 +114,7 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
       .map((champ) => [champ.chemin.slice("body.valeurs.".length), champ.msg as string]),
   );
   const erreurGenerale =
-    erreurs && !(erreurs instanceof ApiError && erreurs.status === 422 && erreursServeur.size > 0);
+    erreurs && !(erreurs instanceof ErreurApi && erreurs.status === 422 && erreursServeur.size > 0);
 
   const enVigueur = Object.fromEntries(entrees.map((entree) => [entree.cle, entree.valeur]));
   // Un écart ne vaut que pour la valeur vérifiée : une valeur rechargée depuis (autre

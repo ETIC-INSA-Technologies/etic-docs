@@ -52,9 +52,7 @@ export const TAILLE_MAX_CONTEXTE = 4000;
  * l'écran doit la dire.
  */
 export function deposerAvecJeton(formulaire: FormData) {
-  return api.post<AnalysePhasage>("/api/v1/phasage/depot", undefined, {
-    bodyBrut: formulaire,
-  });
+  return api.post<AnalysePhasage>("/api/v1/phasage/depot", formulaire);
 }
 
 /**
@@ -76,7 +74,7 @@ export function lireContexteDepot(jeton: string, signal?: AbortSignal) {
  * une étude qui a déjà une analyse ouverte revient en 409 `analyse_deja_ouverte`.
  */
 export function deposerDepuisAdmin(formulaire: FormData) {
-  return api.post<AnalysePhasage>("/api/v1/phasage", undefined, { bodyBrut: formulaire });
+  return api.post<AnalysePhasage>("/api/v1/phasage", formulaire);
 }
 
 /**

@@ -18,10 +18,11 @@ npm run build      # tsc -b && vite build
 
 | Sujet | Où |
 |---|---|
-| Client HTTP **unique** (`credentials: include`, `ApiError`, événement 401) | `src/api/client.ts` |
+| Client HTTP **unique** (`creerClientHttp` de `@etic-insa/auth`, `credentials: include`, `ErreurApi`, 401 signalé) | `src/api/client.ts` |
 | Un module par ressource | `src/api/*.ts` |
 | Un hook TanStack Query par ressource | `src/hooks/*.ts` |
-| Session, permissions, gardes | `src/auth/` |
+| Session (`AuthProvider`, `SessionRequise`, `useAuth` de `@etic-insa/auth`) | `src/app/Root.tsx`, `src/app/ProtectedRoute.tsx` |
+| Droits d'ETIC Docs et leurs libellés | `src/auth/permissions.ts` |
 | Arborescence de routes (Root → public → ProtectedRoute → Layout → PageBoundary) | `src/router.tsx` |
 | Composants maison (aucune bibliothèque UI) | `src/components/` |
 | Logos (ETIC, ETIC Docs) et leur emploi | `src/assets/*.svg`, `src/components/Logo.tsx` |

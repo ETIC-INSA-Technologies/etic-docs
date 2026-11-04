@@ -16,19 +16,22 @@ Usage :
     python scripts/export_openapi.py openapi.json        # fichier
     python scripts/export_openapi.py --indent 0 -        # compact, sur stdout
 
-Aucun secret n'est requis : `create_app()` construit l'application, la garde de demarrage
-(`check_startup_configuration`) n'intervient que dans le `lifespan`. En revanche, ce script doit
-tourner avec `APP_ENV != prod` : la production desactive `/docs` et `/openapi.json`, et le schema
-exporte doit decrire l'API telle que le front la consomme.
+Aucun secret n'est requis : `create_app()` verifie la configuration et construit la session de
+l'admin, qui exigent `SESSION_SECRET`, `ENCRYPTION_KEY` et `ETIC_APP_SECRET` ; ce script pose
+des valeurs **factices** (`SECRETS_FACTICES`) avant de l'appeler, et seulement ici — jamais
+dans `Settings`. Le schema ne depend d'aucune d'elles. En revanche, ce script doit tourner avec
+`APP_ENV=dev` (ce que fait `npm run gen:api`) : la production desactive `/openapi.json`, et hors
+dev la garde de demarrage exige les vrais secrets des integrations.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 # Permet `python scripts/export_openapi.py` depuis `backend/` sans installation prealable du
 # paquet — c'est ainsi que la CI et le script npm du front l'invoquent.
@@ -36,9 +39,18 @@ RACINE_BACKEND = Path(__file__).resolve().parents[1]
 if str(RACINE_BACKEND) not in sys.path:
     sys.path.insert(0, str(RACINE_BACKEND))
 
+#: Secrets sans lesquels `create_app()` refuse de construire l'application. Factices : rien
+#: n'est servi, signe ni chiffre pendant l'export.
+SECRETS_FACTICES: Final[dict[str, str]] = {
+    "SESSION_SECRET": "secret-factice-de-l-export-openapi-0000",
+    "ENCRYPTION_KEY": "0e" * 32,
+    "ETIC_APP_SECRET": "secret-application-factice-de-l-export",
+}
+
 
 def construire_schema() -> dict[str, Any]:
     """Retourne le schema OpenAPI de l'application."""
+    os.environ.update(SECRETS_FACTICES)
     # Import tardif : le `sys.path` doit etre complete avant de toucher au paquet `app`.
     from app.main import create_app
 

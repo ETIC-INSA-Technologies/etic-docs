@@ -7,7 +7,7 @@ import {
   modifierBalise,
   supprimerBalise,
 } from "../api/balises";
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import { invaliderCles } from "../lib/queryClient";
 import type {
   Balise,
@@ -20,7 +20,7 @@ import { clesBalises, clesTypesDocument } from "./cles";
 
 /** Toutes les balises, triées par clé. */
 export function useBalises() {
-  return useQuery<Balise[], ApiError>({
+  return useQuery<Balise[], ErreurApi>({
     queryKey: clesBalises.liste(),
     queryFn: ({ signal }) => listerBalises(signal),
   });
@@ -28,7 +28,7 @@ export function useBalises() {
 
 /** Catalogue du serveur : ne change qu'avec un déploiement, gardé pour la session. */
 export function useSourcesBalises() {
-  return useQuery<SourcesBalises, ApiError>({
+  return useQuery<SourcesBalises, ErreurApi>({
     queryKey: clesBalises.sources(),
     queryFn: ({ signal }) => listerSourcesBalises(signal),
     staleTime: Infinity,
@@ -52,7 +52,7 @@ export function optionsProprietesHubSpot(provenance: ProvenanceBalise) {
 
 /** Propriétés du portail HubSpot pour une provenance (`null` : rien à lire). */
 export function useProprietesHubSpot(provenance: ProvenanceBalise | null) {
-  return useQuery<ProprieteHubSpot[], ApiError>({
+  return useQuery<ProprieteHubSpot[], ErreurApi>({
     // « transaction » quand il n'y a rien à lire : la clé doit exister, la requête ne part pas.
     ...optionsProprietesHubSpot(provenance ?? "transaction"),
     enabled: provenance !== null,
@@ -67,7 +67,7 @@ function useInvalidation() {
 
 export function useCreerBalise() {
   const invalider = useInvalidation();
-  return useMutation<Balise, ApiError, BaliseEcriture>({
+  return useMutation<Balise, ErreurApi, BaliseEcriture>({
     mutationFn: creerBalise,
     onSuccess: invalider,
   });
@@ -75,7 +75,7 @@ export function useCreerBalise() {
 
 export function useModifierBalise() {
   const invalider = useInvalidation();
-  return useMutation<Balise, ApiError, { id: number; corps: BaliseEcriture }>({
+  return useMutation<Balise, ErreurApi, { id: number; corps: BaliseEcriture }>({
     mutationFn: ({ id, corps }) => modifierBalise(id, corps),
     onSuccess: invalider,
   });
@@ -83,7 +83,7 @@ export function useModifierBalise() {
 
 export function useSupprimerBalise() {
   const invalider = useInvalidation();
-  return useMutation<null, ApiError, number>({
+  return useMutation<null, ErreurApi, number>({
     mutationFn: supprimerBalise,
     onSuccess: invalider,
   });

@@ -7,9 +7,11 @@ Deux sous-commandes, une seule définition de l'environnement :
     python scripts/demo_locale.py servir [--db CHEMIN] [--port N]  # lance l'API dessus
 
 L'environnement est celui de la suite de tests (`tests/__init__.py::VARIABLES` : `APP_ENV=dev`,
-`AUTH_MODE=mock`, hôtes externes en `.test`), à la base près : un fichier SQLite au lieu de la
-mémoire. `servir` remplace le processus par `uvicorn --factory` (`os.execvp`) : tuer le port tue
-l'API, sans processus Python orphelin.
+`AUTH_MODE=mock`, hôtes externes en `.test`), à deux différences près : un fichier SQLite au
+lieu de la mémoire, et ETIC Members, qui est le faux serveur de la démo
+(`scripts/faux_etic_members.py`) — l'admin s'y connecte par le vrai SSO d'`etic_auth`. `servir`
+remplace le processus par `uvicorn --factory` (`os.execvp`) : tuer le port tue l'API, sans
+processus Python orphelin.
 
 Les données sont **fictives et génériques** : numéros d'étude inventés, aucun nom d'entreprise,
 contacts réduits à des identifiants HubSpot factices (les personnes vivent dans HubSpot,
@@ -17,10 +19,10 @@ NFR-05). Les paramètres et les types de référence viennent du seed réel (`se
 types libres de `TYPES_LIBRES` ; les JSON d'étude passent par la validation réelle
 (`valider_payload`, MET-06/07).
 
-Tout ce qui interroge HubSpot ou ETIC Members (noms des contacts, contexte d'étude,
-resynchronisation) échoue vite, par résolution DNS des hôtes `.test` : c'est attendu.
+Tout ce qui interroge HubSpot ou l'annuaire d'ETIC Members (noms des contacts, contexte d'étude,
+resynchronisation) échoue vite — hôtes `.test`, annuaire absent du faux serveur : c'est attendu.
 
-Orchestration complète (API, proxy d'en-têtes, Vite) : `scripts/demo-locale.sh` à la racine.
+Orchestration complète (API, faux ETIC Members, Vite) : `scripts/demo-locale.sh` à la racine.
 """
 
 from __future__ import annotations
@@ -36,19 +38,32 @@ RACINE_BACKEND = Path(__file__).resolve().parents[1]
 if str(RACINE_BACKEND) not in sys.path:
     sys.path.insert(0, str(RACINE_BACKEND))
 
+# Le faux ETIC Members de la démo vit dans `scripts/` à la racine du dépôt.
+sys.path.insert(0, str(RACINE_BACKEND.parent / "scripts"))
+from faux_etic_members import (  # noqa: E402 — après le chemin qui le rend importable
+    CODE_APPLICATION,
+    MEMBRES,
+    PORT_PAR_DEFAUT,
+    SECRET_APPLICATION,
+)
+
 BASE_PAR_DEFAUT = Path(os.environ.get("TMPDIR", "/tmp")) / "etic-docs-demo" / "demo.db"
 PORT_API_PAR_DEFAUT = 8011
 ORIGINE_ADMIN = "http://127.0.0.1:5183"
+#: Faux ETIC Members de la démo (`scripts/faux_etic_members.py`), où l'admin se connecte.
+ORIGINE_MEMBERS = f"http://127.0.0.1:{PORT_PAR_DEFAUT}"
 
-#: Membre injecté par le proxy (`scripts/demo_proxy_mock.py`) : auteur des événements d'audit.
-MEMBRE_DEMO = "membre-demo"
+#: Membre connecté par défaut au faux ETIC Members, et lié à la carte locale : auteur des
+#: événements d'audit.
+MEMBRE_DEMO = MEMBRES["gestion"].id
 
 
 def poser_environnement(base: Path) -> None:
     """Pose l'environnement de démo **avant** tout import de `app` (moteur construit à l'import).
 
     `from tests import VARIABLES` a pour effet de bord d'écrire ces variables dans
-    `os.environ` : on en surcharge ensuite ce qui diffère de la suite de tests.
+    `os.environ` : on en surcharge ensuite ce qui diffère de la suite de tests — la base, les
+    adresses vues par le navigateur, et ETIC Members, qui est le faux serveur de la démo.
     """
     from tests import VARIABLES
 
@@ -59,6 +74,10 @@ def poser_environnement(base: Path) -> None:
             "LOG_LEVEL": "INFO",
             "ADMIN_BASE_URL": ORIGINE_ADMIN,
             "CORS_ORIGINS": ORIGINE_ADMIN,
+            "ETIC_MEMBERS_API": ORIGINE_MEMBERS,
+            "ETIC_MEMBERS_AUTHORIZE_URL": f"{ORIGINE_MEMBERS}/api/v1/auth/sso/authorize",
+            "ETIC_APP_CODE": CODE_APPLICATION,
+            "ETIC_APP_SECRET": SECRET_APPLICATION,
         }
     )
 

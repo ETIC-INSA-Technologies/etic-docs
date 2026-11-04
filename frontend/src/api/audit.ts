@@ -5,7 +5,8 @@
  * ajouter ici de fonction d'écriture ou de suppression.
  */
 import type { EvenementAudit, Paginated, ParamsAudit } from "../types/api";
-import { api, queryString } from "./client";
+import { chaineRequete } from "@etic-insa/auth";
+import { api } from "./client";
 
 /**
  * Filtres du journal (`ParamsAudit`) — DÉRIVÉS du contrat (`GET /api/v1/audit`), pas devinés.
@@ -18,5 +19,5 @@ import { api, queryString } from "./client";
  * produire un paramètre ignoré — d'où la dérivation.
  */
 export function listerEvenementsAudit(filtres: ParamsAudit, signal?: AbortSignal) {
-  return api.get<Paginated<EvenementAudit>>(`/api/v1/audit${queryString(filtres)}`, { signal });
+  return api.get<Paginated<EvenementAudit>>(`/api/v1/audit${chaineRequete(filtres)}`, { signal });
 }

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ApiError } from "../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader } from "../components/Card";
@@ -1116,7 +1116,7 @@ const STATUTS_SAISIE_REFUSEE: readonly number[] = [400, 409, 422];
  * n'est pas répété. Tout le reste passe par l'état d'erreur commun.
  */
 function ErreurEnregistrement({ erreur }: { erreur: unknown }) {
-  if (!(erreur instanceof ApiError) || !STATUTS_SAISIE_REFUSEE.includes(erreur.status)) {
+  if (!(erreur instanceof ErreurApi) || !STATUTS_SAISIE_REFUSEE.includes(erreur.status)) {
     return <ErrorState erreur={erreur} compact />;
   }
   const admises = valeursAdmises(erreur.details);

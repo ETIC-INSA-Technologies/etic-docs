@@ -1,5 +1,6 @@
+import { SiPermission } from "@etic-insa/auth";
 import { Outlet } from "react-router-dom";
-import { useAuth } from "../auth/context";
+import { PERMISSION_MANAGE } from "../auth/permissions";
 import { ProfilPage } from "../pages/ProfilPage";
 
 /**
@@ -16,6 +17,9 @@ import { ProfilPage } from "../pages/ProfilPage";
  * et dispense chaque page de toute variante lecture seule.
  */
 export function AccesAdmin() {
-  const { peutAdministrer } = useAuth();
-  return peutAdministrer ? <Outlet /> : <ProfilPage />;
+  return (
+    <SiPermission code={PERMISSION_MANAGE} sinon={<ProfilPage />}>
+      <Outlet />
+    </SiPermission>
+  );
 }

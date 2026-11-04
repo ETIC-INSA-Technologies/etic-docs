@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import type { Paginated } from "../types/api";
 
 /**
@@ -15,7 +15,7 @@ export function useListePaginee<T, F>(
   filtres: F,
   lister: (filtres: F, signal: AbortSignal) => Promise<Paginated<T>>,
 ) {
-  return useQuery<Paginated<T>, ApiError>({
+  return useQuery<Paginated<T>, ErreurApi>({
     queryKey: [...prefixe, filtres],
     queryFn: ({ signal }) => lister(filtres, signal),
     placeholderData: keepPreviousData,

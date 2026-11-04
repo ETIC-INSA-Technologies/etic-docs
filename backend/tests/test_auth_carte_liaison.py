@@ -24,16 +24,21 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.auth import jeton_usage_unique, liage_carte
-from app.auth.etic_members import CHEMIN_ME, CHEMIN_REVOKE
 from app.auth.liaison import resoudre_liaison
 from app.core.constants import PERMISSION_READ
 from app.core.db import SessionLocal
 from app.core.errors import AppError
-from app.integrations.annuaire import AnnuaireClient
+from app.integrations.annuaire import CHEMIN_ME, AnnuaireClient
 from app.models import JetonLiage, LiaisonCompte
 from tests import HOTE_ETIC_MEMBERS
 from tests.aides import base_contient, chemin_avec_params, erreur, evenements_audit
-from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_MEMBRES, CHEMIN_OFFICIERS
+from tests.conftest import (
+    CHEMIN_CARTE_CONTEXTE,
+    CHEMIN_MEMBRES,
+    CHEMIN_OFFICIERS,
+    JETON_ACCES,
+    SSOSimule,
+)
 from tests.conftest import _page_membres as _page
 
 EMAIL_MEMBRE = "clara.dupont@etic-insa.com"
@@ -218,7 +223,7 @@ def test_auth04_email_seul_ne_lie_rien_en_silence(
     assert reponse.status_code == 401, reponse.text
     corps = erreur(reponse)
     assert corps["code"] == "account_link_required"
-    assert "/api/v1/auth/login?liage=" in corps["details"]["url_liage"]
+    assert "/api/v1/auth/liage?jeton=" in corps["details"]["url_liage"]
     assert all("search" not in appel.request.url.params for appel in route.calls)
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
@@ -259,7 +264,7 @@ def test_auth05_sans_correspondance_la_carte_est_invitee_au_liage(
     assert corps["code"] == "account_link_required"
     assert corps["details"]["hubspot_user_id"] == "HS-INCONNU"
     # Le refus porte le lien de liage : la carte l'affiche sans second appel.
-    assert "/api/v1/auth/login?liage=" in corps["details"]["url_liage"]
+    assert "/api/v1/auth/liage?jeton=" in corps["details"]["url_liage"]
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
 
@@ -348,35 +353,31 @@ def demarrer_liage(ouvrir_carte, annuaire_route):
     return _demarrer
 
 
-def _derouler_sso(client, url_liage: str, *, membre_id: str, route_token) -> httpx.Response:
-    """Deuxième et troisième temps : l'onglet ouvre le lien, le SSO revient au callback.
+#: Où l'entrée du liage envoie le navigateur : la connexion, avec retour sur la confirmation.
+CONNEXION_DU_LIAGE = "/api/v1/auth/login?suivant=%2Fapi%2Fv1%2Fauth%2Fliage%2Fconfirmation"
 
-    Reproduit ce que fait un navigateur : le cookie de session voyage entre `/auth/login` et
-    `/auth/callback`, et **jamais** sur les requêtes signées de la carte, qui partent des
-    serveurs de HubSpot. Rend la réponse du callback — la page de confirmation.
+
+def _ouvrir_lien(client, url_liage: str) -> httpx.Response:
+    """Deuxième temps : l'onglet ouvre le lien de liage — 302 vers la connexion."""
+    return client.get(url_liage.replace("https://docs.test", ""), follow_redirects=False)
+
+
+def _derouler_sso(client, url_liage: str, *, membre_id: str, sso: SSOSimule) -> httpx.Response:
+    """Deuxième et troisième temps : l'onglet ouvre le lien, se connecte, revient du SSO.
+
+    Reproduit ce que fait un navigateur : le cookie de session voyage entre `/auth/liage`,
+    `/auth/login`, `/auth/callback` et la page de confirmation, et **jamais** sur les requêtes
+    signées de la carte, qui partent des serveurs de HubSpot. Rend la page de confirmation.
     """
-    route_token.mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "access_token": "jeton-utilisateur",
-                "token_type": "Bearer",
-                "expires_in": 3600,
-                "refresh_token": "refresh-utilisateur",
-                "refresh_expires_in": 2_592_000,
-                "member": {"id": membre_id, "email": EMAIL_MEMBRE, "display_name": "Clara"},
-            },
-        )
-    )
-    depart = client.get(url_liage.replace("https://docs.test", ""), follow_redirects=False)
+    sso.membre(membre_id, email=EMAIL_MEMBRE, nom="Clara")
+    depart = _ouvrir_lien(client, url_liage)
     assert depart.status_code == 302, depart.text
-    state = httpx.URL(depart.headers["location"]).params["state"]
+    assert depart.headers["location"] == CONNEXION_DU_LIAGE
 
-    return client.get(
-        "/api/v1/auth/callback",
-        params={"code": "code-sso", "state": state},
-        follow_redirects=False,
-    )
+    retour = sso.retour(client, client.get(CONNEXION_DU_LIAGE, follow_redirects=False))
+    assert retour.headers["location"] == "https://docs.test/api/v1/auth/liage/confirmation"
+
+    return client.get("/api/v1/auth/liage/confirmation")
 
 
 def _jeton_confirmation(page: httpx.Response) -> str:
@@ -424,9 +425,9 @@ def _cookies_decodes(client) -> str:
     return "\n".join(morceaux)
 
 
-def _lier(client, url_liage: str, *, membre_id: str, route_token) -> httpx.Response:
+def _lier(client, url_liage: str, *, membre_id: str, sso: SSOSimule) -> httpx.Response:
     """Flux complet : lien ouvert, SSO, confirmation « Lier »."""
-    page = _derouler_sso(client, url_liage, membre_id=membre_id, route_token=route_token)
+    page = _derouler_sso(client, url_liage, membre_id=membre_id, sso=sso)
     assert page.status_code == 200, page.text
     return _confirmer(client, page)
 
@@ -443,7 +444,7 @@ def test_auth05_liage_complet_sans_cookie_sur_la_requete_signee(
     demarrer_liage,
     droits_carte,
     transaction_hubspot,
-    route_token,
+    sso: SSOSimule,
     make_etude,
     db: Session,
 ) -> None:
@@ -451,7 +452,7 @@ def test_auth05_liage_complet_sans_cookie_sur_la_requete_signee(
 
     C'est le cas qui condamnait l'implémentation précédente : `hubspot.fetch()` est relayé par
     les serveurs de HubSpot, sans cookie. Ici, l'identité HubSpot voyage dans le jeton de liage
-    et se rejoint au callback, où le membre vient d'être authentifié, puis l'utilisateur
+    et se rejoint après le SSO, où le membre vient d'être authentifié, puis l'utilisateur
     confirme. Le lien est celui que porte le refus `account_link_required` de la carte : il
     suffit à dérouler le liage, après quoi la même requête aboutit.
     """
@@ -460,11 +461,11 @@ def test_auth05_liage_complet_sans_cookie_sur_la_requete_signee(
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
     url_liage = demarrer_liage(user_id="HS-SSO", deal_id=etude.hubspot_deal_id)
-    assert "/api/v1/auth/login?liage=" in url_liage
+    assert url_liage.startswith("https://docs.test/api/v1/auth/liage?jeton=")
     # Le jeton ne porte rien de lisible : l'identité HubSpot y est scellée, pas exposée.
     assert "HS-SSO" not in url_liage
 
-    retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    retour = _lier(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
     assert retour.status_code == 200, retour.text
     assert "Compte lié" in retour.text
 
@@ -482,7 +483,7 @@ def test_auth05_liage_complet_sans_cookie_sur_la_requete_signee(
 
 
 def test_auth05_retour_du_sso_n_ecrit_rien_sans_confirmation(
-    client, demarrer_liage, route_token, route_me, db: Session
+    client, demarrer_liage, sso: SSOSimule, route_me, db: Session
 ) -> None:
     """AUTH-05 : au retour du SSO, l'onglet affiche **ce qui va être lié** — l'utilisateur
     HubSpot et le compte ETIC Members connecté — et n'écrit rien : ni liaison, ni audit, ni
@@ -491,7 +492,7 @@ def test_auth05_retour_du_sso_n_ecrit_rien_sans_confirmation(
     route_me.mock(return_value=httpx.Response(200, json={}))
     url_liage = demarrer_liage(user_id="83871199")
 
-    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     assert page.status_code == 200, page.text
     assert "83871199" in page.text
@@ -511,13 +512,13 @@ def test_auth05_retour_du_sso_n_ecrit_rien_sans_confirmation(
 
 
 def test_auth05_confirmation_sans_jeton_valide_ne_lie_rien(
-    client, demarrer_liage, route_token, route_me, db: Session
+    client, demarrer_liage, sso: SSOSimule, route_me, db: Session
 ) -> None:
     """AUTH-05 : « Lier » sans le jeton de la page (formulaire forgé ailleurs) ne lie rien, et
     abandonne le liage — il ne se retente pas avec un autre jeton."""
     route_me.mock(return_value=httpx.Response(200, json={}))
     url_liage = demarrer_liage(user_id="83871199")
-    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     forge = client.post("/api/v1/auth/liage/confirmer", data={"jeton_confirmation": "forge"})
     apres = _confirmer(client, page)
@@ -533,11 +534,11 @@ def test_auth05_confirmation_sans_jeton_valide_ne_lie_rien(
 
 
 def test_auth05_annuler_ne_lie_rien(
-    client, demarrer_liage, route_token, route_me, db: Session
+    client, demarrer_liage, sso: SSOSimule, route_me, db: Session
 ) -> None:
     """AUTH-05 : « Annuler » oublie le liage ; un « Lier » ultérieur n'a plus rien à lier."""
     url_liage = demarrer_liage(user_id="83871199")
-    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     annulation = client.post(
         "/api/v1/auth/liage/annuler", data={"jeton_confirmation": _jeton_confirmation(page)}
@@ -553,7 +554,7 @@ def test_auth05_annuler_ne_lie_rien(
 
 
 def test_auth05_jeton_de_liage_a_usage_unique(
-    client, demarrer_liage, route_token, db: Session
+    client, demarrer_liage, sso: SSOSimule, db: Session
 ) -> None:
     """AUTH-05 : le jeton de liage est consommé **côté serveur** à sa première présentation.
 
@@ -575,27 +576,23 @@ def test_auth05_jeton_de_liage_a_usage_unique(
 
 
 def test_auth05_confirmation_a_usage_unique(
-    client, demarrer_liage, route_token, db: Session
+    client, demarrer_liage, sso: SSOSimule, db: Session
 ) -> None:
-    """AUTH-05 : rejouer le « Lier », ou le retour du SSO, ne relie rien une seconde fois."""
+    """AUTH-05 : rejouer le « Lier », ou la page de confirmation, ne relie rien une seconde
+    fois."""
     url_liage = demarrer_liage(user_id="HS-SSO")
-    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     premier = _confirmer(client, page)
     rejeu = _confirmer(client, page)
-    second = client.get(
-        "/api/v1/auth/callback",
-        params={"code": "code-sso", "state": "state-perime"},
-        follow_redirects=False,
-    )
+    seconde_page = client.get("/api/v1/auth/liage/confirmation")
 
     assert premier.status_code == 200
     assert "Compte lié" in premier.text
     assert rejeu.status_code == 400
-    # Le liage ayant été consommé, ce retour est une connexion admin ordinaire : son `state`
-    # invalide la renvoie vers l'écran d'échec du front, sans rien lier.
-    assert second.status_code == 302
-    assert "error=unauthenticated" in second.headers["location"]
+    # Le liage ayant été consommé, la page n'a plus rien à proposer.
+    assert seconde_page.status_code == 400
+    assert "Liage refusé" in seconde_page.text
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 1
     assert len(list(evenements_audit(db, action="compte.liage"))) == 1
@@ -620,75 +617,89 @@ def test_auth05_jeton_de_liage_valable_cinq_minutes(
 
 
 def test_auth05_liage_abandonne_ne_survit_pas_a_une_connexion_ordinaire(
-    client, demarrer_liage, route_token, db: Session
+    client, demarrer_liage, sso: SSOSimule, db: Session
 ) -> None:
     """AUTH-05 : un liage ouvert puis abandonné (onglet fermé avant le SSO) ne ressurgit pas
     au bout d'une connexion à l'admin lancée ensuite dans le même navigateur."""
     url_liage = demarrer_liage(user_id="HS-SSO")
-    assert client.get(url_liage.replace("https://docs.test", ""), follow_redirects=False)
+    assert _ouvrir_lien(client, url_liage).status_code == 302
 
-    depart = client.get("/api/v1/auth/login", follow_redirects=False)
-    state = httpx.URL(depart.headers["location"]).params["state"]
-    route_token.mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "access_token": "jeton-utilisateur",
-                "token_type": "Bearer",
-                "expires_in": 3600,
-                "refresh_token": "refresh-utilisateur",
-                "refresh_expires_in": 2_592_000,
-                "member": {"id": MEMBRE_ID, "email": EMAIL_MEMBRE, "display_name": "Clara"},
-            },
-        )
-    )
-    retour = client.get(
-        "/api/v1/auth/callback", params={"code": "code-sso", "state": state}, follow_redirects=False
-    )
+    sso.connecter(client, MEMBRE_ID)
 
-    assert retour.status_code == 302, retour.text
-    assert "/auth/callback?error" not in retour.headers["location"]
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
 
 
-def test_auth05_echec_du_sso_consomme_le_liage(
-    client, demarrer_liage, route_token, db: Session
+def test_auth05_echec_du_sso_renvoie_a_la_connexion_sans_rien_lier(
+    client, demarrer_liage, sso: SSOSimule, db: Session
 ) -> None:
-    """AUTH-05 : un `state` refusé consomme le liage avec lui — le retour suivant, même
-    valide, est une connexion ordinaire."""
+    """AUTH-05 : un échec du SSO pendant un liage atterrit, comme toute connexion, sur la page
+    de connexion de l'admin avec son code. Sans session, la page de confirmation refuse ensuite
+    et abandonne le liage, ligne comprise."""
     url_liage = demarrer_liage(user_id="HS-SSO")
-    client.get(url_liage.replace("https://docs.test", ""), follow_redirects=False)
+    assert _ouvrir_lien(client, url_liage).status_code == 302
 
     echec = client.get(
         "/api/v1/auth/callback",
         params={"code": "code-sso", "state": "state-falsifie"},
         follow_redirects=False,
     )
-    rejeu = client.get(
-        "/api/v1/auth/callback",
-        params={"code": "code-sso", "state": "state-falsifie"},
-        follow_redirects=False,
-    )
+    page = client.get("/api/v1/auth/liage/confirmation")
 
-    assert echec.status_code == 200
-    assert "Liage refusé" in echec.text
-    # Plus de liage en session : l'échec suivant est celui d'une connexion ordinaire.
-    assert rejeu.status_code == 302
-    assert "error=unauthenticated" in rejeu.headers["location"]
+    assert echec.status_code == 302
+    assert echec.headers["location"] == "https://docs.test/login?erreur=unauthenticated"
+    assert page.status_code == 401
+    assert "Liage refusé" in page.text
+    assert sso.token.call_count == 0
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
     assert _lignes_jetons_liage(db) == []
 
 
+def test_auth05_panne_d_etic_members_garde_le_liage_en_attente(
+    client, demarrer_liage, sso: SSOSimule, db: Session
+) -> None:
+    """AUTH-05 : ETIC Members injoignable au moment de la page de confirmation n'abandonne pas
+    le liage — ce n'est pas un refus du membre ; la page se recharge une fois le service revenu."""
+    url_liage = demarrer_liage(user_id="83871199")
+    assert _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso).status_code == 200
+    client.app.state.auth.client.vider_caches()
+    sso.introspect.mock(return_value=httpx.Response(503))
+
+    panne = client.get("/api/v1/auth/liage/confirmation")
+
+    assert panne.status_code == 502
+    assert "Liage refusé" in panne.text
+    assert len(_lignes_jetons_liage(db)) == 1
+    sso.membre(MEMBRE_ID, email=EMAIL_MEMBRE, nom="Clara")
+    assert client.get("/api/v1/auth/liage/confirmation").status_code == 200
+
+
+def test_auth05_ancien_membre_refuse_sans_rien_lier(
+    client, demarrer_liage, sso: SSOSimule, db: Session
+) -> None:
+    """AUTH-05 : un membre `alumni` n'obtient pas de session au retour du SSO ; la page de
+    confirmation n'a donc personne à lier."""
+    url_liage = demarrer_liage(user_id="HS-SSO")
+    assert _ouvrir_lien(client, url_liage).status_code == 302
+    sso.membre(MEMBRE_ID, statut="alumni")
+
+    retour = sso.retour(client, client.get(CONNEXION_DU_LIAGE, follow_redirects=False))
+
+    assert retour.headers["location"] == "https://docs.test/login?erreur=account_alumni"
+    assert client.get("/api/v1/auth/liage/confirmation").status_code == 401
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 0
+
+
 def test_auth05_liage_refuse_sur_conflit_sans_rien_ecrire(
-    client, demarrer_liage, route_token, make_liaison, db: Session
+    client, demarrer_liage, sso: SSOSimule, make_liaison, db: Session
 ) -> None:
     """AUTH-05 : un membre déjà lié à un autre utilisateur HubSpot n'est pas réassocié."""
     make_liaison(hubspot_user_id="HS-PREMIER", membre_id=MEMBRE_ID)
     url_liage = demarrer_liage(user_id="HS-SECOND")
 
-    retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    retour = _lier(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     assert retour.status_code == 409
     assert "Liage refusé" in retour.text
@@ -698,18 +709,18 @@ def test_auth05_liage_refuse_sur_conflit_sans_rien_ecrire(
 
 
 def test_auth05_liage_inscrit_hubspot_id_chez_etic_members(
-    client, demarrer_liage, route_token, route_me, db: Session
+    client, demarrer_liage, sso: SSOSimule, route_me, db: Session
 ) -> None:
     """§3.10 : après confirmation, `PATCH /me` au nom du membre, avec **son** jeton."""
     route_me.mock(return_value=httpx.Response(200, json={}))
     url_liage = demarrer_liage(user_id="83871199")
 
-    retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    retour = _lier(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     assert "Compte lié" in retour.text
     assert route_me.call_count == 1
     requete = route_me.calls[0].request
-    assert requete.headers["Authorization"] == "Bearer jeton-utilisateur"
+    assert requete.headers["Authorization"] == f"Bearer {JETON_ACCES}"
     assert requete.headers["X-Application-Code"] == "eticdocs"
     assert json.loads(requete.content) == {"hubspot_id": "83871199"}
 
@@ -727,13 +738,13 @@ def test_auth05_liage_inscrit_hubspot_id_chez_etic_members(
     ids=["pris", "membre-desactive", "jeton-revoque"],
 )
 def test_auth05_refus_amont_n_empeche_pas_le_liage_local(
-    client, demarrer_liage, route_token, route_me, db: Session, caplog, statut, corps
+    client, demarrer_liage, sso: SSOSimule, route_me, db: Session, caplog, statut, corps
 ) -> None:
     route_me.mock(return_value=httpx.Response(statut, json=corps))
     url_liage = demarrer_liage(user_id="83871199")
 
     with caplog.at_level(logging.WARNING, logger="app.services.liaisons_compte"):
-        retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+        retour = _lier(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     assert "Compte lié" in retour.text
     db.expire_all()
@@ -742,13 +753,13 @@ def test_auth05_refus_amont_n_empeche_pas_le_liage_local(
 
 
 def test_auth05_liage_refuse_localement_n_inscrit_rien_amont(
-    client, demarrer_liage, route_token, route_me, make_liaison
+    client, demarrer_liage, sso: SSOSimule, route_me, make_liaison
 ) -> None:
     """Un conflit local n'est pas propagé à l'annuaire d'ETIC Members."""
     make_liaison(hubspot_user_id="11111111", membre_id=MEMBRE_ID)
     url_liage = demarrer_liage(user_id="22222222")
 
-    retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    retour = _lier(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     assert "Liage refusé" in retour.text
     assert route_me.call_count == 0
@@ -779,54 +790,32 @@ def test_auth05_liage_exige_la_signature(client, entetes_manage, db: Session) ->
     [
         ("jeton-forge", "jeton_liage_illisible"),
         ("A" * 43, "jeton_liage_invalide"),
-        ("", None),
     ],
 )
-def test_auth05_jeton_de_liage_forge_refuse(client, jeton: str, raison: str | None) -> None:
+def test_auth05_jeton_de_liage_forge_refuse(client, jeton: str, raison: str) -> None:
     """AUTH-05 : un jeton fabriqué dans la barre d'adresse ne dépose aucune identité.
 
     De forme inattendue, il est refusé sans consulter la base ; bien formé mais inconnu, il ne
-    désigne aucune ligne. Un jeton vide n'est pas un jeton : c'est une connexion admin
-    ordinaire, qui redirige.
+    désigne aucune ligne. Sans jeton, l'entrée du liage n'a rien à faire.
     """
-    reponse = client.get(
-        "/api/v1/auth/login", params={"liage": jeton} if jeton else {}, follow_redirects=False
-    )
+    reponse = client.get("/api/v1/auth/liage", params={"jeton": jeton}, follow_redirects=False)
 
-    if jeton:
-        assert reponse.status_code == 400
-        assert erreur(reponse)["details"]["raison"] == raison
-    else:
-        assert reponse.status_code == 302
+    assert reponse.status_code == 400
+    assert erreur(reponse)["details"]["raison"] == raison
+    assert client.get("/api/v1/auth/liage", follow_redirects=False).status_code == 422
 
 
 def test_auth05_connexion_admin_ordinaire_ne_lie_aucun_compte(
-    client, route_token, db: Session
+    client, sso: SSOSimule, db: Session
 ) -> None:
-    """AUTH-05 : se connecter à l'admin n'est pas un liage — aucune liaison, redirection."""
-    depart = client.get("/api/v1/auth/login", follow_redirects=False)
-    state = httpx.URL(depart.headers["location"]).params["state"]
-    route_token.mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "access_token": "jeton-utilisateur",
-                "token_type": "Bearer",
-                "expires_in": 3600,
-                "refresh_token": "refresh-utilisateur",
-                "refresh_expires_in": 2_592_000,
-                "member": {"id": MEMBRE_ID, "email": EMAIL_MEMBRE, "display_name": "Clara"},
-            },
-        )
-    )
+    """AUTH-05 : se connecter à l'admin n'est pas un liage — aucune liaison, et la page de
+    confirmation n'a rien à proposer."""
+    sso.connecter(client, MEMBRE_ID)
 
-    retour = client.get(
-        "/api/v1/auth/callback",
-        params={"code": "code-sso", "state": state},
-        follow_redirects=False,
-    )
+    page = client.get("/api/v1/auth/liage/confirmation")
 
-    assert retour.status_code == 302
+    assert page.status_code == 400
+    assert "Liage refusé" in page.text
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
 
@@ -835,14 +824,14 @@ def test_auth05_connexion_admin_ordinaire_ne_lie_aucun_compte(
 
 
 def test_auth05_page_de_confirmation_affiche_l_email_hubspot(
-    client, demarrer_liage, route_token, db: Session
+    client, demarrer_liage, sso: SSOSimule, db: Session
 ) -> None:
     """AUTH-05 : l'utilisateur HubSpot à lier est désigné par son **e-mail**, qu'on reconnaît
     — l'identifiant numérique en complément. L'e-mail reste côté serveur : ni dans le lien, ni
     dans le cookie, à aucun moment du parcours."""
     url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
 
-    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     assert page.status_code == 200, page.text
     assert EMAIL_HUBSPOT in page.text
@@ -850,7 +839,7 @@ def test_auth05_page_de_confirmation_affiche_l_email_hubspot(
     for forme in (EMAIL_HUBSPOT, quote(EMAIL_HUBSPOT, safe="")):
         assert forme not in url_liage
     # Le jeton est un aléa brut : il ne porte rien de l'identité qu'il désigne.
-    jeton = httpx.URL(url_liage).params["liage"]
+    jeton = httpx.URL(url_liage).params["jeton"]
     assert len(jeton) == 43
     assert "83871199" not in jeton
     lisible = _cookies_decodes(client)
@@ -860,13 +849,13 @@ def test_auth05_page_de_confirmation_affiche_l_email_hubspot(
 
 
 def test_auth05_sans_email_hubspot_la_page_affiche_l_identifiant_seul(
-    client, demarrer_liage, route_token
+    client, demarrer_liage, sso: SSOSimule
 ) -> None:
     """AUTH-05 : HubSpot n'a pas transmis d'e-mail — la page désigne l'utilisateur par son
     identifiant, sans case vide ni valeur inventée."""
     url_liage = demarrer_liage(user_id="83871199")
 
-    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     assert page.status_code == 200, page.text
     assert "<dd>n° 83871199</dd>" in page.text
@@ -874,13 +863,13 @@ def test_auth05_sans_email_hubspot_la_page_affiche_l_identifiant_seul(
 
 @pytest.mark.parametrize("issue", ["confirmation", "annulation"])
 def test_auth05_email_hubspot_efface_a_la_consommation_definitive(
-    client, demarrer_liage, route_token, route_me, db: Session, issue: str
+    client, demarrer_liage, sso: SSOSimule, route_me, db: Session, issue: str
 ) -> None:
     """NFR-05 : l'e-mail HubSpot n'est gardé que le temps du liage — la ligne qui le porte
     disparaît dès le « Lier » ou l'« Annuler », sans attendre son échéance."""
     route_me.mock(return_value=httpx.Response(200, json={}))
     url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
-    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
     assert base_contient(EMAIL_HUBSPOT), "l'e-mail doit être gardé jusqu'à la confirmation"
 
     if issue == "confirmation":
@@ -895,13 +884,13 @@ def test_auth05_email_hubspot_efface_a_la_consommation_definitive(
 
 
 def test_auth05_email_hubspot_efface_a_l_echeance(
-    client, demarrer_liage, route_token, monkeypatch: pytest.MonkeyPatch, db: Session
+    client, demarrer_liage, sso: SSOSimule, monkeypatch: pytest.MonkeyPatch, db: Session
 ) -> None:
     """NFR-05 : un liage laissé en plan (onglet fermé sur la page de confirmation) ne garde
     pas l'e-mail au-delà de son échéance — la première écriture suivante sur la table le
     purge, sans tâche planifiée."""
     url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
-    _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+    _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
     assert base_contient(EMAIL_HUBSPOT)
 
     plus_tard = jeton_usage_unique.instant() + timedelta(seconds=10 * 60 + 1)
@@ -912,21 +901,23 @@ def test_auth05_email_hubspot_efface_a_l_echeance(
     assert [ligne[0] for ligne in _lignes_jetons_liage(db)] == ["11111111"]
 
 
-def test_auth05_deconnexion_efface_le_liage_en_attente(
-    client, demarrer_liage, route_token, respx_router: respx.MockRouter, db: Session
+def test_auth05_deconnexion_rend_le_liage_en_attente_inutilisable(
+    client, demarrer_liage, sso: SSOSimule, route_me, db: Session
 ) -> None:
-    """NFR-05 : se déconnecter depuis la page de confirmation abandonne le liage — sa ligne,
-    e-mail HubSpot compris, part avec la session."""
-    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_REVOKE).mock(
-        return_value=httpx.Response(200)
-    )
+    """AUTH-05 : se déconnecter depuis la page de confirmation vide le cookie, liage en
+    attente compris : « Lier » n'a plus rien à lier. La ligne, e-mail HubSpot compris, part à
+    son échéance (`test_auth05_email_hubspot_efface_a_l_echeance`) : la déconnexion est celle
+    d'`etic_auth`, qui ne connaît pas le liage."""
     url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
-    _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
-    assert base_contient(EMAIL_HUBSPOT)
+    page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
 
     assert client.post("/api/v1/auth/logout").status_code == 200
+    tardive = _confirmer(client, page)
 
-    assert _lignes_jetons_liage(db) == []
+    assert tardive.status_code == 400
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 0
+    assert route_me.call_count == 0
 
 
 def test_auth05_jeton_de_liage_a_usage_unique_apres_redemarrage(

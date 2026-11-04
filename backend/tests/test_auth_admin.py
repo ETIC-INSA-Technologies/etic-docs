@@ -29,6 +29,7 @@ from app.models.etude import Etude
 from app.models.etude_json import EtudeJson
 from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
 from tests.aides import erreur
+from tests.conftest import SSOSimule
 
 #: Toutes les routes de données de l'admin (`ARCHITECTURE.md` §7), hors `/auth` (ouvert à
 #: toute session) et hors carte HubSpot qui a sa propre garde (AUTH-03). Consultations comprises :
@@ -146,22 +147,25 @@ def test_auth01_401_sans_session(client) -> None:
     _exiger_partout(client, ROUTES_ADMIN, IDENTIFIANTS_FICTIFS, None, refus)
 
 
-def test_auth01_me_expose_la_session_courante(client, entetes_manage) -> None:
+def test_auth01_me_expose_la_session_courante(client, sso: SSOSimule) -> None:
     """AUTH-01 : `/auth/me` sert l'identité et les droits — jamais le jeton ETIC Members."""
-    reponse = client.get("/api/v1/auth/me", headers=entetes_manage)
+    sso.connecter(client, "membre-gestionnaire", permissions=(PERMISSION_MANAGE,))
+
+    reponse = client.get("/api/v1/auth/me")
 
     assert reponse.status_code == 200
     charge = reponse.json()
     assert charge["membre_id"] == "membre-gestionnaire"
     assert sorted(charge["permissions"]) == [PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE]
-    assert charge["origine"] == "admin"
     assert "token" not in reponse.text
     assert "jeton" not in reponse.text
 
 
-def test_auth01_me_401_sans_session(client) -> None:
-    """AUTH-01 : `/auth/me` n'a pas de mode anonyme."""
+def test_auth01_me_401_sans_session(client, entetes_manage) -> None:
+    """AUTH-01 : `/auth/me` n'a pas de mode anonyme, et ne lit jamais les en-têtes `X-Mock-*`
+    — la dérogation de la suite ne vaut que pour les routes de données."""
     assert client.get("/api/v1/auth/me").status_code == 401
+    assert client.get("/api/v1/auth/me", headers=entetes_manage).status_code == 401
 
 
 def test_auth01_logout_reussit_meme_sans_session(client) -> None:
@@ -200,20 +204,19 @@ def test_auth01_login_refuse_une_redirection_ouverte(client) -> None:
     assert "evil.test" not in reponse.headers["location"]
 
 
-def test_auth01_callback_refuse_un_state_absent(client) -> None:
+def test_auth01_callback_refuse_un_state_absent(client, sso: SSOSimule) -> None:
     """AUTH-01 : le `state` est vérifié **avant** l'échange — aucun code n'est soumis sans lui.
 
-    L'échec est rendu comme un **écran** : le navigateur est renvoyé vers `/auth/callback` du
-    front avec le seul code machine. Une enveloppe JSON brute dans la fenêtre n'aiderait
-    personne, et c'est ce qui rendait cette route du front inatteignable.
+    L'échec est rendu comme un **écran** : le navigateur est renvoyé vers `/login` de l'admin
+    avec le seul code machine (`?erreur=`), que la page rédige.
     """
     reponse = client.get(
         "/api/v1/auth/callback", params={"code": "code-vole"}, follow_redirects=False
     )
 
     assert reponse.status_code == 302
-    destination = reponse.headers["location"]
-    assert "/auth/callback?error=unauthenticated" in destination
+    assert reponse.headers["location"] == "https://docs.test/login?erreur=unauthenticated"
+    assert sso.token.call_count == 0
     # Aucune session n'est ouverte : l'échec reste un échec.
     assert client.get("/api/v1/auth/me").status_code == 401
 
@@ -482,24 +485,41 @@ def test_auth08_manage_passe_sur_les_consultations(
     _exiger_partout(client, consultations, contexte_routes, entetes_manage, admis)
 
 
-def test_auth08_un_read_garde_son_profil_et_sa_deconnexion(client, entetes_read) -> None:
+def test_auth08_un_read_garde_son_profil_et_sa_deconnexion(client, sso: SSOSimule) -> None:
     """AUTH-08 : sans accès à l'admin, un `read` lit son profil et se déconnecte.
 
     C'est ce qui permet à l'interface de lui rendre une page de profil plutôt qu'une erreur.
     """
-    profil = client.get("/api/v1/auth/me", headers=entetes_read)
+    sso.connecter(client, permissions=(PERMISSION_READ,))
+
+    profil = client.get("/api/v1/auth/me")
 
     assert profil.status_code == 200
     assert profil.json()["permissions"] == [PERMISSION_READ]
-    assert client.post("/api/v1/auth/logout", headers=entetes_read).status_code == 200
+    refus = client.get("/api/v1/etudes")
+    assert refus.status_code == 403
+    assert erreur(refus)["details"]["required_permission"] == PERMISSION_MANAGE
+    assert client.post("/api/v1/auth/logout").status_code == 200
 
 
-def test_auth08_un_write_garde_son_profil(client, entetes_write) -> None:
+def test_auth08_un_write_garde_son_profil(client, sso: SSOSimule) -> None:
     """AUTH-08 : un `write` n'ouvre pas l'admin, mais lit son profil et ses droits développés."""
-    profil = client.get("/api/v1/auth/me", headers=entetes_write)
+    sso.connecter(client, permissions=(PERMISSION_WRITE,))
+
+    profil = client.get("/api/v1/auth/me")
 
     assert profil.status_code == 200
     assert profil.json()["permissions"] == [PERMISSION_READ, PERMISSION_WRITE]
+
+
+def test_auth08_un_manage_ouvre_l_admin_par_sa_session(
+    client, sso: SSOSimule, contexte_routes
+) -> None:
+    """AUTH-08 : de bout en bout, sans en-tête de test — la garde `manage` lit la vraie
+    session, dont l'introspection donne les droits."""
+    sso.connecter(client, permissions=(PERMISSION_MANAGE,))
+
+    assert client.get(f"/api/v1/etudes/{contexte_routes['etude']}").status_code == 200
 
 
 def test_auth02_manage_passe_sur_une_ecriture_reelle(client, contexte_routes, entetes_manage):
@@ -514,18 +534,12 @@ def test_auth02_manage_passe_sur_une_ecriture_reelle(client, contexte_routes, en
     assert reponse.json()["statut"] == "envoye"
 
 
-def test_auth02_permissions_vides_sont_un_etat_normal(client, entetes, contexte_routes) -> None:
+def test_auth02_permissions_vides_sont_un_etat_normal(client, sso: SSOSimule) -> None:
     """AUTH-02 : « membre actif sans droit » se connecte et lit `403`, jamais `401`."""
-    sans_droit = Principal(
-        membre_id="membre-sans-droit",
-        email=None,
-        permissions=frozenset(),
-        is_superadmin=False,
-        origine="admin",
-    )
+    sso.connecter(client, "membre-sans-droit", permissions=())
 
-    assert client.get("/api/v1/auth/me", headers=entetes(sans_droit)).status_code == 200
-    reponse = client.get("/api/v1/etudes", headers=entetes(sans_droit))
+    assert client.get("/api/v1/auth/me").status_code == 200
+    reponse = client.get("/api/v1/etudes")
 
     assert reponse.status_code == 403
     assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE
@@ -561,131 +575,49 @@ def test_auth02_le_serveur_fait_autorite_malgre_les_entetes(client, entetes_read
 # --------------------------------------------------------------------------------------
 
 
-def test_auth01_me_sert_le_libelle_calcule_par_etic_members(client, entetes_manage) -> None:
+def test_auth01_me_sert_le_libelle_calcule_par_etic_members(client, sso: SSOSimule) -> None:
     """AUTH-01 : `nom_affichage` est le `display_name` de l'introspection, servi tel quel.
 
     ETIC Members applique une règle unique — « Prénom Nom », le **rôle** d'un compte
     fonctionnel, l'e-mail à défaut — et la sert déjà résolue. ETIC Docs ne la rejoue pas :
-    il n'y a ici ni concaténation, ni repli, ni appel supplémentaire.
+    il n'y a ici ni concaténation, ni repli. Un compte fonctionnel est ainsi nommé par son
+    rôle, ce que `first_name` + `last_name` ne saurait pas faire.
     """
-    charge = client.get("/api/v1/auth/me", headers=entetes_manage).json()
+    sso.connecter(client, nom="Responsable DSI", email="responsable.dsi@etic-insa.com")
 
-    assert charge["nom_affichage"] == "Camille Gestion"
-
-
-def test_auth01_compte_fonctionnel_nomme_par_son_role(client, entetes) -> None:
-    """AUTH-01 : un compte fonctionnel est nommé par son rôle, jamais par son adresse.
-
-    C'est précisément ce que `first_name` + `last_name` ne saurait pas faire : un compte
-    fonctionnel n'a ni l'un ni l'autre (§3.5), et la concaténation donnerait une chaîne vide.
-    """
-    fonctionnel = Principal(
-        membre_id="membre-fonctionnel",
-        email="responsable.dsi@etic-insa.com",
-        permissions=frozenset({PERMISSION_READ}),
-        is_superadmin=False,
-        origine="admin",
-        nom_affichage="Responsable DSI",
-    )
-
-    charge = client.get("/api/v1/auth/me", headers=entetes(fonctionnel)).json()
+    charge = client.get("/api/v1/auth/me").json()
 
     assert charge["nom_affichage"] == "Responsable DSI"
+    assert charge["email"] == "responsable.dsi@etic-insa.com"
 
 
-def test_auth01_libelle_absent_est_dit_absent(client, entetes) -> None:
-    """AUTH-01 : sans libellé, `nom_affichage` vaut `null` — l'interface retombe sur l'e-mail.
-
-    Le cas existe hors admin : une requête de **carte** ne passe par aucune introspection et
-    n'a donc pas de `display_name`. Rien n'est inventé côté serveur, et surtout pas un
-    identifiant technique déguisé en nom.
-    """
-    sans_libelle = Principal(
-        membre_id="membre-sans-libelle",
-        email="a@etic-insa.com",
-        permissions=frozenset({PERMISSION_READ}),
-        is_superadmin=False,
-        origine="admin",
-    )
-
-    charge = client.get("/api/v1/auth/me", headers=entetes(sans_libelle)).json()
-
-    assert charge["nom_affichage"] is None
-    assert charge["email"] == "a@etic-insa.com"
-
-
-def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, route_token) -> None:
-    """AUTH-01 / HUB-05 : arriver sur `/etudes/42` depuis la carte y ramène après connexion.
-
-    La destination était absolutisée au login puis revalidée au callback par un contrôle qui
-    exige un `/` initial : elle était donc systématiquement perdue, et le mécanisme soigné
-    côté front (`ProtectedRoute`) neutralisé. Aucun test ne couvrait un callback réussi
-    portant un `suivant`.
-    """
-    import httpx
-
+def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, sso: SSOSimule) -> None:
+    """AUTH-01 / HUB-05 : arriver sur `/etudes/42` depuis la carte y ramène après connexion."""
+    sso.membre("M-1")
     depart = client.get(
         "/api/v1/auth/login", params={"suivant": "/etudes/42"}, follow_redirects=False
     )
-    state = httpx.URL(depart.headers["location"]).params["state"]
-    route_token.mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "access_token": "jeton-utilisateur",
-                "token_type": "Bearer",
-                "expires_in": 3600,
-                "refresh_token": "refresh-utilisateur",
-                "refresh_expires_in": 2_592_000,
-                "member": {"id": "M-1", "email": "camille@etic-insa.com", "display_name": "C"},
-            },
-        )
-    )
 
-    retour = client.get(
-        "/api/v1/auth/callback",
-        params={"code": "code-sso", "state": state},
-        follow_redirects=False,
-    )
+    retour = sso.retour(client, depart)
 
     assert retour.status_code == 302
-    assert retour.headers["location"].endswith("/etudes/42")
+    assert retour.headers["location"] == "https://docs.test/etudes/42"
 
 
-def test_auth01_une_destination_absolue_ramene_a_la_racine(client, route_token) -> None:
-    """La validation reste à l'entrée : une URL absolue n'est jamais mémorisée."""
-    import httpx
+@pytest.mark.parametrize("suivant", ["https://evil.test/vol", "//evil.test/vol", "/\\evil.test"])
+def test_auth01_une_destination_hors_de_l_admin_ramene_a_la_racine(
+    client, sso: SSOSimule, suivant: str
+) -> None:
+    """La validation reste à l'entrée : seul un chemin relatif de l'admin est mémorisé."""
+    sso.membre("M-1")
+    depart = client.get("/api/v1/auth/login", params={"suivant": suivant}, follow_redirects=False)
 
-    depart = client.get(
-        "/api/v1/auth/login",
-        params={"suivant": "https://evil.test/vol"},
-        follow_redirects=False,
-    )
-    state = httpx.URL(depart.headers["location"]).params["state"]
-    route_token.mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "access_token": "jeton-utilisateur",
-                "token_type": "Bearer",
-                "expires_in": 3600,
-                "refresh_token": "refresh-utilisateur",
-                "refresh_expires_in": 2_592_000,
-                "member": {"id": "M-1", "email": "camille@etic-insa.com", "display_name": "C"},
-            },
-        )
-    )
+    retour = sso.retour(client, depart)
 
-    retour = client.get(
-        "/api/v1/auth/callback",
-        params={"code": "code-sso", "state": state},
-        follow_redirects=False,
-    )
-
-    assert "evil.test" not in retour.headers["location"]
+    assert retour.headers["location"] == "https://docs.test/"
 
 
-def test_auth02_manage_implique_write_et_read(client, entetes, make_document) -> None:
+def test_auth02_manage_implique_write_et_read(client, sso: SSOSimule, make_document) -> None:
     """AUTH-02 : les trois droits sont cumulatifs, `manage ⇒ write ⇒ read`.
 
     Un compte porteur du seul `manage` ouvre l'admin, et `/auth/me` lui sert `write` et `read`
@@ -693,23 +625,13 @@ def test_auth02_manage_implique_write_et_read(client, entetes, make_document) ->
     les lectures par `read` — lui masquerait ce que le serveur lui accorde.
     """
     document = make_document()
-    gestionnaire_seul = Principal(
-        membre_id="membre-manage-seul",
-        email=None,
-        permissions=frozenset({PERMISSION_MANAGE}),
-        is_superadmin=False,
-        origine="admin",
-    )
-    entetes_manage_seul = entetes(gestionnaire_seul)
+    sso.connecter(client, "membre-manage-seul", permissions=(PERMISSION_MANAGE,))
 
-    assert client.get("/api/v1/documents", headers=entetes_manage_seul).status_code == 200
-    assert (
-        client.get(f"/api/v1/etudes/{document.etude_id}", headers=entetes_manage_seul).status_code
-        == 200
-    )
+    assert client.get("/api/v1/documents").status_code == 200
+    assert client.get(f"/api/v1/etudes/{document.etude_id}").status_code == 200
     # `/auth/me` sert les permissions **effectives** : l'interface masque exactement ce que
     # le serveur refuserait, ni plus ni moins.
-    profil = client.get("/api/v1/auth/me", headers=entetes_manage_seul).json()
+    profil = client.get("/api/v1/auth/me").json()
     assert profil["permissions"] == [PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE]
 
 

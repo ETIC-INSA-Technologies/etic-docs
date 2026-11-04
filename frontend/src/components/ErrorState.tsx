@@ -1,4 +1,4 @@
-import { ApiError, CODE_RESEAU } from "../api/client";
+import { CODE_DELAI_DEPASSE, CODE_RESEAU, ErreurApi } from "@etic-insa/auth";
 import { Button } from "./Button";
 
 /**
@@ -36,7 +36,7 @@ interface Presentation {
 }
 
 function presenter(erreur: unknown): Presentation {
-  if (erreur instanceof ApiError) {
+  if (erreur instanceof ErreurApi) {
     const titreHubspot = TITRES_CORRECTION_HUBSPOT[erreur.code];
     if (titreHubspot) {
       return { titre: titreHubspot, message: erreur.message, ton: "danger", reessayable: false };
@@ -59,7 +59,7 @@ function presenter(erreur: unknown): Presentation {
         reessayable: false,
       };
     }
-    if (erreur.estServiceExterneIndisponible) {
+    if (erreur.serviceIndisponible) {
       return {
         titre: "Service externe indisponible",
         message:
@@ -69,7 +69,7 @@ function presenter(erreur: unknown): Presentation {
         reessayable: true,
       };
     }
-    if (erreur.code === CODE_RESEAU) {
+    if (erreur.code === CODE_RESEAU || erreur.code === CODE_DELAI_DEPASSE) {
       return {
         titre: "Serveur injoignable",
         message: "La connexion au serveur a échoué. Vérifiez votre réseau puis réessayez.",
@@ -126,7 +126,7 @@ export function ErrorState({
   compact?: boolean;
 }) {
   const { titre, message, ton, reessayable } = presenter(erreur);
-  const code = erreur instanceof ApiError ? erreur.code : null;
+  const code = erreur instanceof ErreurApi ? erreur.code : null;
   const bordure = ton === "danger" ? "border-danger/30 bg-danger/5" : "border-info/30 bg-info/5";
   const couleurTitre = ton === "danger" ? "text-danger" : "text-info";
 

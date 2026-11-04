@@ -1,5 +1,5 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
-import { ApiError } from "../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 
 /**
  * Invalide chacune de ces clés (et tout ce qu'elles préfixent) — la forme commune des
@@ -30,7 +30,7 @@ export function creerQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         retry: (nbEchecs, erreur) => {
-          if (erreur instanceof ApiError && erreur.status >= 400 && erreur.status < 500) {
+          if (erreur instanceof ErreurApi && erreur.status >= 400 && erreur.status < 500) {
             return false;
           }
           return nbEchecs < 1;

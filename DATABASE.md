@@ -405,21 +405,21 @@ Au plus **un épisode ouvert** par nature et par transaction : index unique **pa
 
 ### 4.10 `sessions_admin`
 
-Session serveur de l'admin web ouverte par le SSO ETIC Members (AUTH-01, `ARCHITECTURE.md` §5.1). Le cookie `eticdocs_session` ne porte qu'une clé opaque ; les jetons vivent ici.
+Session serveur de l'admin web ouverte par le SSO ETIC Members (AUTH-01, `ARCHITECTURE.md` §5.1). Le cookie de session (`__Host-etic_session`, `eticdocs_session` sans HTTPS) ne porte qu'une clé opaque ; les jetons vivent ici. La table est celle de la bibliothèque `etic_auth` (`ColonnesSession`, `StockageSQLAlchemy`), qui seule la lit et l'écrit, chaque écriture dans sa propre transaction.
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | |
 | `cle_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) de la clé du cookie — jamais la clé elle-même |
 | `membre_id` | `text` | `NOT NULL` | Membre ETIC Members authentifié |
-| `jeton_acces_chiffre` | `text` | `NOT NULL` | Jeton d'accès, AES-256-GCM (clé dérivée de `ENCRYPTION_KEY`, `cle_hash` authentifié) |
+| `jeton_acces_chiffre` | `text` | `NOT NULL` | Jeton d'accès, AES-256-GCM (clé dérivée de `ENCRYPTION_KEY` par HKDF, contexte `etic-auth/sessions/jetons/v1` ; `cle_hash` authentifié) |
 | `jeton_rafraichissement_chiffre` | `text` | `NOT NULL` | Jeton de rafraîchissement, même chiffrement — toujours émis par ETIC Members |
 | `acces_expire_at` | `timestamptz` | `NOT NULL` | Échéance du jeton d'accès — déclenche le rafraîchissement proactif |
 | `expire_at` | `timestamptz` | `NOT NULL` | Fin absolue de la session (12 h au plus), jamais prolongée |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Dernier rafraîchissement |
 
-Cycle de vie : ligne créée au callback SSO, jetons remplacés à chaque rafraîchissement, ligne supprimée à la déconnexion, à un rafraîchissement refusé, ou purgée à la connexion suivante d'un utilisateur une fois `expire_at` passé. **Minimisation (NFR-05)** : ni e-mail, ni nom, ni permission. Les jetons sont chiffrés parce que la base est sauvegardée par un service tiers (§1) et qu'un jeton de rafraîchissement vaut 30 jours côté ETIC Members.
+Cycle de vie : ligne créée au callback SSO, jetons remplacés à chaque rafraîchissement, ligne supprimée à la déconnexion, à un rafraîchissement refusé, quand ses jetons ne se déchiffrent plus (`ENCRYPTION_KEY` changée), ou purgée à la connexion suivante d'un utilisateur une fois `expire_at` passé. **Minimisation (NFR-05)** : ni e-mail, ni nom, ni permission. Les jetons sont chiffrés parce que la base est sauvegardée par un service tiers (§1) et qu'un jeton de rafraîchissement vaut 30 jours côté ETIC Members.
 
 ### 4.11 `jetons_liage`
 
@@ -432,10 +432,10 @@ Liage de compte demandé depuis la carte HubSpot, de l'émission du lien à sa c
 | `hubspot_user_id` | `text` | `NOT NULL` | Identifiant utilisateur HubSpot issu de la requête **signée** de la carte refusée pour liaison manquante (`account_link_required`) |
 | `email_hubspot` | `text` | `NULL` | E-mail HubSpot de la même requête (`userEmail`, couvert par la signature), affiché sur la page de confirmation ; `NULL` si HubSpot ne l'a pas transmis — la page affiche alors l'identifiant seul |
 | `expire_at` | `timestamptz` | `NOT NULL` | Échéance de la ligne : celle du lien (5 min après l'émission) tant qu'il n'a pas été ouvert, puis celle du liage en attente (10 min après l'ouverture) |
-| `consomme_at` | `timestamptz` | `NULL` | Ouverture du lien par `/auth/login?liage=…` ; `NULL` tant qu'il n'a pas servi |
+| `consomme_at` | `timestamptz` | `NULL` | Ouverture du lien par `/auth/liage?jeton=…` ; `NULL` tant qu'il n'a pas servi |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-Cycle de vie : ligne créée par la garde de la carte, avec le refus `account_link_required` qui porte le lien (`details.url_liage`) ; **réclamée** par `/auth/login` au moyen d'un `UPDATE … WHERE consomme_at IS NULL AND expire_at > now()` conditionnel — la base n'accorde la réclamation qu'une fois, quel que soit le nombre de workers, et un redémarrage n'oublie rien ; **supprimée** à la confirmation (« Lier »), à l'annulation, à un retour SSO en échec, à une confirmation refusée ou à une nouvelle connexion dans le même navigateur. Les lignes échues sont purgées au début de chaque écriture sur la table — aucune tâche planifiée.
+Cycle de vie : ligne créée par la garde de la carte, avec le refus `account_link_required` qui porte le lien (`details.url_liage`) ; **réclamée** par `/auth/liage` au moyen d'un `UPDATE … WHERE consomme_at IS NULL AND expire_at > now()` conditionnel — la base n'accorde la réclamation qu'une fois, quel que soit le nombre de workers, et un redémarrage n'oublie rien ; **supprimée** à la confirmation (« Lier »), à l'annulation, à une confirmation refusée, quand la page de confirmation est ouverte sans session admise ou après échéance, ou à une nouvelle demande de liage dans le même navigateur. Un échec du SSO ou une déconnexion la laissent en place : elle part à son échéance. Les lignes échues sont purgées au début de chaque écriture sur la table — aucune tâche planifiée.
 
 **Minimisation (NFR-05)** : l'e-mail HubSpot ne quitte pas cette table — ni dans le lien (qui ne porte que le jeton), ni dans le cookie (qui ne porte que `id`), ni dans un journal — et disparaît avec la ligne, au plus tard à son échéance suivie d'une écriture.
 
@@ -629,7 +629,7 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `evenements_audit` | `ix_evenements_audit_correlation_id` | B-tree | Suivi de bout en bout d'une requête (NFR-08) |
 | `sessions_admin` | `uq_sessions_admin_cle_hash` | unique B-tree | Résolution de la session à chaque requête de l'admin |
 | `sessions_admin` | `ix_sessions_admin_expire_at` | B-tree | Purge des sessions échues |
-| `jetons_liage` | `uq_jetons_liage_nonce_hash` | unique B-tree | Réclamation du lien de liage à `/auth/login` — usage unique |
+| `jetons_liage` | `uq_jetons_liage_nonce_hash` | unique B-tree | Réclamation du lien de liage à `/auth/liage` — usage unique |
 | `jetons_liage` | `ix_jetons_liage_expire_at` | B-tree | Purge des liages échus |
 | `empreintes_requetes_carte` | `uq_empreintes_requetes_carte_empreinte` | unique B-tree | Anti-rejeu des actions de la carte — c'est cette contrainte qui tranche entre deux requêtes identiques (NFR-09) |
 | `empreintes_requetes_carte` | `ix_empreintes_requetes_carte_expire_at` | B-tree | Purge des empreintes périmées |
@@ -694,6 +694,7 @@ Ne sont pas semés les **types libres** — factures (FA, FI, FS, produites par 
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place, sans migration de données ;
   - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`) ;
   - la **dernière migration de version se joue sur des données** dans le job 5 de la CI et `scripts/tester-migration.sh` (étape `cycle-json` de `.github/scripts/migrations_postgres.py`) : payloads semés dans la version précédente (v5) juste avant la migration 0043, relus par le schéma courant (v6) après `upgrade head`, retrouvés après `downgrade`. Le semis suit la version courante : une migration de version qui s'y ajoute apporte son propre semis, sans quoi le contrôle refuse (version semée ≠ version précédente) ;
+  - la **migration 0047** (session de l'admin confiée à `etic_auth`, §4.10) vide `sessions_admin`, dont le schéma ne change pas : les jetons y sont désormais chiffrés sous un autre contexte HKDF et le cookie change de nom, une ligne d'avant ne serait plus relue. Chaque utilisateur se reconnecte une fois ; le nombre de sessions fermées est journalisé au niveau `WARNING`. Son `downgrade` ne rend rien ;
   - la **migration 0046** (cahier §15.43) ajoute `analyses_phasage.source`, posée à `phasage` sur les analyses existantes, et `analyses_phasage.document_id`, nul pour elles ; le champ `source` du bloc `phasage` du JSON est un ajout optionnel, sans nouvelle version. Son `downgrade` retire les deux colonnes : une analyse lancée depuis un document y perd sa source ;
   - la **migration 0044** (cahier §15.42, §15.47) réunit les contextes de chaque analyse en un seul texte, dans l'ordre, une ligne vide entre eux — il peut alors dépasser les 4000 caractères admis, et se raccourcit avant le prochain envoi —, et supprime les réglages des trois prompts qui ne se règlent plus, chacun journalisé au niveau `WARNING` (le journal d'audit garde leur texte). Son `downgrade` rétablit `contextes` avec ce texte pour seule entrée, pas les réglages ;
   - la **migration 0043** (v5 → v6) renomme `total_signe_sans_frais` en `montant_total_sans_frais`, le nom de la propriété sur le portail d'ETIC : dans le bloc `transaction` des payloads, dans les sources de balises (`transaction.…` et `hubspot.transaction.…` ; les clés, écrites dans les templates, ne changent pas), dans la clé de correspondance HubSpot (supprimée si elle valait le nouveau nom, devenu le défaut) et dans le détail consigné des incohérences (clés et chemins, `champs` d'un `json_divergent` compris). Le journal d'audit garde l'ancien nom. Son `downgrade` fait l'inverse, sauf là où l'ancien nom désignerait une propriété que le portail n'a plus : la correspondance garde `montant_total_sans_frais`, et une source `hubspot.transaction.montant_total_sans_frais` reste telle quelle ;

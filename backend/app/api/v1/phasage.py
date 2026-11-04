@@ -113,7 +113,7 @@ async def deposer_depuis_lien(
     # Garde seule : le service, qui reçoit le texte brut comme depuis l'admin, le normalise.
     analyse_phasage.contexte_de_depot(contexte)
     autorisation = await run_in_threadpool(depot_phasage.consommer_jeton, jeton)
-    principal = await _principal_du_lien(autorisation)
+    principal = await _principal_du_lien(request, autorisation)
     return await _deposer(
         db,
         request=request,
@@ -130,7 +130,7 @@ async def deposer_depuis_lien(
     "/depot/contexte", summary="Contexte de l'étude pour la page de dépôt (PHA-01, AUTH-09)"
 )
 async def contexte_du_lien(
-    db: SessionDb, corps: Annotated[JetonDepotIn, Body()]
+    db: SessionDb, request: Request, corps: Annotated[JetonDepotIn, Body()]
 ) -> ContexteDepotOut:
     """Rend le contexte commun de l'étude du lien, pour pré-remplir le dépôt (PHA-01).
 
@@ -141,7 +141,7 @@ async def contexte_du_lien(
     les seules données d'étude servies à la page.
     """
     autorisation = await run_in_threadpool(depot_phasage.lire_jeton, corps.jeton)
-    await _principal_du_lien(autorisation)
+    await _principal_du_lien(request, autorisation)
 
     def _lire() -> ContexteDepotOut:
         etude = etudes.obtenir(db, autorisation.etude_id)
@@ -153,9 +153,11 @@ async def contexte_du_lien(
     return await run_in_threadpool(_lire)
 
 
-async def _principal_du_lien(autorisation: depot_phasage.DepotAutorise) -> Principal:
+async def _principal_du_lien(
+    request: Request, autorisation: depot_phasage.DepotAutorise
+) -> Principal:
     """L'identité du lien, droits **relus** dans ETIC Members ; `403` sans `eticdocs.write`."""
-    permissions, is_superadmin = await resoudre_droits_carte(autorisation.membre_id)
+    permissions, is_superadmin = await resoudre_droits_carte(request, autorisation.membre_id)
     principal = replace(
         autorisation.principal, permissions=permissions, is_superadmin=is_superadmin
     )

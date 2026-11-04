@@ -12,7 +12,8 @@ import type {
   TypeDocumentCreation,
   TypeDocumentMaj,
 } from "../types/api";
-import { api, queryString } from "./client";
+import { chaineRequete } from "@etic-insa/auth";
+import { api } from "./client";
 
 /**
  * ⚠️ Liste NON paginée au contrat : le référentiel renvoie un tableau nu
@@ -20,7 +21,7 @@ import { api, queryString } from "./client";
  * paramètre accepté est `archive` (filtre).
  */
 export function listerTypesDocument(params: ParamsTypesDocument = {}, signal?: AbortSignal) {
-  return api.get<TypeDocument[]>(`/api/v1/types-document${queryString(params)}`, { signal });
+  return api.get<TypeDocument[]>(`/api/v1/types-document${chaineRequete(params)}`, { signal });
 }
 
 /**
@@ -83,7 +84,7 @@ export function lireBalisesTemplate(
   signal?: AbortSignal,
 ) {
   return api.get<BalisesTemplate>(
-    `/api/v1/types-document/${id}/balises-template${queryString({ type_contrat: typeContrat })}`,
+    `/api/v1/types-document/${id}/balises-template${chaineRequete({ type_contrat: typeContrat })}`,
     { signal },
   );
 }

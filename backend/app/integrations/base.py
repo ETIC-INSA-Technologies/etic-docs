@@ -73,7 +73,7 @@ SERVICE_SIGNATURE: Final[str] = "signature"
 SERVICE_SLACK: Final[str] = "slack"
 
 #: En-têtes d'authentification d'application d'ETIC Members (`AUTHENTICATION.md` §2.2), portés
-#: par le SSO (`auth/etic_members.py`) comme par l'annuaire (`integrations/annuaire.py`).
+#: par l'annuaire (`integrations/annuaire.py`) ; le SSO a les siens (`etic_auth`).
 EN_TETE_CODE_APPLICATION: Final = "X-Application-Code"
 EN_TETE_SECRET_APPLICATION: Final = "X-Application-Secret"
 

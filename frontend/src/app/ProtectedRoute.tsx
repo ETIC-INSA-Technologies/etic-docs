@@ -1,11 +1,11 @@
+import { SessionRequise } from "@etic-insa/auth";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
-import { useAuth } from "../auth/context";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 
 /**
  * Barrière d'authentification (AUTH-01) : aucun écran métier n'est rendu sans
- * session SSO valide.
+ * session SSO valide (`SessionRequise` de `@etic-insa/auth`).
  *
  * Trois états distincts, jamais confondus — c'est ce qui évite le « spinner
  * infini » quand le backend est à terre (NFR-06) :
@@ -16,34 +16,29 @@ import { Skeleton } from "../components/Skeleton";
  *   • pas de session → /login, en mémorisant la page demandée.
  */
 export function ProtectedRoute() {
-  const { me, chargement, erreur, rafraichir } = useAuth();
   const location = useLocation();
 
-  if (chargement) {
-    return (
-      <div className="mx-auto max-w-5xl p-8">
-        <Skeleton lignes={5} />
-      </div>
-    );
-  }
-
-  if (erreur) {
-    return (
-      <div className="mx-auto max-w-2xl p-8">
-        <ErrorState erreur={erreur} onReessayer={rafraichir} />
-      </div>
-    );
-  }
-
-  if (!me) {
-    return (
-      <Navigate
-        to="/login"
-        replace
-        state={{ retour: `${location.pathname}${location.search}` }}
-      />
-    );
-  }
-
-  return <Outlet />;
+  return (
+    <SessionRequise
+      chargement={
+        <div className="mx-auto max-w-5xl p-8">
+          <Skeleton lignes={5} />
+        </div>
+      }
+      erreur={(erreur, reessayer) => (
+        <div className="mx-auto max-w-2xl p-8">
+          <ErrorState erreur={erreur} onReessayer={reessayer} />
+        </div>
+      )}
+      sansSession={
+        <Navigate
+          to="/login"
+          replace
+          state={{ retour: `${location.pathname}${location.search}` }}
+        />
+      }
+    >
+      <Outlet />
+    </SessionRequise>
+  );
 }

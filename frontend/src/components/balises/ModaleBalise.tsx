@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
-import type { ApiError } from "../../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import {
   useCreerBalise,
   useModifierBalise,
@@ -362,7 +362,7 @@ function ChoixDonnee({
   hubspot: boolean;
   proprietes: ProprieteHubSpot[] | undefined;
   chargementProprietes: boolean;
-  erreurProprietes: ApiError | null;
+  erreurProprietes: ErreurApi | null;
   onReessayer: () => void;
   onChoisirSource: (chemin: string) => void;
   onChoisirPropriete: (propriete: ProprieteHubSpot) => void;
@@ -727,7 +727,7 @@ function SaisieLibre({
   onSaisir,
   onReessayer,
 }: {
-  erreur: ApiError;
+  erreur: ErreurApi;
   valeur: string;
   onSaisir: (nom: string) => void;
   onReessayer: () => void;
@@ -737,7 +737,7 @@ function SaisieLibre({
     <div className="grid gap-2 px-3 py-2">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-muted">
-          {erreur.estServiceExterneIndisponible ? "HubSpot ne répond pas." : erreur.message}
+          {erreur.serviceIndisponible ? "HubSpot ne répond pas." : erreur.message}
         </p>
         <Button taille="sm" variante="discret" onClick={onReessayer}>
           Réessayer

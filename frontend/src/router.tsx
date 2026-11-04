@@ -6,7 +6,6 @@ import { ProtectedRoute } from "./app/ProtectedRoute";
 import { ErreurDepot, RacineDepot } from "./app/RacineDepot";
 import { Root } from "./app/Root";
 import { AuditPage } from "./pages/AuditPage";
-import { AuthCallbackPage } from "./pages/AuthCallbackPage";
 import { BalisesPage } from "./pages/BalisesPage";
 import { CorrespondanceHubSpotPage } from "./pages/CorrespondanceHubSpotPage";
 import { DepotPhasagePage } from "./pages/DepotPhasagePage";
@@ -61,9 +60,10 @@ export const routes: RouteObject[] = [
     element: <Root />,
     errorElement: <ErreurRoutage />,
     children: [
-      /* -- Public : accessible sans session (AUTH-01) -- */
+      /* -- Public : accessible sans session (AUTH-01). Un échec du SSO y revient
+       *    avec `?erreur=<code>` (le retour du SSO, lui, est `/api/v1/auth/callback`,
+       *    servi par le backend). -- */
       { path: "login", element: <LoginPage /> },
-      { path: "auth/callback", element: <AuthCallbackPage /> },
 
       /* -- Protégé : aucun écran métier sans session SSO valide -- */
       {

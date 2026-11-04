@@ -98,6 +98,15 @@ filecache = [
 ]
 
 [[package]]
+name = "cachetools"
+version = "7.2.8"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/6f/faa5e0606769105e70e0478031a8f9a6b729e329f42ce2462585c6d9aa52/cachetools-7.2.8.tar.gz", hash = "sha256:3f9b146b2160975da273e7c23ec882f3996b65df608150d52083c07de0682075", size = 47821, upload-time = "2026-10-31T21:37:51.986Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0c/35/2fb720060bb278759da35f2076fab1af4e9d66e3add080e6b40d6e25ba48/cachetools-7.2.8-py3-none-any.whl", hash = "sha256:09b04a85741d0019b3fb7d02b7ee9933a422fa6923af92a0fd63b893b695830c", size = 19646, upload-time = "2026-10-31T21:37:50.278Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.10.23"
 source = { registry = "https://pypi.org/simple" }
@@ -446,12 +455,12 @@ dependencies = [
     { name = "anthropic" },
     { name = "certifi" },
     { name = "cryptography" },
+    { name = "etic-insa-auth", extra = ["sqlalchemy"] },
     { name = "fastapi" },
     { name = "google-api-python-client" },
     { name = "google-auth" },
     { name = "httpx" },
     { name = "httpx2" },
-    { name = "itsdangerous" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -478,12 +487,12 @@ requires-dist = [
     { name = "anthropic", specifier = ">=2.3,<3" },
     { name = "certifi", specifier = ">=2024.2" },
     { name = "cryptography", specifier = ">=45,<51" },
+    { name = "etic-insa-auth", extras = ["sqlalchemy"], specifier = "==0.4.0" },
     { name = "fastapi", specifier = ">=0.141,<1.0" },
     { name = "google-api-python-client", specifier = ">=2.198,<3" },
     { name = "google-auth", specifier = ">=2.56,<3" },
     { name = "httpx", specifier = ">=0.28,<0.29" },
     { name = "httpx2", specifier = ">=2.13,<3" },
-    { name = "itsdangerous", specifier = ">=2.2,<3" },
     { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.9,<3" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<4" },
     { name = "pydantic", specifier = ">=2.13,<3" },
@@ -500,6 +509,29 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.38,<1.0" },
 ]
 provides-extras = ["dev"]
+
+[[package]]
+name = "etic-insa-auth"
+version = "0.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cachetools" },
+    { name = "cryptography" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "itsdangerous" },
+    { name = "pydantic" },
+    { name = "tenacity" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/f6/40cb82931ac460c1fec54b2841d6ddd924b15a2b3377a57bd66b118dcfe3/etic_insa_auth-0.4.0.tar.gz", hash = "sha256:a03cbbbb33a5731d7bc2b1c5ca554d8caf0708b5f34ead4f43025d210be0a4ee", size = 35101, upload-time = "2026-11-04T03:31:26.406Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/04/53/6854428992fe5f3bb1e903c83e618ec95f2873ba769312f5f99a2187c627/etic_insa_auth-0.4.0-py3-none-any.whl", hash = "sha256:29542a8930dc221fbb7ef826e946cc777c714188170dc771b6010d0802f35efb", size = 41205, upload-time = "2026-11-04T03:31:25.015Z" },
+]
+
+[package.optional-dependencies]
+sqlalchemy = [
+    { name = "sqlalchemy" },
+]
 
 [[package]]
 name = "execnet"

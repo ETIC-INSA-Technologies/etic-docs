@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ApiError } from "../../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import { useSupprimerEtude } from "../../hooks/useEtudes";
 import { confirmationRequise } from "../../lib/erreurs";
 import { nomEtude } from "../../lib/etudes";
@@ -14,7 +14,7 @@ import { ModaleConfirmation } from "../ModaleConfirmation";
  * s'offre jamais en « supprimer quand même ».
  */
 function documentsAConfirmer(erreur: unknown): number | null {
-  if (!(erreur instanceof ApiError) || !confirmationRequise(erreur, "query.confirmation")) {
+  if (!(erreur instanceof ErreurApi) || !confirmationRequise(erreur, "query.confirmation")) {
     return null;
   }
   const documents = erreur.details?.["documents"];

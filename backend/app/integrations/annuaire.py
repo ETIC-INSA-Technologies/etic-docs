@@ -7,7 +7,8 @@ HTTPS sur `/api/ext/v1/directory` portant les deux en-têtes d'application.
 
 **Authentification (AUTHENTICATION.md §2.2)** : `X-Application-Code` / `X-Application-Secret` sur
 chaque appel, serveur-à-serveur. Le secret ne quitte jamais le backend (NFR-02) et n'est jamais
-journalisé (NFR-08). Lecture seule : l'annuaire n'expose aucune écriture.
+journalisé (NFR-08). Lecture seule, à une exception près : l'identifiant HubSpot que le membre
+inscrit sur sa propre fiche en confirmant le liage de la carte (`inscrire_hubspot_id`, AUTH-05).
 
 **Scopes à rattacher à l'application `eticdocs` côté ETIC Members** (admin → onglet permissions) :
 
@@ -53,6 +54,8 @@ from app.integrations.base import (
 logger = logging.getLogger(__name__)
 
 CHEMIN_ANNUAIRE: Final[str] = "/api/ext/v1/directory"
+#: Fiche du membre connecté (`AUTHENTICATION.md` §3.10) : seule écriture, son `hubspot_id`.
+CHEMIN_ME: Final[str] = "/api/ext/v1/me"
 
 #: Cache court des dirigeants : ils changent une fois par mandat, les lectures sont rate-limitées
 #: et journalisées côté ETIC Members (§4). 5 minutes bornent la fraîcheur sans marteler l'API.
@@ -138,11 +141,11 @@ def vider_cache_officiers() -> None:
 class AnnuaireClient:
     """Lecture de l'annuaire ETIC Members (AUTH-07).
 
-    Machine à machine : aucun jeton utilisateur n'intervient ici, seuls les identifiants
-    d'application (`AUTHENTICATION.md` §2.2).
+    Machine à machine : les identifiants d'application (`AUTHENTICATION.md` §2.2), et le jeton
+    du membre pour sa seule écriture (`inscrire_hubspot_id`).
 
-    Même modèle que `EticMembersClient` : les connexions sont **partagées** (`client_http_partage`,
-    le même pool que le SSO quand la base d'URL est la même), et les identifiants d'application
+    Les connexions sont **partagées** (`client_http_partage`) — le SSO, lui, a le client
+    d'`etic_auth` —, et les identifiants d'application
     voyagent avec chaque appel, jamais dans le client partagé. Un pool neuf par instance faisait
     repayer une poignée de main TCP + TLS à chaque rapprochement de compte. Une instance ne
     détient donc rien à libérer : le pool est fermé au `lifespan` (`fermer_clients_partages`).
@@ -300,6 +303,33 @@ class AnnuaireClient:
         """
         page = await self.membres(champs=champs, hubspot_id=hubspot_id, status="all", limit=2)
         return page.items[0] if len(page.items) == 1 else None
+
+    # ------------------------------------------------------------------ liage (écriture)
+
+    async def inscrire_hubspot_id(self, access_token: str, hubspot_id: str) -> None:
+        """Inscrit l'identifiant d'utilisateur HubSpot du membre connecté (`PATCH
+        /api/ext/v1/me`, `AUTHENTICATION.md` §3.10) — la **seule** écriture dans l'annuaire.
+
+        **Au nom du membre**, avec son jeton d'accès (`AuthEtic.au_nom_du_membre`) : c'est sa
+        session SSO qui autorise l'écriture sur sa fiche, le scope `eticmembers.directory.link`
+        qui autorise ETIC Docs à la relayer. Écriture unique côté ETIC Members (jamais
+        d'écrasement) et idempotente pour une même valeur.
+
+        Lève l'`IntegrationError` brute : les refus (`409`, `403`, `422`, `401`) n'ont de sens
+        que pour l'appelant (`services/liaisons_compte.py`). Le jeton n'est ni journalisé ni
+        conservé.
+        """
+        await appeler_json(
+            self._client,
+            "PATCH",
+            CHEMIN_ME,
+            service=SERVICE_ANNUAIRE,
+            budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+            # Un refus tient au jeton du membre, pas à l'app : pas d'alerte (INT-13).
+            signaler_refus=False,
+            headers={**self._entetes(), "Authorization": f"Bearer {access_token}"},
+            json={"hubspot_id": hubspot_id},
+        )
 
     # ------------------------------------------------------------------ interne
 

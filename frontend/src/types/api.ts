@@ -25,10 +25,6 @@ type Query<O extends keyof operations> = NonNullable<operations[O]["parameters"]
 
 /* -- Transverse ----------------------------------------------------------- */
 
-/** `{ error: { code, message, details } }` — enveloppe unique (ARCHITECTURE.md §3.3). */
-export type ErreurEnveloppe = S["ErrorEnvelope"];
-export type OkResponse = S["OkResponse"];
-
 /**
  * `Paginated[T] = { items, total, limit, offset }`.
  *
@@ -42,9 +38,8 @@ export type SensTri = NonNullable<ParamsEtudes["sens"]>;
 
 /* -- Authentification ----------------------------------------------------- */
 
+/** `GET /api/v1/auth/me` (`etic_auth`) : identité, droits développés, préférences. */
 export type Me = S["MeOut"];
-/** `GET /api/v1/auth/login` : le chemin de retour s'appelle `suivant`, pas `retour`. */
-export type ParamsLogin = Query<"login_api_v1_auth_login_get">;
 
 /* -- Études --------------------------------------------------------------- */
 

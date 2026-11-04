@@ -17,6 +17,7 @@ import re
 from functools import lru_cache
 from typing import Any, Final, Literal
 
+from etic_auth.config import LONGUEUR_MIN_SECRET_SESSION, OCTETS_CLE_CHIFFREMENT
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -109,9 +110,9 @@ class Settings(BaseSettings):
 
     # --- Chiffrement au repos (NFR-02) ----------------------------------------------------
     # 32 octets en hexadecimal (`openssl rand -hex 32`), dont derivent les cles AES-256-GCM des
-    # jetons de session et des secrets d'integration (`core/chiffrement.py`). Distincte de
-    # `SESSION_SECRET`, comme `BACKUP_S3_ENCRYPTION_KEY` chez ETIC Members : faire tourner le
-    # secret de signature ne rend rien illisible, et l'inverse.
+    # jetons de session (`etic_auth`) et des secrets d'integration (`core/chiffrement.py`).
+    # Distincte de `SESSION_SECRET`, comme `BACKUP_S3_ENCRYPTION_KEY` chez ETIC Members : faire
+    # tourner le secret de signature ne rend rien illisible, et l'inverse.
     ENCRYPTION_KEY: str = ""
 
     # --- URLs publiques ------------------------------------------------------------------
@@ -179,7 +180,8 @@ class Settings(BaseSettings):
 
     # --- Mode d'authentification -----------------------------------------------------------
     # `mock` est reserve aux tests et au poste de developpement : refuse hors `APP_ENV=dev` par
-    # la garde de demarrage (NFR-01), `staging` compris.
+    # la garde de demarrage (NFR-01), `staging` compris. Il ne fixe que les droits d'une requete
+    # de carte (en-tetes `X-Mock-*`, `auth/deps.py`) : l'admin passe toujours par la session.
     AUTH_MODE: ModeAuth = "etic_members"
 
     @field_validator("LOG_LEVEL", mode="before")
@@ -265,15 +267,14 @@ class Settings(BaseSettings):
 #: Prefixe d'un jeton de bot Slack, le seul admis dans `SLACK_BOT_TOKEN`.
 PREFIXE_JETON_BOT_SLACK: Final[str] = "xoxb-"
 
-#: Taille de la cle de chiffrement au repos : AES-256.
-OCTETS_CLE_CHIFFREMENT: Final[int] = 32
-
 
 def lire_cle_chiffrement(valeur: str) -> bytes:
     """32 octets depuis l'hexadecimal de `ENCRYPTION_KEY` ; `ValueError` sinon.
 
-    Meme regle que `parse_key` d'ETIC Members (`core/backup_crypto.py`) : de l'hexadecimal, 32
-    octets exactement, jamais derive d'un mot de passe. Le message ne cite pas la valeur.
+    Meme regle que `parse_key` d'ETIC Members (`core/backup_crypto.py`) et que
+    `etic_auth.lire_cle_chiffrement` : de l'hexadecimal, `OCTETS_CLE_CHIFFREMENT` octets
+    exactement, jamais derive d'un mot de passe. Celle-ci nomme la variable dans son message,
+    qui ne cite pas la valeur : seule lecture de la cle dans ETIC Docs (`auth/sso.py` compris).
     """
     try:
         cle = bytes.fromhex(valeur.strip())
@@ -302,9 +303,15 @@ def get_settings() -> Settings:
 # Garde de demarrage (NFR-01, NFR-02)
 # --------------------------------------------------------------------------------------------
 
-# Secrets exiges des le demarrage, quel que soit l'environnement : sans eux le cookie de session
-# est forgeable, ce qui n'est acceptable dans aucun environnement servant de vraies sessions.
-_SECRETS_TOUJOURS_REQUIS: Final[tuple[str, ...]] = ("SESSION_SECRET",)
+# Secrets exiges des le demarrage, quel que soit l'environnement : la session de l'admin
+# (`auth/sso.py`, `etic_auth`) ne se construit pas sans eux — cookie signe, jetons chiffres,
+# identifiants d'application aupres d'ETIC Members. Le poste de developpement et la demo les
+# fournissent aussi (`.env.example`).
+_SECRETS_TOUJOURS_REQUIS: Final[tuple[str, ...]] = (
+    "SESSION_SECRET",
+    "ENCRYPTION_KEY",
+    "ETIC_APP_SECRET",
+)
 
 # Secrets exiges hors `dev` uniquement. Compromis assume : exiger un vrai jeton HubSpot ou un
 # compte de service Google pour lancer l'application en local rendrait le developpement
@@ -312,10 +319,6 @@ _SECRETS_TOUJOURS_REQUIS: Final[tuple[str, ...]] = ("SESSION_SECRET",)
 # premier appel (NFR-06) plutot qu'au demarrage.
 _SECRETS_REQUIS_HORS_DEV: Final[tuple[str, ...]] = (
     "DATABASE_URL",
-    # Hors dev seulement : en dev, une cle aleatoire par processus suffit (`core/chiffrement.py`),
-    # au prix de sessions et d'une cle Claude perdues a chaque redemarrage.
-    "ENCRYPTION_KEY",
-    "ETIC_APP_SECRET",
     "HUBSPOT_APP_SECRET",
     "HUBSPOT_PRIVATE_APP_TOKEN",
     "GOOGLE_SERVICE_ACCOUNT_JSON",
@@ -340,9 +343,9 @@ _INDICATIONS_SECRETS: Final[dict[str, str]] = {
     ),
 }
 
-# Longueur minimale du secret de session hors dev. 32 caracteres correspondent a
-# `python -c "import secrets; print(secrets.token_urlsafe(32))"`, la commande documentee.
-_LONGUEUR_MIN_SESSION_SECRET: Final[int] = 32
+# Longueur minimale du secret de session, partout : celle qu'exige `etic_auth` (32 caracteres,
+# soit `python -c "import secrets; print(secrets.token_urlsafe(32))"`, la commande documentee).
+_LONGUEUR_MIN_SESSION_SECRET: Final[int] = LONGUEUR_MIN_SECRET_SESSION
 
 _MOTIF_PORTAL_ID: Final[re.Pattern[str]] = re.compile(r"[0-9]+")
 
@@ -376,13 +379,7 @@ def check_startup_configuration(settings: Settings) -> None:
         )
 
     # 2. Secrets requis.
-    requis: list[str] = []
-    if settings.AUTH_MODE != "mock":
-        # Compromis assume : en mode `mock` (suite de tests, ARCHITECTURE.md §11) il n'existe
-        # aucune session ETIC Members reelle a proteger, et `create_app()` signe alors le cookie
-        # avec un secret aleatoire par processus. Exiger SESSION_SECRET n'ajouterait aucune
-        # garantie et imposerait a chaque conftest de le definir. `mock` reste refuse hors dev.
-        requis.extend(_SECRETS_TOUJOURS_REQUIS)
+    requis: list[str] = list(_SECRETS_TOUJOURS_REQUIS)
     if not settings.est_dev:
         requis.extend(_SECRETS_REQUIS_HORS_DEV)
         if settings.fournisseur_signature == "liveconsent":
@@ -407,31 +404,28 @@ def check_startup_configuration(settings: Settings) -> None:
             "ETIC Docs s'appuie sur PostgreSQL (JSONB, index GIN) — voir DATABASE.md."
         )
 
-    # 4. Robustesse du secret de session hors dev : un secret court est signable par force brute.
+    # 4. Robustesse du secret de session : un secret court est signable par force brute.
     if (
-        not settings.est_dev
-        and settings.SESSION_SECRET
+        settings.SESSION_SECRET
         and not _est_placeholder(settings.SESSION_SECRET)
         and len(settings.SESSION_SECRET) < _LONGUEUR_MIN_SESSION_SECRET
     ):
         problemes.append(
             f"SESSION_SECRET : {len(settings.SESSION_SECRET)} caracteres, minimum "
-            f"{_LONGUEUR_MIN_SESSION_SECRET} hors dev. Generer avec "
+            f"{_LONGUEUR_MIN_SESSION_SECRET}. Generer avec "
             '`python -c "import secrets; print(secrets.token_urlsafe(32))"`.'
         )
 
-    # 5. Cle de chiffrement au repos (NFR-02) : bien formee des qu'elle est renseignee, et
-    # distincte du secret de signature — l'une et l'autre doivent pouvoir tourner seules.
+    # 5. Cle de chiffrement au repos (NFR-02) : bien formee, et distincte du secret de
+    # signature — l'une et l'autre doivent pouvoir tourner seules.
     cle = settings.ENCRYPTION_KEY
-    # Une valeur d'exemple est deja signalee hors dev (point 2) ; en dev, c'est ce controle qui
-    # la refuse — sinon la premiere session ouverte echouerait sur une cle illisible.
-    deja_signalee = not settings.est_dev and _est_placeholder(cle)
-    if cle.strip() and not deja_signalee:
+    # Une valeur absente ou d'exemple est deja signalee (point 2).
+    if not _est_placeholder(cle):
         try:
             lire_cle_chiffrement(cle)
         except ValueError as erreur:
             problemes.append(f"{erreur} : la cle de chiffrement au repos est inutilisable.")
-    if cle.strip() and cle.strip() == settings.SESSION_SECRET.strip():
+    if cle.strip() and cle.strip().lower() == settings.SESSION_SECRET.strip().lower():
         problemes.append(
             "ENCRYPTION_KEY et SESSION_SECRET sont identiques : le secret qui signe le cookie ne "
             "doit pas etre celui qui chiffre les jetons et la cle API du fournisseur d'IA."

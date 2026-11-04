@@ -176,7 +176,7 @@ _MOTIF_EMAIL: Final[re.Pattern[str]] = re.compile(
 _LONGUEUR_MAX_EMAIL: Final[int] = 254
 
 #: Contexte HKDF des secrets d'intégration : **distinct** de celui des jetons de session
-#: (`auth/session.py`), pour que la même clé d'infrastructure donne deux clés de chiffrement.
+#: (`etic_auth`), pour que la même clé d'infrastructure donne deux clés de chiffrement.
 _CONTEXTE_SECRETS: Final[bytes] = b"eticdocs/parametres/secrets/v1"
 _CHIFFREUR: Final[Chiffreur] = Chiffreur(contexte=_CONTEXTE_SECRETS, prefixe="v1.")
 

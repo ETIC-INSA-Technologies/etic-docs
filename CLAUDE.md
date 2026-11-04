@@ -38,7 +38,7 @@ d'`INTEGRATIONS.md` qui change : le document se met à jour **dans le même comm
 ## Dépôt frère : ETIC Members
 
 ETIC Members est la source des identités, des droits et de plusieurs objets de l'API que ce dépôt
-manipule aussi. Accessible en lecture sur le poste de Lino : `/home/linov/etic-members` (déclaré
+manipule aussi. Accessible en lecture sur le poste de Lino : `/home/linov/etic_members` (déclaré
 dans `.claude/settings.local.json`, non versionné ; ailleurs, s'en tenir aux contrats recopiés).
 
 **Y aller avant d'écrire du code qui touche à un objet partagé** — auth/SSO, RBAC, membres, rôles,
@@ -168,7 +168,8 @@ Un push sur `main` est redéployé en production par Dokploy dans la minute, mig
 Aucun accès aux logs ni à la base de production depuis le poste : Lino colle les logs. Déploiement,
 variables d'environnement et routage : `EXPLOITATION.md` §1. Skills de projet :
 `/deployer-carte [prod|dev]` (upload HubSpot : `prod` depuis `main` seulement, `dev` sur le compte
-de test), `/demo-locale` (voir l'admin avec des données, captures par l'agent `navigateur`),
+de test), `/demo-locale` (voir l'admin avec des données, connexion par un faux ETIC Members, captures
+par l'agent `navigateur`),
 `/voir-carte` (la carte terminée dans une fiche du compte de test, agent `navigateur-hubspot`).
 MCP HubSpot : `claude_ai_HubSpot` = portail de **production** 8632125 ; `hubspot-test` = compte
 de test développeur 52197696 — y faire tout essai d'écriture.

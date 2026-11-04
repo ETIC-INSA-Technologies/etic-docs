@@ -486,7 +486,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
 )
 
 #: Services externes nommés dans une indisponibilité (`details.service` des erreurs `502`,
-#: `integrations/base.py` et `auth/etic_members.py`). L'annuaire est celui d'ETIC Members.
+#: `integrations/base.py` et `etic_auth`). L'annuaire est celui d'ETIC Members.
 SERVICES_EXTERNES: Final[Mapping[str, str]] = MappingProxyType(
     {
         "hubspot": "HubSpot",

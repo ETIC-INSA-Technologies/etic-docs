@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 import {
   abandonnerPhasage,
   appliquerPhasage,
@@ -75,7 +75,7 @@ export function intervalleInterrogation(
  *     précédent affiché et ne clignote pas (`isPending`, jamais `isFetching`).
  */
 export function useEtatPhasage(etudeId: string) {
-  return useQuery<EtatPhasage, ApiError>({
+  return useQuery<EtatPhasage, ErreurApi>({
     queryKey: clesPhasage.etat(etudeId),
     queryFn: ({ signal }) => getEtatPhasage(etudeId, signal),
     enabled: etudeId !== "",
@@ -102,7 +102,7 @@ function useActionPhasage<T>(
   resynchronise = true,
 ) {
   const queryClient = useQueryClient();
-  return useMutation<AnalysePhasage, ApiError, T>({
+  return useMutation<AnalysePhasage, ErreurApi, T>({
     mutationFn: action,
     onSettled: () => {
       invaliderCles(queryClient, clesPhasage.etat(etudeId));
@@ -166,7 +166,7 @@ export function useAbandonnerPhasage(etudeId: string) {
  * seconde tentative à préparer — l'utilisateur en redemande un depuis la carte.
  */
 export function useDeposerAvecJeton() {
-  return useMutation<AnalysePhasage, ApiError, FormData>({ mutationFn: deposerAvecJeton });
+  return useMutation<AnalysePhasage, ErreurApi, FormData>({ mutationFn: deposerAvecJeton });
 }
 
 /**
@@ -175,7 +175,7 @@ export function useDeposerAvecJeton() {
  * le restera, et l'écran propose de réessayer.
  */
 export function useContexteDepot(jeton: string) {
-  return useQuery<ContexteDepot, ApiError>({
+  return useQuery<ContexteDepot, ErreurApi>({
     // Le jeton dans la clé : un autre lien, une autre étude, jamais le contexte en cache.
     queryKey: ["phasage", "depot-contexte", jeton],
     queryFn: ({ signal }) => lireContexteDepot(jeton, signal),

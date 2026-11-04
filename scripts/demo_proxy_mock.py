@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Proxy d'en-têtes de la démo locale d'ETIC Docs (`scripts/demo-locale.sh`).
+"""Proxy d'en-têtes de la carte locale d'ETIC Docs (`backend/scripts/carte_locale.py`).
 
-En `AUTH_MODE=mock`, l'API lit l'identité dans des en-têtes `X-Mock-*`
-(`backend/app/auth/deps.py`) que le navigateur n'envoie pas. Ce proxy s'intercale
-entre Vite et l'API et les ajoute à chaque requête : un membre de démo porteur des
-trois droits d'ETIC Docs (`eticdocs.manage`, `write`, `read`).
+En `AUTH_MODE=mock`, l'API lit les droits d'une requête de carte dans des en-têtes `X-Mock-*`
+(`backend/app/auth/deps.py`) que HubSpot n'envoie pas. Ce proxy s'intercale devant l'API et
+les ajoute à chaque requête : un membre de démo porteur des trois droits d'ETIC Docs
+(`eticdocs.manage`, `write`, `read`). L'admin, elle, n'en a pas besoin : elle se connecte au
+faux ETIC Members (`scripts/faux_etic_members.py`).
 
 Usage : python scripts/demo_proxy_mock.py [--port 8012] [--amont 127.0.0.1:8011]
 

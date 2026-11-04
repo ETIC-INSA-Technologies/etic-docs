@@ -17,13 +17,15 @@ Aucune requête ne porte les deux. Faire dépendre le liage d'un cookie sur une 
    et renvoie le lien qui le porte avec son refus `account_link_required` (`auth/deps.py`).
    C'est la signature, et elle seule, qui fixe le `hubspot_user_id`. Une ligne `jetons_liage`
    l'enregistre, avec l'e-mail HubSpot de la même requête ; le lien ne porte qu'un jeton aléatoire ;
-2. le jeton voyage dans l'URL de connexion que l'utilisateur ouvre dans un onglet ;
-3. `/api/v1/auth/login` le vérifie et **réclame** sa ligne — usage unique, garanti par la
-   base — puis dépose la seule référence de cette ligne dans la session du navigateur, où le
-   SSO va justement établir l'identité du membre ;
-4. `/api/v1/auth/callback` ouvre la session et affiche une **page de confirmation** : identité
-   HubSpot à lier (e-mail et identifiant, relus dans la ligne), compte ETIC Members connecté,
-   boutons « Lier » et « Annuler » ;
+2. le jeton voyage dans l'URL de liage (`/api/v1/auth/liage?jeton=…`) que l'utilisateur ouvre
+   dans un onglet ;
+3. cette route le vérifie et **réclame** sa ligne — usage unique, garanti par la base — puis
+   dépose la seule référence de cette ligne dans le cookie de session du navigateur, et renvoie
+   vers la connexion (`/api/v1/auth/login?suivant=/api/v1/auth/liage/confirmation`), où le SSO
+   va justement établir l'identité du membre ;
+4. au retour du SSO, `/api/v1/auth/liage/confirmation` affiche une **page de confirmation** :
+   identité HubSpot à lier (e-mail et identifiant, relus dans la ligne), compte ETIC Members
+   connecté, boutons « Lier » et « Annuler » ;
 5. seul `POST /api/v1/auth/liage/confirmer` écrit la liaison (et l'inscrit chez ETIC Members).
    La ligne est supprimée à ce moment-là, comme à l'annulation ou à l'abandon.
 
@@ -51,17 +53,22 @@ dont seule l'empreinte est en base, et sa durée de vie est courte : le temps d'
 l'onglet, pas une session.
 
 **Il voyage en query string**, et non dans un fragment comme le jeton de dépôt : il est lu par
-le backend (`/api/v1/auth/login`), à qui un fragment n'arriverait jamais. Les journaux du
+le backend (`/api/v1/auth/liage`), à qui un fragment n'arriverait jamais. Les journaux du
 backend masquent les valeurs de query string (`core/logging.py`), et le jeton est réclamé dès
 cette première requête : relu dans un journal d'accès, il ne sert plus.
 """
 
 from __future__ import annotations
 
+import secrets
+import time
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Any, Final
+from urllib.parse import urlencode
 
+from etic_auth.session import DUREE_FLUX_SSO
 from sqlalchemy import delete, select
+from starlette.requests import Request
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
@@ -70,12 +77,30 @@ from app.models.jeton_liage import JetonLiage
 
 from . import jeton_usage_unique
 from .jeton_usage_unique import JetonUsageUnique
-from .session import DUREE_LIAGE_EN_ATTENTE_SECONDES
 
-#: Durée de vie du jeton : le temps d'ouvrir l'onglet — il est réclamé dès `/auth/login`,
-#: avant le SSO. Au-delà, l'utilisateur relance le liage depuis la carte, qui en émet un
-#: nouveau à chaque demande.
+#: Durée de vie du jeton : le temps d'ouvrir l'onglet — il est réclamé dès
+#: `/api/v1/auth/liage`, avant le SSO. Au-delà, l'utilisateur relance le liage depuis la carte,
+#: qui en émet un nouveau à chaque demande.
 DUREE_JETON_SECONDES: Final = 5 * 60
+
+#: Durée de vie d'un liage en attente dans le cookie : l'aller-retour SSO (celle du `state`
+#: d'`etic_auth`, 10 min) puis la lecture de la page de confirmation. Au-delà, il est ignoré et
+#: l'utilisateur relance le liage depuis la carte.
+DUREE_LIAGE_EN_ATTENTE_SECONDES: Final = int(DUREE_FLUX_SSO.total_seconds())
+
+#: Chemins du liage (`api/v1/auth.py`) : entrée depuis la carte, puis page de confirmation, où
+#: la connexion renvoie (`suivant`).
+CHEMIN_LIAGE: Final = "/api/v1/auth/liage"
+CHEMIN_CONFIRMATION: Final = "/api/v1/auth/liage/confirmation"
+
+#: Clé du cookie de session qui porte le liage en attente : référence de la ligne
+#: `jetons_liage` réclamée, horodatage, jeton de confirmation — **jamais** l'identité HubSpot ni
+#: son e-mail, qui restent en base. Le cookie est celui d'`etic_auth`, signé et non chiffré ; la
+#: bibliothèque n'y emploie que ses propres clés (`session_id`, `sso_*`).
+CLE_LIAGE: Final = "liage_carte"
+
+#: Entropie du jeton de confirmation du liage (anti-CSRF du formulaire « Lier »).
+OCTETS_CONFIRMATION_LIAGE: Final = 32
 
 #: Longueur maximale d'une adresse e-mail (RFC 5321). Au-delà, la valeur n'est pas une adresse :
 #: elle n'est pas gardée, et la page de confirmation affiche l'identifiant seul.
@@ -149,7 +174,7 @@ def clore(jeton_id: int) -> DemandeLiage | None:
     transaction : un liage refusé ensuite (conflit d'association) reste consommé, et l'e-mail
     effacé. Deux clôtures concurrentes se départagent sur le `DELETE` : une seule le voit
     supprimer la ligne, et elle seule reçoit la demande. Une ligne jamais réclamée
-    (`consomme_at IS NULL`) n'est pas touchée : seul son jeton, présenté à `/auth/login`, la
+    (`consomme_at IS NULL`) n'est pas touchée : seul son jeton, présenté à `/auth/liage`, la
     fait entrer dans ce cycle.
     """
     with SessionLocal.begin() as db:
@@ -168,10 +193,96 @@ def clore(jeton_id: int) -> DemandeLiage | None:
 
 
 def url_liage(jeton: str) -> str:
-    """URL de connexion à ouvrir dans un onglet, jeton compris.
+    """URL de liage à ouvrir dans un onglet, jeton compris.
 
     Construite depuis `ADMIN_BASE_URL` : la carte ne concatène aucune URL d'authentification
-    elle-même (`hubspot-card/src/app/cards/config.ts` ne connaît que l'entrée `/auth/login`).
+    elle-même (`hubspot-card/src/app/cards/config.ts`).
     """
     base = str(get_settings().ADMIN_BASE_URL).rstrip("/")
-    return f"{base}/api/v1/auth/login?liage={jeton}"
+    return f"{base}{CHEMIN_LIAGE}?{urlencode({'jeton': jeton})}"
+
+
+# --------------------------------------------------------------------------------------
+# Liage en attente, dans le cookie de session du navigateur
+# --------------------------------------------------------------------------------------
+
+
+def memoriser(request: Request, jeton_id: int) -> None:
+    """Dépose la référence du liage réclamé dans le cookie, le temps du SSO.
+
+    Écrase une tentative précédente : un seul liage est en cours à la fois dans un navigateur
+    donné — l'appelant a déjà clos la précédente (`services/liaisons_compte.abandonner_liage`).
+    """
+    request.session[CLE_LIAGE] = {"jeton_id": jeton_id, "debut": int(time.time())}
+
+
+def oublier(request: Request) -> int | None:
+    """Retire le liage en cours du cookie ; rend la référence de sa ligne, s'il y en avait une.
+
+    Le cookie seulement : la ligne `jetons_liage` — et l'e-mail qu'elle garde — se supprime
+    par `services/liaisons_compte.abandonner_liage`, que les routes appellent.
+    """
+    liage = request.session.pop(CLE_LIAGE, None)
+    jeton_id = liage.get("jeton_id") if isinstance(liage, dict) else None
+    return jeton_id if isinstance(jeton_id, int) and not isinstance(jeton_id, bool) else None
+
+
+def _en_attente(request: Request) -> dict[str, Any] | None:
+    """Liage en cours, s'il est bien formé et non échu ; sinon retiré, et `None`."""
+    liage = request.session.get(CLE_LIAGE)
+    if (
+        not isinstance(liage, dict)
+        or not isinstance(liage.get("jeton_id"), int)
+        or not isinstance(liage.get("debut"), int)
+        or not 0 <= time.time() - liage["debut"] <= DUREE_LIAGE_EN_ATTENTE_SECONDES
+    ):
+        request.session.pop(CLE_LIAGE, None)
+        return None
+    return liage
+
+
+def preparer_confirmation(request: Request) -> tuple[int, str] | None:
+    """`(jeton_id, jeton_de_confirmation)` du liage en cours, ou `None` s'il n'y en a pas ou
+    plus.
+
+    Le jeton de confirmation est l'anti-CSRF du formulaire « Lier » : aléatoire, mémorisé dans
+    le cookie, vérifié en temps constant (`confirmer`). Il s'ajoute à `SameSite=Lax` et au
+    contrôle d'origine des écritures, qui empêchent déjà un formulaire d'un autre site
+    d'emporter le cookie.
+    """
+    liage = _en_attente(request)
+    if liage is None:
+        return None
+    jeton = secrets.token_urlsafe(OCTETS_CONFIRMATION_LIAGE)
+    request.session[CLE_LIAGE] = {**liage, "confirmation": jeton, "confirme": False}
+    return int(liage["jeton_id"]), jeton
+
+
+def confirmer(request: Request, jeton: str | None) -> bool:
+    """Enregistre la confirmation explicite du liage en cours ; `False` si elle est invalide.
+
+    Un jeton absent, faux ou présenté sans page de confirmation préalable doit **abandonner**
+    le liage — il ne se retente pas avec un autre jeton : c'est à l'appelant de le faire,
+    ligne comprise (`services/liaisons_compte.confirmer_liage`).
+    """
+    liage = _en_attente(request)
+    attendu = liage.get("confirmation") if liage else None
+    if not liage or not attendu or not jeton or not secrets.compare_digest(str(attendu), jeton):
+        return False
+    request.session[CLE_LIAGE] = {**liage, "confirme": True}
+    return True
+
+
+def consommer_confirme(request: Request) -> int | None:
+    """Retire du cookie et rend la référence d'un liage **confirmé**, ou `None`.
+
+    **Usage unique** : la clé est retirée que le liage aboutisse ou non. Un liage non confirmé
+    (`confirmer`) ne rend rien : aucune liaison ne s'écrit sans le « Lier » explicite de la
+    page de confirmation. Un échec (conflit d'association) se rejoue depuis la carte, qui
+    émettra un nouveau jeton.
+    """
+    liage = _en_attente(request)
+    oublier(request)
+    if liage is None or liage.get("confirme") is not True:
+        return None
+    return int(liage["jeton_id"])

@@ -1,4 +1,5 @@
-"""Contrôle d'origine des écritures authentifiées par cookie (audit S3) — `auth/origine.py`.
+"""Contrôle d'origine des écritures authentifiées par cookie (audit S3) — posé par `etic_auth`
+et réglé par `auth/sso.py` (origines, chemins exemptés, nom du cookie).
 
 `SameSite=Lax` laisse partir le cookie depuis tout sous-domaine d'`etic-insa.com`, et un
 `multipart/form-data` n'a pas de preflight : une page same-site pouvait déposer un fichier au
@@ -10,13 +11,15 @@ from __future__ import annotations
 
 import pytest
 
+from app.auth.sso import NOM_COOKIE_HTTP
 from app.core.errors import CODE_FORBIDDEN
 from tests.aides import erreur
 
 #: Route d'écriture authentifiée par le cookie — celle que l'audit prend en exemple.
 CHEMIN_DEPOT_ADMIN = "/api/v1/phasage"
 
-COOKIE = {"Cookie": "eticdocs_session=valeur-quelconque"}
+#: Le cookie de la suite (sans HTTPS) : c'est sa présence que le contrôle regarde.
+COOKIE = {"Cookie": f"{NOM_COOKIE_HTTP}=valeur-quelconque"}
 
 
 def _refusee(reponse) -> bool:
