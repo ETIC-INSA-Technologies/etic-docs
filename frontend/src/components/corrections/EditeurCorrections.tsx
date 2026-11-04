@@ -19,8 +19,10 @@ import {
   type LivrableServi,
   type PhaseSaisie,
   type PhaseServie,
+  type PrixJehCorrigeable,
   type StatutPhase,
 } from "../../lib/corrections";
+import { formaterEuros } from "../../lib/format";
 import { libelleContact } from "../../lib/intervenants";
 import type { CorrectionsEcriture, OptionPhase } from "../../types/api";
 import { Button } from "../Button";
@@ -59,6 +61,7 @@ export function EditeurCorrections({
   intervenants,
   repartitionStricte,
   phasesModulables = false,
+  prixJeh = null,
   avertissement,
   libelleEnregistrer,
   occupe,
@@ -76,6 +79,9 @@ export function EditeurCorrections({
   repartitionStricte: boolean;
   /** Les phases s'ajoutent et se retirent (l'aperçu d'une analyse) ; sinon, à leur place. */
   phasesModulables?: boolean;
+  /** Le prix du JEH se corrige (l'aperçu d'une analyse, PHA-04) : prix par défaut et phases qui
+   *  le reçoivent. Absent : pas de champ de prix. */
+  prixJeh?: PrixJehCorrigeable | null;
   /** L'avertissement bref qui précède l'écriture. */
   avertissement: ReactNode;
   libelleEnregistrer: string;
@@ -85,7 +91,7 @@ export function EditeurCorrections({
   onAnnuler: () => void;
 }) {
   const [depart] = useState(() =>
-    saisiesInitiales(phases, livrables, elementsClient, intervenants, phasesModulables),
+    saisiesInitiales(phases, livrables, elementsClient, intervenants, phasesModulables, prixJeh),
   );
   const [saisiePhases, setSaisiePhases] = useState<PhaseSaisie[] | null>(depart.phases);
   const [saisieLivrables, setSaisieLivrables] = useState<LivrableSaisi[] | null>(
@@ -154,6 +160,7 @@ export function EditeurCorrections({
               key={phase.cle}
               phase={phase}
               intervenants={intervenants}
+              defautPrix={prixJeh?.defaut ?? null}
               occupe={occupe}
               onModifier={(champs) => modifierPhase(rang, champs)}
               // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
@@ -168,7 +175,9 @@ export function EditeurCorrections({
               disabled={occupe}
               onClick={() =>
                 setSaisiePhases((avant) =>
-                  avant === null ? avant : [...avant, nouvellePhase(avant.length + 1, intervenants)],
+                  avant === null
+                    ? avant
+                    : [...avant, nouvellePhase(avant.length + 1, intervenants, prixJeh)],
                 )
               }
             >
@@ -285,12 +294,15 @@ export function EditeurCorrections({
 function EditeurPhase({
   phase,
   intervenants,
+  defautPrix,
   occupe,
   onModifier,
   onRetirer,
 }: {
   phase: PhaseSaisie;
   intervenants: readonly string[];
+  /** Le prix du JEH par défaut, montré dans un champ de prix vide. */
+  defautPrix: number | null;
   occupe: boolean;
   onModifier: (champs: Partial<PhaseSaisie>) => void;
   /** Absent : la phase ne se retire pas. */
@@ -299,6 +311,7 @@ function EditeurPhase({
   const connus = useIntervenants();
   const erreurs = erreursPhase(phase);
   const reste = resteARepartir(phase, intervenants);
+  const prixJeh = phase.prixJeh;
 
   return (
     <div className="rounded-md border border-line px-3 py-3">
@@ -363,6 +376,26 @@ function EditeurPhase({
             />
           )}
         </Field>
+        {prixJeh !== null && (
+          <Field libelle="Prix du JEH (€)">
+            {(id) => (
+              <Input
+                id={id}
+                // Texte et non nombre : un nombre refusé par le navigateur (« 12,5 » selon la
+                // langue) arriverait vide, pris pour le prix par défaut sans un mot.
+                type="text"
+                inputMode="decimal"
+                className="text-right tabular-nums"
+                placeholder={
+                  defautPrix === null ? "Prix par défaut" : `Par défaut : ${formaterEuros(defautPrix)}`
+                }
+                value={prixJeh}
+                disabled={occupe}
+                onChange={(e) => onModifier({ prixJeh: e.target.value })}
+              />
+            )}
+          </Field>
+        )}
         <Field libelle="Semaine de début">
           {(id) => (
             <Input

@@ -30,6 +30,12 @@ import type {
   LivrableCorrige,
   PhaseCorrigee,
 } from "../types/api";
+import {
+  PRIX_JEH_MAXIMUM,
+  analyserNombre,
+  arrondiAuCentieme,
+  prixJehValide,
+} from "./parametres";
 
 /** Facturée (ordinaire), offerte (comptée, à 0 €) ou optionnelle (hors des totaux). */
 export type StatutPhase = "facturee" | "offerte" | "optionnelle";
@@ -52,9 +58,21 @@ export interface PhaseServie {
   offerte?: boolean;
   optionnelle?: boolean;
   nb_jeh: number;
+  /** Prix du JEH : servi par l'aperçu d'une analyse, pas par une demande de génération. */
+  prix_jeh?: number | null;
   semaine_debut?: number | null;
   semaine_fin?: number | null;
   intervenants?: readonly JehIntervenant[];
+}
+
+/**
+ * Le prix du JEH, quand l'éditeur le corrige (l'aperçu d'une analyse, PHA-04) : le prix par
+ * défaut des paramètres et les phases qui le reçoivent — leur champ part vide. `defaut` est
+ * `null` quand aucune phase ne le reçoit.
+ */
+export interface PrixJehCorrigeable {
+  defaut: number | null;
+  phases: readonly number[];
 }
 
 /** Un livrable servi à l'éditeur ; `id` absent d'un livrable qui n'en a pas encore. */
@@ -78,6 +96,12 @@ export interface PhaseSaisie {
   description: string;
   statut: StatutPhase;
   nbJeh: string;
+  /** Prix du JEH en euros ; `""` : le prix par défaut ; `null` : il ne se corrige pas ici
+   *  (une demande de génération), et n'est pas envoyé. */
+  prixJeh: string | null;
+  /** Le prix au départ de la saisie : tant qu'il n'a pas changé, il n'est pas envoyé et le
+   *  serveur garde le prix en place. */
+  prixJehDepart: string | null;
   semaineDebut: string;
   semaineFin: string;
   /** JEH saisis par intervenant, quand il y en a plusieurs à départager. */
@@ -153,9 +177,17 @@ function statutDe(phase: PhaseServie): StatutPhase {
   return phase.optionnelle ? "optionnelle" : "facturee";
 }
 
+/** Le prix servi d'une phase, `""` quand c'est le prix par défaut (le champ part vide),
+ *  `null` quand le prix ne se corrige pas. */
+function prixInitial(phase: PhaseServie, prix: PrixJehCorrigeable | null): string | null {
+  if (prix === null) return null;
+  return prix.phases.includes(phase.numero) ? "" : nombre(phase.prix_jeh);
+}
+
 export function phasesInitiales(
   phases: readonly PhaseServie[],
   intervenants: readonly string[],
+  prix: PrixJehCorrigeable | null = null,
 ): PhaseSaisie[] {
   return phases.map((phase) => {
     const servis = phase.intervenants ?? [];
@@ -164,6 +196,7 @@ export function phasesInitiales(
       const jeh = servis.find((entree) => entree.hubspot_contact_id === contact)?.nb_jeh ?? 0;
       repartition[contact] = jeh ? String(jeh) : "";
     }
+    const prixJeh = prixInitial(phase, prix);
     return {
       cle: `servie-${phase.numero}`,
       origine: phase.numero,
@@ -172,6 +205,8 @@ export function phasesInitiales(
       description: texte(phase.description),
       statut: statutDe(phase),
       nbJeh: String(phase.nb_jeh),
+      prixJeh,
+      prixJehDepart: prixJeh,
       semaineDebut: nombre(phase.semaine_debut),
       semaineFin: nombre(phase.semaine_fin),
       repartition,
@@ -182,7 +217,11 @@ export function phasesInitiales(
 let compteurNouveaux = 0;
 
 /** Une phase ajoutée, en dernier : facturée, sans origine — le serveur la crée. */
-export function nouvellePhase(numero: number, intervenants: readonly string[]): PhaseSaisie {
+export function nouvellePhase(
+  numero: number,
+  intervenants: readonly string[],
+  prix: PrixJehCorrigeable | null = null,
+): PhaseSaisie {
   compteurNouveaux += 1;
   return {
     cle: `nouvelle-${compteurNouveaux}`,
@@ -192,6 +231,8 @@ export function nouvellePhase(numero: number, intervenants: readonly string[]): 
     description: "",
     statut: "facturee",
     nbJeh: "",
+    prixJeh: prix === null ? null : "",
+    prixJehDepart: prix === null ? null : "",
     semaineDebut: "",
     semaineFin: "",
     repartition: Object.fromEntries(intervenants.map((contact) => [contact, ""])),
@@ -214,9 +255,10 @@ export function saisiesInitiales(
   elements: readonly ElementClientServi[] | null,
   intervenants: readonly string[],
   phasesModulables: boolean,
+  prix: PrixJehCorrigeable | null = null,
 ): Saisies {
   const saisies: Saisies = {
-    phases: phases === null ? null : phasesInitiales(phases, intervenants),
+    phases: phases === null ? null : phasesInitiales(phases, intervenants, prix),
     livrables: livrables === null ? null : livrablesInitiaux(livrables),
     elements: elements === null ? null : elementsClientInitiaux(elements),
   };
@@ -337,12 +379,25 @@ export function resteARepartir(phase: PhaseSaisie, intervenants: readonly string
   return null;
 }
 
+/** Un prix saisi : vide ou non corrigeable → `null` (le prix par défaut) ; sinon le nombre,
+ *  `NaN` s'il est illisible. */
+function prixSaisi(valeur: string | null): number | null {
+  if (valeur === null || valeur.trim() === "") return null;
+  return analyserNombre(valeur) ?? Number.NaN;
+}
+
 /** Ce qui empêche d'envoyer une phase — les règles du schéma, dites avant le serveur. */
 export function erreursPhase(phase: PhaseSaisie): string[] {
   const erreurs: string[] = [];
   if (phase.titre.trim() === "") erreurs.push("Le titre est obligatoire.");
   const jeh = entierSaisi(phase.nbJeh);
   if (jeh === null || Number.isNaN(jeh)) erreurs.push("Le nombre de JEH est un entier.");
+  const prix = prixSaisi(phase.prixJeh);
+  if (prix !== null && !prixJehValide(prix)) {
+    erreurs.push(
+      `Le prix du JEH va de plus de 0 à ${PRIX_JEH_MAXIMUM} € ; vide, c'est le prix par défaut.`,
+    );
+  }
   const debut = entierSaisi(phase.semaineDebut);
   const fin = entierSaisi(phase.semaineFin);
   if ((debut !== null && Number.isNaN(debut)) || (fin !== null && Number.isNaN(fin))) {
@@ -361,6 +416,12 @@ export function erreursPhase(phase: PhaseSaisie): string[] {
 
 export function erreursLivrable(livrable: LivrableSaisi | ElementClientSaisi): string[] {
   return livrable.nom.trim() === "" ? ["Le nom est obligatoire."] : [];
+}
+
+/** Le prix envoyé, au centime ; `null` : le prix par défaut des paramètres. */
+function prixCorrige(valeur: string | null): number | null {
+  const prix = prixSaisi(valeur);
+  return prix === null || Number.isNaN(prix) ? null : arrondiAuCentieme(prix);
 }
 
 /** La phase telle que le serveur l'attend : la répartition saisie, chaque intervenant cité,
@@ -382,6 +443,11 @@ export function phaseCorrigee(phase: PhaseSaisie, intervenants: readonly string[
     offerte: phase.statut === "offerte",
     optionnelle: phase.statut === "optionnelle",
     nb_jeh: entierSaisi(phase.nbJeh) ?? 0,
+    // Un prix inchangé n'est pas envoyé : omis, le serveur garde le prix en place ; `null`
+    // (champ vidé) demande le prix par défaut des paramètres.
+    ...(phase.prixJeh === null || phase.prixJeh.trim() === phase.prixJehDepart
+      ? {}
+      : { prix_jeh: prixCorrige(phase.prixJeh) }),
     semaine_debut: entierSaisi(phase.semaineDebut),
     semaine_fin: entierSaisi(phase.semaineFin),
     intervenants: repartition,

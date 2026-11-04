@@ -65,6 +65,11 @@ export function CorrectionApercu({
           intervenants={intervenants}
           repartitionStricte
           phasesModulables
+          // Le prix du JEH se corrige ici seulement (PHA-04) : vide, le prix par défaut.
+          prixJeh={{
+            defaut: analyse.prix_jeh_defaut?.prix_jeh ?? null,
+            phases: analyse.prix_jeh_defaut?.phases ?? [],
+          }}
           avertissement="Rien n'est écrit au JSON d'étude avant la confirmation."
           libelleEnregistrer="Corriger l'aperçu"
           occupe={correction.isPending}

@@ -19,6 +19,7 @@ import { EtatCourant } from "./phasage/EtatCourant";
 import { FormulaireDepot } from "./phasage/FormulaireDepot";
 import { CorrectionApercu } from "./phasage/CorrectionApercu";
 import { FormulaireContexte } from "./phasage/FormulaireContexte";
+import { ConfirmationEnLigne } from "./phasage/ConfirmationEnLigne";
 import { IssuesAttente } from "./phasage/IssuesAttente";
 
 /**
@@ -291,25 +292,17 @@ function Abandon({ etudeId, enCours }: { etudeId: string; enCours: boolean }) {
   return (
     <div className="border-t border-line pt-3">
       {demande ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="max-w-prose text-sm text-ink">
-            Abandonner cette analyse ? Rien ne sera écrit dans le JSON d'étude.
-            {enCours
-              ? " L'analyse est encore en cours : si elle aboutit malgré tout, son résultat ne sera pas retenu."
-              : ""}
-          </p>
-          <Button
-            taille="sm"
-            variante="secondaire"
-            occupe={abandon.isPending}
-            onClick={() => abandon.mutate(undefined, { onSuccess: () => setDemande(false) })}
-          >
-            Oui, abandonner
-          </Button>
-          <Button taille="sm" variante="discret" onClick={() => setDemande(false)}>
-            Revenir
-          </Button>
-        </div>
+        <ConfirmationEnLigne
+          libelleConfirmer="Oui, abandonner"
+          occupe={abandon.isPending}
+          onConfirmer={() => abandon.mutate(undefined, { onSuccess: () => setDemande(false) })}
+          onRevenir={() => setDemande(false)}
+        >
+          Abandonner cette analyse ? Rien ne sera écrit dans le JSON d'étude.
+          {enCours
+            ? " L'analyse est encore en cours : si elle aboutit malgré tout, son résultat ne sera pas retenu."
+            : ""}
+        </ConfirmationEnLigne>
       ) : (
         <Button taille="sm" variante="discret" onClick={() => setDemande(true)}>
           Abandonner l'analyse

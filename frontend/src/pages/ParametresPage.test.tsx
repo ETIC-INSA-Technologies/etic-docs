@@ -5,8 +5,8 @@
  * backend était réel et testé ; l'écran, lui, ne l'était pas — et c'est lui que
  * le critère désigne.
  */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ParametresPage } from "./ParametresPage";
 import {
   MEMBRE_MANAGE,
@@ -844,5 +844,57 @@ describe("adresse de signature du président (SIG-02)", () => {
       cle: "signature.adresse_president",
       valeur: { active: false, email: "signature@etic-insa.com" },
     });
+  });
+});
+
+describe("navigation retenue tant qu'un réglage n'est pas enregistré", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("retient la navigation d'un réglage modifié, puis la relâche une fois enregistré", async () => {
+    const confirmer = vi.spyOn(globalThis, "confirm").mockReturnValue(false);
+    const { ecritures } = simulerReglages([]);
+    const { router } = rendrePage(<ParametresPage />, "/parametres");
+
+    const prix = (await screen.findByLabelText("Prix du JEH")) as HTMLInputElement;
+    expect(confirmer).not.toHaveBeenCalled();
+
+    fireEvent.change(prix, { target: { value: "412,5" } });
+    await act(() => router.navigate("/ailleurs"));
+    expect(confirmer).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe("/parametres");
+
+    // Fermer l'onglet ou recharger : le navigateur demande aussi.
+    const fermeture = new Event("beforeunload", { cancelable: true });
+    globalThis.dispatchEvent(fermeture);
+    expect(fermeture.defaultPrevented).toBe(true);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enregistrer le prix du JEH par défaut" }),
+    );
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    // Enregistré : plus rien à perdre.
+    await waitFor(() => {
+      const apres = new Event("beforeunload", { cancelable: true });
+      globalThis.dispatchEvent(apres);
+      expect(apres.defaultPrevented).toBe(false);
+    });
+    await act(() => router.navigate("/ailleurs"));
+    expect(confirmer).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe("/ailleurs");
+  });
+
+  it("laisse partir quand l'administrateur confirme, et retient une clé API saisie", async () => {
+    const confirmer = vi.spyOn(globalThis, "confirm").mockReturnValue(true);
+    simulerReglages([]);
+    const { router } = rendrePage(<ParametresPage />, "/parametres");
+
+    const cle = await screen.findByLabelText("Clé API");
+    fireEvent.change(cle, { target: { value: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" } });
+    await act(() => router.navigate("/ailleurs"));
+
+    expect(confirmer).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe("/ailleurs");
   });
 });

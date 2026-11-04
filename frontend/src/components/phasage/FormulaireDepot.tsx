@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { ACCEPT_PHASAGE, TAILLE_MAX_PHASAGE_LIBELLE } from "../../api/phasage";
 import { useFichierPhasage } from "../../hooks/useFichierPhasage";
 import { useDeposerPhasage } from "../../hooks/usePhasage";
@@ -6,6 +7,7 @@ import { Button } from "../Button";
 import { ChampFichier } from "../ChampFichier";
 import { ErrorState } from "../ErrorState";
 import { ChampContexte } from "./ChampContexte";
+import { ConfirmationEnLigne } from "./ConfirmationEnLigne";
 
 /**
  * Dépôt d'un PDF, avec ou sans reprise de zéro, et le contexte de l'étude — pré-rempli, commun
@@ -30,32 +32,49 @@ export function FormulaireDepot({
 }) {
   const depot = useDeposerPhasage(etudeId);
   const pdf = useFichierPhasage(contexte ?? "");
+  // Une reprise de zéro abandonne l'analyse ouverte : le PDF contrôlé attend sa confirmation.
+  // Figés pendant la question : le dépôt confirmé est bien celui qu'elle annonce.
+  const [aConfirmer, setAConfirmer] = useState<File | null>(null);
+  // Un fichier choisi pendant le contrôle du précédent rend ce contrôle caduc.
+  const choix = useRef(0);
 
-  async function envoyer() {
+  async function lancer() {
+    const choixControle = choix.current;
     const fichier = await pdf.controler();
-    if (!fichier) return;
+    if (!fichier || choixControle !== choix.current) return;
+    if (reprise) setAConfirmer(fichier);
+    else deposer(fichier);
+  }
+
+  function deposer(fichier: File) {
     const formulaire = new FormData();
     formulaire.append("fichier", fichier);
     formulaire.append("etude_id", etudeId);
     if (reprise) formulaire.append("reprise", "true");
     pdf.joindreContexte(formulaire);
-    depot.mutate(formulaire, { onSuccess: pdf.vider });
+    depot.mutate(formulaire, { onSuccess: pdf.vider, onSettled: () => setAConfirmer(null) });
   }
+
+  function choisir(fichier: File | null) {
+    choix.current += 1;
+    pdf.choisir(fichier);
+  }
+  const fige = depot.isPending || aConfirmer !== null;
 
   return (
     <div className="space-y-2">
       <ChampFichier
         libelle={`Phasage technique (PDF, ${TAILLE_MAX_PHASAGE_LIBELLE} au plus)`}
         accept={ACCEPT_PHASAGE}
-        desactive={depot.isPending}
-        onChoisir={pdf.choisir}
+        desactive={fige}
+        onChoisir={choisir}
       />
       <ChampContexte
         libelle="Contexte de l'étude (facultatif)"
         valeur={pdf.contexte}
         onChange={pdf.setContexte}
         exemple={EXEMPLE_CONTEXTE_DEPOT}
-        desactive={depot.isPending}
+        desactive={fige}
       />
 
       {pdf.refus && (
@@ -65,15 +84,27 @@ export function FormulaireDepot({
       )}
       {depot.error ? <ErrorState erreur={depot.error} compact /> : null}
 
-      <Button
-        variante="primaire"
-        taille="sm"
-        disabled={pdf.fichier === null}
-        occupe={depot.isPending}
-        onClick={() => void envoyer()}
-      >
-        {libelleBouton}
-      </Button>
+      {aConfirmer ? (
+        <ConfirmationEnLigne
+          libelleConfirmer="Oui, abandonner"
+          occupe={depot.isPending}
+          onConfirmer={() => deposer(aConfirmer)}
+          onRevenir={() => setAConfirmer(null)}
+        >
+          Abandonner l'analyse ouverte et en lancer une nouvelle sur ce PDF ? Rien ne sera écrit
+          dans le JSON d'étude.
+        </ConfirmationEnLigne>
+      ) : (
+        <Button
+          variante="primaire"
+          taille="sm"
+          disabled={pdf.fichier === null}
+          occupe={depot.isPending}
+          onClick={() => void lancer()}
+        >
+          {libelleBouton}
+        </Button>
+      )}
     </div>
   );
 }

@@ -430,6 +430,7 @@ describe("phasage d'une étude", () => {
       target: { files: [pdf("phasage-corrige.pdf")] },
     });
     fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Oui, abandonner" }));
     await waitFor(() => expect(actions).toHaveLength(3));
     const corps = actions[2]?.corps as FormData;
     expect(corps.get("reprise")).toBe("true");
@@ -956,5 +957,93 @@ describe("phasage d'une étude", () => {
     fireEvent.click(screen.getByRole("button", { name: "Oui, abandonner" }));
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]?.url).toContain("/phasage/42/abandonner");
+  });
+
+  it("confirme en deux temps « Abandonner et repartir de ce PDF » avant d'abandonner", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "incomplete",
+          etat_libelle: "Informations manquantes",
+          issues: ["reverifier", "completer"],
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Sortir de l'attente");
+    fireEvent.change(screen.getByLabelText(/Phasage technique/), {
+      target: { files: [pdf("phasage-corrige.pdf")] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
+    // Premier temps, une fois le PDF contrôlé : la question, aucun appel.
+    expect(
+      await screen.findByText(/Abandonner l'analyse ouverte et en lancer une nouvelle/),
+    ).toBeTruthy();
+    expect(actions).toHaveLength(0);
+
+    // « Revenir » rend le bouton, toujours sans appel.
+    fireEvent.click(screen.getByRole("button", { name: "Revenir" }));
+    expect(actions).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Oui, abandonner" }));
+    await waitFor(() => expect(actions).toHaveLength(1));
+    const corps = actions[0]?.corps as FormData;
+    expect(corps.get("reprise")).toBe("true");
+    expect((corps.get("fichier") as File).name).toBe("phasage-corrige.pdf");
+  });
+
+  it("corrige le prix du JEH de chaque phase, au centime, sur l'aperçu d'une analyse", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          apercu: {
+            json_etude: {
+              ...APERCU.json_etude,
+              phases: [
+                ...APERCU.json_etude.phases,
+                { ...APERCU.json_etude.phases[0]!, numero: 2, titre: "Recette", prix_jeh: 450 },
+              ],
+            },
+          },
+          // La phase 2 a reçu le prix par défaut : son champ part vide.
+          prix_jeh_defaut: { prix_jeh: 450, phases: [2], message: "Prix par défaut appliqué." },
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Cadrage et maquettes");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Corriger les phases, les livrables et les éléments client",
+      }),
+    );
+    const prix = screen.getAllByLabelText("Prix du JEH (€)") as HTMLInputElement[];
+    expect(prix.map((champ) => champ.value)).toEqual(["450", ""]);
+    expect(prix[1]?.placeholder).toContain("Par défaut");
+
+    const envoi = screen.getByRole("button", { name: "Corriger l'aperçu" });
+    fireEvent.change(prix[0]!, { target: { value: "0" } });
+    expect(screen.getByText(/de plus de 0 à 5000 €/)).toBeTruthy();
+    expect(envoi.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(prix[0]!, { target: { value: "5000.01" } });
+    expect(envoi.hasAttribute("disabled")).toBe(true);
+    // Une saisie illisible n'est pas prise pour un champ vide (le prix par défaut).
+    fireEvent.change(prix[0]!, { target: { value: "450 €x" } });
+    expect(envoi.hasAttribute("disabled")).toBe(true);
+
+    // La virgule décimale est lue.
+    fireEvent.change(prix[0]!, { target: { value: "412,5" } });
+    expect(envoi.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(envoi);
+    await waitFor(() => expect(actions).toHaveLength(1));
+    const corps = actions[0]?.corps as { phases: { prix_jeh?: number | null }[] };
+    // Seul le prix modifié part ; omis, celui de la phase 2 reste le prix en place.
+    expect(corps.phases[0]?.prix_jeh).toBe(412.5);
+    expect(corps.phases[1]).not.toHaveProperty("prix_jeh");
   });
 });

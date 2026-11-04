@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ApiError } from "../api/client";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
@@ -10,6 +10,8 @@ import { Field, Input, Select } from "../components/Field";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Table, Td, Th, Tr } from "../components/Table";
+import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
+import { SaisiesContext, useSaisieSignalee, useSaisies } from "../hooks/useSaisies";
 import {
   useCreerParametre,
   useEnregistrerParametre,
@@ -57,6 +59,12 @@ import {
 } from "../lib/parametres";
 import type { Parametre } from "../types/api";
 
+/** Chaque réglage dit à la page s'il porte une saisie non enregistrée : la page retient alors
+ *  la navigation. */
+function useSignalerModification(modifie: boolean) {
+  useSaisieSignalee(useId(), modifie);
+}
+
 /**
  * ADM-04 — Paramètres applicatifs persistés, page volontairement extensible.
  *
@@ -78,13 +86,19 @@ import type { Parametre } from "../types/api";
 export function ParametresPage() {
   const parametres = useParametres();
   const [creationOuverte, setCreationOuverte] = useState(false);
+  const saisies = useSaisies();
+
+  useBlocageNavigation(
+    saisies.enCours,
+    "Un réglage a été modifié et n'est pas enregistré. Quitter cette page perdra la saisie.",
+  );
 
   const tous = parametres.data ?? [];
   const parCle = new Map(tous.map((parametre) => [parametre.cle, parametre]));
   const autres = tous.filter((parametre) => !CLES_REGLAGES.includes(parametre.cle));
 
   return (
-    <>
+    <SaisiesContext.Provider value={saisies.signaler}>
       <PageHeader
         titre="Paramètres généraux"
         description="Valeurs de configuration modifiables par un administrateur."
@@ -248,7 +262,7 @@ export function ParametresPage() {
           onFermer={() => setCreationOuverte(false)}
         />
       )}
-    </>
+    </SaisiesContext.Provider>
   );
 }
 
@@ -313,6 +327,7 @@ function ReglageNombre({
 
   const valeur = admis ? config.arrondir(nombre) : null;
   const modifie = valeur !== null && formeCanonique(valeur) !== formeCanonique(parametre?.valeur);
+  useSignalerModification(modifie || erreurLocale !== null);
 
   // Une valeur enregistrée inexploitable laisserait le champ vide : le dire,
   // plutôt que de faire croire à un réglage absent. Le serveur refuse cette
@@ -469,6 +484,7 @@ function ReglageCleApi({ parametre }: { parametre: Parametre | undefined }) {
     saisie !== "" && !cleApiValide(texte)
       ? "Cette clé semble incomplète : collez-la en entier, telle que le fournisseur l'a délivrée."
       : null;
+  useSignalerModification(saisie !== "");
 
   return (
     <div>
@@ -561,6 +577,7 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
     saisie !== "" &&
     erreurLocale === null &&
     formeCanonique(saisie) !== formeCanonique(parametre?.valeur);
+  useSignalerModification(modifie || erreurLocale !== null);
 
   // Comme pour un montant : une valeur enregistrée hors de l'API, ici inexploitable,
   // se dit plutôt que de laisser un champ vide passer pour un réglage absent.
@@ -656,6 +673,8 @@ function ReglageEffort({ parametre }: { parametre: Parametre | undefined }) {
     EFFORTS_IA.find((effort) => effort.valeur === parametre?.valeur)?.valeur ?? null;
   const [choix, setChoix] = useState(enregistre ?? EFFORT_IA_DEFAUT);
   const modifie = choix !== enregistre;
+  // Sans réglage, la liste montre le défaut présélectionné : ce n'est pas une saisie à perdre.
+  useSignalerModification(choix !== (enregistre ?? EFFORT_IA_DEFAUT));
 
   const indice =
     enregistre === null
@@ -719,6 +738,7 @@ function ReglageAdressePresident({ parametre }: { parametre: Parametre | undefin
   // Sans réglage, la case décochée sans adresse est l'état en vigueur : rien à enregistrer.
   const enVigueur = parametre?.valeur ?? { active: false, email: null };
   const modifie = erreurLocale === null && formeCanonique(valeur) !== formeCanonique(enVigueur);
+  useSignalerModification(modifie || erreurLocale !== null);
 
   // L'indice suit la case : le champ visible dit où partiront les demandes une fois enregistré.
   const indice =
@@ -828,6 +848,7 @@ function LigneParametre({ parametre }: { parametre: Parametre }) {
   // le serveur vient d'accepter.
   const modifie =
     erreurLocale !== null || formeCanonique(valeurAnalysee) !== formeCanonique(parametre.valeur);
+  useSignalerModification(modifie);
 
   return (
     <>
