@@ -382,6 +382,11 @@ PROPRIETE_RESPONSABLE_SUIVI: Final[str] = "responsable_ua"
 #: copiee dans le JSON d'etude.
 PROPRIETE_SLACK_INTERVENANT: Final[str] = "slack_intervenant_id"
 
+#: Propriete de transaction (texte) qui porte l'identifiant du **canal Slack d'etude**, ecrite
+#: par les automatisations de la Junior, jamais par ETIC Docs : lue a chaque notification de
+#: signature (INT-12), hors de la resynchronisation.
+PROPRIETE_SLACK_CANAL_ETUDE: Final[str] = "slack_canal_etude_id"
+
 #: Propriete **liste de choix** de la civilite d'un contact (« Civilite contact » sur le portail
 #: d'ETIC, options `M.` et `Mme.`) : celle que les balises `<personne>.civilite` impriment
 #: (decision du 2026-10-20). Pas `civilite`, un texte libre du portail, que rien ne lit.

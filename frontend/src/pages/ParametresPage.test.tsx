@@ -471,6 +471,63 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(ecritures[0]).toEqual({ cle: "delai_validite_proposition_jours", valeur: 45 });
   });
 
+  it("règle la validité et le rappel d'une demande de signature", async () => {
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const validite = (await screen.findByLabelText(
+      "Validité d'une demande de signature",
+    )) as HTMLInputElement;
+    const rappel = screen.getByLabelText("Rappel avant expiration") as HTMLInputElement;
+    expect(validite.placeholder).toBe("30");
+    expect(rappel.placeholder).toBe("5");
+
+    fireEvent.change(validite, { target: { value: "366" } });
+    expect(screen.getByText(/de 1 à 365/)).toBeDefined();
+    fireEvent.change(validite, { target: { value: "60" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enregistrer la validité d'une demande de signature" }),
+    );
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({ cle: "signature.validite_jours", valeur: 60 });
+
+    fireEvent.change(rappel, { target: { value: "31" } });
+    expect(screen.getByText(/de 1 à 30/)).toBeDefined();
+    fireEvent.change(rappel, { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer le rappel avant expiration" }));
+    await waitFor(() => expect(ecritures).toHaveLength(2));
+    expect(ecritures[1]).toEqual({ cle: "signature.rappel_expiration_jours", valeur: 7 });
+  });
+
+  it("règle le canal Slack des alertes, vide pour les couper", async () => {
+    const { ecritures } = simulerReglages([
+      { cle: "slack.canal_alertes", valeur: "C0123ABCD", updated_at: "2026-09-01T10:00:00Z" },
+    ]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const canal = (await screen.findByLabelText("Canal des alertes")) as HTMLInputElement;
+    expect(canal.value).toBe("C0123ABCD");
+    const enregistrer = screen.getByRole("button", {
+      name: "Enregistrer le canal des alertes",
+    }) as HTMLButtonElement;
+    expect(enregistrer.disabled).toBe(true);
+
+    fireEvent.change(canal, { target: { value: "#alertes" } });
+    expect(screen.getByText(/identifiant, comme C0123ABCD/)).toBeDefined();
+    expect(enregistrer.disabled).toBe(true);
+
+    fireEvent.change(canal, { target: { value: "  G0456EFGH " } });
+    fireEvent.click(enregistrer);
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({ cle: "slack.canal_alertes", valeur: "G0456EFGH" });
+
+    fireEvent.change(canal, { target: { value: "" } });
+    expect(enregistrer.disabled).toBe(false);
+    fireEvent.click(enregistrer);
+    await waitFor(() => expect(ecritures).toHaveLength(2));
+    expect(ecritures[1]).toEqual({ cle: "slack.canal_alertes", valeur: "" });
+  });
+
   it("règle le prix du JEH par défaut, en euros au centime (PHA-04)", async () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");

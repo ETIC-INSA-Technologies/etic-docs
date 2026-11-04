@@ -77,7 +77,12 @@ from pydantic import ValidationError
 
 from app.core.chronometrage import duree_ms
 from app.core.logging import get_correlation_id
-from app.integrations.base import IntegrationError, max_retries_externe
+from app.integrations.base import (
+    STATUTS_ACCES_REFUSE,
+    IntegrationError,
+    max_retries_externe,
+    signaler_acces_refuse,
+)
 from app.integrations.ia.base import (
     ECHEANCE_ANALYSE_SECONDES,
     MIME_PDF,
@@ -415,7 +420,15 @@ _ERREURS_SDK: Final = (
 
 
 def _panne_sdk(exc: BaseException, *, delai: str) -> IntegrationError:
-    """Traduction commune d'une exception de `_ERREURS_SDK` ; `delai` dit ce qui a expiré."""
+    """Traduction commune d'une exception de `_ERREURS_SDK` ; `delai` dit ce qui a expiré. Un
+    refus d'accès (clé refusée, droit manquant) est signalé aux observateurs (INT-13)."""
+    erreur = _traduire_sdk(exc, delai=delai)
+    if erreur.status in STATUTS_ACCES_REFUSE:
+        signaler_acces_refuse(erreur)
+    return erreur
+
+
+def _traduire_sdk(exc: BaseException, *, delai: str) -> IntegrationError:
     if isinstance(
         exc,
         (TimeoutError, _DelaiAvantReponseError, anthropic.APITimeoutError, httpx2.TimeoutException),

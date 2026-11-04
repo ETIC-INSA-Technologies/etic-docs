@@ -32,6 +32,14 @@ import {
   CLE_POURCENTAGE_FRAIS_GESTION,
   CLE_PRIX_JEH_DEFAUT,
   CLE_SIGNATURE_ADRESSE_PRESIDENT,
+  CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
+  CLE_SIGNATURE_VALIDITE_JOURS,
+  CLE_SLACK_CANAL_ALERTES,
+  SIGNATURE_RAPPEL_MAX_JOURS,
+  SIGNATURE_VALIDITE_MAX_JOURS,
+  canalSlackValide,
+  signatureRappelValide,
+  signatureValiditeValide,
   DELAI_VALIDITE_MAX_JOURS,
   PRIX_JEH_MAXIMUM,
   type AdressePresident,
@@ -202,10 +210,34 @@ export function ParametresPage() {
           <Card>
             <CardHeader
               titre="Signature électronique"
-              description="Le président signe en premier chaque document envoyé en signature."
+              description="Le président signe en premier chaque document envoyé en signature. Durée d'une demande et rappel avant son expiration."
+            />
+            <CardBody className="grid gap-4 sm:grid-cols-2">
+              <ReglageAdressePresident parametre={parCle.get(CLE_SIGNATURE_ADRESSE_PRESIDENT)} />
+              <ReglageNombre
+                cle={CLE_SIGNATURE_VALIDITE_JOURS}
+                libelle="Validité d'une demande de signature"
+                usuel={30}
+                parametre={parCle.get(CLE_SIGNATURE_VALIDITE_JOURS)}
+                config={REGLAGE_SIGNATURE_VALIDITE}
+              />
+              <ReglageNombre
+                cle={CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS}
+                libelle="Rappel avant expiration"
+                usuel={5}
+                parametre={parCle.get(CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS)}
+                config={REGLAGE_SIGNATURE_RAPPEL}
+              />
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              titre="Slack"
+              description="Canal où ETIC Docs signale les erreurs à corriger : accès refusé par un service, crédits de signature épuisés, dossier de signature bloqué, notification non postée. Vide : aucune alerte."
             />
             <CardBody>
-              <ReglageAdressePresident parametre={parCle.get(CLE_SIGNATURE_ADRESSE_PRESIDENT)} />
+              <ReglageCanalAlertes parametre={parCle.get(CLE_SLACK_CANAL_ALERTES)} />
             </CardBody>
           </Card>
 
@@ -463,6 +495,78 @@ const REGLAGE_DELAI_VALIDITE: ConfigNombre = {
   messageHorsBornes: `Le délai de validité est un nombre entier de jours, de 1 à ${DELAI_VALIDITE_MAX_JOURS}.`,
   libelleEnregistrer: () => "Enregistrer le délai de validité",
 };
+
+/** Durée pendant laquelle une demande de signature reste signable, en jours entiers. */
+const REGLAGE_SIGNATURE_VALIDITE: ConfigNombre = {
+  ...REGLAGE_DELAI_VALIDITE,
+  valide: signatureValiditeValide,
+  inexploitable: (valeur) => !(typeof valeur === "number" && signatureValiditeValide(valeur)),
+  messageNonNombre: `La validité est un nombre entier de jours, de 1 à ${SIGNATURE_VALIDITE_MAX_JOURS}.`,
+  messageHorsBornes: `La validité est un nombre entier de jours, de 1 à ${SIGNATURE_VALIDITE_MAX_JOURS}.`,
+  libelleEnregistrer: () => "Enregistrer la validité d'une demande de signature",
+};
+
+/** Nombre de jours avant l'échéance où un rappel est posté dans le canal Slack de l'étude. */
+const REGLAGE_SIGNATURE_RAPPEL: ConfigNombre = {
+  ...REGLAGE_DELAI_VALIDITE,
+  valide: signatureRappelValide,
+  inexploitable: (valeur) => !(typeof valeur === "number" && signatureRappelValide(valeur)),
+  messageNonNombre: `Le rappel se règle en nombre entier de jours, de 1 à ${SIGNATURE_RAPPEL_MAX_JOURS}.`,
+  messageHorsBornes: `Le rappel se règle en nombre entier de jours, de 1 à ${SIGNATURE_RAPPEL_MAX_JOURS}.`,
+  libelleEnregistrer: () => "Enregistrer le rappel avant expiration",
+};
+
+/**
+ * Canal Slack des alertes : identifiant de canal, ou vide pour couper les alertes
+ * (une clé ne se supprime pas : le vide est la valeur « désactivé »).
+ */
+function ReglageCanalAlertes({ parametre }: { parametre: Parametre | undefined }) {
+  const enregistrement = useEnregistrerParametre();
+  const enregistre = typeof parametre?.valeur === "string" ? parametre.valeur : "";
+  const [texte, setTexte] = useState(enregistre);
+
+  // Un identifiant Slack est en majuscules : collé en minuscules, il reste le même canal.
+  const saisie = texte.trim().toUpperCase();
+  const erreurLocale = canalSlackValide(saisie)
+    ? null
+    : "Un canal se désigne par son identifiant, comme C0123ABCD.";
+  const modifie = erreurLocale === null && saisie !== enregistre;
+
+  return (
+    <div>
+      <Field
+        libelle="Canal des alertes"
+        indice="L'identifiant se lit dans Slack, détails du canal, en bas (ID du canal)."
+      >
+        {(id) => (
+          <div className="flex items-center gap-2">
+            <Input
+              id={id}
+              value={texte}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="C0123ABCD"
+              aria-invalid={erreurLocale !== null || undefined}
+              className="min-w-0 flex-1 font-mono"
+              onChange={(e) => setTexte(e.target.value)}
+            />
+            <Button
+              taille="sm"
+              variante="primaire"
+              aria-label="Enregistrer le canal des alertes"
+              disabled={!modifie}
+              occupe={enregistrement.isPending}
+              onClick={() => enregistrement.mutate({ cle: CLE_SLACK_CANAL_ALERTES, valeur: saisie })}
+            >
+              Enregistrer
+            </Button>
+          </div>
+        )}
+      </Field>
+      <MessageReglage erreurLocale={erreurLocale} erreurServeur={enregistrement.error} />
+    </div>
+  );
+}
 
 /**
  * Clé API du fournisseur d'IA — **écriture seule** (NFR-02).

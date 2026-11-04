@@ -67,8 +67,10 @@ from app.core.constants import (
 )
 from app.integrations.base import (
     SERVICE_DRIVE,
+    STATUTS_ACCES_REFUSE,
     IntegrationError,
     max_retries_externe,
+    signaler_acces_refuse,
     timeout_externe,
 )
 
@@ -392,12 +394,16 @@ class ClientGoogle:
             return await boucle.run_in_executor(_executeur_google, contexte.run, fonction)
         except http_error as exc:  # googleapiclient.errors.HttpError
             status = getattr(getattr(exc, "resp", None), "status", None)
-            raise IntegrationError(
+            erreur = IntegrationError(
                 SERVICE_DRIVE,
                 f"http_{status}" if status else "http_error",
                 f"Échec Drive ({libelle}).",
                 status,
-            ) from exc
+            )
+            # Google rend aussi un quota dépassé en `403` : ce n'est pas un droit à corriger.
+            if status in STATUTS_ACCES_REFUSE and not _quota_depasse(exc):
+                signaler_acces_refuse(erreur)
+            raise erreur from exc
         except _erreurs_transport() as exc:
             # `httplib2.ServerNotFoundError` (échec DNS) et les erreurs de `google.auth`
             # (clé de service invalide, horloge décalée) ne dérivent ni d'`OSError` ni de
@@ -1071,6 +1077,31 @@ def reinitialiser_client_drive() -> None:
     """
     global _client_partage
     _client_partage = None
+
+
+#: Raisons structurées d'un `403` de Google qui disent un quota, pas un droit manquant.
+_RAISONS_QUOTA: Final[frozenset[str]] = frozenset(
+    {
+        "rateLimitExceeded",
+        "userRateLimitExceeded",
+        "dailyLimitExceeded",
+        "quotaExceeded",
+        "storageQuotaExceeded",
+        "sharingRateLimitExceeded",
+    }
+)
+
+
+def _quota_depasse(exc: Any) -> bool:
+    """Le refus de Google dit-il un quota ? Par ses raisons structurées (`error_details`), à
+    défaut par son message — « Rate Limit Exceeded », « Quota exceeded for … »."""
+    details = getattr(exc, "error_details", None)
+    if isinstance(details, list):
+        raisons = {d.get("reason") for d in details if isinstance(d, dict)}
+        if raisons & _RAISONS_QUOTA:
+            return True
+    texte = str(getattr(exc, "reason", "") or "").lower()
+    return "limit" in texte or "quota" in texte
 
 
 def _erreurs_transport() -> tuple[type[BaseException], ...]:

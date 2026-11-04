@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
-from app.core.horloge import maintenant
+from app.core.horloge import en_utc, maintenant
 from app.integrations import signature as integration_signature
 from app.integrations.base import IntegrationError
 from app.integrations.drive import FichierDrive, lien_fichier
@@ -38,7 +38,7 @@ from app.integrations.signature.base import (
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Document, DossierSignature, Parametre
-from app.services import audit, parametres, synchronisation_action
+from app.services import audit, notifications_slack, parametres, synchronisation_action
 from app.services.generation import export_pdf
 from app.services.signature import envoi, suivi
 from tests.aides import erreur, evenements_audit
@@ -557,10 +557,16 @@ def test_sig04_credits_insuffisants(
 
     monkeypatch.setattr(fournisseur_signature, "envoyer", sans_credit)
 
+    alertes: list[str] = []
+    monkeypatch.setattr(
+        notifications_slack, "alerter_credits_signature", lambda: alertes.append("credits")
+    )
+
     reponse = _envoyer(client, entetes_manage, document_genere("CE"))
 
     assert reponse.status_code == 409, reponse.text
     assert erreur(reponse)["details"]["raison"] == "credits_insuffisants"
+    assert alertes == ["credits"]  # INT-13
 
 
 def test_nfr06_un_echec_apres_l_appel_annule_la_demande(
@@ -967,8 +973,14 @@ def test_sig06_un_echec_quelconque_du_certificat_n_empeche_pas_la_cloture(
 
 
 def test_sig06_un_depot_en_panne_laisse_le_dossier_ouvert(
-    client, entetes_manage, db, pret, document_genere, fournisseur_signature
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, monkeypatch
 ) -> None:
+    bloques: list[int] = []
+    monkeypatch.setattr(
+        notifications_slack,
+        "alerter_dossier_bloque",
+        lambda dossier_id, _: bloques.append(dossier_id),
+    )
     document = document_genere("CE")
     dossier = _envoye(client, entetes_manage, db, document)
     fournisseur_signature.avancer(dossier.dossier_externe_id, StatutSignature.SIGNE)
@@ -979,6 +991,11 @@ def test_sig06_un_depot_en_panne_laisse_le_dossier_ouvert(
     db.refresh(document)
     assert document.statut == "envoye"
     assert _dossiers(db, document)[0].statut == "envoye"
+    # INT-13 : alerté au troisième échec d'affilée, pas sur une panne passagère.
+    assert bloques == []
+    for _ in range(suivi.ECHECS_AVANT_ALERTE - 1):
+        asyncio.run(suivi.balayer())
+    assert bloques == [dossier.id]
 
     pret.panne_depot = False
     asyncio.run(suivi.balayer())
@@ -1014,6 +1031,64 @@ def test_sig07_refus_expiration_annulation_rendent_le_brouillon(
     assert pret.deposes == []
     # SIG-07 : le document est à nouveau envoyable.
     assert _envoyer(client, entetes_manage, document).status_code == 200
+
+
+@pytest.fixture
+def notifications(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, StatutSignature]]:
+    """INT-12 : les étapes signalées à `notifications_slack` (testé dans
+    `test_notifications_slack.py`), dans l'ordre."""
+    signalees: list[tuple[int, StatutSignature]] = []
+
+    def signaler(dossier_id: int, statut: StatutSignature) -> None:
+        signalees.append((dossier_id, statut))
+
+    monkeypatch.setattr(notifications_slack, "signaler", signaler)
+    return signalees
+
+
+@pytest.mark.parametrize(
+    "issue",
+    [StatutSignature.SIGNE, StatutSignature.REFUSE, StatutSignature.EXPIRE, StatutSignature.ANNULE],
+)
+def test_int12_l_envoi_et_son_issue_sont_signales_une_fois(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, notifications, issue
+) -> None:
+    document = document_genere("CE")
+    dossier = _envoye(client, entetes_manage, db, document)
+    assert notifications == [(dossier.id, StatutSignature.ENVOYE)]
+
+    fournisseur_signature.avancer(dossier.dossier_externe_id, issue)
+    asyncio.run(suivi.balayer())
+    jeton = _jeton(fournisseur_signature, dossier)
+    assert client.get(f"/api/v1/signature/retour/{jeton}").text == "OK"
+
+    # Le rappel qui suit le balayage ne trouve plus rien à clore : rien de plus n'est signalé.
+    # `annule` l'est aussi, et `notifications_slack` l'écarte.
+    assert notifications == [(dossier.id, StatutSignature.ENVOYE), (dossier.id, issue)]
+
+
+def test_int12_une_annulation_par_un_membre_n_est_pas_signalee(
+    client, entetes_manage, db, pret, document_genere, notifications
+) -> None:
+    document = document_genere("CE")
+    dossier = _envoye(client, entetes_manage, db, document)
+
+    reponse = client.post(
+        f"/api/v1/documents/{document.id}/signature/annulation", headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert notifications == [(dossier.id, StatutSignature.ENVOYE)]
+
+
+def test_int12_un_envoi_refuse_n_est_pas_signale(
+    client, entetes_manage, db, pret, document_genere, notifications
+) -> None:
+    document = document_genere("CE")
+    _envoyer(client, entetes_manage, document)
+    assert _envoyer(client, entetes_manage, document).status_code == 409
+
+    assert len(notifications) == 1
 
 
 def test_sig08_annuler_un_dossier_deja_signe_applique_son_issue(
@@ -1301,14 +1376,12 @@ def test_sig05_le_balayage_clot_un_envoi_interrompu_jamais_parti(
     assert _envoyer(client, entetes_manage, document).status_code == 200
 
 
-def test_sig05_le_balayage_rattache_un_envoi_interrompu_retrouve(
-    client, entetes_manage, db, pret, document_genere, fournisseur_signature
-) -> None:
-    document = document_genere("CE")
-    dossier = _interrompu(db, document)
-    # La demande est bien partie chez le prestataire, sous la référence du dossier.
-    cree = asyncio.run(
-        fournisseur_signature.envoyer(
+def _parti_chez_le_prestataire(
+    fournisseur: FournisseurSignatureFactice, document: Document, dossier: DossierSignature
+) -> EtatSignature:
+    """La demande d'un envoi interrompu est bien partie, sous la référence du dossier."""
+    return asyncio.run(
+        fournisseur.envoyer(
             envoi.DemandeSignature(
                 document_id=str(document.id),
                 nom_document="CE",
@@ -1322,6 +1395,31 @@ def test_sig05_le_balayage_rattache_un_envoi_interrompu_retrouve(
         )
     )
 
+
+def test_int12_un_envoi_interrompu_retrouve_puis_annule_n_est_pas_signale(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, notifications
+) -> None:
+    document = document_genere("CE")
+    dossier = _interrompu(db, document)
+    _parti_chez_le_prestataire(fournisseur_signature, document, dossier)
+
+    reponse = client.post(
+        f"/api/v1/documents/{document.id}/signature/annulation", headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    (clos,) = _dossiers(db, document)
+    assert clos.statut == "annule"
+    assert notifications == []
+
+
+def test_sig05_le_balayage_rattache_un_envoi_interrompu_retrouve(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, notifications
+) -> None:
+    document = document_genere("CE")
+    dossier = _interrompu(db, document)
+    cree = _parti_chez_le_prestataire(fournisseur_signature, document, dossier)
+
     assert asyncio.run(suivi.balayer()) == 1
 
     (rattache,) = _dossiers(db, document)
@@ -1332,12 +1430,15 @@ def test_sig05_le_balayage_rattache_un_envoi_interrompu_retrouve(
     assert document.statut == "envoye"
     (evenement,) = evenements_audit(db, action=audit.ACTION_DOCUMENT_SIGNATURE_ENVOI)
     assert evenement.details["repris"] is True
+    # INT-12 : un envoi retrouvé se notifie comme un envoi.
+    assert notifications == [(dossier.id, StatutSignature.ENVOYE)]
 
     # Rattaché, il est suivi comme les autres.
     fournisseur_signature.avancer(cree.dossier_id, StatutSignature.SIGNE)
     asyncio.run(suivi.balayer())
     db.refresh(document)
     assert document.statut == "signe"
+    assert notifications[-1] == (dossier.id, StatutSignature.SIGNE)
 
 
 def test_sig08_annuler_un_envoi_interrompu_le_clot(
@@ -1427,6 +1528,108 @@ def test_sig08_la_relance_journalise_la_nouvelle_echeance(
     attendu = fournisseur_signature._dossiers[dossier.dossier_externe_id].expire_le
     (evenement,) = evenements_audit(db, action=audit.ACTION_DOCUMENT_SIGNATURE_RELANCE)
     assert evenement.details["expire_le"] == attendu.isoformat()
+
+
+@pytest.fixture
+def rappels(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """INT-12 : les rappels d'expiration signalés, avec l'app Slack configurée."""
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    get_settings.cache_clear()
+    signales: list[int] = []
+    monkeypatch.setattr(notifications_slack, "signaler_expiration_proche", signales.append)
+    return signales
+
+
+def _echeance_dans(db: Session, dossier: DossierSignature, jours: int) -> None:
+    dossier.expire_le = maintenant() + timedelta(days=jours)
+    db.commit()
+
+
+def test_int12_l_envoi_pose_l_echeance_du_prestataire(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature
+) -> None:
+    document = document_genere("CE")
+    dossier = _envoye(client, entetes_manage, db, document)
+
+    attendu = fournisseur_signature._dossiers[dossier.dossier_externe_id].expire_le
+    assert dossier.expire_le is not None
+    assert abs(en_utc(dossier.expire_le) - attendu) < timedelta(seconds=1)
+    assert dossier.rappel_expiration_le is None
+
+
+def test_int12_sans_echeance_du_prestataire_la_validite_reglee_compte(
+    db, fournisseur_signature
+) -> None:
+    db.add(Parametre(cle=parametres.CLE_SIGNATURE_VALIDITE_JOURS, valeur=10))
+    db.commit()
+    etat = EtatSignature(fournisseur="factice", dossier_id="X", statut=StatutSignature.ENVOYE)
+    depuis = datetime(2026, 11, 1, tzinfo=UTC)
+
+    assert suivi.echeance(db, etat, depuis=depuis) == datetime(2026, 11, 11, tzinfo=UTC)
+
+
+def test_int12_le_balayage_rappelle_une_fois_l_echeance_proche_et_la_relance_rearme(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, rappels
+) -> None:
+    document = document_genere("CE")
+    dossier = _envoye(client, entetes_manage, db, document)
+
+    asyncio.run(suivi.balayer())
+    assert rappels == []  # échéance à 30 jours, rappel à 5
+
+    _echeance_dans(db, dossier, 3)
+    asyncio.run(suivi.balayer())
+    asyncio.run(suivi.balayer())
+    assert rappels == [dossier.id]
+
+    reponse = client.post(
+        f"/api/v1/documents/{document.id}/signature/relance", headers=entetes_manage
+    )
+    assert reponse.status_code == 200, reponse.text
+    db.refresh(dossier)
+    assert dossier.rappel_expiration_le is None
+    assert en_utc(dossier.expire_le) > maintenant() + timedelta(days=25)
+
+    _echeance_dans(db, dossier, 2)
+    asyncio.run(suivi.balayer())
+    assert rappels == [dossier.id, dossier.id]
+
+
+def test_int12_le_rappel_reste_en_deca_de_la_validite(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, rappels
+) -> None:
+    """Rappel réglé à 5 jours pour une validité de 3 : il ne tombe pas dès l'envoi."""
+    db.add(Parametre(cle=parametres.CLE_SIGNATURE_VALIDITE_JOURS, valeur=3))
+    db.commit()
+    dossier = _envoye(client, entetes_manage, db, document_genere("CE"))
+
+    _echeance_dans(db, dossier, 3)
+    asyncio.run(suivi.balayer())
+    assert rappels == []
+
+    _echeance_dans(db, dossier, 1)
+    asyncio.run(suivi.balayer())
+    assert rappels == [dossier.id]
+
+
+def test_int12_ni_echeance_inconnue_ni_echeance_passee_ni_sans_slack(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, rappels, monkeypatch
+) -> None:
+    dossier = _envoye(client, entetes_manage, db, document_genere("CE"))
+
+    dossier.expire_le = None
+    db.commit()
+    asyncio.run(suivi.balayer())
+    _echeance_dans(db, dossier, -1)
+    asyncio.run(suivi.balayer())
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "")
+    get_settings.cache_clear()
+    _echeance_dans(db, dossier, 2)
+    asyncio.run(suivi.balayer())
+
+    assert rappels == []
+    db.refresh(dossier)
+    assert dossier.rappel_expiration_le is None
 
 
 def test_la_fabrique_est_le_point_de_remplacement(monkeypatch) -> None:

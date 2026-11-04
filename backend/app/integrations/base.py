@@ -28,6 +28,7 @@ import logging
 import os
 import ssl
 import time
+from collections.abc import Callable
 from typing import Any, Final
 
 import certifi
@@ -146,6 +147,35 @@ class IntegrationError(Exception):
         rendu avec un `200`) n'a rien créé. Une création non rejouée cherche alors son résultat
         avant de conclure."""
         return self.status is None or self.status >= 500
+
+
+#: Statuts d'un refus d'accès d'ETIC Docs lui-même : jeton invalide (`401`), droit manquant
+#: (`403`). Ni l'un ni l'autre ne passe en réessayant ; un administrateur corrige un réglage.
+STATUTS_ACCES_REFUSE: Final[frozenset[int]] = frozenset({401, 403})
+
+#: Qui veut savoir qu'un tiers refuse l'accès d'ETIC Docs : les alertes Slack (INT-13,
+#: `services/notifications_slack.py`), qui s'abonnent à leur import — `integrations` ne dépend
+#: pas des services (`ARCHITECTURE.md` §2).
+_observateurs_acces_refuse: list[Callable[[IntegrationError], None]] = []
+
+
+def observer_acces_refuse(observateur: Callable[[IntegrationError], None]) -> None:
+    """Abonne `observateur` aux refus d'accès définitifs (une seule fois par observateur)."""
+    if observateur not in _observateurs_acces_refuse:
+        _observateurs_acces_refuse.append(observateur)
+
+
+def signaler_acces_refuse(erreur: IntegrationError) -> None:
+    """Prévient les observateurs d'un refus d'accès **définitif** — appelé par le client qui le
+    constate, une fois ses propres reprises épuisées (un `401` que le prestataire de signature
+    guérit en renouvelant son jeton n'en est pas un). Ne lève jamais."""
+    for observateur in list(_observateurs_acces_refuse):
+        try:
+            observateur(erreur)
+        except Exception:
+            logger.exception(
+                "observateur de refus d'accès en échec", extra={"service": erreur.service}
+            )
 
 
 #: Message d'une défaillance d'intégration traduite sans message propre.
@@ -427,6 +457,7 @@ async def _appel_unique(
     chemin: str,
     *,
     service: str,
+    signaler_refus: bool,
     **kw: Any,
 ) -> Any:
     """Une tentative : exécute, classe le résultat, décode le JSON."""
@@ -475,7 +506,7 @@ async def _appel_unique(
             status=status,
             code=code,
         )
-        raise IntegrationError(
+        erreur = IntegrationError(
             service,
             code,
             f"Réponse {status} sur {methode} {chemin}.",
@@ -484,6 +515,9 @@ async def _appel_unique(
             message_amont,
             corps,
         )
+        if signaler_refus and status in STATUTS_ACCES_REFUSE:
+            signaler_acces_refuse(erreur)
+        raise erreur
 
     if status == 204 or not reponse.content:
         return None
@@ -506,9 +540,14 @@ async def appeler_json(
     service: str,
     rejouable: bool = True,
     budget_secondes: float | None = None,
+    signaler_refus: bool = True,
     **kw: Any,
 ) -> Any:
     """Appel JSON sortant avec retries bornés — point de passage unique (NFR-06, NFR-07).
+
+    Un refus d'accès (`401`, `403`) est signalé aux observateurs (`signaler_acces_refuse`), sauf
+    `signaler_refus=False` : l'appelant le guérit lui-même (jeton renouvelé) ou le refus tient à
+    l'utilisateur, pas à ETIC Docs (SSO).
 
     Rejoue les timeouts, erreurs réseau, `429` et `5xx` (`EXTERNAL_MAX_RETRIES` tentatives
     supplémentaires, backoff exponentiel + jitter, `Retry-After` respecté). Ne rejoue **jamais**
@@ -556,7 +595,9 @@ async def appeler_json(
             reraise=True,
         ):
             with tentative:
-                return await _appel_unique(client, methode, chemin, service=service, **kw)
+                return await _appel_unique(
+                    client, methode, chemin, service=service, signaler_refus=signaler_refus, **kw
+                )
     except _ErreurReessayable as exc:
         _journaliser(
             logging.ERROR,

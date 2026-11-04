@@ -53,9 +53,11 @@ from app.core.horloge import en_utc, maintenant
 from app.integrations.base import (
     BUDGET_APPEL_INTERACTIF_SECONDES,
     SERVICE_SIGNATURE,
+    STATUTS_ACCES_REFUSE,
     IntegrationError,
     appeler_json,
     client_http_partage,
+    signaler_acces_refuse,
 )
 from app.integrations.signature.base import (
     ROLES_SIGNATAIRE,
@@ -426,6 +428,9 @@ class FournisseurSignatureLiveConsent:
                     service=SERVICE_SIGNATURE,
                     rejouable=rejouable,
                     budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+                    # Un premier `401` se guérit en renouvelant le jeton : signalé ci-dessous
+                    # seulement s'il persiste.
+                    signaler_refus=False,
                     headers={
                         "Content-Type": "application/json",
                         "developer_key": self._developer_key,
@@ -438,6 +443,8 @@ class FournisseurSignatureLiveConsent:
                 if exc.status == 401 and tentative == 1:
                     perime = jeton
                     continue
+                if exc.status in STATUTS_ACCES_REFUSE:
+                    signaler_acces_refuse(exc)
                 if exc.status == 412 and si_412 is not None:
                     code, message = si_412
                     raise IntegrationError(SERVICE_SIGNATURE, code, message, 412) from exc

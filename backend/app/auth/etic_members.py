@@ -518,6 +518,8 @@ class EticMembersClient:
             CHEMIN_ME,
             service=SERVICE,
             budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+            # Un refus tient au jeton du membre, pas à l'app : pas d'alerte (INT-13).
+            signaler_refus=False,
             headers={**self._entetes(), "Authorization": f"Bearer {access_token}"},
             json={"hubspot_id": hubspot_id},
         )
@@ -623,6 +625,8 @@ class EticMembersClient:
         """
         client = client_http_partage(self.base_url)
         try:
+            # Un `401`/`403` ici vise les en-têtes d'application (un code de membre refusé est un
+            # `400 invalid_grant`, un jeton inactif un `200`) : il est alerté (INT-13).
             return await appeler_json(
                 client, methode, chemin, service=SERVICE, headers=self._entetes(), **kw
             )

@@ -6,7 +6,7 @@
 
 | Sujet | Source de vérité |
 |---|---|
-| Décisions et exigences d'intégration (INT-01 à INT-10, AUTH-03 à AUTH-07, AUTH-09) | `CAHIER_DES_CHARGES.md` §4, §6 |
+| Décisions et exigences d'intégration (INT-01 à INT-12, AUTH-03 à AUTH-07, AUTH-09) | `CAHIER_DES_CHARGES.md` §4, §6 |
 | Modules, signatures, politique de retries | `ARCHITECTURE.md` §5, §6 |
 | Variables d'environnement et secrets | `.env.example` |
 | SSO ETIC Members | `docs/etic-members/AUTHENTICATION.md` — **non dupliqué ici** |
@@ -34,6 +34,11 @@ parce qu'ils peuvent changer sans nous prévenir.
   portant le nom du service, traduite au bord en `AppError("external_service_unavailable", 502)`.
   L'admin et la carte affichent un état dégradé explicite ; **aucune écriture partielle** n'est
   laissée derrière.
+- **Refus d'accès signalés** : un `401` ou `403` définitif — jeton invalide, droit manquant — est
+  remis aux observateurs de `integrations.base` (`signaler_acces_refuse`) par le client qui le
+  constate, ses propres reprises épuisées ; les alertes Slack s'y abonnent (§8.3 point 6,
+  cahier INT-13). Un appel fait au nom d'un membre, avec son jeton (`PATCH /me`), ne signale
+  pas : son refus tient au membre.
 - **Aucun secret dans les logs** (NFR-08) : ni jeton, ni secret d'application, ni clé de service.
   Les erreurs d'intégration sont journalisées avec `service="…"` et le `correlation_id`. Les valeurs
   de query string sont masquées dans toute ligne de log (`core/logging.py`) : le `code` et le `state`
@@ -69,7 +74,7 @@ la transaction, et ne génère aucune facture (cahier §6.5).
 
 | Scope | Pourquoi il est nécessaire |
 |---|---|
-| `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** (`POST /crm/objects/2026-09/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/objects/2026-09/deals/batch/read`, lecture elle aussi), qui vérifie que la transaction de chaque étude existe encore puis lit à la génération les propriétés que désignent les balises (§1.5). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
+| `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** (`POST /crm/objects/2026-09/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/objects/2026-09/deals/batch/read`, lecture elle aussi), qui vérifie que la transaction de chaque étude existe encore puis lit à la génération les propriétés que désignent les balises (§1.5). C'est enfin l'objet sur la fiche duquel la carte s'affiche. Lit aussi, seule, la propriété `slack_canal_etude_id` à chaque notification de signature (§8.3, cahier INT-12). |
 | `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `montant_total_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par un calcul unique (cahier MET-19, §15.39) et trois gestes : l'application du phasage (PHA-06), la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`phasage.montants`, `frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation sur la transaction écrite ; sans propriété qui change, rien n'est envoyé ni resynchronisé. **Une écriture refusée fait échouer le geste** (§1.6) : ce qui était déjà passé dans HubSpot est défait, rien n'est enregistré dans ETIC Docs, et l'application du phasage, la correction, la fixation et l'alignement répondent `502` en nommant la cause (statut `401` : jeton invalide, à corriger par un administrateur ; `403` : droit manquant ; `404` : transaction ou ligne introuvable ; `429` : HubSpot surchargé, réessayer plus tard ; autre `4xx` : valeur refusée ; sinon service indisponible). Un refus `400` `PROPERTY_DOESNT_EXIST` — propriété absente du portail, correspondance HubSpot qui ne désigne plus rien — est rédigé à part (`ProprieteInconnueError`) : le geste répond `409 conflict` en nommant la propriété et en renvoyant à la page Correspondance HubSpot, suivi de l'état de la remise en état ; le détail par propriété est cherché dans les chaînes du corps, à la racine ou sous `errors[]`. Une panne de la resynchronisation qui suit une écriture acceptée laisse HubSpot juste et le JSON en retard d'une synchronisation, que la suivante rattrape ; l'application le dit dans son `avertissement`. Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39), et le commercial les saisir à la main alors que le phasage les détermine (§15.39). **Seule autre propriété écrite** : `slack_intervenant_id` (nom réglable dans la correspondance HubSpot), l'identifiant du canal Slack des intervenants, écrit **une fois**, à la création du canal par « Canal Slack » (HUB-14, §8.3), jamais remplacé ni vidé par ETIC Docs. Refusée, l'action répond `502` en disant que le canal existe et qu'un nouveau clic le retrouvera par son nom. Justification : c'est le seul stockage du lien entre l'étude et son canal (cahier §15.49) — sans lui, un second clic ne saurait pas quel canal reprendre. |
 | `crm.objects.line_items.read` | **Lire les lignes** de la transaction à chaque resynchronisation : leurs associations (`GET /crm/objects/2026-09/deals/{id}/associations/line_items`, §1.5) puis leurs propriétés par lecture groupée (`POST /crm/objects/2026-09/line_items/batch/read`, lecture malgré le verbe). Elles alimentent le bloc `lignes` du JSON et les champs des phases (cahier §15.41). Refusé (`403`) : **la resynchronisation échoue**, donc toute action qui la précède (MET-10). |
 | `crm.objects.line_items.write` | **Tenir les lignes** de la transaction (§1.6) : création, modification groupée, archivage, par les mêmes gestes que les montants (application du phasage, correction de la fenêtre de génération, fixation des frais, alignement des montants) — cahier §15.41. Demandé pour cela seul. |
@@ -1253,10 +1258,15 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 ## 8. Slack
 
 Client : `backend/app/integrations/slack.py` (`ARCHITECTURE.md` §6), sur le socle commun
-(`integrations/base.py`, §0). Un seul usage : le **canal des intervenants** d'une étude (cahier
-§6.7, INT-10, HUB-14), créé ou repris par le bouton « Canal Slack » de l'onglet Intervenants de la
-carte (`services/canal_intervenants.py`). ETIC Docs ne poste aucun message et ne retire personne
-d'un canal.
+(`integrations/base.py`, §0). Trois usages (cahier §6.7) :
+
+- le **canal des intervenants** d'une étude (INT-10, INT-11, HUB-14), créé ou repris par le bouton
+  « Canal Slack » de l'onglet Intervenants de la carte (`services/canal_intervenants.py`) ;
+- les **notifications de la signature** dans le canal d'étude (INT-12) et les **alertes** dans
+  le canal réglé `slack.canal_alertes` (INT-13), toutes deux dans
+  `services/notifications_slack.py` — les seuls messages que l'app poste.
+
+ETIC Docs ne lit aucun message et ne retire personne d'un canal.
 
 ### 8.1 Dispositif et authentification
 
@@ -1265,7 +1275,8 @@ Junior-Entreprise — distincte du bot des automatisations n8n, pour que ses dro
 révoquent seuls. Création et installation : `EXPLOITATION.md` §1. Son **jeton de bot** (`xoxb-…`)
 est la variable `SLACK_BOT_TOKEN` : jamais en base, jamais journalisé, porté par chaque appel
 (`Authorization: Bearer`) et jamais par le client HTTP partagé. Vide : l'action n'est pas proposée
-sur la carte (`canal_slack_disponible`) et l'API la refuse (`409 slack_desactive`). Un jeton
+sur la carte (`canal_slack_disponible`), l'API la refuse (`409 slack_desactive`) et aucune
+notification ni alerte n'est envoyée. Un jeton
 d'utilisateur (`xoxp-…`), qui agirait au nom d'une personne, est refusé au démarrage.
 
 Base : `https://slack.com/api/<méthode>` (API Web). Lectures en `GET` à paramètres de requête,
@@ -1276,15 +1287,17 @@ Base : `https://slack.com/api/<méthode>` (API Web). Lectures en `GET` à param�
 | Scope Slack | Usage |
 |---|---|
 | `channels:manage` | `conversations.create` — créer le canal **public** des intervenants ; et `conversations.invite` dans un canal public. |
-| `channels:join` | `conversations.join` — le bot entre dans le canal public que désigne la transaction s'il n'y est pas (canal créé à la main ou par un autre outil). |
+| `channels:join` | `conversations.join` — le bot entre dans le canal public que désigne la transaction s'il n'y est pas (canal créé à la main ou par un autre outil) : canal des intervenants, ou canal d'étude à notifier. |
+| `chat:write` | `chat.postMessage` — poster une notification de signature dans le canal d'étude (INT-12) et une alerte dans le canal des alertes (INT-13), dont le bot est membre. |
 | `channels:read` | `conversations.info` d'un canal public, et `conversations.list` (canaux publics non archivés) pour retrouver le canal par son nom. |
 | `users:read` | Prérequis de `users.lookupByEmail` (lecture de l'utilisateur rendu : actif, robot). |
 | `users:read.email` | `users.lookupByEmail` — retrouver un membre par l'e-mail de sa fiche HubSpot. |
 
-Soit cinq scopes de bot. **Non demandés** : `groups:read` et `groups:write` (l'app ne travaille
-que dans des canaux publics : un canal privé ne se reprend pas), `chat:write` (aucun message n'est
-posté), `channels:history` (aucun message n'est lu), `users:write`, `admin.*`, tout scope
-d'utilisateur. Un scope ajouté impose de réinstaller l'app (`EXPLOITATION.md` §1).
+Soit six scopes de bot. **Non demandés** : `groups:read` et `groups:write` (un canal privé ne se
+reprend pas comme canal des intervenants ; pour y notifier, on y invite l'app, et `chat:write`
+suffit), `chat:write.public` (le bot rejoint un canal public avant d'y poster),
+`channels:history` (aucun message n'est lu), `users:write`, `admin.*`, tout scope d'utilisateur.
+Un scope ajouté impose de réinstaller l'app (`EXPLOITATION.md` §1).
 
 ### 8.3 Opérations
 
@@ -1309,6 +1322,47 @@ d'utilisateur. Un scope ajouté impose de réinstaller l'app (`EXPLOITATION.md` 
    désactivé ou un robot valent « introuvable ». Puis un `conversations.invite` **par personne**,
    tous lancés ensemble : `already_in_channel` n'est pas une erreur ; tout autre refus propre à la
    personne (compte invité, restreint…) est rapporté sous son nom, sans arrêter les autres.
+4. **Notification de signature** (INT-12) — une fois enregistrée l'étape d'un envoi (envoyé, ou
+   envoi interrompu retrouvé par le balayage — pas celui que retrouve une annulation ; signé,
+   refusé, expiré — jamais annulé), dans une **tâche
+   détachée** : ni la carte, ni le rappel du prestataire, ni le balayage ne l'attendent. La
+   transaction est relue pour sa seule propriété `slack_canal_etude_id` (nom réglable dans la
+   correspondance HubSpot, écrite par n8n, jamais par ETIC Docs) ; vide, rien n'est posté. Puis
+   `chat.postMessage` (texte mrkdwn, aperçus de liens désactivés) : nom du fichier du document, motif
+   de fin (rôle du refusant, jamais son nom) et, signé, lien Drive du PDF signé ; un texte cité
+   est échappé (`&`, `<`, `>`). `not_in_channel` : `conversations.join`, puis un second
+   `chat.postMessage`. Un canal privé sans l'app répond `channel_not_found`. Tout échec — HubSpot,
+   Slack, canal inaccessible — est journalisé (`notification Slack non envoyée`, avec le code ;
+   `notification Slack interrompue` à l'arrêt du service) et la notification **perdue** (cahier
+   §15.50). Le message est celui de l'étape signalée : un envoi lu après sa clôture ne cite ni
+   motif ni PDF. Chaque notification est sa propre tâche : deux étapes très rapprochées peuvent
+   arriver dans le désordre.
+5. **Rappel d'expiration** (INT-12, cahier §15.51) — à chaque balayage, après la relecture des
+   dossiers : un dossier ouvert dont l'échéance (`dossiers_signature.expire_le`, `DATABASE.md`
+   §4.20) tombe dans les `signature.rappel_expiration_jours` à venir — ramenés sous
+   `signature.validite_jours` s'ils la dépassent, sans quoi le rappel tomberait dès l'envoi —,
+   sans rappel depuis l'envoi
+   ou la dernière relance, est **marqué** (`rappel_expiration_le`, mise à jour conditionnelle)
+   puis notifié comme au point 4, titre « Signature à relancer » et date d'échéance (à Paris).
+   Marqué avant d'être posté : un seul rappel par échéance, perdu s'il ne part pas. Sans app
+   Slack, rien n'est marqué. L'échéance est celle que donne le prestataire (`expire_le` de
+   l'état rendu), sinon l'envoi — ou la relance — plus `signature.validite_jours` : LiveConsent ne
+   la rend pas avec le statut, et `addextratime` ne la rend que si sa réponse la porte (§4.3).
+6. **Alertes** (INT-13, cahier §15.51) — `chat.postMessage` dans le canal `slack.canal_alertes`
+   (Paramètres ; vide, rien), en tâche détachée, au plus une fois par jour et par alerte (délai
+   en mémoire du processus ; une alerte qu'aucune boucle n'a pu lancer n'est pas comptée) :
+   accès refusé par un service ; crédits de signature épuisés ; dossier que le balayage n'a pas
+   pu traiter à **trois passages d'affilée** (`ECHECS_AVANT_ALERTE` — une panne passagère se
+   résout seule ; un refus d'accès a déjà son alerte) ; notification du point 4 que Slack
+   refuse pour son canal (`channel_not_found`, `is_archived`, `not_in_channel` — pas une panne
+   passagère). Les **refus d'accès** sont observés à la frontière des clients,
+   une fois leurs reprises épuisées (`integrations.base.signaler_acces_refuse`, §0) : `401` et
+   `403` de `appeler_json` (HubSpot, ETIC Members — en-têtes d'application —, LiveConsent — un
+   `401` seulement s'il survit au renouvellement du jeton —, Slack), Drive (`401`, `403` hors
+   quota : raisons `rateLimitExceeded`, `dailyLimitExceeded`, `quotaExceeded`…), le fournisseur
+   d'IA ; jamais un appel fait au nom d'un membre (`PATCH /me`). Le canal des alertes
+   se rejoint comme un canal d'étude : public, l'app y entre d'elle-même (`not_in_channel` →
+   `conversations.join`) ; privé, il faut l'y inviter.
 
 ### 8.4 Erreurs, rejeu, journalisation
 
@@ -1321,7 +1375,8 @@ d'utilisateur. Un scope ajouté impose de réinstaller l'app (`EXPLOITATION.md` 
 - `429` : `Retry-After` respecté, dans le budget d'un appel interactif (8 s,
   `BUDGET_APPEL_INTERACTIF_SECONDES`) ; `5xx`, délai et réseau : politique commune (§0). Sont
   rejoués les lectures, `conversations.join` et `conversations.invite` — idempotents, une
-  répétition ne change rien —, jamais `conversations.create`.
+  répétition ne change rien —, jamais `conversations.create` ni `chat.postMessage` (un message
+  rejoué après un succès silencieux serait posté deux fois).
 - Journaux : méthode Slack et code d'erreur seulement — ni jeton, ni corps, ni argument. Aucun
   e-mail ni identifiant Slack de personne n'est journalisé ni conservé (MET-18, NFR-05) ; l'e-mail
   n'est transmis qu'à `users.lookupByEmail`. Le journal d'audit (`slack.canal_intervenants`) garde
@@ -1365,4 +1420,4 @@ API à activer (§3.2).
 | 23 | **LiveConsent** (Lot 3) — à obtenir ou constater, le client n'ayant parlé qu'à l'API simulée : (a) le tarif associatif de 1 € l'envoi vaut-il pour une demande créée par l'API, l'API est-elle comprise dans l'abonnement, et une demande à deux destinataires compte-t-elle pour un envoi ; (b) un compte de test (URL de base, clé développeur) pour la recette sans envoi payant ; (c) origine et unité de `coordinates_type=pdf` (bas-gauche, en points ?), point que désigne `signature_position` (coin ou centre de la signature) et taille par défaut ; (d) `phone`, marqué obligatoire, peut-il être omis avec `code_delivery=email` (le client ne l'envoie que s'il est connu) ; (e) *constaté en production* : `recipients_status` **n'est pas** rendu dans l'ordre de création — l'ordre du suivi se déduit du rôle (`recipient_unique_id`), le président d'abord ; (f) forme de `archive_checksum` (non vérifiée) et nombre de PDF de l'archive des certificats (un seul attendu) ; (g) adresses IP d'où partent les rappels, et autorisation de l'IP du VPS pour la clé (`403` sinon) ; (h) limite de créations par heure ; (i) recherche par référence (`retrouver`) : `request_id_type=unique_submit_id` passé en **en-tête** comme `request_id` (et non en query string), la réponse porte bien `request_id`, une référence inconnue rend `404` (tout autre code est traité comme une recherche en échec, le dossier restant ouvert pour le balayage) ; (j) corps des réponses de `/request/abandon` et `/request/addextratime` (le client n'en exige rien, et lit `expire_date` s'il y est) | Avant la recette du Lot 3 — (a) à (d), (g) auprès du support LiveConsent ; (f), (h) sur le compte de test | §4, `integrations/signature/liveconsent.py` |
 | 24 | **Version datée `2026-09` de l'API HubSpot** (§1.5) — chemins et champs relevés dans la référence de HubSpot, jamais exercés sur un portail : (a) la lecture des associations sert toujours `toObjectId`, `associationTypes[].label` et `paging.next.after` ; (b) la lecture de la transaction avec `associations=companies` sert toujours `associations.companies.results[].id` (n° 17) ; (c) les libellés d'association et les propriétaires (`userId`) arrivent sous les mêmes champs ; (d) dans les 90 jours qui suivent le déploiement, l'alerte « Fin du support API » de la page du projet dans HubSpot (Développement > Projets > etic-docs) disparaît. **Action pour Lino** si la carte n'affiche plus les intervenants ou leurs rôles après le déploiement : coller les journaux du backend (erreur HubSpot, statut) | Premier passage de la carte et première génération sur le compte de test 52197696, puis en production | §1.5, `integrations/hubspot.py::VERSION_API_HUBSPOT` |
 | 25 | **Lignes de la transaction** (§1.2, §1.5, §1.6, cahier §15.41) — jamais exercées sur un portail, les tests simulant HubSpot : (a) les chemins `…/line_items`, `…/line_items/batch/read`, `…/batch/update`, `…/batch/archive` et `deals/{id}/associations/line_items` existent dans l'API datée `2026-09` sous ces formes ; (b) le **type d'association 20** (ligne → transaction, `HUBSPOT_DEFINED`) crée bien l'association à la création unitaire ; (c) l'effet d'une **remise de 100 %** (`hs_discount_percentage`) sur le `amount` de la ligne (attendu : 0) et sur l'`amount` de la transaction, que ETIC Docs écrit lui-même ; (d) **octroi à constater**, existence tranchée : les scopes granulaires `crm.objects.line_items.read` et `.write` existent pour une app de projet (documentation HubSpot des scopes, « available to all accounts » ; `e-commerce` y est déprécié) ; `hs project validate` ne le prouve pas, il accepte aussi un scope inventé — l'upload, puis l'octroi effectif, restent à constater. **Action pour Lino** : après `/deployer-carte prod`, faire approuver les deux scopes par un super-administrateur (portail, *Applications connectées*), puis lancer une resynchronisation d'étude (attendu : pas de `403`) ; coller les journaux du backend si elle échoue | Première resynchronisation et première application d'un phasage sur le compte de test 52197696, puis en production | §1.2, §1.5, §1.6, `integrations/hubspot.py::lignes_transaction`, `creer_ligne`, `modifier_lignes`, `supprimer_lignes` |
-| 26 | **Slack** (cahier §6.7) — le client n'a parlé qu'à un espace simulé : (a) les cinq scopes de §8.2 suffisent, et aucun n'est de trop ; (b) `conversations.info` d'un canal privé répond `channel_not_found` sous ces scopes (le refus le suppose) ; (c) `conversations.create` avec `is_private: false` dans un JSON accepté tel quel ; (d) `users.lookupByEmail` rend `users_not_found` pour un e-mail inconnu, et un invité multicanal ou un compte restreint fait refuser `conversations.invite` (code à relever, rapporté par nom) ; (e) le lien `https://slack.com/app_redirect?channel=<id>` ouvre le canal depuis la carte. **Action pour Lino** : créer et installer l'app (`EXPLOITATION.md` §1), poser `SLACK_BOT_TOKEN`, puis cliquer « Canal Slack » sur une transaction de test (attendu : canal `intervenant<n°>` créé, identifiant écrit dans `slack_intervenant_id`, chef de projet et intervenants invités) et une seconde fois (attendu : canal repris, rien créé) ; coller les journaux du backend en cas d'échec | Mise en service de l'app Slack | §8, `integrations/slack.py` |
+| 26 | **Slack** (cahier §6.7) — le client n'a parlé qu'à un espace simulé : (a) les six scopes de §8.2 suffisent, et aucun n'est de trop ; (b) `conversations.info` d'un canal privé répond `channel_not_found` sous ces scopes (le refus le suppose) ; (c) `conversations.create` avec `is_private: false` dans un JSON accepté tel quel ; (d) `users.lookupByEmail` rend `users_not_found` pour un e-mail inconnu, et un invité multicanal ou un compte restreint fait refuser `conversations.invite` (code à relever, rapporté par nom) ; (e) le lien `https://slack.com/app_redirect?channel=<id>` ouvre le canal depuis la carte ; (f) `chat.postMessage` dans un canal public sans le bot répond `not_in_channel` (et non `channel_not_found`), et les canaux d'étude créés par n8n sont publics ou privés (privés : y inviter l'app). **Action pour Lino** : créer et installer l'app (`EXPLOITATION.md` §1), poser `SLACK_BOT_TOKEN`, puis cliquer « Canal Slack » sur une transaction de test (attendu : canal `intervenant<n°>` créé, identifiant écrit dans `slack_intervenant_id`, chef de projet et intervenants invités) et une seconde fois (attendu : canal repris, rien créé) ; envoyer en signature un document d'une transaction dont `slack_canal_etude_id` est renseigné (attendu : message « Envoyé en signature » dans le canal d'étude, puis « Signé par toutes les parties » avec le lien du PDF) ; coller les journaux du backend en cas d'échec (`notification Slack non envoyée` et son code) | Mise en service de l'app Slack | §8, `integrations/slack.py` |

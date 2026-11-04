@@ -149,6 +149,24 @@ EFFORT_IA_DEFAUT: Final[str] = "low"
 #: l'adresse est gardée pour la prochaine fois. Lue par `adresse_signature_president`.
 CLE_SIGNATURE_ADRESSE_PRESIDENT: Final[str] = "signature.adresse_president"
 
+#: Validité d'une demande de signature, en jours depuis son envoi ou sa dernière relance, quand le
+#: prestataire ne donne pas l'échéance (ADM-04, INT-12) — celle de son compte. Lue par
+#: `validite_signature_jours`, repli sur 30. Sert l'échéance du rappel d'expiration.
+CLE_SIGNATURE_VALIDITE_JOURS: Final[str] = "signature.validite_jours"
+SIGNATURE_VALIDITE_JOURS_DEFAUT: Final[int] = 30
+SIGNATURE_VALIDITE_JOURS_MAX: Final[int] = 365
+
+#: Jours avant l'échéance d'une demande de signature où son rappel est posté dans le canal
+#: d'étude (ADM-04, INT-12). Lu par `rappel_expiration_jours`, repli sur 5.
+CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS: Final[str] = "signature.rappel_expiration_jours"
+SIGNATURE_RAPPEL_EXPIRATION_JOURS_DEFAUT: Final[int] = 5
+SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX: Final[int] = 30
+
+#: Canal Slack des **alertes** (ADM-04, INT-13) : identifiant d'un canal (`C…`, `G…`) où ETIC Docs
+#: signale les erreurs à corriger, ou chaîne vide — pas d'alerte. Lu par `canal_alertes_slack`.
+CLE_SLACK_CANAL_ALERTES: Final[str] = "slack.canal_alertes"
+_MOTIF_CANAL_SLACK: Final[re.Pattern[str]] = re.compile(r"\A[CG][A-Z0-9]{6,20}\Z")
+
 #: Forme d'une adresse e-mail, en ASCII : partie locale en lettres, chiffres et `._%+-`, puis un
 #: domaine d'au moins deux segments non vides. Le prestataire de signature fait foi ; ce contrôle
 #: écarte la faute de frappe qui ferait échouer chaque envoi.
@@ -283,13 +301,14 @@ def _valider_prix_jeh(cle: str, valeur: Any) -> None:
         )
 
 
+def _entier_entre(valeur: Any, maximum: int) -> bool:
+    """Nombre entier de 1 à `maximum`. `True` n'en est pas un."""
+    return isinstance(valeur, int) and not isinstance(valeur, bool) and 1 <= valeur <= maximum
+
+
 def duree_recette_valide(valeur: Any) -> bool:
-    """Nombre entier de semaines, de 1 à `DUREE_RECETTE_SEMAINES_MAX`. `True` n'en est pas un."""
-    return (
-        isinstance(valeur, int)
-        and not isinstance(valeur, bool)
-        and 1 <= valeur <= DUREE_RECETTE_SEMAINES_MAX
-    )
+    """Nombre entier de semaines, de 1 à `DUREE_RECETTE_SEMAINES_MAX`."""
+    return _entier_entre(valeur, DUREE_RECETTE_SEMAINES_MAX)
 
 
 def _valider_duree_recette(cle: str, valeur: Any) -> None:
@@ -307,13 +326,8 @@ def _valider_duree_recette(cle: str, valeur: Any) -> None:
 
 
 def delai_validite_valide(valeur: Any) -> bool:
-    """Nombre entier de jours, de 1 à `DELAI_VALIDITE_PROPOSITION_JOURS_MAX`. `True` n'en est
-    pas un."""
-    return (
-        isinstance(valeur, int)
-        and not isinstance(valeur, bool)
-        and 1 <= valeur <= DELAI_VALIDITE_PROPOSITION_JOURS_MAX
-    )
+    """Nombre entier de jours, de 1 à `DELAI_VALIDITE_PROPOSITION_JOURS_MAX`."""
+    return _entier_entre(valeur, DELAI_VALIDITE_PROPOSITION_JOURS_MAX)
 
 
 def _valider_delai_validite(cle: str, valeur: Any) -> None:
@@ -327,6 +341,51 @@ def _valider_delai_validite(cle: str, valeur: Any) -> None:
             cle=cle,
             minimum=1,
             maximum=DELAI_VALIDITE_PROPOSITION_JOURS_MAX,
+        )
+
+
+def validite_signature_valide(valeur: Any) -> bool:
+    """Nombre entier de jours, de 1 à `SIGNATURE_VALIDITE_JOURS_MAX`."""
+    return _entier_entre(valeur, SIGNATURE_VALIDITE_JOURS_MAX)
+
+
+def rappel_expiration_valide(valeur: Any) -> bool:
+    """Nombre entier de jours, de 1 à `SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX`."""
+    return _entier_entre(valeur, SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX)
+
+
+def _validateur_jours(
+    valide: Callable[[Any], bool], maximum: int, quoi: str, exemple: int
+) -> Callable[[str, Any], None]:
+    def _valider(cle: str, valeur: Any) -> None:
+        if not valide(valeur):
+            raise champ_refuse(
+                "valeur",
+                f"{quoi} est un nombre entier de jours, de 1 à {maximum} : {exemple} pour "
+                f"{exemple} jours.",
+                type_=_VALEUR_NON_ADMISE,
+                cle=cle,
+                minimum=1,
+                maximum=maximum,
+            )
+
+    return _valider
+
+
+def canal_slack_valide(valeur: Any) -> bool:
+    """Identifiant de canal Slack (`C0123ABCD`), ou chaîne vide : pas de canal."""
+    return isinstance(valeur, str) and (valeur == "" or bool(_MOTIF_CANAL_SLACK.match(valeur)))
+
+
+def _valider_canal_slack(cle: str, valeur: Any) -> None:
+    """Un nom de canal (`#alertes`) ne suffit pas : l'app poste par l'identifiant."""
+    if not canal_slack_valide(valeur):
+        raise champ_refuse(
+            "valeur",
+            "L'identifiant d'un canal Slack commence par C ou G, suivi de lettres majuscules et de "
+            "chiffres (C0123ABCD) — dans Slack, détails du canal, en bas. Vide : aucune alerte.",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
         )
 
 
@@ -436,6 +495,19 @@ _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
     CLE_IA_MODELE: _valider_modele_ia,
     CLE_IA_EFFORT: _valider_effort_ia,
     CLE_SIGNATURE_ADRESSE_PRESIDENT: _valider_adresse_president,
+    CLE_SIGNATURE_VALIDITE_JOURS: _validateur_jours(
+        validite_signature_valide,
+        SIGNATURE_VALIDITE_JOURS_MAX,
+        "La validité d'une demande de signature",
+        SIGNATURE_VALIDITE_JOURS_DEFAUT,
+    ),
+    CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS: _validateur_jours(
+        rappel_expiration_valide,
+        SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX,
+        "Le rappel avant expiration",
+        SIGNATURE_RAPPEL_EXPIRATION_JOURS_DEFAUT,
+    ),
+    CLE_SLACK_CANAL_ALERTES: _valider_canal_slack,
 }
 
 
@@ -632,6 +704,41 @@ def delai_validite_proposition_jours(db: Session, *, lus: Lus = None) -> int:
         delai_validite_valide,
         lus,
     )
+
+
+def validite_signature_jours(db: Session, *, lus: Lus = None) -> int:
+    """Validité d'une demande de signature, en jours, repli sur 30 (INT-12)."""
+    return _entier_regle(
+        db,
+        CLE_SIGNATURE_VALIDITE_JOURS,
+        SIGNATURE_VALIDITE_JOURS_DEFAUT,
+        validite_signature_valide,
+        lus,
+    )
+
+
+def rappel_expiration_jours(db: Session, *, lus: Lus = None) -> int:
+    """Jours avant l'échéance où le rappel d'expiration est posté, repli sur 5 (INT-12)."""
+    return _entier_regle(
+        db,
+        CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
+        SIGNATURE_RAPPEL_EXPIRATION_JOURS_DEFAUT,
+        rappel_expiration_valide,
+        lus,
+    )
+
+
+def canal_alertes_slack(db: Session) -> str | None:
+    """Canal Slack des alertes (INT-13), ou `None` : vide, absent ou inexploitable."""
+    reglage = valeur(db, CLE_SLACK_CANAL_ALERTES)
+    if reglage is None or reglage == "":
+        return None
+    if not canal_slack_valide(reglage):
+        logger.warning(
+            "canal Slack des alertes inexploitable", extra={"cle": CLE_SLACK_CANAL_ALERTES}
+        )
+        return None
+    return str(reglage)
 
 
 def modele_ia(db: Session) -> str:

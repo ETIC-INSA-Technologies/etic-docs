@@ -16,7 +16,9 @@
 5. **le dossier est créé `envoye` avant l'appel au prestataire** et validé : l'index unique
    partiel `uq_dossiers_signature_ouvert` départage deux envois simultanés du même document ;
 6. appel au prestataire, puis, dans une transaction : identifiant externe et suivi du dossier,
-   document `brouillon → envoye` (mise à jour conditionnelle), audit, `commit`.
+   document `brouillon → envoye` (mise à jour conditionnelle), audit, `commit` ;
+7. notification dans le canal Slack de l'étude, au mieux, sans attendre Slack (INT-12,
+   `notifications_slack.signaler`).
 
 **Compensation** (NFR-06) : l'appel au prestataire échoue nettement (`4xx`) — le dossier est
 supprimé, rien n'a changé ; son issue est **incertaine** (délai, réseau, `5xx`) — la demande est
@@ -81,6 +83,7 @@ from app.services import (
     contexte_etude,
     documents,
     etudes,
+    notifications_slack,
     parametres,
     resolution_balises,
     roles_hubspot,
@@ -426,7 +429,11 @@ def _enregistrer_envoi(
             DossierSignature.statut == STATUT_DOSSIER_OUVERT,
             DossierSignature.dossier_externe_id.is_(None),
         )
-        .values(dossier_externe_id=cree.dossier_id, suivi=suivi.suivi_json(cree.signataires))
+        .values(
+            dossier_externe_id=cree.dossier_id,
+            suivi=suivi.suivi_json(cree.signataires),
+            expire_le=suivi.echeance(db, cree, depuis=maintenant()),
+        )
         .execution_options(synchronize_session=False)
     )
     if resultat.rowcount != 1 or not statuts_document.appliquer(  # type: ignore[attr-defined]
@@ -608,6 +615,7 @@ async def envoyer(
         "document envoyé en signature",
         extra={"document_id": document_id, "dossier_id": dossier_id},
     )
+    notifications_slack.signaler(dossier_id, StatutSignature.ENVOYE)
     return await run_in_threadpool(documents.obtenir, db, document_id)
 
 
@@ -654,6 +662,7 @@ async def _apres_echec_envoi(
             return trouve
     await run_in_threadpool(_abandonner_dossier, db, dossier_id)
     if isinstance(exc, IntegrationError) and exc.code == RAISON_CREDITS_INSUFFISANTS:
+        notifications_slack.alerter_credits_signature()
         raise conflict(
             exc.message, raison=RAISON_CREDITS_INSUFFISANTS, document_id=document_id
         ) from exc
@@ -760,8 +769,14 @@ async def annuler(
         return await run_in_threadpool(documents.obtenir, db, document_id)
     dossier_externe_id = ouvert.dossier_externe_id
     if dossier_externe_id is None:
+        # Retrouvée, la demande est annulée aussitôt : son envoi n'est pas notifié (INT-12).
         trouve = await suivi.reprendre_envoi(
-            db, ouvert.dossier_id, fournisseur=fournisseur, principal=principal, request=request
+            db,
+            ouvert.dossier_id,
+            fournisseur=fournisseur,
+            principal=principal,
+            request=request,
+            signaler_envoi=False,
         )
         if trouve is None:
             return await run_in_threadpool(documents.obtenir, db, document_id)
@@ -819,6 +834,16 @@ async def relancer(
     expire_le = etat.expire_le
 
     def journaliser() -> Document:
+        # La nouvelle échéance, et un nouveau rappel avant elle (INT-12).
+        db.execute(
+            update(DossierSignature)
+            .where(DossierSignature.id == ouvert.dossier_id)
+            .values(
+                expire_le=suivi.echeance(db, etat, depuis=maintenant()),
+                rappel_expiration_le=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
         document = documents.obtenir(db, document_id)
         audit.enregistrer_membre(
             db,

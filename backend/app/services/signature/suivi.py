@@ -12,6 +12,9 @@ fait que provoquer une relecture (SIG-05).
 - **refusé, expiré, annulé** : le document revient en `brouillon`, le motif est enregistré et
   journalisé (SIG-07).
 
+Une issue validée, sauf l'annulation, est notifiée dans le canal Slack de l'étude, au mieux
+(`notifications_slack.signaler`, INT-12) ; un envoi interrompu retrouvé l'est comme un envoi.
+
 La clôture est une mise à jour **conditionnelle** du dossier (`statut = 'envoye'`) : le rappel et
 le balayage peuvent la tenter ensemble, un seul l'applique ; l'autre ne fait rien, et met à la
 corbeille les fichiers qu'il aurait déposés. Les transitions du document sont celles de la voie
@@ -44,7 +47,7 @@ import io
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 from sqlalchemy import select, update
@@ -72,7 +75,7 @@ from app.integrations.signature.base import (
 )
 from app.models import Document, DossierSignature, Etude
 from app.models.dossier_signature import DELAI_REPRISE_ENVOI, STATUT_DOSSIER_OUVERT
-from app.services import audit, statuts_document
+from app.services import audit, notifications_slack, parametres, statuts_document
 from app.services.generation.ecriture import mettre_a_la_corbeille
 
 logger = logging.getLogger(__name__)
@@ -170,6 +173,14 @@ def horodatage_signature(etat: EtatSignature) -> datetime | None:
         if s.statut is StatutSignataire.SIGNE and s.horodatage is not None
     ]
     return max(dates, key=en_utc) if dates else etat.horodatage
+
+
+def echeance(db: Session, etat: EtatSignature, *, depuis: datetime) -> datetime:
+    """Échéance d'une demande envoyée ou relancée à l'instant `depuis` (INT-12) : celle que
+    donne le prestataire, sinon `depuis` plus la validité réglée (`signature.validite_jours`)."""
+    if etat.expire_le is not None:
+        return en_utc(etat.expire_le)
+    return en_utc(depuis) + timedelta(days=parametres.validite_signature_jours(db))
 
 
 # --- Lecture -------------------------------------------------------------------------------
@@ -308,6 +319,7 @@ async def appliquer_statut(
     if not clos:
         await _jeter(client, fichiers, ouvert.etude_id)
         return None
+    notifications_slack.signaler(dossier_id, etat.statut)
     return etat.statut
 
 
@@ -563,6 +575,9 @@ def rattacher(db: Session, dossier_id: int, etat: EtatSignature) -> bool:
         return False
     dossier = db.get(DossierSignature, dossier_id)
     assert dossier is not None  # la mise à jour vient de le trouver
+    db.refresh(dossier)
+    # La demande est partie à l'envoi du dossier, pas à l'instant où on la retrouve.
+    dossier.expire_le = echeance(db, etat, depuis=dossier.envoye_le)
     document = dossier.document
     passe = statuts_document.appliquer(
         db,
@@ -602,9 +617,11 @@ async def reprendre_envoi(
     fournisseur: FournisseurSignature,
     principal: Principal | None = None,
     request: Any = None,
+    signaler_envoi: bool = True,
 ) -> EtatSignature | None:
     """Lève le doute sur un envoi interrompu (voir l'en-tête du module) : la demande retrouvée
-    par la référence du dossier est rattachée et rendue ; absente, le dossier est clos
+    par la référence du dossier est rattachée et rendue — et l'envoi notifié (INT-12), sauf
+    `signaler_envoi=False` (l'annulation qui suit aussitôt) ; absente, le dossier est clos
     (`MOTIF_ENVOI_INTERROMPU`, audit de `principal` ou du système) et `None` est rendu.
 
     Une recherche en échec lève (`IntegrationError`) : le dossier reste ouvert, sans identifiant,
@@ -623,8 +640,53 @@ async def reprendre_envoi(
         )
         return None
     trouve = normaliser(trouve)
-    await run_in_threadpool(rattacher, db, dossier_id, trouve)
+    if await run_in_threadpool(rattacher, db, dossier_id, trouve) and signaler_envoi:
+        notifications_slack.signaler(dossier_id, StatutSignature.ENVOYE)
     return trouve
+
+
+def marquer_rappels_expiration(db: Session, fournisseur: str) -> list[int]:
+    """Dossiers ouverts dont l'échéance tombe dans les `signature.rappel_expiration_jours` à
+    venir et qui n'ont pas eu leur rappel : chacun est marqué (`rappel_expiration_le`) **avant**
+    d'être rendu, par une mise à jour conditionnelle — un seul rappel par échéance, même si deux
+    balayages se croisent ; un rappel qui ne part pas est perdu, comme toute notification
+    (§15.50). Sans app Slack, rien n'est marqué : le rappel partira quand elle sera configurée."""
+    if not get_settings().slack_disponible:
+        return []
+    # Un rappel plus long que la validité tomberait dès l'envoi : il reste en deçà.
+    jours = min(parametres.rappel_expiration_jours(db), parametres.validite_signature_jours(db) - 1)
+    if jours < 1:
+        return []
+    instant = maintenant()
+    limite = instant + timedelta(days=jours)
+    candidats = list(
+        db.scalars(
+            select(DossierSignature.id).where(
+                DossierSignature.statut == STATUT_DOSSIER_OUVERT,
+                DossierSignature.fournisseur == fournisseur,
+                DossierSignature.dossier_externe_id.is_not(None),
+                DossierSignature.rappel_expiration_le.is_(None),
+                DossierSignature.expire_le > instant,
+                DossierSignature.expire_le <= limite,
+            )
+        )
+    )
+    marques: list[int] = []
+    for dossier_id in candidats:
+        resultat = db.execute(
+            update(DossierSignature)
+            .where(
+                DossierSignature.id == dossier_id,
+                DossierSignature.statut == STATUT_DOSSIER_OUVERT,
+                DossierSignature.rappel_expiration_le.is_(None),
+            )
+            .values(rappel_expiration_le=instant)
+            .execution_options(synchronize_session=False)
+        )
+        if resultat.rowcount == 1:  # type: ignore[attr-defined]
+            marques.append(dossier_id)
+    db.commit()
+    return marques
 
 
 def _envois_interrompus(db: Session, fournisseur: str) -> list[int]:
@@ -678,25 +740,59 @@ async def balayer(
         for dossier_id in interrompus:
             try:
                 await reprendre_envoi(db, dossier_id, fournisseur=fournisseur)
-            except Exception:
+            except Exception as exc:
                 await run_in_threadpool(db.rollback)
                 logger.exception(
                     "balayage : envoi interrompu non repris", extra={"dossier_id": dossier_id}
                 )
+                _echec_du_balayage(dossier_id, exc)
+            else:
+                _echecs_consecutifs.pop(dossier_id, None)
         # Les dossiers rattachés à l'instant sont relus avec les autres.
         ids = await run_in_threadpool(_dossiers_a_balayer, db, fournisseur.nom)
         for dossier_id in ids:
             try:
                 await appliquer_statut(db, dossier_id, fournisseur=fournisseur, drive=drive)
-            except Exception:
+            except Exception as exc:
                 await run_in_threadpool(db.rollback)
                 logger.exception(
                     "balayage : dossier de signature non relu", extra={"dossier_id": dossier_id}
                 )
+                _echec_du_balayage(dossier_id, exc)
+            else:
+                _echecs_consecutifs.pop(dossier_id, None)
+        # Puis le rappel des demandes encore ouvertes dont l'échéance approche (INT-12) ; son
+        # échec n'efface pas le travail fait sur les dossiers.
+        try:
+            rappels = await run_in_threadpool(marquer_rappels_expiration, db, fournisseur.nom)
+        except Exception:
+            await run_in_threadpool(db.rollback)
+            logger.exception("balayage : rappels d'expiration non marqués")
+            rappels = []
+        for dossier_id in rappels:
+            notifications_slack.signaler_expiration_proche(dossier_id)
+    # Un dossier qui n'est plus balayé (clos) n'a plus de compte d'échecs.
+    for oublie in _echecs_consecutifs.keys() - set(interrompus) - set(ids):
+        del _echecs_consecutifs[oublie]
     traites = len(set(interrompus) | set(ids))
     if traites:
         logger.info("balayage des dossiers de signature", extra={"dossiers": traites})
     return traites
+
+
+#: Échecs consécutifs d'un dossier au balayage avant son alerte (INT-13) : une panne passagère
+#: du prestataire ou du Drive se résout au passage suivant, sans rien à corriger.
+ECHECS_AVANT_ALERTE: Final[int] = 3
+
+#: Échecs consécutifs par dossier, en mémoire du processus ; un passage réussi efface le compte.
+_echecs_consecutifs: dict[int, int] = {}
+
+
+def _echec_du_balayage(dossier_id: int, erreur: BaseException) -> None:
+    echecs = _echecs_consecutifs.get(dossier_id, 0) + 1
+    _echecs_consecutifs[dossier_id] = echecs
+    if echecs >= ECHECS_AVANT_ALERTE:
+        notifications_slack.alerter_dossier_bloque(dossier_id, erreur)
 
 
 async def boucle_balayage(periode_secondes: float) -> None:

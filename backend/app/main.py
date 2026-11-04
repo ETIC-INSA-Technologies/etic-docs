@@ -46,7 +46,7 @@ from app.integrations.base import (
 )
 from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
 from app.schemas.common import HealthOut
-from app.services import analyse_phasage, correspondance_hubspot
+from app.services import analyse_phasage, correspondance_hubspot, notifications_slack
 from app.services.signature import suivi as suivi_signature
 
 logger = logging.getLogger(__name__)
@@ -279,6 +279,8 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+    # Alertes Slack des refus d'accès (INT-13) : un abonnement explicite, pas un effet d'import.
+    notifications_slack.abonner()
 
     @app.exception_handler(DebitDepasseError)
     async def _handler_debit(_: Request, exc: DebitDepasseError) -> JSONResponse:

@@ -8,15 +8,16 @@ métadonnées et le **JSON d'étude**.
 
 ## État
 
-Lots 1 et 2 **livrés**, et du Lot 3 l'envoi en signature électronique et le canal Slack des
-intervenants ; trésorerie et automatisations ne sont pas cadrées. Périmètre : `ARCHITECTURE.md`
+Lots 1 et 2 **livrés**, et du Lot 3 l'envoi en signature électronique, le canal Slack des
+intervenants, les notifications Slack de la signature et les alertes Slack ; trésorerie et automatisations ne sont pas cadrées. Périmètre : `ARCHITECTURE.md`
 §1. Reste à faire :
 
 - la **recette** sur HubSpot, le Drive et l'API Anthropic réels — scénario :
   `CAHIER_DES_CHARGES.md` §13.4 ; les essais réels de l'analyse du phasage (réflexion adaptative
   et sortie structurée, plafond de sortie, lecture des semaines d'un vrai phasage) en font partie ;
 - la **recette de la signature** sur LiveConsent réel — `CAHIER_DES_CHARGES.md` §13.5 ;
-- la **mise en service de l'app Slack** et un premier « Canal Slack » réel (`EXPLOITATION.md` §1,
+- la **mise en service de l'app Slack**, un premier « Canal Slack » réel et une première
+  notification de signature (`EXPLOITATION.md` §1,
   `INTEGRATIONS.md` §7 n° 26) ;
 - le **test de restauration** et son compte rendu (`EXPLOITATION.md` §3) ;
 - la vérification des droits du journal d'audit **sur ETIC Data même** (`\dp evenements_audit`,

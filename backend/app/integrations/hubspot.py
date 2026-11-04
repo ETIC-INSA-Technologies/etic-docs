@@ -74,6 +74,7 @@ from app.core.constants import (
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_CIVILITE_CONTACT,
     PROPRIETE_RESPONSABLE_SUIVI,
+    PROPRIETE_SLACK_CANAL_ETUDE,
     PROPRIETE_SLACK_INTERVENANT,
     PROPRIETE_TYPE_CONTACT,
     TYPES_CONTRAT,
@@ -193,6 +194,8 @@ PROPRIETES_TRANSACTION_PARAMETRABLES: Final[tuple[str, ...]] = (
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_RESPONSABLE_SUIVI,
     PROPRIETE_SLACK_INTERVENANT,
+    # Lue seule, à chaque notification de signature (INT-12), jamais resynchronisée.
+    PROPRIETE_SLACK_CANAL_ETUDE,
 )
 
 #: Propriétés d'une **ligne** de transaction (§15.41), lues à chaque resynchronisation : ce que

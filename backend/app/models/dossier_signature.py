@@ -141,6 +141,16 @@ class DossierSignature(TimestampMixin, Base):
     pdf_signe_drive_file_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     certificat_drive_file_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
+    #: Échéance de la demande (INT-12) : celle que donne le prestataire, sinon l'envoi ou la
+    #: dernière relance plus la validité réglée (`signature.validite_jours`). `NULL` : inconnue.
+    expire_le: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+
+    #: Instant du rappel d'expiration posté dans le canal d'étude ; `NULL` tant qu'aucun n'est
+    #: parti depuis l'envoi ou la dernière relance — un seul rappel par échéance.
+    rappel_expiration_le: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True
+    )
+
     document: Mapped[Document] = relationship("Document")
 
     @property

@@ -310,9 +310,19 @@ async def test_jeton_partage_entre_instances(auth, respx_router) -> None:
     assert auth.call_count == 1
 
 
-async def test_401_renouvelle_le_jeton_et_rejoue_une_fois(fournisseur, auth, respx_router) -> None:
+@pytest.fixture
+def refus_signales(monkeypatch: pytest.MonkeyPatch) -> list[IntegrationError]:
+    """INT-13 : les refus d'accès signalés aux observateurs de `integrations.base`."""
+    signales: list[IntegrationError] = []
+    monkeypatch.setattr(integrations_base, "_observateurs_acces_refuse", [signales.append])
+    return signales
+
+
+async def test_401_renouvelle_le_jeton_et_rejoue_une_fois(
+    fournisseur, auth, respx_router, refus_signales
+) -> None:
     """Un jeton révoqué côté serveur : renouvelé, et l'appel — même une création — rejoué une
-    fois, un `401` n'ayant rien consommé."""
+    fois, un `401` n'ayant rien consommé. Guéri, ce refus n'est pas signalé."""
     creation = respx_router.post(f"{BASE}/createrequest").mock(
         side_effect=[
             httpx.Response(401, json={"description": "Unauthorized"}),
@@ -325,9 +335,10 @@ async def test_401_renouvelle_le_jeton_et_rejoue_une_fois(fournisseur, auth, res
     assert dossier.dossier_id == "05AXCR"
     assert auth.call_count == 2
     assert creation.calls[1].request.headers["authorization_token"] == f"{JETON}-2"
+    assert refus_signales == []
 
 
-async def test_401_persistant_remonte(fournisseur, auth, respx_router) -> None:
+async def test_401_persistant_remonte(fournisseur, auth, respx_router, refus_signales) -> None:
     respx_router.get(f"{BASE}/request/status").mock(return_value=httpx.Response(401))
 
     with pytest.raises(IntegrationError) as capture:
@@ -335,6 +346,8 @@ async def test_401_persistant_remonte(fournisseur, auth, respx_router) -> None:
 
     assert capture.value.status == 401
     assert auth.call_count == 2
+    # Signalé une fois, après le renouvellement qui n'y a rien changé (INT-13).
+    assert [erreur.status for erreur in refus_signales] == [401]
 
 
 async def test_authentification_refusee_pour_l_ip(fournisseur, respx_router) -> None:

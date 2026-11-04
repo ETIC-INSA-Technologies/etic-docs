@@ -429,6 +429,82 @@ def test_adm04_un_delai_de_validite_ecrit_hors_api_est_ignore(db: Session) -> No
     )
 
 
+# --- Signature : validité, rappel d'expiration ; canal Slack des alertes (INT-12, INT-13) ---
+
+
+@pytest.mark.parametrize(
+    ("cle", "lire", "defaut", "regle", "refuses"),
+    [
+        (
+            parametres.CLE_SIGNATURE_VALIDITE_JOURS,
+            parametres.validite_signature_jours,
+            30,
+            45,
+            [0, 366, 1.5, "30", True],
+        ),
+        (
+            parametres.CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
+            parametres.rappel_expiration_jours,
+            5,
+            3,
+            [0, 31, 2.5, "5", False],
+        ),
+    ],
+    ids=["validite", "rappel"],
+)
+def test_int12_jours_de_signature_par_defaut_regles_et_bornes(
+    client, entetes_manage, db: Session, cle, lire, defaut, regle, refuses
+) -> None:
+    assert lire(db) == defaut
+    for valeur in refuses:
+        reponse = client.put(
+            f"/api/v1/parametres/{cle}",
+            content=json.dumps({"valeur": valeur}),
+            headers={**entetes_manage, "Content-Type": "application/json"},
+        )
+        assert reponse.status_code == 422, (valeur, reponse.text)
+        assert "jours" in erreur(reponse)["message"]
+
+    reponse = client.put(
+        f"/api/v1/parametres/{cle}", json={"valeur": regle}, headers=entetes_manage
+    )
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    assert lire(db) == regle
+
+
+@pytest.mark.parametrize(
+    ("valeur", "admise", "lue"),
+    [
+        ("C0123ABCD", True, "C0123ABCD"),
+        ("G01ABCDEF", True, "G01ABCDEF"),
+        ("", True, None),
+        ("#alertes", False, None),
+        ("c0123abcd", False, None),
+        ("D0123ABCD", False, None),
+        (12, False, None),
+    ],
+)
+def test_int13_canal_des_alertes(client, entetes_manage, db: Session, valeur, admise, lue) -> None:
+    cle = parametres.CLE_SLACK_CANAL_ALERTES
+    reponse = client.put(
+        f"/api/v1/parametres/{cle}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == (200 if admise else 422), reponse.text
+    db.expire_all()
+    assert parametres.canal_alertes_slack(db) == lue
+
+
+def test_int13_un_canal_ecrit_hors_api_est_ignore(db: Session) -> None:
+    db.add(Parametre(cle=parametres.CLE_SLACK_CANAL_ALERTES, valeur="#alertes"))
+    db.flush()
+
+    assert parametres.canal_alertes_slack(db) is None
+
+
 # --- Prix du JEH par défaut (ADM-04, PHA-04) -----------------------------------------------
 
 _CLE_PRIX_JEH = parametres.CLE_PRIX_JEH_DEFAUT

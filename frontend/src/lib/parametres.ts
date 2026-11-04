@@ -57,6 +57,9 @@ export const CLE_DUREE_RECETTE_FINALE = "duree_recette_finale_semaines";
 export const CLE_DELAI_VALIDITE_PROPOSITION = "delai_validite_proposition_jours";
 export const CLE_SIGNATURE_ADRESSE_PRESIDENT = "signature.adresse_president";
 export const CLE_PRIX_JEH_DEFAUT = "montant.prix_jeh_defaut";
+export const CLE_SIGNATURE_VALIDITE_JOURS = "signature.validite_jours";
+export const CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS = "signature.rappel_expiration_jours";
+export const CLE_SLACK_CANAL_ALERTES = "slack.canal_alertes";
 
 export const CLES_REGLAGES: readonly string[] = [
   CLE_SIGNATURE_ADRESSE_PRESIDENT,
@@ -70,6 +73,9 @@ export const CLES_REGLAGES: readonly string[] = [
   CLE_DUREE_RECETTE_INTERMEDIAIRE,
   CLE_DUREE_RECETTE_FINALE,
   CLE_DELAI_VALIDITE_PROPOSITION,
+  CLE_SIGNATURE_VALIDITE_JOURS,
+  CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
+  CLE_SLACK_CANAL_ALERTES,
 ];
 
 /** Copie de `DUREE_RECETTE_SEMAINES_MAX` : une recette dure de 1 à 52 semaines entières. */
@@ -77,6 +83,12 @@ export const DUREE_RECETTE_MAX_SEMAINES = 52;
 
 /** Copie de `DELAI_VALIDITE_PROPOSITION_JOURS_MAX` : une proposition vaut de 1 à 365 jours. */
 export const DELAI_VALIDITE_MAX_JOURS = 365;
+
+/** Copie de `SIGNATURE_VALIDITE_JOURS_MAX` : une demande de signature reste signable de 1 à 365 jours. */
+export const SIGNATURE_VALIDITE_MAX_JOURS = 365;
+
+/** Copie de `SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX` : le rappel part de 1 à 30 jours avant l'échéance. */
+export const SIGNATURE_RAPPEL_MAX_JOURS = 30;
 
 /** Nombre lu dans une saisie libre, ou `null` si ce n'est pas un nombre.
  *  Tolère la virgule décimale et les espaces ; avec `pourcentage`, un « % » final. */
@@ -91,12 +103,34 @@ export function analyserNombre(texte: string, pourcentage = false): number | nul
 
 /** Copie de `duree_recette_valide` : un entier de 1 à 52. */
 export function dureeRecetteValide(semaines: number): boolean {
-  return Number.isInteger(semaines) && semaines >= 1 && semaines <= DUREE_RECETTE_MAX_SEMAINES;
+  return entierEntre(semaines, DUREE_RECETTE_MAX_SEMAINES);
+}
+
+/** Copie de `_entier_entre` : un entier de 1 à `maximum`. */
+function entierEntre(nombre: number, maximum: number): boolean {
+  return Number.isInteger(nombre) && nombre >= 1 && nombre <= maximum;
 }
 
 /** Copie de `delai_validite_valide` : un entier de 1 à 365. */
 export function delaiValiditeValide(jours: number): boolean {
-  return Number.isInteger(jours) && jours >= 1 && jours <= DELAI_VALIDITE_MAX_JOURS;
+  return entierEntre(jours, DELAI_VALIDITE_MAX_JOURS);
+}
+
+/** Copie de `validite_signature_valide` : un entier de 1 à 365. */
+export function signatureValiditeValide(jours: number): boolean {
+  return entierEntre(jours, SIGNATURE_VALIDITE_MAX_JOURS);
+}
+
+/** Copie de `rappel_expiration_valide` : un entier de 1 à 30. */
+export function signatureRappelValide(jours: number): boolean {
+  return entierEntre(jours, SIGNATURE_RAPPEL_MAX_JOURS);
+}
+
+/** Copie de `_MOTIF_CANAL_SLACK` : identifiant de canal (`C0123ABCD`) ; vide, les alertes sont coupées. */
+const MOTIF_CANAL_SLACK = /^[CG][A-Z0-9]{6,20}$/;
+
+export function canalSlackValide(texte: string): boolean {
+  return texte === "" || MOTIF_CANAL_SLACK.test(texte);
 }
 
 /**

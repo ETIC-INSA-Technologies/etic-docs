@@ -1,9 +1,12 @@
 """Client Slack — app « ETIC Docs » de l'espace de travail (INT-10, `INTEGRATIONS.md` §8).
 
-Sert une seule action : le **canal des intervenants** d'une étude (HUB-14,
-`services/canal_intervenants.py`) — créer un canal public, le lire, le rejoindre, le retrouver
-par son nom, y inviter des membres retrouvés par leur e-mail. Rien n'y est posté, personne n'en
-est retiré.
+Sert deux usages :
+
+- le **canal des intervenants** d'une étude (HUB-14, `services/canal_intervenants.py`) — créer
+  un canal public, le lire, le rejoindre, le retrouver par son nom, y inviter des membres
+  retrouvés par leur e-mail. Personne n'en est retiré ;
+- les **notifications de signature** (INT-12, `services/notifications_slack.py`) — un message
+  dans le canal d'étude, le seul que l'app poste.
 
 **Authentification** : le jeton de bot de l'app (`SLACK_BOT_TOKEN`, `xoxb-…`), porté par chaque
 appel dans `Authorization: Bearer` et jamais par le client partagé, ni journalisé (NFR-02,
@@ -18,7 +21,8 @@ dans le budget d'un appel interactif.
 
 **Rejeu** : les lectures, l'entrée du bot dans un canal et l'invitation sont rejouées — les
 répéter ne change rien (`already_in_channel`). La **création** d'un canal ne l'est jamais
-(`rejouable=False`) : son issue incertaine se lève en cherchant le canal par son nom.
+(`rejouable=False`) : son issue incertaine se lève en cherchant le canal par son nom. Un
+**message** non plus : le rejouer après un succès silencieux le posterait deux fois.
 
 **Données personnelles** (MET-18, NFR-05) : un e-mail n'est transmis qu'à `users.lookupByEmail`,
 l'identifiant Slack rendu ne sert qu'à l'invitation ; ni l'un ni l'autre n'est journalisé ni
@@ -40,6 +44,7 @@ from app.integrations.base import (
     IntegrationError,
     appeler_json,
     client_http_partage,
+    signaler_acces_refuse,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,6 +80,12 @@ MESSAGE_ACCES_REFUSE: Final[str] = (
     "Slack refuse l'accès à l'app « ETIC Docs » : son jeton n'est plus valide, ou il lui manque "
     "un droit. Un administrateur vérifie son installation dans l'espace de travail."
 )
+
+
+def echapper(texte: str) -> str:
+    """Échappe `&`, `<` et `>` d'un texte inséré dans un message : Slack les lirait comme une
+    entité ou un lien (`<@U…>`, `<!channel>`)."""
+    return texte.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 class SlackDesactiveError(RuntimeError):
@@ -169,6 +180,7 @@ class SlackClient:
             erreur.refus = external_service_unavailable(
                 MESSAGE_ACCES_REFUSE, service=SERVICE_SLACK, raison=code
             )
+            signaler_acces_refuse(erreur)
         raise erreur
 
     # ------------------------------------------------------------------ canaux
@@ -228,6 +240,25 @@ class SlackClient:
                 return False
             raise
         return True
+
+    # ------------------------------------------------------------------ messages
+
+    async def publier(self, canal_id: str, texte: str) -> None:
+        """`chat.postMessage` d'un texte mrkdwn (un texte venu d'ailleurs passe par `echapper`)
+        dans un canal dont le bot est membre, aperçus de liens désactivés. Jamais rejoué : une
+        seconde tentative après un succès silencieux posterait deux fois. Hors du canal, Slack
+        refuse `not_in_channel`."""
+        await self._appeler(
+            "POST",
+            "chat.postMessage",
+            rejouable=False,
+            json={
+                "channel": canal_id,
+                "text": texte,
+                "unfurl_links": False,
+                "unfurl_media": False,
+            },
+        )
 
     # ------------------------------------------------------------------ membres
 

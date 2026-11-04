@@ -246,6 +246,7 @@ PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
         "charge_de_qualite": "Chef de projet",
         "responsable_ua": "Responsable suivi d'étude",
         "slack_intervenant_id": "ID du canal Slack des intervenants",
+        "slack_canal_etude_id": "ID du canal Slack d'étude",
         "civilite_contact": "Civilité contact",
         "type_de_contact": "Type de contact",
         "adresse": "Adresse",

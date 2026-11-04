@@ -2,7 +2,10 @@
 import { describe, expect, it } from "vitest";
 import {
   analyserNombre,
+  canalSlackValide,
   delaiValiditeValide,
+  signatureRappelValide,
+  signatureValiditeValide,
   dureeRecetteValide,
   apercuSecret,
   secretARessaisir,
@@ -117,6 +120,26 @@ describe("délai de validité d'une proposition commerciale (ADM-04)", () => {
     for (const jours of [1, 30, 365]) expect(delaiValiditeValide(jours)).toBe(true);
     for (const jours of [0, -1, 1.5, 366, Number.NaN]) {
       expect(delaiValiditeValide(jours), String(jours)).toBe(false);
+    }
+  });
+});
+
+describe("signature électronique et alertes Slack", () => {
+  it("accepte une validité de 1 à 365 jours et un rappel de 1 à 30 jours", () => {
+    for (const jours of [1, 30, 365]) expect(signatureValiditeValide(jours)).toBe(true);
+    for (const jours of [0, 1.5, 366, Number.NaN]) {
+      expect(signatureValiditeValide(jours), String(jours)).toBe(false);
+    }
+    for (const jours of [1, 5, 30]) expect(signatureRappelValide(jours)).toBe(true);
+    for (const jours of [0, 2.5, 31, Number.NaN]) {
+      expect(signatureRappelValide(jours), String(jours)).toBe(false);
+    }
+  });
+
+  it("n'admet comme canal Slack qu'un identifiant, ou le vide", () => {
+    for (const canal of ["", "C0123ABCD", "G0123ABCD"]) expect(canalSlackValide(canal)).toBe(true);
+    for (const canal of ["c0123abcd", "C0123", "D0123ABCD", "#general", "C0123 ABCD"]) {
+      expect(canalSlackValide(canal), canal).toBe(false);
     }
   });
 });
