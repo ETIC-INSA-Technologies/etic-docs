@@ -18,19 +18,26 @@
  * intervenants servis —, et une ligne dit d'y saisir sa part.
  */
 
-import { Alert, Button, Flex, Text } from '@hubspot/ui-extensions';
+import { Button, Flex, Text } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
+import type { CorrectionsEnvoyees } from '../../api/client.ts';
 import type {
   DemandeElementsClient,
   DemandeLivrables,
   DemandePhases,
+  OptionPhase,
 } from '../../api/types.ts';
+import type {
+  ElementClientServi,
+  LivrableServi,
+  PhaseServie,
+} from '../../corrections.ts';
 import { pluriel } from '../../format.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
 import { EditeurCorrections } from '../corrections/EditeurCorrections.tsx';
-import { ListeIncoherences } from './IncoherencesOuvertes.tsx';
+import { AnnonceCorrection } from './IncoherencesOuvertes.tsx';
 
 interface ProprietesCorrection {
   phases: DemandePhases | null;
@@ -66,9 +73,6 @@ export function Correction({
   // Ouverte, la correction retient « Générer » : la saisie serait perdue sans un mot.
   useSaisieSignalee('correction', ouverte);
   const intervenants = phases?.intervenants ?? [];
-  const ajoutes = intervenants.filter(
-    (contact) => !intervenantsOuverture.includes(contact),
-  );
   const resume = [
     phases ? pluriel(phases.phases.length, 'phase', 'phases') : null,
     livrables
@@ -89,42 +93,24 @@ export function Correction({
     livrables ? 'les livrables' : null,
     elementsClient ? 'les éléments client' : null,
   ].filter((liste): liste is string => liste !== null);
-  const annoncees = generation.incoherencesCreees;
 
   if (ouverte) {
     return (
-      <Flex direction="column" gap="small">
-        {ajoutes.length > 0 ? (
-          <Text>
-            {ajoutes.length === 1
-              ? 'Un intervenant a été ajouté à la transaction : saisissez sa part des JEH.'
-              : 'Des intervenants ont été ajoutés à la transaction : saisissez leur part des JEH.'}
-          </Text>
-        ) : null}
-        <EditeurCorrections
-          phases={phases?.phases ?? null}
-          livrables={livrables?.livrables ?? null}
-          elementsClient={elementsClient?.elements_client ?? null}
-          optionsPhases={livrables?.phases ?? elementsClient?.phases ?? []}
-          intervenants={intervenants}
-          nomsIntervenants={nomsIntervenants}
-          repartitionStricte={false}
-          avertissement="Enregistrer modifie le JSON d’étude."
-          libelleEnregistrer="Enregistrer la correction"
-          enregistrement={generation.actionEnCours === 'correction'}
-          occupe={occupe}
-          onAnnuler={() => {
-            setOuverte(false);
-          }}
-          onEnregistrer={(corps) => {
-            void generation.corriger(corps).then((enregistree) => {
-              if (enregistree) {
-                setOuverte(false);
-              }
-            });
-          }}
-        />
-      </Flex>
+      <EditeurCorrectionJson
+        phases={phases?.phases ?? null}
+        livrables={livrables?.livrables ?? null}
+        elementsClient={elementsClient?.elements_client ?? null}
+        optionsPhases={livrables?.phases ?? elementsClient?.phases ?? []}
+        intervenants={intervenants}
+        intervenantsOuverture={intervenantsOuverture}
+        nomsIntervenants={nomsIntervenants}
+        enregistrement={generation.actionEnCours === 'correction'}
+        occupe={occupe}
+        onFermer={() => {
+          setOuverte(false);
+        }}
+        onCorriger={generation.corriger}
+      />
     );
   }
 
@@ -144,14 +130,66 @@ export function Correction({
           {libelleCorriger(listes)}
         </Button>
       </Flex>
-      {annoncees !== null && annoncees.length > 0 ? (
-        <Alert title="Correction enregistrée" variant="warning">
-          <ListeIncoherences incoherences={annoncees} />
-        </Alert>
+      <AnnonceCorrection incoherences={generation.incoherencesCreees} />
+    </Flex>
+  );
+}
+
+interface ProprietesEditeurCorrectionJson {
+  phases: readonly PhaseServie[] | null;
+  livrables: readonly LivrableServi[] | null;
+  elementsClient: readonly ElementClientServi[] | null;
+  optionsPhases: readonly OptionPhase[];
+  intervenants: readonly string[];
+  /** Les intervenants servis à l'ouverture : ceux qu'une relecture ajoute sont signalés. */
+  intervenantsOuverture: readonly string[];
+  nomsIntervenants: ReadonlyMap<string, string>;
+  enregistrement: boolean;
+  occupe: boolean;
+  onFermer: () => void;
+  /** Enregistre ; vrai si la correction l'est — l'éditeur se referme alors. */
+  onCorriger: (corps: CorrectionsEnvoyees) => Promise<boolean>;
+}
+
+/**
+ * L'éditeur ouvert d'une correction qui écrit le JSON d'étude (GEN-17) : celle de la fenêtre de
+ * génération et celle de l'onglet Contenu. Un intervenant ajouté dans HubSpot depuis l'ouverture
+ * — servi après le refus `correction_incoherente` — est signalé : sa part reste à saisir.
+ */
+export function EditeurCorrectionJson({
+  intervenants,
+  intervenantsOuverture,
+  onFermer,
+  onCorriger,
+  ...editeur
+}: ProprietesEditeurCorrectionJson) {
+  const ajoutes = intervenants.filter(
+    (contact) => !intervenantsOuverture.includes(contact),
+  );
+  return (
+    <Flex direction="column" gap="small">
+      {ajoutes.length > 0 ? (
+        <Text>
+          {ajoutes.length === 1
+            ? 'Un intervenant a été ajouté à la transaction : saisissez sa part des JEH.'
+            : 'Des intervenants ont été ajoutés à la transaction : saisissez leur part des JEH.'}
+        </Text>
       ) : null}
-      {annoncees !== null && annoncees.length === 0 ? (
-        <Text variant="microcopy">Correction enregistrée.</Text>
-      ) : null}
+      <EditeurCorrections
+        {...editeur}
+        intervenants={intervenants}
+        repartitionStricte={false}
+        avertissement="Enregistrer modifie le JSON d’étude."
+        libelleEnregistrer="Enregistrer la correction"
+        onAnnuler={onFermer}
+        onEnregistrer={(corps) => {
+          void onCorriger(corps).then((enregistree) => {
+            if (enregistree) {
+              onFermer();
+            }
+          });
+        }}
+      />
     </Flex>
   );
 }

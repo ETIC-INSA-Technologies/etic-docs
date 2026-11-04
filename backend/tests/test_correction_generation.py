@@ -37,7 +37,7 @@ from tests.aides import (
     rattacher_balise,
     requetes_sql,
 )
-from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_LIGNES
+from tests.conftest import CHEMIN_CARTE_CONTENU, CHEMIN_CARTE_CONTEXTE, CHEMIN_LIGNES
 from tests.faux_drive import MIME_PRESENTATION
 from tests.test_generation import RACINE_DRIVE
 from tests.test_generation_composee import _template_pvf
@@ -1445,3 +1445,136 @@ def test_gen17_la_carte_garde_la_fenetre_de_generation_ouverte_sur_un_phasage_in
     )
     assert reparee.status_code == 200, reparee.text
     assert reparee.json()["apercu"]["generation_possible"] is True
+
+
+# --- Depuis l'onglet « Contenu » de la carte, sans document à générer ----------------------
+# Une étude au phasage appliqué se corrige sans relancer d'analyse : `GET /carte/contenu`
+# pré-remplit l'éditeur, `POST /carte/contenu/correction` écrit, aux règles de la fenêtre.
+
+CHEMIN_CARTE_CORRECTION_CONTENU = "/api/v1/carte/contenu/correction"
+
+
+def _lire_contenu(requete_carte, entetes) -> dict[str, Any]:
+    reponse = requete_carte(CHEMIN_CARTE_CONTENU, hubspot_deal_id=DEAL, entetes_droits=entetes)
+    assert reponse.status_code == 200, reponse.text
+    return reponse.json()
+
+
+def _corriger_contenu(requete_carte, entetes, **corps: Any):
+    return requete_carte(
+        CHEMIN_CARTE_CORRECTION_CONTENU,
+        corps={"hubspot_deal_id": DEAL, "confirmation": True, **corps},
+        entetes_droits=entetes,
+    )
+
+
+def test_gen17_le_contenu_sert_les_listes_a_corriger_pre_remplies(
+    requete_carte, liaison_carte, entetes_read, etude
+):
+    """Les formes de la fenêtre de génération : phases à leur numéro, livrables avec leur
+    identifiant (MET-20, à renvoyer tel quel), intervenants entre qui répartir les JEH."""
+    corrections = _lire_contenu(requete_carte, entetes_read)["corrections"]
+
+    assert corrections["phases"] == [PHASE_SERVIE]
+    assert [(liv["nom"], liv["phase"]) for liv in corrections["livrables"]] == [
+        ("Maquettes", 1),
+        ("Site", 1),
+    ]
+    assert all(liv["id"] for liv in corrections["livrables"])
+    assert corrections["elements_client"] == []
+    assert corrections["intervenants"] == [INTERVENANT]
+
+
+def test_gen17_le_contenu_sans_phase_n_a_rien_a_corriger(
+    requete_carte, liaison_carte, entetes_write, client, entetes_manage, make_etude, respx_router
+):
+    """Comme la fenêtre de génération, la correction ne crée pas de phase — refusée sur le JSON
+    en base, avant toute lecture de HubSpot."""
+    nue = make_etude(numero="0421", hubspot_deal_id=DEAL)
+    synchronisee = client.post(f"/api/v1/etudes/{nue.id}/resynchroniser", headers=entetes_manage)
+    assert synchronisee.status_code == 200, synchronisee.text
+    _ecrire_json(client, entetes_manage, nue, livrables=[{"nom": "Site", "phase": None}])
+
+    assert _lire_contenu(requete_carte, entetes_write)["corrections"] is None
+    lectures_avant = lectures_transaction(respx_router, DEAL)
+    reponse = _corriger_contenu(
+        requete_carte, entetes_write, livrables=[{"nom": "Site", "phase": 1}]
+    )
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["type"] == "liste_non_corrigee"
+    assert lectures_transaction(respx_router, DEAL) == lectures_avant
+
+
+def test_gen16_ca_un_livrable_sans_phase_se_rattache_depuis_l_onglet_contenu(
+    requete_carte, liaison_carte, entetes_write, client, entetes_manage, etude, db: Session
+):
+    """L'incohérence de rattachement se répare sans analyse ni génération : la consigne
+    renvoie à l'onglet, la correction lève l'incohérence et rend le contenu relu."""
+    _ecrire_json(
+        client, entetes_manage, etude, livrables=[LIVRABLES[0], {"nom": "Site", "phase": None}]
+    )
+    (ouverte,) = incoherences.ouvertes_pour_transaction(db, DEAL)
+    assert "onglet « Contenu »" in incoherences.redaction(ouverte).message
+    maquettes, site = _lire_contenu(requete_carte, entetes_write)["corrections"]["livrables"]
+
+    reponse = _corriger_contenu(
+        requete_carte, entetes_write, livrables=[maquettes, {**site, "phase": 1}]
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["incoherences_creees"] == []
+    assert [(liv["nom"], liv["phase"]) for liv in corps["contenu"]["livrables"]] == [
+        ("Maquettes", 1),
+        ("Site", 1),
+    ]
+    # Le même livrable, identifiant gardé (MET-20).
+    assert [liv["id"] for liv in corps["corrections"]["livrables"]] == [maquettes["id"], site["id"]]
+    assert incoherences.ouvertes_pour_transaction(db, DEAL) == []
+    (entree,) = evenements_audit(db, action=audit.ACTION_JSON_CORRECTION)
+    assert entree.details["origine"] == "contenu"
+    assert entree.details["listes"] == ["livrables"]
+
+
+def test_gen17_une_phase_corrigee_depuis_le_contenu_part_dans_hubspot(
+    requete_carte, liaison_carte, entetes_write, client, entetes_manage, etude, lignes_hubspot
+):
+    """Enregistrer, puis bloquer, comme la fenêtre : la phase passée à 5 JEH écrit sa ligne
+    dans HubSpot (MET-19), et sa répartition restée à 30 est annoncée."""
+    reponse = _corriger_contenu(
+        requete_carte, entetes_write, phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=5)]
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    (annoncee,) = reponse.json()["incoherences_creees"]
+    assert annoncee["nature"] == "phasage_incoherent"
+    assert reponse.json()["contenu"]["phases"][0]["nb_jeh"] == 5
+    (ligne,) = [ligne for ligne in lignes_hubspot[DEAL].values() if ligne["numero_de_phase"] == "1"]
+    assert ligne["quantity"] == "5"
+    assert _lire(client, entetes_manage, etude.id)["transaction"]["nombre_de_jeh"] == 5
+
+
+def test_gen17_le_contenu_sans_confirmation_ni_liste_n_ecrit_rien(
+    requete_carte, liaison_carte, entetes_write, etude, db: Session
+):
+    sans_confirmation = _corriger_contenu(
+        requete_carte, entetes_write, confirmation=False, livrables=[{"nom": "Site", "phase": 1}]
+    )
+    sans_liste = _corriger_contenu(requete_carte, entetes_write)
+
+    assert sans_confirmation.status_code == 422, sans_confirmation.text
+    assert erreur(sans_confirmation)["details"]["errors"][0]["loc"][-1] == "confirmation"
+    assert sans_liste.status_code == 422, sans_liste.text
+    assert erreur(sans_liste)["details"]["errors"][0]["type"] == "liste_non_corrigee"
+    assert evenements_audit(db, action=audit.ACTION_JSON_CORRECTION) == []
+
+
+def test_gen17_un_read_ne_corrige_pas_le_contenu(
+    requete_carte, liaison_carte, entetes_read, etude, db: Session
+):
+    reponse = _corriger_contenu(
+        requete_carte, entetes_read, livrables=[{"nom": "Site", "phase": 1}]
+    )
+
+    assert reponse.status_code == 403, reponse.text
+    assert evenements_audit(db, action=audit.ACTION_JSON_CORRECTION) == []

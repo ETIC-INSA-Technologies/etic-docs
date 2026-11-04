@@ -224,11 +224,13 @@ export function EtudeMilieu({
     ONGLETS_A_PHASES.includes(onglet) && !contexte.phasage_attendu
       ? 'documents'
       : onglet;
-  // Lu à chaque affichage de son onglet, et relu sous lui après une resynchronisation.
+  // Lu à chaque affichage de son onglet, et relu sous lui après une resynchronisation ; une
+  // correction fait relire le contexte (bandeau des incohérences, livrables).
   const contenu = useContenu(
     hubspotDealId,
     ongletAffiche === 'contenu',
     versionSynchro,
+    rafraichirContexte,
   );
 
   // HUB-10 — l'export part de l'onglet affiché : son échec s'y affiche.

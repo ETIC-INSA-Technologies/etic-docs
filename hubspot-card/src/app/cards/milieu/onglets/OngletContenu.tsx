@@ -1,23 +1,37 @@
 /**
  * Onglet « Contenu » de la carte d'étude : ce que l'étude porte **en vigueur** — phases,
- * livrables, éléments à fournir par le client, synthèse —, en lecture seule.
+ * livrables, éléments à fournir par le client, synthèse —, et sa correction (GEN-17).
  *
  * Même présentation que l'aperçu d'une analyse (`BlocsContenu.tsx`) : les totaux en tags, puis
  * un bloc dépliable fermé par liste, pour que l'onglet reste court. Les intervenants et leurs
  * JEH sont dans leur onglet, les PVFR des livrables dans l'onglet Documents. L'onglet n'existe
  * pas pour une convention cadre, qui n'a pas de phases.
+ *
+ * « Corriger » ouvre, à la place des blocs, l'éditeur de la fenêtre de génération, pré-rempli
+ * du JSON (`corrections`, servi tant que l'étude a des phases) : une étude au phasage appliqué
+ * se corrige sans relancer d'analyse ni générer de document. Mêmes règles que la fenêtre —
+ * phases à leur place, enregistrer puis bloquer —, et mêmes droits que le phasage
+ * (`phasageOuvert`) : un phasage incohérent laisse la correction ouverte, c'est elle qui le
+ * répare (MET-10).
  */
 
 import { Button, Flex, LoadingSpinner } from '@hubspot/ui-extensions';
+import { useState } from 'react';
 
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
 import { BlocsContenu, TotauxContenu } from '../../components/BlocsContenu.tsx';
+import { EditeurCorrectionJson } from '../../components/generation/Correction.tsx';
+import { AnnonceCorrection } from '../../components/generation/IncoherencesOuvertes.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import type { EtatContenu } from '../../hooks/useContenu.ts';
 
 export function OngletContenu({ contenu }: { contenu: EtatContenu }) {
-  const { nomsIntervenants } = useEtude();
+  const { nomsIntervenants, phasageOuvert } = useEtude();
+  // Les intervenants servis à l'ouverture de l'éditeur ; `null` : il est fermé.
+  const [intervenantsOuverture, setIntervenantsOuverture] = useState<
+    readonly string[] | null
+  >(null);
   const lu = contenu.contenu;
   // `undefined` : rien de lu encore ; `null` : pas de JSON — vide, comme un JSON sans phasage.
   const affiche =
@@ -30,6 +44,45 @@ export function OngletContenu({ contenu }: { contenu: EtatContenu }) {
       lu.synthese.limites)
       ? lu
       : null;
+  const corrections = phasageOuvert ? contenu.corrections : null;
+  // La correction n'est plus permise (incohérence qui ferme le phasage, phases retirées dans
+  // l'admin) : l'éditeur se referme, et ne se rouvre pas de lui-même quand elle le redevient.
+  // Ajusté au rendu, pas dans un effet (react.dev, « You might not need an effect »).
+  const corrigeable = corrections !== null;
+  const [corrigeableAvant, setCorrigeableAvant] = useState(corrigeable);
+  if (corrigeable !== corrigeableAvant) {
+    setCorrigeableAvant(corrigeable);
+    if (!corrigeable) {
+      setIntervenantsOuverture(null);
+    }
+  }
+  const erreurCorrection = contenu.erreurCorrection ? (
+    <AlerteErreur erreur={contenu.erreurCorrection} />
+  ) : null;
+
+  if (corrections && intervenantsOuverture !== null) {
+    return (
+      <Flex direction="column" gap="extra-small">
+        {erreurCorrection}
+        <EditeurCorrectionJson
+          phases={corrections.phases}
+          livrables={corrections.livrables}
+          elementsClient={corrections.elements_client}
+          optionsPhases={[]}
+          intervenants={corrections.intervenants}
+          intervenantsOuverture={intervenantsOuverture}
+          nomsIntervenants={nomsIntervenants}
+          enregistrement={contenu.enregistrement}
+          occupe={contenu.enregistrement}
+          onFermer={() => {
+            setIntervenantsOuverture(null);
+            contenu.oublierRefus();
+          }}
+          onCorriger={contenu.corriger}
+        />
+      </Flex>
+    );
+  }
 
   return (
     <Flex direction="column" gap="extra-small">
@@ -56,6 +109,8 @@ export function OngletContenu({ contenu }: { contenu: EtatContenu }) {
         />
       ) : null}
 
+      {erreurCorrection}
+
       {affiche ? (
         <>
           <TotauxContenu contenu={affiche} />
@@ -67,6 +122,21 @@ export function OngletContenu({ contenu }: { contenu: EtatContenu }) {
           message="Aucune phase, aucun livrable : aucune analyse n’a encore été appliquée."
         />
       ) : null}
+      {corrections ? (
+        <Flex direction="row">
+          <Button
+            variant="secondary"
+            size="sm"
+            testId="corriger-contenu"
+            onClick={() => {
+              setIntervenantsOuverture(corrections.intervenants);
+            }}
+          >
+            Corriger les phases, les livrables et les éléments client
+          </Button>
+        </Flex>
+      ) : null}
+      <AnnonceCorrection incoherences={contenu.incoherencesCreees} />
     </Flex>
   );
 }

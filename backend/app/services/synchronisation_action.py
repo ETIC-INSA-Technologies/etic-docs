@@ -42,8 +42,9 @@ intervenant non associé — ou avec lui-même — la répartition des JEH d'une
 **génération** (`ACTION_GENERATION`), comme toute action. Mais la fenêtre de correction écrit ces
 phases : refuser de l'ouvrir enfermerait l'étude dans l'incohérence qu'elle vient d'enregistrer.
 Une incohérence `phasage_incoherent` seule ne refuse donc ni **l'enregistrement d'une
-correction** (`ACTION_CORRECTION` : le commercial ne perd jamais son travail, et une correction
-qui rétablit la concordance la lève), ni celui de **l'acompte** (`ACTION_ACOMPTE`) ou du **type
+correction** (`ACTION_CORRECTION`, la fenêtre comme l'onglet « Contenu » de la carte : le
+commercial ne perd jamais son travail, et une correction qui rétablit la concordance la lève),
+ni celui de **l'acompte** (`ACTION_ACOMPTE`) ou du **type
 de client** (`ACTION_TYPE_CLIENT`), autres fenêtres de la génération qui écrivent le JSON, ni
 **l'aperçu** (`ACTION_APERCU`) : il sert les
 demandes de la fenêtre, mais annonce la génération impossible, avec l'incohérence rédigée

@@ -31,9 +31,9 @@ from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.corrections import CorrectionsIn
+from app.schemas.corrections import CorrectionsContenuOut, CorrectionsIn
 from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
-from app.schemas.etude import TransactionHubSpotIn, VerificationMontantsOut
+from app.schemas.etude import IncoherencePrevue, TransactionHubSpotIn, VerificationMontantsOut
 from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
@@ -586,14 +586,29 @@ class ApercuCarteOut(ContenuCarteOut):
 
 
 class ContenuEtudeCarteOut(BaseModel):
-    """Contenu **en vigueur** de l'étude — onglet « Contenu » de la carte, en lecture seule.
+    """Contenu **en vigueur** de l'étude — onglet « Contenu » de la carte.
 
     `contenu: null` n'est pas une erreur : l'étude n'a pas encore de JSON d'étude.
+    `corrections` : ce que « Corriger » pré-remplit (GEN-17) ; `null` sans phase à corriger.
     """
 
     model_config = SORTIE_COMPLETE
 
     contenu: ContenuCarteOut | None = None
+    corrections: CorrectionsContenuOut | None = None
+
+
+class CorrectionContenuCarteIn(TransactionHubSpotIn, CorrectionsIn):
+    """Corps de « Corriger » dans l'onglet « Contenu » (GEN-17) : la transaction, les listes
+    corrigées — formes de la fenêtre de génération — et la confirmation de l'avertissement."""
+
+    confirmation: bool = False
+
+
+class CorrectionContenuCarteOut(ContenuEtudeCarteOut):
+    """Le contenu relu après la correction, et les incohérences qu'elle a créées (MET-17)."""
+
+    incoherences_creees: list[IncoherencePrevue] = Field(default_factory=list)
 
 
 class AnalyseCarteOut(AnalyseBaseOut):

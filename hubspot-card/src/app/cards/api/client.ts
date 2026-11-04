@@ -39,6 +39,7 @@ import {
   type CibleGeneration,
   type ContenuEtudeCarte,
   type ContexteCarte,
+  type CorrectionContenuCarte,
   type CorrectionGeneration,
   type DonneeManquante,
   type DossierDrive,
@@ -439,6 +440,29 @@ export function chargerContenu(
 ): Promise<ContenuEtudeCarte> {
   return appeler<ContenuEtudeCarte>('/contenu', {
     parametres: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * « Corriger » de l'onglet Contenu (GEN-17) : la correction de la fenêtre de génération, sans
+ * document à générer. Écrit le JSON d'étude — et, pour les phases, lignes et montants dans
+ * HubSpot —, puis rend le contenu relu et les incohérences créées. Une liste absente n'est pas
+ * touchée. Écriture : `eticdocs.write`.
+ */
+export function corrigerContenu(
+  hubspotDealId: string,
+  corrections: CorrectionsEnvoyees,
+): Promise<CorrectionContenuCarte> {
+  return appeler<CorrectionContenuCarte>('/contenu/correction', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      phases: corrections.phases,
+      livrables: corrections.livrables,
+      elements_client: corrections.elements_client,
+      confirmation: true,
+    },
   });
 }
 

@@ -145,6 +145,19 @@ class DemandeElementsClientOut(BaseModel):
     phases: list[OptionPhaseOut] = Field(default_factory=list)
 
 
+class CorrectionsContenuOut(BaseModel):
+    """Corriger le contenu en vigueur depuis l'onglet « Contenu » de la carte (GEN-17) : les
+    trois listes, pré-remplies du JSON d'étude, et les intervenants entre qui répartir les JEH
+    — ceux de `DemandePhasesOut`."""
+
+    model_config = SORTIE_COMPLETE
+
+    phases: list[PhaseACorrigerOut] = Field(default_factory=list)
+    livrables: list[LivrableACorrigerOut] = Field(default_factory=list)
+    elements_client: list[ElementClientACorrigerOut] = Field(default_factory=list)
+    intervenants: list[str] = Field(default_factory=list)
+
+
 # --- Ce que l'éditeur renvoie -----------------------------------------------------------
 
 

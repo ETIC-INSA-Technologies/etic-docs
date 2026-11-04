@@ -28,6 +28,7 @@ import {
   chargerDossierDrive,
   chargerPhasage,
   confirmerRetribution,
+  corrigerContenu,
   creerCanalSlack,
   creerEtude,
   exporterPdf,
@@ -54,6 +55,7 @@ import {
   type ApercuSignature,
   type ContenuEtude,
   type ContexteCarte,
+  type CorrectionsContenu,
   type DocumentCarte,
   type DonneeManquante,
   type FenetreRetribution,
@@ -85,6 +87,7 @@ vi.mock('./api/client.ts', async (importOriginal) => ({
   chargerCanalSlack: vi.fn(),
   creerCanalSlack: vi.fn(),
   chargerContenu: vi.fn(),
+  corrigerContenu: vi.fn(),
   chargerContexte: vi.fn(),
   chargerDossierDrive: vi.fn(),
   chargerPhasage: vi.fn(),
@@ -314,6 +317,36 @@ const CONTENU: ContenuEtude = {
     },
   ],
   totaux: { prix_total: 900, nb_jeh_total: 3, jeh_par_intervenant: [] },
+};
+
+/** Ce que « Corriger » pré-remplit pour `CONTENU`, livrable avec son identifiant (MET-20). */
+const CORRECTIONS: CorrectionsContenu = {
+  phases: [
+    {
+      numero: 1,
+      titre: 'Cadrage',
+      description: null,
+      offerte: false,
+      optionnelle: false,
+      nb_jeh: 3,
+      semaine_debut: 1,
+      semaine_fin: 2,
+      intervenants: [],
+    },
+  ],
+  livrables: [
+    {
+      id: 'L-1',
+      nom: 'Site',
+      format: null,
+      fonctionnalites: null,
+      utilisation: null,
+      ressources: null,
+      phase: 1,
+    },
+  ],
+  elements_client: [],
+  intervenants: [],
 };
 
 function choisirOnglet(rendu: RenduCarte, onglet: string) {
@@ -590,7 +623,10 @@ describe('carte d’étude', () => {
 
   it('montre le contenu en vigueur à l’affichage de son onglet, blocs fermés', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
-    vi.mocked(chargerContenu).mockResolvedValue({ contenu: CONTENU });
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: null,
+    });
 
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'contenu');
@@ -614,7 +650,10 @@ describe('carte d’étude', () => {
 
   it('dit qu’aucun phasage n’est appliqué quand l’étude n’a pas de JSON', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
-    vi.mocked(chargerContenu).mockResolvedValue({ contenu: null });
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: null,
+      corrections: null,
+    });
 
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'contenu');
@@ -630,11 +669,94 @@ describe('carte d’étude', () => {
     expect(rendu.maybeFind(Accordion)).toBeNull();
   });
 
+  it('corrige le contenu en vigueur depuis son onglet, puis relit le contexte (GEN-17)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+    });
+    vi.mocked(corrigerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+      incoherences_creees: [],
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-contenu'));
+    const lecturesContexte = appelsPour(chargerContexte, rendu);
+    rendu.findByTestId(Button, 'corriger-contenu').trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.find(LoadingButton, avecTexte('Enregistrer la correction')),
+    );
+    // L'éditeur remplace les blocs pendant la saisie.
+    expect(rendu.maybeFind(Accordion, { title: 'Phases (1)' })).toBeNull();
+    rendu
+      .find(LoadingButton, avecTexte('Enregistrer la correction'))
+      .trigger('onClick');
+
+    await rendu.waitFor(() =>
+      rendu.find(Text, avecTexte('Correction enregistrée.')),
+    );
+    expect(vi.mocked(corrigerContenu).mock.calls[0]?.[1].livrables).toEqual([
+      expect.objectContaining({ id: 'L-1', nom: 'Site', phase: 1 }),
+    ]);
+    rendu.find(Accordion, { title: 'Phases (1)' });
+    await vi.waitFor(() =>
+      expect(appelsPour(chargerContexte, rendu)).toBe(lecturesContexte + 1),
+    );
+  });
+
+  it('garde l’éditeur ouvert sur un refus, et l’efface à l’annulation', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+    });
+    vi.mocked(corrigerContenu).mockRejectedValue(
+      erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE, { statut: 502 }),
+    );
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-contenu'));
+    rendu.findByTestId(Button, 'corriger-contenu').trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.find(LoadingButton, avecTexte('Enregistrer la correction')),
+    );
+    rendu
+      .find(LoadingButton, avecTexte('Enregistrer la correction'))
+      .trigger('onClick');
+
+    await rendu.waitFor(() => rendu.find(Alert));
+    rendu.find(LoadingButton, avecTexte('Enregistrer la correction'));
+    rendu.find(Button, avecTexte('Annuler')).trigger('onClick');
+
+    await rendu.waitFor(() => rendu.find(Accordion, { title: 'Phases (1)' }));
+    expect(rendu.maybeFind(Alert)).toBeNull();
+  });
+
+  it('ne propose pas de corriger le contenu sans droit d’écriture', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ permissions: [] }),
+    );
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+
+    await rendu.waitFor(() => rendu.find(Accordion, { title: 'Phases (1)' }));
+    expect(rendu.maybeFindByTestId(Button, 'corriger-contenu')).toBeNull();
+  });
+
   it('propose de relire le contenu après un échec de lecture (NFR-06)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
     vi.mocked(chargerContenu)
       .mockRejectedValueOnce(erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE))
-      .mockResolvedValue({ contenu: CONTENU });
+      .mockResolvedValue({ contenu: CONTENU, corrections: null });
 
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'contenu');

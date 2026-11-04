@@ -369,7 +369,8 @@ export interface paths {
         /**
          * Phases, livrables et éléments client de l'étude (onglet Contenu)
          * @description Contenu **en vigueur** du JSON d'étude : synthèse, phases, livrables, éléments à fournir
-         *     par le client et totaux — ce que l'aperçu d'une analyse montre avant application.
+         *     par le client et totaux — ce que l'aperçu d'une analyse montre avant application —, et
+         *     ce que « Corriger » pré-remplit (`corrections`, GEN-17 ; `null` sans phase à corriger).
          *
          *     **Lecture** en base seule, `eticdocs.read` suffit. Route distincte de `/contexte` : ces
          *     blocs pèsent, et la carte ne les lit qu'à l'affichage de son onglet Contenu.
@@ -377,6 +378,34 @@ export interface paths {
         get: operations["contenu_api_v1_carte_contenu_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/contenu/correction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Corrige les phases, les livrables et les éléments client en vigueur (GEN-17)
+         * @description « Corriger » de l'onglet Contenu : la correction de la fenêtre de génération, sans
+         *     document à générer. Écrit les listes corrigées dans le JSON d'étude — et, pour les phases,
+         *     lignes et montants dans HubSpot (MET-19) —, journalise (`json.correction`), puis rend le
+         *     contenu relu et les incohérences créées, annoncées (MET-17).
+         *
+         *     `eticdocs.write` requis. Refus : `422` sur `confirmation`, `liste_non_corrigee` (aucune
+         *     liste, ou étude sans phase), `nombre_de_phases`, `json_schema_invalid` ; `409
+         *     correction_incoherente` (répartition qui omet un intervenant, rien d'écrit) ; `502` / `409`
+         *     de MET-10, un phasage incohérent seul excepté ; `502` si HubSpot refuse l'écriture.
+         */
+        post: operations["contenu_correction_api_v1_carte_contenu_correction_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3624,12 +3653,14 @@ export interface components {
         };
         /**
          * ContenuEtudeCarteOut
-         * @description Contenu **en vigueur** de l'étude — onglet « Contenu » de la carte, en lecture seule.
+         * @description Contenu **en vigueur** de l'étude — onglet « Contenu » de la carte.
          *
          *     `contenu: null` n'est pas une erreur : l'étude n'a pas encore de JSON d'étude.
+         *     `corrections` : ce que « Corriger » pré-remplit (GEN-17) ; `null` sans phase à corriger.
          */
         ContenuEtudeCarteOut: {
             contenu: components["schemas"]["ContenuCarteOut"] | null;
+            corrections: components["schemas"]["CorrectionsContenuOut"] | null;
         };
         /**
          * ContexteCarteIn
@@ -3694,6 +3725,36 @@ export interface components {
         ContexteIn: {
             /** Contexte */
             contexte: string;
+        };
+        /**
+         * CorrectionContenuCarteIn
+         * @description Corps de « Corriger » dans l'onglet « Contenu » (GEN-17) : la transaction, les listes
+         *     corrigées — formes de la fenêtre de génération — et la confirmation de l'avertissement.
+         */
+        CorrectionContenuCarteIn: {
+            /**
+             * Confirmation
+             * @default false
+             */
+            confirmation: boolean;
+            /** Elements Client */
+            elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Livrables */
+            livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+        };
+        /**
+         * CorrectionContenuCarteOut
+         * @description Le contenu relu après la correction, et les incohérences qu'elle a créées (MET-17).
+         */
+        CorrectionContenuCarteOut: {
+            contenu: components["schemas"]["ContenuCarteOut"] | null;
+            corrections: components["schemas"]["CorrectionsContenuOut"] | null;
+            /** Incoherences Creees */
+            incoherences_creees: components["schemas"]["IncoherencePrevue"][];
         };
         /**
          * CorrectionEtudeOut
@@ -3807,6 +3868,22 @@ export interface components {
             livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
             /** Phases */
             phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+        };
+        /**
+         * CorrectionsContenuOut
+         * @description Corriger le contenu en vigueur depuis l'onglet « Contenu » de la carte (GEN-17) : les
+         *     trois listes, pré-remplies du JSON d'étude, et les intervenants entre qui répartir les JEH
+         *     — ceux de `DemandePhasesOut`.
+         */
+        CorrectionsContenuOut: {
+            /** Elements Client */
+            elements_client: components["schemas"]["ElementClientACorrigerOut"][];
+            /** Intervenants */
+            intervenants: string[];
+            /** Livrables */
+            livrables: components["schemas"]["LivrableACorrigerOut"][];
+            /** Phases */
+            phases: components["schemas"]["PhaseACorrigerOut"][];
         };
         /**
          * CorrectionsIn
@@ -8644,6 +8721,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContenuEtudeCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    contenu_correction_api_v1_carte_contenu_correction_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionContenuCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionContenuCarteOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

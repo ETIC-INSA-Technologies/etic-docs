@@ -1420,9 +1420,33 @@ export interface ContenuEtude {
   totaux: TotauxApercu;
 }
 
-/** Réponse de `GET /carte/contenu` (`ContenuEtudeCarteOut`) ; `null` : l'étude n'a pas de JSON. */
+/**
+ * Ce que « Corriger » de l'onglet Contenu pré-remplit (`CorrectionsContenuOut`, GEN-17) : les
+ * trois listes du JSON d'étude, dans les formes de la fenêtre de génération.
+ */
+export interface CorrectionsContenu {
+  phases: PhaseACorriger[];
+  livrables: LivrableACorriger[];
+  elements_client: ElementClientACorriger[];
+  /** Intervenants entre qui répartir les JEH ; un seul : il fait tout. */
+  intervenants: string[];
+}
+
+/**
+ * Réponse de `GET /carte/contenu` (`ContenuEtudeCarteOut`) ; `contenu: null` : l'étude n'a pas
+ * de JSON ; `corrections: null` : aucune phase, rien à corriger.
+ */
 export interface ContenuEtudeCarte {
   contenu: ContenuEtude | null;
+  corrections: CorrectionsContenu | null;
+}
+
+/** Réponse de `POST /carte/contenu/correction` (`CorrectionContenuCarteOut`) : le contenu relu
+ *  et les incohérences que la correction a créées (MET-17). */
+export interface CorrectionContenuCarte {
+  contenu: ContenuEtude | null;
+  corrections: CorrectionsContenu | null;
+  incoherences_creees: IncoherencePrevue[];
 }
 
 /**

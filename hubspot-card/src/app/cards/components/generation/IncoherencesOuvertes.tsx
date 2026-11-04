@@ -35,6 +35,27 @@ export function ListeIncoherences({
   );
 }
 
+/**
+ * Une correction enregistrée (GEN-17), et les incohérences qu'elle a créées ; rien tant
+ * qu'aucune ne l'est (`null`).
+ */
+export function AnnonceCorrection({
+  incoherences,
+}: {
+  incoherences: IncoherencePrevue[] | null;
+}) {
+  if (incoherences === null) {
+    return null;
+  }
+  return incoherences.length > 0 ? (
+    <Alert title="Correction enregistrée" variant="warning">
+      <ListeIncoherences incoherences={incoherences} />
+    </Alert>
+  ) : (
+    <Text variant="microcopy">Correction enregistrée.</Text>
+  );
+}
+
 /** Les incohérences ouvertes qui refusent la génération que l'aperçu sert. */
 export function IncoherencesOuvertes({
   incoherences,

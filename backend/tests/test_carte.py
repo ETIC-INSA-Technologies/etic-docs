@@ -1323,7 +1323,7 @@ def test_contenu_etude_sans_json_est_vide(
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {"contenu": None}
+    assert reponse.json() == {"contenu": None, "corrections": None}
 
 
 def test_contenu_transaction_sans_etude_404(requete_carte, entetes_read, make_liaison) -> None:

@@ -62,6 +62,8 @@ from app.schemas.carte import (
     CarteDocumentsOut,
     ContenuEtudeCarteOut,
     ContexteCarteIn,
+    CorrectionContenuCarteIn,
+    CorrectionContenuCarteOut,
     CorrectionOut,
     CorrectionPhasageCarteIn,
     DocumentCarteOut,
@@ -86,6 +88,7 @@ from app.schemas.etude import (
     TransactionHubSpotIn,
     VerificationMontantsOut,
 )
+from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.frais import FraisCarteIn, FraisCarteLectureIn, FraisOut
 from app.schemas.generation import (
     AcompteGenerationCarteIn,
@@ -814,7 +817,16 @@ def _contenu_out(db: Session, hubspot_deal_id: str) -> ContenuEtudeCarteOut:
     ligne = etudes_json.chercher(db, etude.id)
     if ligne is None:
         return ContenuEtudeCarteOut(contenu=None)
-    return ContenuEtudeCarteOut(contenu=contenu_carte_out(etudes_json.modele_valide(ligne)))
+    return ContenuEtudeCarteOut(**_contenu_de(etude, etudes_json.modele_valide(ligne)))
+
+
+def _contenu_de(etude: Etude, modele: EtudeJsonV6) -> dict[str, Any]:
+    """Le contenu d'un payload et ce que « Corriger » en pré-remplit, communs à la lecture et
+    à la réponse d'une correction."""
+    return {
+        "contenu": contenu_carte_out(modele),
+        "corrections": correction_generation.corrections_contenu(etude, modele),
+    }
 
 
 @router.get("/contenu", summary="Phases, livrables et éléments client de l'étude (onglet Contenu)")
@@ -822,7 +834,8 @@ async def contenu(
     db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
 ) -> ContenuEtudeCarteOut:
     """Contenu **en vigueur** du JSON d'étude : synthèse, phases, livrables, éléments à fournir
-    par le client et totaux — ce que l'aperçu d'une analyse montre avant application.
+    par le client et totaux — ce que l'aperçu d'une analyse montre avant application —, et
+    ce que « Corriger » pré-remplit (`corrections`, GEN-17 ; `null` sans phase à corriger).
 
     **Lecture** en base seule, `eticdocs.read` suffit. Route distincte de `/contexte` : ces
     blocs pèsent, et la carte ne les lit qu'à l'affichage de son onglet Contenu.
@@ -832,6 +845,41 @@ async def contenu(
         sortie = await run_in_threadpool(_contenu_out, db, hubspot_deal_id)
     chronometrage.publier(request, response, route="contenu")
     return sortie
+
+
+@router.post(
+    "/contenu/correction",
+    summary="Corrige les phases, les livrables et les éléments client en vigueur (GEN-17)",
+)
+async def contenu_correction(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: CorrectionContenuCarteIn
+) -> CorrectionContenuCarteOut:
+    """« Corriger » de l'onglet Contenu : la correction de la fenêtre de génération, sans
+    document à générer. Écrit les listes corrigées dans le JSON d'étude — et, pour les phases,
+    lignes et montants dans HubSpot (MET-19) —, journalise (`json.correction`), puis rend le
+    contenu relu et les incohérences créées, annoncées (MET-17).
+
+    `eticdocs.write` requis. Refus : `422` sur `confirmation`, `liste_non_corrigee` (aucune
+    liste, ou étude sans phase), `nombre_de_phases`, `json_schema_invalid` ; `409
+    correction_incoherente` (répartition qui omet un intervenant, rien d'écrit) ; `502` / `409`
+    de MET-10, un phasage incohérent seul excepté ; `502` si HubSpot refuse l'écriture.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    correction = await correction_generation.enregistrer_contenu(
+        db,
+        etude=etude,
+        corrections=donnees,
+        confirmation=donnees.confirmation,
+        principal=principal,
+        request=request,
+    )
+    return CorrectionContenuCarteOut(
+        **_contenu_de(etude, correction.modele),
+        incoherences_creees=[
+            incoherences.annonce(constat) for constat in correction.constats_crees
+        ],
+    )
 
 
 # --- Phasage technique (HUB-07, §5.6) -------------------------------------------------------

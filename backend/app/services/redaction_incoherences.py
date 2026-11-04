@@ -387,8 +387,8 @@ _CONTROLES_RATTACHEMENT: Final[frozenset[str]] = frozenset(
     {CONTROLE_LIVRABLE_SANS_PHASE, CONTROLE_ELEMENT_CLIENT_SANS_PHASE}
 )
 _CONSIGNE_RATTACHEMENT: Final[str] = (
-    "Rattachez-les à leurs phases dans la correction de la fenêtre de génération, ou dans le "
-    "JSON d'étude depuis l'admin."
+    "Rattachez-les à leurs phases depuis l'onglet « Contenu » de la carte (« Corriger »), la "
+    "fenêtre de génération, ou le JSON d'étude dans l'admin."
 )
 
 

@@ -382,8 +382,8 @@ def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None
     assert redaction.message == (
         "Le livrable L1 « A » n'est rattaché à aucune phase de l'étude. L'élément à fournir par "
         "le client « Charte » n'est rattaché à aucune phase de l'étude. Rattachez-les à leurs "
-        "phases dans la correction de la fenêtre de génération, ou dans le JSON d'étude depuis "
-        "l'admin."
+        "phases depuis l'onglet « Contenu » de la carte (« Corriger »), la fenêtre de "
+        "génération, ou le JSON d'étude dans l'admin."
     )
     assert "HubSpot" not in redaction.message
 

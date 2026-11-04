@@ -6,6 +6,10 @@ d'étude (`demandes.corrections`). Confirmer la fenêtre **écrit les correction
 part et avant la génération (décision du 2026-10-19) : un échec de la génération qui suit ne
 perd jamais une correction enregistrée.
 
+**Hors génération**, l'onglet « Contenu » de la carte fait la même écriture (`_ecrire`) sans
+type de document ni aperçu : `corrections_contenu` pré-remplit l'éditeur, `enregistrer_contenu`
+écrit — une étude au phasage appliqué se corrige sans relancer d'analyse.
+
 Séquence de `enregistrer` — la confirmation, puis celle des autres fenêtres
 (`fenetre.enregistrer_fenetre`) :
 
@@ -55,10 +59,20 @@ from app.core import libelles, natures
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude, EtudeJson, Incoherence, TypeDocument
-from app.schemas.corrections import ElementClientCorrigeIn, LivrableCorrigeIn, PhaseCorrigeeIn
+from app.schemas.corrections import (
+    CorrectionsContenuOut,
+    CorrectionsIn,
+    ElementClientACorrigerOut,
+    ElementClientCorrigeIn,
+    LivrableACorrigerOut,
+    LivrableCorrigeIn,
+    PhaseACorrigerOut,
+    PhaseCorrigeeIn,
+)
 from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.generation import CorrectionGenerationOut
 from app.services import (
+    analyse_phasage,
     audit,
     etudes,
     etudes_json,
@@ -66,6 +80,7 @@ from app.services import (
     montants_hubspot,
     synchronisation_action,
 )
+from app.services.generation import demandes
 from app.services.generation.fenetre import enregistrer_fenetre
 from app.services.generation.preparation import Apercu
 from app.services.generation.sorties import apercu_out
@@ -106,7 +121,12 @@ def _exiger_listes(
                 f"{libelle}.",
                 type_=TYPE_LISTE_NON_CORRIGEE,
             )
-    if all(valeur is None for _, valeur in envoyees):
+    _exiger_une_liste(phases, livrables, elements_client)
+
+
+def _exiger_une_liste(*listes: Sequence[Any] | None) -> None:
+    """Une liste au moins est envoyée — sinon `422 liste_non_corrigee`."""
+    if all(liste is None for liste in listes):
         raise champ_refuse(
             "phases", "Aucune correction à enregistrer.", type_=TYPE_LISTE_NON_CORRIGEE
         )
@@ -180,6 +200,138 @@ def _restees(
     ]
 
 
+def _exiger_confirmation(confirmation: bool) -> None:
+    """L'avertissement « le JSON d'étude sera modifié » a été lu — sinon `422`."""
+    if not confirmation:
+        raise champ_refuse(
+            "confirmation",
+            "Cette correction modifie le JSON d'étude : confirmez-la avant de l'enregistrer.",
+            type_=TYPE_CONFIRMATION_REQUISE,
+        )
+
+
+async def _ecrire(
+    db: Session,
+    hubspot: HubSpotClient,
+    *,
+    etude_id: int,
+    phases: Sequence[PhaseCorrigeeIn] | None,
+    livrables: Sequence[LivrableCorrigeIn] | None,
+    elements_client: Sequence[ElementClientCorrigeIn] | None,
+    contexte_audit: dict[str, Any],
+    principal: Principal,
+    request: Any,
+) -> etudes_json.Correction:
+    """L'écriture d'une correction, MET-10 passée avec `hubspot` : JSON (`etudes_json.corriger`),
+    puis lignes et montants des phases corrigées dans HubSpot (`_porter_dans_hubspot`)."""
+    # La resynchronisation de MET-10, validée seule : un refus qui suit — de la correction ou
+    # de HubSpot (`_porter_dans_hubspot`) — n'annule que la correction.
+    await run_in_threadpool(db.commit)
+    correction = await etudes_json.corriger(
+        db,
+        etude=await run_in_threadpool(etudes.obtenir, db, etude_id),
+        phases=None if phases is None else [phase.model_dump() for phase in phases],
+        livrables=None if livrables is None else [livrable.model_dump() for livrable in livrables],
+        elements_client=(
+            None if elements_client is None else [elt.model_dump() for elt in elements_client]
+        ),
+        principal=principal,
+        hubspot=hubspot,
+        contexte_audit=contexte_audit,
+        request=request,
+    )
+    if phases is not None:
+        correction = await _porter_dans_hubspot(
+            db,
+            hubspot,
+            etude_id=etude_id,
+            correction=correction,
+            principal=principal,
+            request=request,
+        )
+    return correction
+
+
+def _contenu_corrigeable(etude: Etude, modele: EtudeJsonV6) -> bool:
+    """Vrai si l'onglet « Contenu » corrige l'étude : elle a un phasage (pas une CC) et des
+    phases — comme la fenêtre de génération, la correction ne crée pas de phase."""
+    return analyse_phasage.attend_un_phasage(etude) and bool(modele.phases)
+
+
+def _corrigeable_en_base(db: Session, etude: Etude) -> bool:
+    """`_contenu_corrigeable` sur le JSON d'étude en base ; faux sans JSON."""
+    ligne = etudes_json.chercher(db, etude.id)
+    return ligne is not None and _contenu_corrigeable(etude, etudes_json.modele_valide(ligne))
+
+
+def corrections_contenu(etude: Etude, modele: EtudeJsonV6) -> CorrectionsContenuOut | None:
+    """Ce que « Corriger » de l'onglet « Contenu » pré-remplit : les trois listes du JSON et les
+    intervenants à répartir ; `None` si rien n'est à corriger (`_contenu_corrigeable`)."""
+    if not _contenu_corrigeable(etude, modele):
+        return None
+    return CorrectionsContenuOut(
+        phases=[PhaseACorrigerOut.model_validate(phase) for phase in modele.phases],
+        livrables=[LivrableACorrigerOut.model_validate(liv) for liv in modele.livrables],
+        elements_client=[
+            ElementClientACorrigerOut.model_validate(elt) for elt in modele.elements_client
+        ],
+        intervenants=list(demandes.intervenants_a_repartir(modele)),
+    )
+
+
+async def enregistrer_contenu(
+    db: Session,
+    *,
+    etude: Etude,
+    corrections: CorrectionsIn,
+    confirmation: bool,
+    principal: Principal,
+    request: Any = None,
+) -> etudes_json.Correction:
+    """La correction de l'onglet « Contenu » (GEN-17) : celle de la fenêtre de génération, sans
+    document à générer — les trois listes se corrigent, sur une étude qui a des phases. Rend la
+    correction écrite, dont le modèle est celui que HubSpot porte désormais.
+
+    Refus, avant l'écriture, dans cet ordre : `422` sur `confirmation` ; `422
+    liste_non_corrigee` sans liste envoyée, ou pour une étude sans phase à corriger
+    (`_contenu_corrigeable`) ; `502` / `409` de MET-10 au nom de la correction — un phasage
+    incohérent seul n'en est pas : c'est elle qui le répare ; puis
+    ceux de `etudes_json.corriger` (`nombre_de_phases`, `correction_incoherente`,
+    `json_schema_invalid`) et de HubSpot (`502`, rien d'enregistré).
+    """
+    _exiger_confirmation(confirmation)
+    _exiger_une_liste(corrections.phases, corrections.livrables, corrections.elements_client)
+    # Sur le JSON en base, avant HubSpot : les phases ne viennent pas de la resynchronisation.
+    if not await run_in_threadpool(_corrigeable_en_base, db, etude):
+        raise champ_refuse(
+            "phases",
+            "Cette étude n'a aucune phase : il n'y a rien à corriger.",
+            type_=TYPE_LISTE_NON_CORRIGEE,
+        )
+    hubspot = HubSpotClient()
+    await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude.id,
+        action=synchronisation_action.ACTION_CORRECTION,
+        principal=principal,
+        hubspot=hubspot,
+        request=request,
+    )
+    correction = await _ecrire(
+        db,
+        hubspot,
+        etude_id=etude.id,
+        phases=corrections.phases,
+        livrables=corrections.livrables,
+        elements_client=corrections.elements_client,
+        contexte_audit={"origine": "contenu"},
+        principal=principal,
+        request=request,
+    )
+    await run_in_threadpool(db.commit)
+    return correction
+
+
 async def enregistrer(
     db: Session,
     *,
@@ -210,12 +362,7 @@ async def enregistrer(
     transaction relue ; `json_schema_invalid` (422) pour un livrable
     à l'identifiant inconnu ou une valeur que le JSON refuse.
     """
-    if not confirmation:
-        raise champ_refuse(
-            "confirmation",
-            "Cette correction modifie le JSON d'étude : confirmez-la avant de l'enregistrer.",
-            type_=TYPE_CONFIRMATION_REQUISE,
-        )
+    _exiger_confirmation(confirmation)
 
     async def exiger_listes(_etude: Etude, type_document: TypeDocument) -> None:
         _exiger_listes(
@@ -227,33 +374,17 @@ async def enregistrer(
     async def ecrire(
         type_document: TypeDocument, hubspot: HubSpotClient
     ) -> tuple[EtudeJson, EtudeJsonV6]:
-        # La resynchronisation de MET-10, validée seule : un refus qui suit — de la correction
-        # ou de HubSpot (`_porter_dans_hubspot`) — n'annule que la correction.
-        await run_in_threadpool(db.commit)
-        correction = await etudes_json.corriger(
+        correction = await _ecrire(
             db,
-            etude=await run_in_threadpool(etudes.obtenir, db, etude_id),
-            phases=None if phases is None else [phase.model_dump() for phase in phases],
-            livrables=(
-                None if livrables is None else [livrable.model_dump() for livrable in livrables]
-            ),
-            elements_client=(
-                None if elements_client is None else [elt.model_dump() for elt in elements_client]
-            ),
-            principal=principal,
-            hubspot=hubspot,
+            hubspot,
+            etude_id=etude_id,
+            phases=phases,
+            livrables=livrables,
+            elements_client=elements_client,
             contexte_audit={"type_code": type_document.code},
+            principal=principal,
             request=request,
         )
-        if phases is not None:
-            correction = await _porter_dans_hubspot(
-                db,
-                hubspot,
-                etude_id=etude_id,
-                correction=correction,
-                principal=principal,
-                request=request,
-            )
         ecrites.append(correction)
         return correction.ligne, correction.modele
 
