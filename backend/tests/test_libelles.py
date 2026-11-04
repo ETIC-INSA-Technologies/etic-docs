@@ -140,8 +140,9 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # signature électronique (Lot 3) : statuts d'un envoi, d'un signataire, rôles des signataires.
     # Vingt-six avec les valeurs du type de contact (`TYPES_CONTACT`, SIG-02). Vingt-sept avec la
     # validité d'un intervenant (`VALIDITES_INTERVENANT`). Vingt-neuf avec les sources d'une
-    # analyse et les blocs qu'elle écrit (PHA-08, PHA-09).
-    assert len(tables) == 29
+    # analyse et les blocs qu'elle écrit (PHA-08, PHA-09). Trente avec les valeurs de la
+    # civilité d'un contact (`CIVILITES_CONTACT`, correspondance HubSpot).
+    assert len(tables) == 30
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

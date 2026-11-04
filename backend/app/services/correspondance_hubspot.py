@@ -1,35 +1,38 @@
 """Correspondance HubSpot — noms propres au portail d'une Junior-Entreprise (ADM-04).
 
 ETIC Docs lit dans HubSpot des propriétés **personnalisées** (`type_de_contrat`,
-`montant_total_sans_frais`, `adresse`…), compare des **valeurs** des propriétés type de contrat
-et type de contact et des **libellés d'association** : autant de noms que le portail d'ETIC a
-choisis, et qu'un autre portail peut avoir choisis autrement (décision §15.12 du cahier). Ce
-module les rend paramétrables, sans rien changer au reste du code :
+`montant_total_sans_frais`, `adresse`…), compare des **valeurs** des propriétés type de contrat,
+type de contact et civilité, et des **libellés d'association** : autant de noms que le portail
+d'ETIC a choisis, et qu'un autre portail peut avoir choisis autrement (décision §15.12 du
+cahier). Ce module les rend paramétrables, sans rien changer au reste du code :
 
 - **stockage** dans `parametres`, une clé par nom (`hubspot.propriete_transaction.<nom>`,
   `hubspot.propriete_contact.<nom>`, `hubspot.propriete_ligne.<nom>`, `hubspot.type_contrat.<code>`,
-  `hubspot.type_contact.<valeur>`, `hubspot.association.<rôle>`)
+  `hubspot.type_contact.<valeur>`, `hubspot.civilite.<valeur>`, `hubspot.association.<rôle>`)
   — aucune migration. Une clé absente vaut le nom du portail d'ETIC : le nom interne, sauf
   pour une propriété que ce portail a renommée (`NOMS_PORTAIL_PAR_DEFAUT`). Les **codes
-  internes** `CE`, `CC`, `BC`, la valeur `intervenant valide` et les **rôles métier** ne
-  changent pas ; seuls les noms du portail qui les désignent se règlent ;
+  internes** `CE`, `CC`, `BC`, les valeurs `intervenant valide`, `M.`, `Mme.` et les **rôles
+  métier** ne changent pas ; seuls les noms du portail qui les désignent se règlent. Chaque
+  valeur d'une liste de choix est rattachée à l'entrée de sa propriété (`Entree.propriete`) ;
 - **traduction à la frontière**, entièrement : le client HubSpot demande les noms réglés et rend
   tout sous sa forme canonique — propriétés sous leur nom, type de contrat en code, type de
-  contact en valeur canonique, libellés d'association sous leur libellé d'ETIC
+  contact et civilité en valeur canonique, libellés d'association sous leur libellé d'ETIC
   (`integrations/hubspot.py::CorrespondanceHubSpot`). `numero_etude` et `roles_hubspot` gardent
   leurs tables fixes ;
 - **clés réservées** : le préfixe `hubspot.` appartient à ce module (`parametres.reserver_prefixe`)
   — la page générique des paramètres ne les liste ni ne les écrit ;
 - **validation** à l'écriture (forme d'un nom interne, noms deux à deux distincts par
   catégorie, propriétés standard exclues — ce qui rend la traduction inverse non ambiguë), puis
-  **vérification sur le portail** des seuls noms modifiés : propriété, option de la liste type
-  de contrat ou type de contact, libellé d'association. Un nom inconnu du portail est refusé
+  **vérification sur le portail** des seuls noms modifiés : propriété, option d'une liste de
+  choix, libellé d'association. Un nom inconnu du portail est refusé
   (`422` sur son champ) ; un accès refusé (`403`, scope manquant) n'empêche pas l'enregistrement et
   l'annonce en avertissement ;
 - **vérification de toute la correspondance** à la demande (`verifier`), sans rien écrire :
   un nom du portail renommé ou supprimé après l'enregistrement. Une écriture que HubSpot refuse
   pour la même raison sort en `409` qui renvoie à cette page
-  (`integrations/hubspot.py::ProprieteInconnueError`).
+  (`integrations/hubspot.py::ProprieteInconnueError`) ;
+- **options des listes de choix** lues sur le portail à la demande (`options`), pour que la page
+  propose chaque valeur parmi elles au lieu de la faire saisir.
 
 **Pourquoi un état du processus.** Le client HubSpot est construit sans session, souvent sur
 la boucle d'événements où aucun accès base n'a lieu (`ARCHITECTURE.md` §3.5), et par des
@@ -45,7 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final
@@ -57,10 +60,12 @@ from sqlalchemy.orm import Session
 from app.auth.deps import Principal
 from app.core import libelles
 from app.core.constants import (
+    CIVILITES_CONTACT,
     MOTIF_NOM_PROPRIETE_HUBSPOT,
     OBJET_HUBSPOT_CONTACT,
     OBJET_HUBSPOT_LIGNE,
     OBJET_HUBSPOT_TRANSACTION,
+    PROPRIETE_CIVILITE_CONTACT,
     PROPRIETE_TYPE_CONTACT,
     TYPES_CONTACT,
     TYPES_CONTRAT,
@@ -79,6 +84,7 @@ from app.integrations.hubspot import (
     CorrespondanceHubSpot,
     HubSpotClient,
     installer_correspondance,
+    options_propriete,
 )
 from app.models import Parametre
 from app.services import parametres, roles_hubspot
@@ -90,6 +96,7 @@ CATEGORIE_PROPRIETE_CONTACT: Final[str] = "propriete_contact"
 CATEGORIE_PROPRIETE_LIGNE: Final[str] = "propriete_ligne"
 CATEGORIE_TYPE_CONTRAT: Final[str] = "type_contrat"
 CATEGORIE_TYPE_CONTACT: Final[str] = "type_contact"
+CATEGORIE_CIVILITE: Final[str] = "civilite"
 CATEGORIE_ASSOCIATION: Final[str] = "association"
 
 #: Préfixe des clés de paramètre de la correspondance, réservé à ce module : leur écriture est
@@ -138,6 +145,8 @@ class Entree:
     defaut: str
     #: Nom interne d'une propriété dont le défaut diffère (`NOMS_PORTAIL_PAR_DEFAUT`).
     nom_interne: str | None = None
+    #: Valeur d'une liste de choix : clé de l'entrée de sa propriété.
+    propriete: str | None = None
 
     @property
     def canonique(self) -> str:
@@ -162,6 +171,7 @@ class EntreeLue:
     libelle: str
     defaut: str
     valeur: str
+    propriete: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,25 +200,42 @@ def _entrees(
         )
         for nom in noms
     ]
-    # Clé en minuscules (`hubspot.type_contrat.ce`) : la forme des clés de paramètre l'impose.
-    types = [
+    # Valeurs des listes de choix, rattachées à l'entrée de leur propriété. La clé suit la valeur
+    # canonique, sous la forme qu'impose une clé de paramètre : en minuscules, sans espace ni
+    # point (`hubspot.type_contrat.ce`, `hubspot.type_contact.intervenant_valide`,
+    # `hubspot.civilite.mme`).
+    valeurs = [
         Entree(
-            f"{_PREFIXE}{CATEGORIE_TYPE_CONTRAT}.{code.lower()}",
-            CATEGORIE_TYPE_CONTRAT,
-            libelles.TYPES_CONTRAT[code],
-            code,
-        )
-        for code in TYPES_CONTRAT
-    ]
-    # Clé sans espace (`hubspot.type_contact.intervenant_valide`), pour la même raison.
-    types_contact = [
-        Entree(
-            f"{_PREFIXE}{CATEGORIE_TYPE_CONTACT}.{valeur.replace(' ', '_')}",
-            CATEGORIE_TYPE_CONTACT,
-            libelles.TYPES_CONTACT[valeur],
+            f"{_PREFIXE}{categorie}.{valeur.lower().replace(' ', '_').rstrip('.')}",
+            categorie,
+            libelles_valeurs[valeur],
             valeur,
+            propriete=f"{_PREFIXE}{categorie_propriete}.{propriete}",
         )
-        for valeur in TYPES_CONTACT
+        for categorie, categorie_propriete, propriete, canoniques, libelles_valeurs in (
+            (
+                CATEGORIE_TYPE_CONTRAT,
+                CATEGORIE_PROPRIETE_TRANSACTION,
+                PROPRIETE_TYPE_CONTRAT,
+                TYPES_CONTRAT,
+                libelles.TYPES_CONTRAT,
+            ),
+            (
+                CATEGORIE_TYPE_CONTACT,
+                CATEGORIE_PROPRIETE_CONTACT,
+                PROPRIETE_TYPE_CONTACT,
+                TYPES_CONTACT,
+                libelles.TYPES_CONTACT,
+            ),
+            (
+                CATEGORIE_CIVILITE,
+                CATEGORIE_PROPRIETE_CONTACT,
+                PROPRIETE_CIVILITE_CONTACT,
+                CIVILITES_CONTACT,
+                libelles.CIVILITES_CONTACT,
+            ),
+        )
+        for valeur in canoniques
     ]
     associations = [
         Entree(
@@ -219,7 +246,7 @@ def _entrees(
         )
         for role in roles_hubspot.roles_metier()
     ]
-    return (*proprietes, *types, *types_contact, *associations)
+    return (*proprietes, *valeurs, *associations)
 
 
 #: Toutes les entrées, dans l'ordre de la page.
@@ -308,6 +335,7 @@ def _correspondance(valeurs: Mapping[str, str]) -> CorrespondanceHubSpot:
         proprietes_ligne=surcharges.get(CATEGORIE_PROPRIETE_LIGNE, {}),
         valeurs_type_contrat=surcharges.get(CATEGORIE_TYPE_CONTRAT, {}),
         valeurs_type_contact=surcharges.get(CATEGORIE_TYPE_CONTACT, {}),
+        valeurs_civilite_contact=surcharges.get(CATEGORIE_CIVILITE, {}),
         libelles_association=surcharges.get(CATEGORIE_ASSOCIATION, {}),
     )
 
@@ -398,8 +426,8 @@ _SUITE_ENREGISTREMENT: Final[str] = " Le réglage est enregistré tel quel."
 @dataclass(frozen=True, slots=True)
 class _ListeDeChoix:
     """Une propriété liste de choix dont le code compare des valeurs — type de contrat, type de
-    contact — et les clés de ces valeurs : modifier l'une, c'est revérifier les valeurs contre
-    les options de la propriété."""
+    contact, civilité — et les clés de ces valeurs : modifier l'une, c'est revérifier les valeurs
+    contre les options de la propriété."""
 
     #: Catégorie de la propriété, donc objet HubSpot dont lire les définitions.
     categorie: str
@@ -411,30 +439,27 @@ class _ListeDeChoix:
         return (self.cle_propriete, *self.cles_valeurs)
 
 
-def _liste(categorie: str, propriete: str, categorie_valeurs: str) -> _ListeDeChoix:
-    return _ListeDeChoix(
-        categorie,
-        f"{_PREFIXE}{categorie}.{propriete}",
-        tuple(entree.cle for entree in ENTREES if entree.categorie == categorie_valeurs),
+#: Les listes de choix, déduites des entrées de valeur (`Entree.propriete`).
+_LISTES: Final[tuple[_ListeDeChoix, ...]] = tuple(
+    _ListeDeChoix(
+        _PAR_CLE[cle].categorie,
+        cle,
+        tuple(entree.cle for entree in ENTREES if entree.propriete == cle),
     )
-
-
-_LISTES: Final[tuple[_ListeDeChoix, ...]] = (
-    _liste(CATEGORIE_PROPRIETE_TRANSACTION, PROPRIETE_TYPE_CONTRAT, CATEGORIE_TYPE_CONTRAT),
-    _liste(CATEGORIE_PROPRIETE_CONTACT, PROPRIETE_TYPE_CONTACT, CATEGORIE_TYPE_CONTACT),
+    for cle in dict.fromkeys(entree.propriete for entree in ENTREES if entree.propriete)
 )
 
 
-async def _lectures_portail(client: HubSpotClient, a_verifier: Mapping[str, str]) -> dict[str, Any]:
-    """Ce que la vérification doit lire du portail, lu **en parallèle** : les propriétés de
-    chaque objet concerné (`deals`, `contacts`), options comprises, et les libellés
-    d'association. Une lecture par nature, quel que soit le nombre de noms à vérifier.
+async def _lectures_portail(client: HubSpotClient, cles: Collection[str]) -> dict[str, Any]:
+    """Ce que les entrées `cles` demandent de lire du portail, lu **en parallèle** : les
+    propriétés de chaque objet concerné (`deals`, `contacts`), options comprises, et les libellés
+    d'association. Une lecture par nature, quel que soit le nombre de noms.
 
     Rend, par catégorie lue, son résultat ou l'`IntegrationError` qu'elle a levée.
     """
-    categories = {_PAR_CLE[cle].categorie for cle in a_verifier}
+    categories = {_PAR_CLE[cle].categorie for cle in cles}
     categories.update(
-        liste.categorie for liste in _LISTES if any(cle in a_verifier for cle in liste.cles)
+        liste.categorie for liste in _LISTES if any(cle in cles for cle in liste.cles)
     )
     lectures = {
         categorie: client.definitions_proprietes(objet)
@@ -530,6 +555,7 @@ def _lecture(valeurs: Mapping[str, str], avertissements: list[str]) -> Correspon
                 libelle=entree.libelle,
                 defaut=entree.defaut,
                 valeur=valeurs[entree.cle],
+                propriete=entree.propriete,
             )
             for entree in ENTREES
         ],
@@ -616,3 +642,47 @@ async def verifier(
     en_vigueur = await run_in_threadpool(_valeurs_en_vigueur, db)
     erreurs, avertissements = await _verifier(hubspot or HubSpotClient(), en_vigueur, en_vigueur)
     return {erreur.loc[-1]: erreur.message for erreur in erreurs}, avertissements
+
+
+# --- Options des listes de choix -------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class OptionsLues:
+    """Les options d'une liste de choix et le nom de propriété sous lequel elles ont été lues :
+    elles ne valent que tant que ce nom est en vigueur."""
+
+    propriete: str
+    #: Valeur → libellé, dans l'ordre du portail.
+    options: dict[str, str]
+
+
+async def options(
+    db: Session, *, hubspot: HubSpotClient | None = None
+) -> tuple[dict[str, OptionsLues], list[str]]:
+    """Options du portail de chaque liste de choix dont des valeurs se règlent, lues sous le nom
+    de propriété **en vigueur**, par clé de l'entrée de la propriété. Une propriété inconnue du
+    portail ou sans options est absente : la page saisit alors ses valeurs en texte libre. Accès
+    refusé : les listes de l'objet manquent, et un avertissement les nomme. HubSpot injoignable :
+    l'`IntegrationError` remonte (`502`). Lu sans cache : la page suit souvent une modification
+    des options sur le portail."""
+    en_vigueur = await run_in_threadpool(_valeurs_en_vigueur, db)
+    lu = await _lectures_portail(
+        hubspot or HubSpotClient(), [liste.cle_propriete for liste in _LISTES]
+    )
+    rendues: dict[str, OptionsLues] = {}
+    refusees: list[str] = []
+    for liste in _LISTES:
+        definitions = lu.get(liste.categorie)
+        nom = en_vigueur[liste.cle_propriete]
+        if not isinstance(definitions, dict):
+            refusees.append(f"« {_PAR_CLE[liste.cle_propriete].libelle} »")
+        elif lues := options_propriete(definitions, nom):
+            rendues[liste.cle_propriete] = OptionsLues(nom, lues)
+    if not refusees:
+        return rendues, []
+    return rendues, [
+        f"Les options de {', '.join(refusees)} n'ont pas pu être lues : l'app privée HubSpot n'a "
+        "pas accès aux définitions des propriétés. Saisissez les valeurs telles qu'elles figurent "
+        "dans HubSpot."
+    ]

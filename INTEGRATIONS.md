@@ -205,12 +205,13 @@ seule.**
   `nombre_de_jeh`, `date_signature`, `date_de_fin`, `charge_de_qualite`, `responsable_ua`) et de
   contact (`civilite_contact`, `type_de_contact`, `adresse`, `code_postal`, `date_of_birth`,
   `nationalite`, `n__de_securite_social`), les **valeurs** de la propriété type de contrat qui
-  désignent `CE`, `CC` et `BC` et celles de la propriété type de contact qui disent un intervenant
-  valide ou alumni, et le **libellé d'association** de chaque rôle (clés `hubspot.*` de `parametres`,
+  désignent `CE`, `CC` et `BC`, celles de la propriété type de contact qui disent un intervenant
+  valide ou alumni et celles de la civilité qui disent `M.` et `Mme.`, et le **libellé
+  d'association** de chaque rôle (clés `hubspot.*` de `parametres`,
   `DATABASE.md` §4.8). Les propriétés standard (`dealname`, `amount`, `closedate`, `firstname`,
   `email`, `name`…) ne se règlent pas. Le client **demande** les noms réglés et **rend tout sous sa
-  forme canonique** — propriétés sous leur nom, type de contrat en code, type de contact en valeur
-  d'ETIC (`intervenant valide`), libellés d'association sous le libellé d'ETIC qu'ils remplacent
+  forme canonique** — propriétés sous leur nom, type de contrat en code, type de contact et
+  civilité en valeur d'ETIC (`intervenant valide`, `M.`), libellés d'association sous le libellé d'ETIC qu'ils remplacent
   (une valeur ou un libellé d'ETIC remplacé, encore employé sur le portail, est écarté) ; la recherche de CC filtre sur la propriété et la valeur réglées. Un type
   de contrat qui ne se traduit pas (vide, inconnu, ou code remplacé) vaut `None`, et le refus
   `invalid_contract_type` cite le nom de la propriété, la valeur brute et les valeurs attendues du
@@ -224,7 +225,11 @@ seule.**
   défauts compris, sans rien écrire : une entrée inconnue du portail est un écart, pas un refus.
   À la lecture d'un objet, HubSpot ignore sans erreur une propriété demandée qui n'existe pas :
   seule cette vérification voit un nom renommé ou supprimé sur le portail avant qu'une écriture
-  soit refusée.
+  soit refusée. Pour que la page propose chaque valeur parmi les options du portail, la **lecture
+  des options** fait les lectures `deals` et `contacts` et rend, sous le nom de propriété en
+  vigueur et avec ce nom, les options (valeur, libellé) du type de contrat, du type de contact et
+  de la civilité, sans cache ; accès refusé à un objet → ses listes manquent et un avertissement
+  les nomme, la page en fait saisir les valeurs ; HubSpot injoignable → `502`.
 
 - **Propriétés désignées par les balises** (cahier §15.15). Une balise peut afficher **n'importe
   quelle propriété du portail** de la transaction (`deals`), de son entreprise (`companies`), ou
@@ -364,7 +369,7 @@ seule.**
   | `hs_object_id`, `dealstage`, `pipeline`, `closedate`, `createdate`, `hs_lastmodifieddate` | métadonnées | nulle part : servies telles quelles par le contexte d'étude (GEN-01), **jamais persistées** — l'étape du pipeline ne fait pas partie du JSON (cahier §5.4.1), et l'audit n'en garde pas de copie (NFR-05) |
   | `firstname`, `lastname` — **contacts** intervenants cités par les JSON d'étude | prénom et nom | nulle part : lus en direct à chaque `GET /api/v1/etudes/intervenants`, qui nomme les options du filtre intervenant de la liste des études. HubSpot indisponible ou lent (5 s) : liste servie sans les noms |
   | `firstname`, `lastname`, `type_de_contact` — **contacts** intervenants affichés par la carte | prénom, nom et validité | nulle part : lus en direct (lecture groupée) à chaque contexte servi à la carte, pour nommer les intervenants et dire leur validité (HUB-03). Ni stockés, ni journalisés ; HubSpot indisponible ou lent (2,5 s) : chaque intervenant est désigné par son identifiant, sans validité |
-  | `civilite_contact` (« Civilité contact ») — **contact**, liste de choix, options `M.` (Monsieur) et `Mme.` (Madame) | civilité du client, du signataire, du payeur et des intervenants (cahier §15.21) | nulle part : lue avec les autres propriétés des contacts du contexte (même lecture groupée), imprimée par `<personne>.civilite` (« M. », « Mme ») et `<personne>.civilite_longue` (« Monsieur », « Madame »). Vide ou autre option → donnée manquante (GEN-04). `civilite`, texte libre du portail, n'est pas lue |
+  | `civilite_contact` (« Civilité contact ») — **contact**, liste de choix, options `M.` (Monsieur) et `Mme.` (Madame) | civilité du client, du signataire, du payeur et des intervenants (cahier §15.21) | nulle part : lue avec les autres propriétés des contacts du contexte (même lecture groupée), imprimée par `<personne>.civilite` (« M. », « Mme ») et `<personne>.civilite_longue` (« Monsieur », « Madame »). Vide ou autre option → donnée manquante (GEN-04) ; les options qui disent `M.` et `Mme.` se règlent dans la correspondance HubSpot. `civilite`, texte libre du portail, n'est pas lue |
   | `type_de_contact` (« Type de contact ») — **contact** de l'intervenant, liste de choix (`prospect/client`, `intervenant invalide`, `intervenant valide`, `intervenant alumni`, `partenaire`, `autre`) | le dossier de l'intervenant est-il validé ? | nulle part : lue à l'aperçu et à l'envoi en signature d'un RM, RMAV ou RMRU, avec le nom et l'e-mail du signataire (même lecture groupée) ; toute autre valeur que `intervenant valide` refuse l'envoi (cahier SIG-02, §15.48). Lue aussi avec le nom des intervenants affichés par la carte (ligne ci-dessus, même lecture), pour leur validité : `valide`, `alumni` (`intervenant alumni`) ou `invalide` (toute autre valeur) — HUB-03. Jamais écrite par ETIC Docs |
   | `firstname`, `lastname`, `email`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social` — **contact** de l'intervenant, avec `civilite_contact` | identité de l'intervenant dans un document intervenant (GEN-07) | nulle part : lues à la génération, **jamais persistées** (MET-18, NFR-05), elles ne figurent que dans les documents générés. Noms internes relevés sur le portail ; classement « sensible » **à constater en recette** (§1.2, §7 n° 9) |
   | **Toute propriété** de la transaction, de son entreprise ou d'un contact (client, signataire, payeur, intervenant) qu'une **balise** désigne | ce que l'admin a choisi d'imprimer | nulle part : lue à chaque génération d'un type dont une balise la désigne, sous son nom du portail, jamais persistée ni journalisée. La liste n'est pas fixée par le code : l'admin l'étend balise par balise |

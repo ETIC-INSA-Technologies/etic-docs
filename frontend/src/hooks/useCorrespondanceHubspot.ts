@@ -3,11 +3,17 @@ import type { ErreurApi } from "@etic-insa/auth";
 import {
   enregistrerCorrespondance,
   lireCorrespondance,
+  lireOptionsCorrespondance,
   verifierCorrespondance,
 } from "../api/correspondanceHubspot";
-import type { CorrespondanceHubSpot, VerificationCorrespondance } from "../types/api";
+import type {
+  CorrespondanceHubSpot,
+  OptionsCorrespondance,
+  VerificationCorrespondance,
+} from "../types/api";
 
 const cleCorrespondance = ["correspondance-hubspot"] as const;
+const cleOptions = ["correspondance-hubspot", "options"] as const;
 
 export function useCorrespondanceHubspot() {
   return useQuery<CorrespondanceHubSpot, ErreurApi>({
@@ -16,14 +22,28 @@ export function useCorrespondanceHubspot() {
   });
 }
 
+/** Options du portail des listes de choix, lues sous les noms de propriété en vigueur. Une
+ *  panne n'empêche pas la page : les valeurs se saisissent alors en texte. */
+export function useOptionsCorrespondance() {
+  return useQuery<OptionsCorrespondance, ErreurApi>({
+    queryKey: cleOptions,
+    queryFn: ({ signal }) => lireOptionsCorrespondance(signal),
+    retry: false,
+  });
+}
+
 /** La réponse est la correspondance enregistrée : elle remplace la lecture en cache,
- *  sans relire. Ses avertissements restent sur la mutation, pour l'affichage. */
+ *  sans relire. Ses avertissements restent sur la mutation, pour l'affichage. Le nom d'une
+ *  liste de choix modifié, ses options se relisent sous le nom enregistré. */
 export function useEnregistrerCorrespondance() {
   const queryClient = useQueryClient();
   return useMutation<CorrespondanceHubSpot, ErreurApi, Record<string, string>>({
     mutationFn: (valeurs) => enregistrerCorrespondance(valeurs),
-    onSuccess: (correspondance) => {
+    onSuccess: (correspondance, valeurs) => {
       queryClient.setQueryData(cleCorrespondance, { ...correspondance, avertissements: [] });
+      if (correspondance.entrees.some((entree) => entree.propriete && entree.propriete in valeurs)) {
+        void queryClient.invalidateQueries({ queryKey: cleOptions });
+      }
     },
   });
 }

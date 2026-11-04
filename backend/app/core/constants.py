@@ -399,6 +399,9 @@ PROPRIETE_SLACK_CANAL_ETUDE: Final[str] = "slack_canal_etude_id"
 #: d'ETIC, options `M.` et `Mme.`) : celle que les balises `<personne>.civilite` impriment
 #: (decision du 2026-10-20). Pas `civilite`, un texte libre du portail, que rien ne lit.
 PROPRIETE_CIVILITE_CONTACT: Final[str] = "civilite_contact"
+#: Valeurs canoniques de la civilite d'un contact, que la correspondance HubSpot traduit pour un
+#: autre portail (une entree chacune) : celles du portail d'ETIC.
+CIVILITES_CONTACT: Final[tuple[str, ...]] = ("M.", "Mme.")
 
 #: Propriete **liste de choix** du type d'un contact, et les valeurs que le code compare : un
 #: intervenant valide signe ses documents de mission (SIG-02) ; valide ou alumni, il l'est dans

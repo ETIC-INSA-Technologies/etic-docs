@@ -4,12 +4,14 @@ import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader } from "../components/Card";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
-import { Field, Input, idErreur } from "../components/Field";
+import { Field, Input, Select, idErreur } from "../components/Field";
+import { IconeChevron } from "../components/Icones";
 import { PageHeader } from "../components/PageHeader";
 import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
 import {
   useCorrespondanceHubspot,
   useEnregistrerCorrespondance,
+  useOptionsCorrespondance,
   useVerifierCorrespondance,
 } from "../hooks/useCorrespondanceHubspot";
 import { erreursChamps } from "../lib/erreurs";
@@ -17,18 +19,26 @@ import type {
   CategorieCorrespondance,
   CorrespondanceHubSpot,
   EntreeCorrespondance,
+  OptionPortail,
   VerificationCorrespondance,
 } from "../types/api";
 
-/** Ordre et titres des groupes du formulaire. */
+/** Ordre et titres des groupes du formulaire. Les valeurs des listes de choix (type de
+ *  contrat, type de contact, civilité) se déroulent sous leur propriété. */
 const CATEGORIES: { categorie: CategorieCorrespondance; titre: string }[] = [
   { categorie: "propriete_transaction", titre: "Propriétés de la transaction" },
   { categorie: "propriete_contact", titre: "Propriétés de contact" },
   { categorie: "propriete_ligne", titre: "Propriétés des lignes de transaction" },
-  { categorie: "type_contrat", titre: "Valeurs du type de contrat" },
-  { categorie: "type_contact", titre: "Valeurs du type de contact" },
   { categorie: "association", titre: "Libellés d'association" },
 ];
+
+const AVERTISSEMENT_OPTIONS =
+  "Les options des listes de choix n'ont pas pu être lues sur le portail HubSpot : saisissez les valeurs telles qu'elles y figurent.";
+
+/** Une option telle que HubSpot l'affiche, suivie de sa valeur quand elle diffère. */
+function libelleOption(option: OptionPortail): string {
+  return option.libelle === option.valeur ? option.valeur : `${option.libelle} (${option.valeur})`;
+}
 
 /** Copie de `_MOTIF_NOM_PROPRIETE` (`backend/app/services/correspondance_hubspot.py`). */
 const MOTIF_NOM_PROPRIETE = /^[a-z][a-z0-9_]{0,99}$/;
@@ -57,11 +67,12 @@ function erreurLocale(entree: EntreeCorrespondance, saisie: string): string | nu
 }
 
 /**
- * Noms propres au portail HubSpot : propriétés personnalisées, valeurs du type de
- * contrat et du type de contact, libellés d'association. Chaque nom vaut celui du portail d'ETIC tant
- * qu'il n'est pas réglé ; le serveur vérifie sur le portail ceux qui changent, et
- * « Vérifier sur le portail » les vérifie tous, pour voir un nom renommé ou supprimé
- * côté HubSpot depuis.
+ * Noms propres au portail HubSpot : propriétés personnalisées, valeurs des listes de choix
+ * (type de contrat, type de contact, civilité), libellés d'association. Chaque nom vaut celui
+ * du portail d'ETIC tant qu'il n'est pas réglé ; le serveur vérifie sur le portail ceux qui
+ * changent, et « Vérifier sur le portail » les vérifie tous, pour voir un nom renommé ou
+ * supprimé côté HubSpot depuis. Les valeurs d'une liste de choix se choisissent parmi les
+ * options du portail quand elles ont pu être lues, sinon se saisissent.
  */
 export function CorrespondanceHubSpotPage() {
   const correspondance = useCorrespondanceHubspot();
@@ -87,7 +98,9 @@ export function CorrespondanceHubSpotPage() {
 function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot }) {
   const enregistrement = useEnregistrerCorrespondance();
   const verification = useVerifierCorrespondance();
+  const options = useOptionsCorrespondance();
   const [saisies, setSaisies] = useState<Record<string, string>>({});
+  const [deroulees, setDeroulees] = useState<ReadonlySet<string>>(new Set());
 
   const entrees = correspondance.entrees;
   const saisie = (entree: EntreeCorrespondance) => (saisies[entree.cle] ?? entree.valeur).trim();
@@ -135,67 +148,142 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
     });
   }
 
+  function erreurDe(entree: EntreeCorrespondance): string | undefined {
+    // Une saisie modifiée depuis l'envoi n'est plus celle que le serveur a refusée.
+    const refusee = enregistrement.variables?.[entree.cle] === saisie(entree);
+    return (
+      erreursLocales.get(entree.cle) ??
+      (refusee ? erreursServeur.get(entree.cle) : undefined) ??
+      (saisie(entree) === entree.valeur ? ecarts.get(entree.cle) : undefined)
+    );
+  }
+
+  function basculer(cle: string) {
+    setDeroulees((avant) => {
+      const apres = new Set(avant);
+      if (!apres.delete(cle)) apres.add(cle);
+      return apres;
+    });
+  }
+
+  /** Le champ d'une entrée : une liste des options du portail quand elles sont données,
+   *  sinon une saisie — désactivée tant que ces options se lisent, pour qu'une saisie en
+   *  cours ne devienne pas une liste sous le curseur. */
+  function champ(entree: EntreeCorrespondance, choix?: OptionPortail[], enAttente = false) {
+    const valeur = saisies[entree.cle] ?? entree.valeur;
+    const erreur = erreurDe(entree);
+    const commun = {
+      value: valeur,
+      "aria-invalid": erreur !== undefined || undefined,
+      onChange: (e: { target: { value: string } }) =>
+        setSaisies((avant) => ({ ...avant, [entree.cle]: e.target.value })),
+    };
+    return (
+      <Field
+        key={entree.cle}
+        libelle={entree.libelle}
+        erreur={erreur}
+        indice={
+          saisie(entree) !== entree.defaut ? (
+            <>
+              Par défaut : <code className="font-mono">{entree.defaut}</code>
+            </>
+          ) : undefined
+        }
+      >
+        {(id) =>
+          choix ? (
+            <Select id={id} {...commun} aria-describedby={erreur ? idErreur(id) : undefined}>
+              {!choix.some((option) => option.valeur === valeur) && (
+                <option value={valeur}>{`${valeur} (absente du portail)`}</option>
+              )}
+              {choix.map((option) => (
+                <option key={option.valeur} value={option.valeur}>
+                  {libelleOption(option)}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Input
+              id={id}
+              {...commun}
+              placeholder={entree.defaut}
+              disabled={enAttente}
+              spellCheck={false}
+              autoComplete="off"
+              className={estPropriete(entree.categorie) ? "font-mono" : ""}
+              aria-describedby={erreur ? idErreur(id) : undefined}
+            />
+          )
+        }
+      </Field>
+    );
+  }
+
+  /** Une propriété liste de choix : son nom, et ses valeurs à dérouler — déroulées d'office
+   *  quand l'une est en erreur, pour que l'erreur se voie. Ses options ne valent que pour le
+   *  nom sous lequel le serveur les a lues : sous un autre nom, les valeurs se saisissent. */
+  function liste(propriete: EntreeCorrespondance, valeurs: EntreeCorrespondance[]) {
+    const deroulee =
+      deroulees.has(propriete.cle) || valeurs.some((entree) => erreurDe(entree) !== undefined);
+    const modifiee = valeurs.some((entree) => saisie(entree) !== entree.valeur);
+    const lues = options.data?.options?.[propriete.cle];
+    const choix = lues?.propriete === saisie(propriete) ? lues.options : undefined;
+    // Rien encore lu sous ce nom, mais une lecture en cours : elle peut en apporter.
+    const enAttente = choix === undefined && options.isFetching;
+    const idValeurs = `${propriete.cle}-valeurs`;
+    return (
+      <div key={propriete.cle} className="grid gap-3 sm:col-span-2">
+        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+          {champ(propriete)}
+          <button
+            type="button"
+            aria-expanded={deroulee}
+            aria-controls={deroulee ? idValeurs : undefined}
+            onClick={() => basculer(propriete.cle)}
+            className="inline-flex h-9 w-fit items-center gap-1.5 text-sm text-muted hover:text-ink sm:mt-5"
+          >
+            <IconeChevron
+              taille={14}
+              className={`shrink-0 transition-transform ${deroulee ? "rotate-90" : ""}`}
+            />
+            {"Valeurs "}
+            <span className="sr-only">{`de ${propriete.libelle} `}</span>({valeurs.length})
+            {modifiee && " · modifiées"}
+          </button>
+        </div>
+        {deroulee && (
+          <div id={idValeurs} className="grid gap-4 border-l-2 border-line pl-4 sm:grid-cols-2">
+            {valeurs.map((entree) => champ(entree, choix, enAttente))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const avertissementsOptions = options.error
+    ? [AVERTISSEMENT_OPTIONS]
+    : (options.data?.avertissements ?? []);
+
   return (
     <div className="grid gap-4">
+      <Avertissements avertissements={avertissementsOptions} />
       {CATEGORIES.map(({ categorie, titre }) => (
         <Card key={categorie}>
           <CardHeader titre={titre} />
           <CardBody className="grid gap-4 sm:grid-cols-2">
             {entrees
-              .filter((entree) => entree.categorie === categorie)
+              .filter((entree) => entree.categorie === categorie && !entree.propriete)
               .map((entree) => {
-                const valeur = saisies[entree.cle] ?? entree.valeur;
-                // Une saisie modifiée depuis l'envoi n'est plus celle que le serveur a refusée.
-                const refusee = enregistrement.variables?.[entree.cle] === saisie(entree);
-                const erreur =
-                  erreursLocales.get(entree.cle) ??
-                  (refusee ? erreursServeur.get(entree.cle) : undefined) ??
-                  (saisie(entree) === entree.valeur ? ecarts.get(entree.cle) : undefined);
-                return (
-                  <Field
-                    key={entree.cle}
-                    libelle={entree.libelle}
-                    erreur={erreur}
-                    indice={
-                      saisie(entree) !== entree.defaut ? (
-                        <>
-                          Par défaut : <code className="font-mono">{entree.defaut}</code>
-                        </>
-                      ) : undefined
-                    }
-                  >
-                    {(id) => (
-                      <Input
-                        id={id}
-                        value={valeur}
-                        placeholder={entree.defaut}
-                        spellCheck={false}
-                        autoComplete="off"
-                        className={estPropriete(entree.categorie) ? "font-mono" : ""}
-                        aria-invalid={erreur !== undefined || undefined}
-                        aria-describedby={erreur ? idErreur(id) : undefined}
-                        onChange={(e) =>
-                          setSaisies((avant) => ({ ...avant, [entree.cle]: e.target.value }))
-                        }
-                      />
-                    )}
-                  </Field>
-                );
+                const valeurs = entrees.filter((autre) => autre.propriete === entree.cle);
+                return valeurs.length > 0 ? liste(entree, valeurs) : champ(entree);
               })}
           </CardBody>
         </Card>
       ))}
 
       {erreurGenerale && <ErrorState erreur={erreurs} compact />}
-      {enregistrement.data && enregistrement.data.avertissements.length > 0 && (
-        <div role="status" className="rounded-lg border border-info/30 bg-info/5 px-4 py-3">
-          {enregistrement.data.avertissements.map((avertissement) => (
-            <p key={avertissement} className="text-sm text-ink">
-              {avertissement}
-            </p>
-          ))}
-        </div>
-      )}
+      <Avertissements avertissements={enregistrement.data?.avertissements ?? []} />
 
       {verification.error && <ErrorState erreur={verification.error} compact />}
       {verification.data && (
@@ -264,15 +352,21 @@ function ResultatVerification({
           </p>
         </div>
       )}
-      {avertissements.length > 0 && (
-        <div role="status" className="rounded-lg border border-info/30 bg-info/5 px-4 py-3">
-          {avertissements.map((avertissement) => (
-            <p key={avertissement} className="text-sm text-ink">
-              {avertissement}
-            </p>
-          ))}
-        </div>
-      )}
+      <Avertissements avertissements={avertissements} />
     </>
+  );
+}
+
+/** Ce que le portail n'a pas laissé lire ou vérifier ; rien sans avertissement. */
+function Avertissements({ avertissements }: { avertissements: string[] }) {
+  if (avertissements.length === 0) return null;
+  return (
+    <div role="status" className="rounded-lg border border-info/30 bg-info/5 px-4 py-3">
+      {avertissements.map((avertissement) => (
+        <p key={avertissement} className="text-sm text-ink">
+          {avertissement}
+        </p>
+      ))}
+    </div>
   );
 }

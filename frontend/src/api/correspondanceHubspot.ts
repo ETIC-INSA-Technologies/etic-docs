@@ -2,12 +2,19 @@
 import type {
   CorrespondanceEcriture,
   CorrespondanceHubSpot,
+  OptionsCorrespondance,
   VerificationCorrespondance,
 } from "../types/api";
 import { api } from "./client";
 
 export function lireCorrespondance(signal?: AbortSignal) {
   return api.get<CorrespondanceHubSpot>("/api/v1/correspondance-hubspot", { signal });
+}
+
+/** `manage` requis. Options du portail des listes de choix réglables, lues sous le nom de
+ *  propriété en vigueur ; accès refusé : `avertissements` ; HubSpot injoignable : `502`. */
+export function lireOptionsCorrespondance(signal?: AbortSignal) {
+  return api.get<OptionsCorrespondance>("/api/v1/correspondance-hubspot/options", { signal });
 }
 
 /** `manage` requis. Seules les valeurs modifiées sont vérifiées sur le portail puis

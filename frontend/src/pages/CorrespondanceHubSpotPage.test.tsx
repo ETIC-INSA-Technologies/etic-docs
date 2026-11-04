@@ -5,26 +5,38 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { CorrespondanceHubSpotPage } from "./CorrespondanceHubSpotPage";
 import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
-import type { CorrespondanceHubSpot } from "../types/api";
+import type { CorrespondanceHubSpot, OptionsCorrespondance } from "../types/api";
 
 const CLE_FRAIS = "hubspot.propriete_transaction.frais_de_gestion";
+const CLE_TYPE = "hubspot.propriete_transaction.type_de_contrat";
 const CLE_CE = "hubspot.type_contrat.ce";
+const CLE_CC = "hubspot.type_contrat.cc";
 
 const CORRESPONDANCE: CorrespondanceHubSpot = {
   entrees: [
+    {
+      cle: CLE_TYPE,
+      categorie: "propriete_transaction",
+      libelle: "Type de contrat",
+      defaut: "type_de_contrat",
+      valeur: "type_de_contrat",
+      propriete: null,
+    },
     {
       cle: CLE_FRAIS,
       categorie: "propriete_transaction",
       libelle: "Frais de gestion",
       defaut: "frais_de_gestion",
       valeur: "frais_de_gestion",
+      propriete: null,
     },
     {
-      cle: "hubspot.propriete_contact.civilite",
+      cle: "hubspot.propriete_contact.adresse",
       categorie: "propriete_contact",
-      libelle: "Civilité",
-      defaut: "civilite",
-      valeur: "civilite",
+      libelle: "Adresse",
+      defaut: "adresse",
+      valeur: "adresse",
+      propriete: null,
     },
     {
       cle: CLE_CE,
@@ -32,6 +44,15 @@ const CORRESPONDANCE: CorrespondanceHubSpot = {
       libelle: "Convention d'étude",
       defaut: "CE",
       valeur: "CE",
+      propriete: CLE_TYPE,
+    },
+    {
+      cle: CLE_CC,
+      categorie: "type_contrat",
+      libelle: "Convention cadre",
+      defaut: "CC",
+      valeur: "Ancien",
+      propriete: CLE_TYPE,
     },
     {
       cle: "hubspot.association.client",
@@ -39,14 +60,30 @@ const CORRESPONDANCE: CorrespondanceHubSpot = {
       libelle: "Client.e",
       defaut: "Client.e",
       valeur: "Client.e",
+      propriete: null,
     },
   ],
+  avertissements: [],
+};
+
+const OPTIONS: OptionsCorrespondance = {
+  options: {
+    [CLE_TYPE]: {
+      propriete: "type_de_contrat",
+      options: [
+        { valeur: "CE", libelle: "Convention d'étude" },
+        { valeur: "CC", libelle: "CC" },
+      ],
+    },
+  },
   avertissements: [],
 };
 
 function corpsDe(init?: RequestInit): unknown {
   return JSON.parse(String(init?.body));
 }
+
+const VALEURS_DU_TYPE = { name: /Valeurs de Type de contrat/ };
 
 describe("correspondance HubSpot", () => {
   it("groupe les noms par catégorie et n'envoie que ceux qui changent", async () => {
@@ -120,7 +157,8 @@ describe("correspondance HubSpot", () => {
     ]);
     rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
 
-    const champ = await screen.findByLabelText("Convention d'étude");
+    fireEvent.click(await screen.findByRole("button", VALEURS_DU_TYPE));
+    const champ = screen.getByLabelText("Convention d'étude");
     fireEvent.change(champ, { target: { value: "Etude" } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
@@ -146,7 +184,7 @@ describe("correspondance HubSpot", () => {
     ]);
     rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
 
-    fireEvent.change(await screen.findByLabelText("Civilité"), { target: { value: "salutation" } });
+    fireEvent.change(await screen.findByLabelText("Adresse"), { target: { value: "adresse_postale" } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     expect(await screen.findByText("Les propriétés n'ont pas pu être vérifiées.")).toBeDefined();
@@ -199,5 +237,104 @@ describe("correspondance HubSpot", () => {
     expect(
       await screen.findByText("Toutes les correspondances existent sur le portail HubSpot."),
     ).toBeDefined();
+  });
+
+  it("déroule les valeurs d'une liste de choix et les choisit parmi les options du portail", async () => {
+    const corps: unknown[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/correspondance-hubspot/options", () => reponseJson(OPTIONS)],
+      [
+        "/api/v1/correspondance-hubspot",
+        (_url, init) => {
+          if (init?.method === "PUT") corps.push(corpsDe(init));
+          return reponseJson(CORRESPONDANCE);
+        },
+      ],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    // Repliées : les valeurs ne sont pas des champs de la catégorie.
+    const deroulement = await screen.findByRole("button", VALEURS_DU_TYPE);
+    expect(deroulement.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByLabelText("Convention d'étude")).toBeNull();
+    expect(screen.queryByText("Valeurs du type de contrat")).toBeNull();
+
+    fireEvent.click(deroulement);
+    expect(deroulement.getAttribute("aria-expanded")).toBe("true");
+    const cc = await screen.findByLabelText("Convention cadre");
+    await waitFor(() => expect(cc.tagName).toBe("SELECT"));
+    // Le libellé du portail, et la valeur quand elle diffère ; la valeur en vigueur absente
+    // du portail reste choisie, et se dit absente.
+    expect(Array.from((cc as HTMLSelectElement).options, (option) => option.text)).toEqual([
+      "Ancien (absente du portail)",
+      "Convention d'étude (CE)",
+      "CC",
+    ]);
+    expect((cc as HTMLSelectElement).value).toBe("Ancien");
+
+    fireEvent.change(cc, { target: { value: "CC" } });
+    // Repliée, la liste dit encore qu'une valeur attend d'être enregistrée.
+    fireEvent.click(deroulement);
+    expect(deroulement.textContent).toMatch(/modifiées/);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(corps).toEqual([{ valeurs: { [CLE_CC]: "CC" } }]));
+  });
+
+  it("fait saisir les valeurs quand le nom de la propriété change", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/correspondance-hubspot/options", () => reponseJson(OPTIONS)],
+      ["/api/v1/correspondance-hubspot", () => reponseJson(CORRESPONDANCE)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    fireEvent.click(await screen.findByRole("button", VALEURS_DU_TYPE));
+    await waitFor(() => expect(screen.getByLabelText("Convention d'étude").tagName).toBe("SELECT"));
+
+    fireEvent.change(screen.getByLabelText("Type de contrat"), {
+      target: { value: "nature_contrat" },
+    });
+
+    expect(screen.getByLabelText("Convention d'étude").tagName).toBe("INPUT");
+  });
+
+  it("fait saisir les valeurs quand les options n'ont pas pu être lues", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/correspondance-hubspot/options",
+        () =>
+          reponseJson(
+            { error: { code: "integration_error", message: "HubSpot injoignable." } },
+            502,
+          ),
+      ],
+      ["/api/v1/correspondance-hubspot", () => reponseJson(CORRESPONDANCE)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    expect(await screen.findByText(/n'ont pas pu être lues sur le portail HubSpot/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", VALEURS_DU_TYPE));
+    expect(screen.getByLabelText("Convention d'étude").tagName).toBe("INPUT");
+  });
+
+  it("déroule d'office une liste dont une valeur est en écart", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/correspondance-hubspot/verification",
+        () =>
+          reponseJson({
+            ecarts: [{ cle: CLE_CC, message: "« Ancien » n'est pas une valeur de la propriété." }],
+            avertissements: [],
+          }),
+      ],
+      ["/api/v1/correspondance-hubspot", () => reponseJson(CORRESPONDANCE)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Vérifier sur le portail" }));
+
+    expect(await screen.findByText(/« Ancien » n'est pas une valeur/)).toBeDefined();
+    expect(screen.getByRole("button", VALEURS_DU_TYPE).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByLabelText("Convention cadre").getAttribute("aria-invalid")).toBe("true");
   });
 });

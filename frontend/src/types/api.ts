@@ -271,6 +271,9 @@ export type EntreeCorrespondance = S["EntreeCorrespondanceOut"];
 export type CategorieCorrespondance = EntreeCorrespondance["categorie"];
 export type CorrespondanceEcriture = S["CorrespondanceHubSpotIn"];
 export type VerificationCorrespondance = S["VerificationCorrespondanceOut"];
+/** Options du portail des listes de choix réglables, par clé de l'entrée de la propriété. */
+export type OptionsCorrespondance = S["OptionsCorrespondanceOut"];
+export type OptionPortail = S["OptionPortailOut"];
 /** Un texte donné à l'IA : son défaut, celui en vigueur, et s'il a été modifié. */
 export type PromptIA = S["PromptIAOut"];
 export type PromptIAEcriture = S["PromptIAIn"];

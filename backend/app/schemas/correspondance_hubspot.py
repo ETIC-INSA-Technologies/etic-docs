@@ -12,6 +12,7 @@ CategorieCorrespondance = Literal[
     "propriete_ligne",
     "type_contrat",
     "type_contact",
+    "civilite",
     "association",
 ]
 
@@ -19,7 +20,9 @@ CategorieCorrespondance = Literal[
 class EntreeCorrespondanceOut(BaseModel):
     """Un nom propre au portail : la clé qui le règle, ce qu'il désigne, sa valeur en vigueur.
 
-    `defaut` est le nom du portail d'ETIC, en vigueur tant que rien n'est réglé.
+    `defaut` est le nom du portail d'ETIC, en vigueur tant que rien n'est réglé. `propriete`,
+    pour une valeur de liste de choix (type de contrat, type de contact, civilité), est la clé de
+    l'entrée de sa propriété ; `None` sinon.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -29,6 +32,7 @@ class EntreeCorrespondanceOut(BaseModel):
     libelle: str
     defaut: str
     valeur: str
+    propriete: str | None
 
 
 class CorrespondanceHubSpotOut(BaseModel):
@@ -53,6 +57,31 @@ class VerificationCorrespondanceOut(BaseModel):
     sauf ce que `avertissements` dit n'avoir pas pu vérifier (accès refusé à l'app privée)."""
 
     ecarts: list[EcartCorrespondanceOut]
+    avertissements: list[str]
+
+
+class OptionPortailOut(BaseModel):
+    """Une option d'une liste de choix du portail : `valeur`, ce que l'API lit et ce qui se
+    règle ; `libelle`, ce que HubSpot affiche."""
+
+    valeur: str
+    libelle: str
+
+
+class ListeOptionsOut(BaseModel):
+    """Les options d'une liste de choix, et `propriete`, le nom sous lequel elles ont été lues
+    sur le portail : elles ne valent que tant que ce nom est celui en vigueur."""
+
+    propriete: str
+    options: list[OptionPortailOut]
+
+
+class OptionsCorrespondanceOut(BaseModel):
+    """Options du portail des listes de choix dont des valeurs se règlent, par clé de l'entrée
+    de la propriété, lues sous son nom en vigueur. Une propriété inconnue du portail ou sans
+    options est absente. `avertissements` : lecture refusée à l'app privée."""
+
+    options: dict[str, ListeOptionsOut]
     avertissements: list[str]
 
 

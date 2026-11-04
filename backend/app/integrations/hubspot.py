@@ -263,6 +263,8 @@ class CorrespondanceHubSpot:
     valeurs_type_contrat: Mapping[str, str] = field(default_factory=dict)
     #: Valeur canonique du type de contact (`intervenant valide`) → valeur sur le portail.
     valeurs_type_contact: Mapping[str, str] = field(default_factory=dict)
+    #: Valeur canonique de la civilité d'un contact (`M.`, `Mme.`) → valeur sur le portail.
+    valeurs_civilite_contact: Mapping[str, str] = field(default_factory=dict)
     #: Libellé d'association d'ETIC → libellé d'association sur le portail.
     libelles_association: Mapping[str, str] = field(default_factory=dict)
 
@@ -333,6 +335,18 @@ def _traduire_noms(
     noms = [table.get(nom, nom) for nom in demandees]
     inverse = {table[nom]: nom for nom in demandees if table.get(nom, nom) != nom}
     return noms, inverse
+
+
+def options_propriete(definitions: Mapping[str, Mapping[str, Any]], nom: str) -> dict[str, str]:
+    """Options de la propriété `nom` parmi `definitions` (`HubSpotClient.definitions_proprietes`)
+    : valeur interne → libellé, dans l'ordre du portail ; sans libellé, la valeur. Vide pour une
+    propriété inconnue ou sans options."""
+    brutes = (definitions.get(nom) or {}).get("options") or []
+    return {
+        str(option["value"]): str(option.get("label") or option["value"])
+        for option in brutes
+        if isinstance(option, dict) and option.get("value") is not None
+    }
 
 
 def _canoniques(proprietes: Mapping[str, Any] | None, inverse: dict[str, str]) -> dict[str, Any]:
@@ -1245,13 +1259,15 @@ class HubSpotClient:
     def _contact_canonique(
         self, valeurs: Mapping[str, Any], inverse: dict[str, str]
     ) -> dict[str, Any]:
-        """Un contact sous sa forme canonique : propriétés sous leur nom, type de contact en
-        valeur canonique (`_valeur_canonique` : une valeur canonique remplacée sur ce portail ne
-        désigne plus rien et vaut `None`)."""
+        """Un contact sous sa forme canonique : propriétés sous leur nom, type de contact et
+        civilité en valeur canonique (`_valeur_canonique` : une valeur canonique remplacée sur ce
+        portail ne désigne plus rien et vaut `None`)."""
         proprietes = _canoniques(valeurs, inverse)
-        brut = proprietes.get(PROPRIETE_TYPE_CONTACT)
-        if isinstance(brut, str):
-            proprietes[PROPRIETE_TYPE_CONTACT] = _valeur_canonique(
-                brut.strip(), self._correspondance.valeurs_type_contact
-            )
+        for propriete, table in (
+            (PROPRIETE_TYPE_CONTACT, self._correspondance.valeurs_type_contact),
+            (PROPRIETE_CIVILITE_CONTACT, self._correspondance.valeurs_civilite_contact),
+        ):
+            brut = proprietes.get(propriete)
+            if isinstance(brut, str):
+                proprietes[propriete] = _valeur_canonique(brut.strip(), table)
         return proprietes

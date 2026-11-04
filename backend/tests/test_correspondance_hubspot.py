@@ -50,6 +50,9 @@ CLE_SIGNATAIRE = "hubspot.association.signataire"
 CLE_TYPE_CONTACT = "hubspot.propriete_contact.type_de_contact"
 CLE_INTERVENANT_VALIDE = "hubspot.type_contact.intervenant_valide"
 CLE_INTERVENANT_ALUMNI = "hubspot.type_contact.intervenant_alumni"
+CLE_CIVILITE = "hubspot.propriete_contact.civilite_contact"
+CLE_MONSIEUR = "hubspot.civilite.m"
+CLE_MADAME = "hubspot.civilite.mme"
 
 
 def _proprietes(
@@ -106,12 +109,34 @@ def test_sans_reglage_les_noms_d_etic_sont_en_vigueur(client, entetes_manage) ->
         "propriete_ligne",
         "type_contrat",
         "type_contact",
+        "civilite",
         "association",
     }
     assert entrees[CLE_INTERVENANT_VALIDE]["valeur"] == "intervenant valide"
     assert entrees[CLE_INTERVENANT_ALUMNI]["valeur"] == "intervenant alumni"
-    assert len(entrees) == 11 + 7 + 3 + 3 + 2 + 4
+    assert entrees[CLE_MONSIEUR]["valeur"] == "M."
+    assert entrees[CLE_MADAME]["valeur"] == "Mme."
+    assert len(entrees) == 11 + 7 + 3 + 3 + 2 + 2 + 4
     assert reponse.json()["avertissements"] == []
+
+
+def test_chaque_valeur_de_liste_de_choix_est_rattachee_a_sa_propriete(
+    client, entetes_manage
+) -> None:
+    entrees = client.get(CHEMIN, headers=entetes_manage).json()["entrees"]
+
+    rattachees = {entree["cle"]: entree["propriete"] for entree in entrees if entree["propriete"]}
+    assert rattachees == {
+        CLE_CE: CLE_TYPE,
+        CLE_CC: CLE_TYPE,
+        CLE_BC: CLE_TYPE,
+        CLE_INTERVENANT_VALIDE: CLE_TYPE_CONTACT,
+        CLE_INTERVENANT_ALUMNI: CLE_TYPE_CONTACT,
+        CLE_MONSIEUR: CLE_CIVILITE,
+        CLE_MADAME: CLE_CIVILITE,
+    }
+    cles = {entree["cle"] for entree in entrees}
+    assert set(rattachees.values()) <= cles
 
 
 def test_la_correspondance_est_reservee_a_manage(client, entetes_read) -> None:
@@ -294,6 +319,27 @@ def test_les_valeurs_du_type_de_contact_sont_verifiees_dans_les_options(
     assert correspondance_active().proprietes_contact == {"type_de_contact": "statut_contact"}
 
 
+def test_les_valeurs_de_la_civilite_sont_verifiees_dans_les_options(
+    client, entetes_manage, respx_router: respx.MockRouter
+) -> None:
+    options = [{"label": libelle, "value": libelle} for libelle in ("Homme", "Femme")]
+    _proprietes(respx_router, "contacts", "civilite_contact", options={"civilite_contact": options})
+
+    refus = client.put(
+        CHEMIN, json={"valeurs": {CLE_MONSIEUR: "Homme", CLE_MADAME: "F"}}, headers=entetes_manage
+    )
+    assert refus.status_code == 422
+    assert list(_erreurs_par_champ(refus)) == [f"body.valeurs.{CLE_MADAME}"]
+
+    reponse = client.put(
+        CHEMIN,
+        json={"valeurs": {CLE_MONSIEUR: "Homme", CLE_MADAME: "Femme"}},
+        headers=entetes_manage,
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert correspondance_active().valeurs_civilite_contact == {"M.": "Homme", "Mme.": "Femme"}
+
+
 def test_un_libelle_d_association_inconnu_est_refuse(
     client, entetes_manage, respx_router: respx.MockRouter
 ) -> None:
@@ -438,6 +484,121 @@ def test_la_verification_sans_acces_avertit_sans_parler_d_enregistrement(
 
 def test_la_verification_est_reservee_a_manage(client, entetes_read) -> None:
     assert client.post(CHEMIN_VERIFICATION, headers=entetes_read).status_code == 403
+
+
+# --- Options des listes de choix ------------------------------------------------------------
+
+CHEMIN_OPTIONS = f"{CHEMIN}/options"
+
+
+def test_les_options_des_listes_de_choix_sont_lues_sur_le_portail(
+    client, entetes_manage, respx_router: respx.MockRouter, db: Session
+) -> None:
+    deals = _proprietes(
+        respx_router,
+        "deals",
+        "type_de_contrat",
+        options={
+            "type_de_contrat": [
+                {"value": "CE", "label": "Convention d'étude"},
+                {"value": "CC", "label": ""},
+            ]
+        },
+    )
+    contacts = _proprietes(
+        respx_router,
+        "contacts",
+        "type_de_contact",
+        "civilite_contact",
+        options={"civilite_contact": [{"value": "M.", "label": "Monsieur"}]},
+    )
+
+    reponse = client.get(CHEMIN_OPTIONS, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    # Le type de contact, sans options sur ce portail, est absent : il se saisit.
+    assert reponse.json() == {
+        "options": {
+            CLE_TYPE: {
+                "propriete": "type_de_contrat",
+                "options": [
+                    {"valeur": "CE", "libelle": "Convention d'étude"},
+                    {"valeur": "CC", "libelle": "CC"},
+                ],
+            },
+            CLE_CIVILITE: {
+                "propriete": "civilite_contact",
+                "options": [{"valeur": "M.", "libelle": "Monsieur"}],
+            },
+        },
+        "avertissements": [],
+    }
+    # Une lecture par objet ; rien d'écrit.
+    assert (deals.call_count, contacts.call_count) == (1, 1)
+    assert db.query(Parametre).count() == 0
+
+
+def test_les_options_sont_lues_sous_le_nom_de_propriete_en_vigueur(
+    client, entetes_manage, respx_router: respx.MockRouter, db: Session
+) -> None:
+    db.add(Parametre(cle=CLE_TYPE_CONTACT, valeur="statut_contact"))
+    db.commit()
+    _proprietes(respx_router, "deals")
+    _proprietes(
+        respx_router,
+        "contacts",
+        "type_de_contact",
+        "statut_contact",
+        options={
+            "type_de_contact": [{"value": "ancienne", "label": "ancienne"}],
+            "statut_contact": [{"value": "Validé", "label": "Validé"}],
+        },
+    )
+
+    reponse = client.get(CHEMIN_OPTIONS, headers=entetes_manage)
+
+    assert reponse.json()["options"] == {
+        CLE_TYPE_CONTACT: {
+            "propriete": "statut_contact",
+            "options": [{"valeur": "Validé", "libelle": "Validé"}],
+        }
+    }
+
+
+def test_les_options_sans_acces_avertissent_en_nommant_les_listes(
+    client, entetes_manage, respx_router: respx.MockRouter
+) -> None:
+    _proprietes(
+        respx_router,
+        "deals",
+        "type_de_contrat",
+        options={"type_de_contrat": [{"value": "CE", "label": "Convention d'étude"}]},
+    )
+    _proprietes(respx_router, "contacts", statut=403)
+
+    reponse = client.get(CHEMIN_OPTIONS, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    # Les listes de l'objet lisible restent servies.
+    assert list(reponse.json()["options"]) == [CLE_TYPE]
+    [avertissement] = reponse.json()["avertissements"]
+    assert avertissement.startswith(
+        "Les options de « Type de contact », « Civilité contact » n'ont pas pu être lues"
+    )
+
+
+def test_les_options_avec_hubspot_injoignable_repondent_502(
+    client, entetes_manage, respx_router: respx.MockRouter, monkeypatch
+) -> None:
+    monkeypatch.setenv("EXTERNAL_MAX_RETRIES", "1")
+    _proprietes(respx_router, "deals", statut=500)
+    _proprietes(respx_router, "contacts")
+
+    assert client.get(CHEMIN_OPTIONS, headers=entetes_manage).status_code == 502
+
+
+def test_les_options_sont_reservees_a_manage(client, entetes_read) -> None:
+    assert client.get(CHEMIN_OPTIONS, headers=entetes_read).status_code == 403
 
 
 # --- Routes génériques ----------------------------------------------------------------------
@@ -703,6 +864,35 @@ async def test_le_type_de_contact_est_rendu_en_valeur_canonique(
     contacts = await HubSpotClient().contacts(["7"], proprietes=("type_de_contact",))
 
     assert contacts == {"7": {"type_de_contact": canonique}}
+
+
+@pytest.mark.parametrize(
+    ("brut", "canonique"),
+    [
+        ("Homme", "M."),
+        (" Femme ", "Mme."),
+        # Remplacée sur ce portail, la valeur canonique n'y désigne plus un homme.
+        ("M.", None),
+        ("Autre", "Autre"),
+    ],
+)
+async def test_la_civilite_est_rendue_en_valeur_canonique(
+    respx_router: respx.MockRouter, brut: str, canonique: str | None
+) -> None:
+    respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/contacts/batch/read"
+    ).mock(
+        return_value=httpx.Response(
+            200, json={"results": [{"id": "7", "properties": {"civilite_contact": brut}}]}
+        )
+    )
+    installer_correspondance(
+        CorrespondanceHubSpot(valeurs_civilite_contact={"M.": "Homme", "Mme.": "Femme"})
+    )
+
+    contacts = await HubSpotClient().contacts(["7"], proprietes=("civilite_contact",))
+
+    assert contacts == {"7": {"civilite_contact": canonique}}
 
 
 async def test_les_libelles_d_association_sont_rendus_sous_leur_libelle_d_etic(

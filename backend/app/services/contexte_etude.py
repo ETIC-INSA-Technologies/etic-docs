@@ -56,6 +56,7 @@ from app.integrations.hubspot import (
     ContactAssocie,
     EntrepriseAssociee,
     HubSpotClient,
+    options_propriete,
 )
 from app.models import Etude
 from app.schemas.contexte import (
@@ -287,17 +288,7 @@ async def agreger(
 
 def _options(definitions: dict[str, dict[str, Any]], noms: set[str]) -> dict[str, dict[str, str]]:
     """Valeur interne → libellé, pour celles des propriétés `noms` qui ont des options."""
-    options: dict[str, dict[str, str]] = {}
-    for nom in noms:
-        brutes = (definitions.get(nom) or {}).get("options") or []
-        table = {
-            str(option["value"]): str(option.get("label") or option["value"])
-            for option in brutes
-            if isinstance(option, dict) and option.get("value") is not None
-        }
-        if table:
-            options[nom] = table
-    return options
+    return {nom: table for nom in noms if (table := options_propriete(definitions, nom))}
 
 
 def _noms_par_objet(requises: Mapping[str, set[str]]) -> dict[str, set[str]]:

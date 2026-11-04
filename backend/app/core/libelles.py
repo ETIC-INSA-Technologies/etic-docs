@@ -59,6 +59,15 @@ TYPES_CONTACT: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Valeurs de la propriété civilité du contact, sous leur valeur canonique
+#: (`core/constants.CIVILITES_CONTACT`).
+CIVILITES_CONTACT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "M.": "Monsieur",
+        "Mme.": "Madame",
+    }
+)
+
 #: Validité d'un intervenant (`core/constants.VALIDITES_INTERVENANT`), colonne de la carte.
 VALIDITES_INTERVENANT: Final[Mapping[str, str]] = MappingProxyType(
     {

@@ -1211,6 +1211,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/correspondance-hubspot/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lit sur le portail les options des listes de choix réglables (ADM-04)
+         * @description Options de chaque liste de choix dont des valeurs se règlent (type de contrat, type de
+         *     contact, civilité), lues sur le portail sous le nom de propriété en vigueur ; rien n'est
+         *     écrit. Chaque liste dit le nom sous lequel elle a été lue. Propriété inconnue ou sans
+         *     options : absente. Accès refusé : `avertissements`. HubSpot injoignable : `502`.
+         */
+        get: operations["options_correspondance_api_v1_correspondance_hubspot_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/correspondance-hubspot/verification": {
         parameters: {
             query?: never;
@@ -4330,20 +4353,24 @@ export interface components {
          * EntreeCorrespondanceOut
          * @description Un nom propre au portail : la clé qui le règle, ce qu'il désigne, sa valeur en vigueur.
          *
-         *     `defaut` est le nom du portail d'ETIC, en vigueur tant que rien n'est réglé.
+         *     `defaut` est le nom du portail d'ETIC, en vigueur tant que rien n'est réglé. `propriete`,
+         *     pour une valeur de liste de choix (type de contrat, type de contact, civilité), est la clé de
+         *     l'entrée de sa propriété ; `None` sinon.
          */
         EntreeCorrespondanceOut: {
             /**
              * Categorie
              * @enum {string}
              */
-            categorie: "propriete_transaction" | "propriete_contact" | "propriete_ligne" | "type_contrat" | "type_contact" | "association";
+            categorie: "propriete_transaction" | "propriete_contact" | "propriete_ligne" | "type_contrat" | "type_contact" | "civilite" | "association";
             /** Cle */
             cle: string;
             /** Defaut */
             defaut: string;
             /** Libelle */
             libelle: string;
+            /** Propriete */
+            propriete: string | null;
             /** Valeur */
             valeur: string;
         };
@@ -5315,6 +5342,17 @@ export interface components {
             semaines?: number | null;
         };
         /**
+         * ListeOptionsOut
+         * @description Les options d'une liste de choix, et `propriete`, le nom sous lequel elles ont été lues
+         *     sur le portail : elles ne valent que tant que ce nom est celui en vigueur.
+         */
+        ListeOptionsOut: {
+            /** Options */
+            options: components["schemas"]["OptionPortailOut"][];
+            /** Propriete */
+            propriete: string;
+        };
+        /**
          * Livrable
          * @description Livrable fourni au client (champs texte libres, cahier §5.4.1).
          *
@@ -5589,6 +5627,31 @@ export interface components {
             numero: number;
             /** Titre */
             titre: string;
+        };
+        /**
+         * OptionPortailOut
+         * @description Une option d'une liste de choix du portail : `valeur`, ce que l'API lit et ce qui se
+         *     règle ; `libelle`, ce que HubSpot affiche.
+         */
+        OptionPortailOut: {
+            /** Libelle */
+            libelle: string;
+            /** Valeur */
+            valeur: string;
+        };
+        /**
+         * OptionsCorrespondanceOut
+         * @description Options du portail des listes de choix dont des valeurs se règlent, par clé de l'entrée
+         *     de la propriété, lues sous son nom en vigueur. Une propriété inconnue du portail ou sans
+         *     options est absente. `avertissements` : lecture refusée à l'app privée.
+         */
+        OptionsCorrespondanceOut: {
+            /** Avertissements */
+            avertissements: string[];
+            /** Options */
+            options: {
+                [key: string]: components["schemas"]["ListeOptionsOut"];
+            };
         };
         /** Paginated[DocumentGestionOut] */
         Paginated_DocumentGestionOut_: {
@@ -11114,6 +11177,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CorrespondanceHubSpotOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    options_correspondance_api_v1_correspondance_hubspot_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionsCorrespondanceOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
