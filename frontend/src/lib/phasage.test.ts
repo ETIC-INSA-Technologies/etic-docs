@@ -1,38 +1,42 @@
 /**
  * Présentation de ce qu'une analyse de phasage rend.
  *
- * Le serveur rédige le champ d'un manque et les valeurs d'un écart ; l'admin
- * n'en garde que le regroupement des manques, qui coupe sur le séparateur du
- * libellé servi, et la couleur d'un état.
+ * Le serveur rédige l'élément d'un manque, sa raison et les valeurs d'un écart ; l'admin
+ * n'en garde que le classement des manques (bloquants d'abord, tels que servis), leur compte
+ * et la couleur d'un état.
  */
 import { describe, expect, it } from "vitest";
-import { grouperManques, tonEtatAnalyse } from "./phasage";
+import type { ManquePhasage } from "../types/api";
+import { compteManques, separerManques, tonEtatAnalyse } from "./phasage";
+
+function manque(modifications: Partial<ManquePhasage>): ManquePhasage {
+  return {
+    champ: "phases[1].nb_jeh",
+    element_libelle: "Phase 2 — nombre de JEH",
+    raison: "Pas de JEH.",
+    bloquant: true,
+    cible: { type: "phase", rang: 1 },
+    ...modifications,
+  };
+}
 
 describe("manques", () => {
-  it("groupe les manques par ce qu'ils concernent", () => {
-    const groupes = grouperManques([
-      { champ: "phases[0].date_debut", champ_libelle: "Phase 1 · date de début", raison: "Pas de date." },
-      { champ: "phases[0].nb_jeh", champ_libelle: "Phase 1 · nombre de JEH", raison: "Pas de JEH." },
-      {
-        champ: "synthese.limites",
-        champ_libelle: "Synthèse · limites de l'étude",
-        raison: "Pas de limites.",
-      },
+  it("sépare les bloquants des facultatifs, dans l'ordre servi", () => {
+    const { bloquants, facultatifs } = separerManques([
+      manque({ champ: "a" }),
+      manque({ champ: "b", bloquant: false }),
+      manque({ champ: "c" }),
+      manque({ champ: "d", bloquant: false }),
     ]);
 
-    expect(groupes.map((groupe) => groupe.titre)).toEqual(["Phase 1", "Synthèse"]);
-    expect(groupes[0]?.manques.map((manque) => manque.libelle)).toEqual([
-      "date de début",
-      "nombre de JEH",
-    ]);
+    expect(bloquants.map((m) => m.champ)).toEqual(["a", "c"]);
+    expect(facultatifs.map((m) => m.champ)).toEqual(["b", "d"]);
   });
 
-  it("garde son titre complet à un manque qui ne porte que sur une liste", () => {
-    const [groupe] = grouperManques([
-      { champ: "phases", champ_libelle: "Phases", raison: "Aucune phase décrite." },
-    ]);
-    expect(groupe?.titre).toBe("Phases");
-    expect(groupe?.manques[0]?.libelle).toBe("Phases");
+  it("compte ce qu'il faut pour appliquer et ce qui est facultatif", () => {
+    expect(compteManques(2, 3)).toBe("2 pour appliquer · 3 facultatifs");
+    expect(compteManques(0, 1)).toBe("1 facultatif");
+    expect(compteManques(1, 0)).toBe("1 pour appliquer");
   });
 });
 

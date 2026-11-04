@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { refusPhasageLocal } from "../lib/phasage";
+import type { NatureSource } from "../types/api";
 
 /**
- * Le PDF d'un phasage technique choisi pour le dépôt, son contrôle avant l'envoi, et le
- * contexte de l'étude qui l'accompagne (PHA-01) — commun au dépôt depuis la fiche d'une étude
+ * Le PDF d'un document source choisi pour le dépôt — phasage technique, PC, CE ou BC, dont la
+ * nature se choisit aussi —, son contrôle avant l'envoi, et le contexte de l'étude qui l'accompagne (PHA-01) — commun au dépôt depuis la fiche d'une étude
  * et au dépôt par lien signé.
  *
  * `controler` rend le fichier s'il peut partir, ou `null` en posant `refus` : un fichier qui
@@ -19,6 +20,8 @@ import { refusPhasageLocal } from "../lib/phasage";
 export function useFichierPhasage(contexteInitial = "") {
   const [fichier, setFichier] = useState<File | null>(null);
   const [refus, setRefus] = useState<string | null>(null);
+  // Aucune nature présélectionnée : le dépôt n'est possible qu'une fois choisie (PHA-08).
+  const [nature, setNature] = useState<NatureSource | "">("");
   const [contexte, setContexte] = useState(contexteInitial);
   // Le contexte de l'étude a changé entre-temps : le champ repart de lui, le fichier reste.
   const [base, setBase] = useState(contexteInitial);
@@ -39,6 +42,13 @@ export function useFichierPhasage(contexteInitial = "") {
     return refusLocal ? null : fichier;
   }
 
+  /** Prêt à partir : un fichier ET sa nature, que le serveur exige sans valeur par défaut. */
+  const pret = fichier !== null && nature !== "";
+
+  function joindreNature(formulaire: FormData) {
+    if (nature !== "") formulaire.append("nature", nature);
+  }
+
   function joindreContexte(formulaire: FormData) {
     const texte = contexte.trim();
     if (texte !== "") formulaire.append("contexte", texte);
@@ -47,7 +57,21 @@ export function useFichierPhasage(contexteInitial = "") {
   /** Après un dépôt : le fichier part, le contexte envoyé est désormais celui de l'étude. */
   function vider() {
     setFichier(null);
+    setNature("");
   }
 
-  return { fichier, refus, choisir, controler, contexte, setContexte, joindreContexte, vider };
+  return {
+    fichier,
+    refus,
+    choisir,
+    controler,
+    nature,
+    setNature,
+    pret,
+    joindreNature,
+    contexte,
+    setContexte,
+    joindreContexte,
+    vider,
+  };
 }

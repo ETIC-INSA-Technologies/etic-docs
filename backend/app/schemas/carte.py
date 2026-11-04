@@ -38,7 +38,14 @@ from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
 from app.schemas.incoherence import ActionMet10, LigneComparaison
-from app.schemas.phasage import AnalyseBaseOut, RepartitionIn, champs_analyse
+from app.schemas.phasage import (
+    AnalyseBaseOut,
+    ChangementsOut,
+    DocumentAnalysableOut,
+    LancementDocumentIn,
+    RepartitionIn,
+    champs_analyse,
+)
 from app.schemas.signature import SignatureDocumentOut
 
 
@@ -436,6 +443,11 @@ class CorrectionPhasageCarteIn(TransactionHubSpotIn, CorrectionsIn):
     transaction, et les phases ou les livrables corrigés — la forme de l'admin."""
 
 
+class LancementDocumentCarteIn(TransactionHubSpotIn, LancementDocumentIn):
+    """Corps du lancement de l'analyse d'un document de l'étude depuis la carte (PHA-08) : la
+    transaction, le document, le contexte et la reprise de zéro — la forme de l'admin."""
+
+
 # --- Aperçu de l'analyse de phasage (HUB-07, PHA-06) ----------------------------------------
 #
 # L'aperçu montre ce que la confirmation écrirait. Elle ne remplace que les blocs de provenance
@@ -568,6 +580,9 @@ class ApercuCarteOut(ContenuCarteOut):
     #: Montants que l'application écrira dans la transaction HubSpot (§15.39), annoncés avant
     #: de confirmer.
     montants_hubspot: MontantsHubSpotOut | None = None
+    #: Ce qui change dans le JSON et dans HubSpot si l'analyse est appliquée (PHA-09) — la forme
+    #: de l'admin : les propriétés HubSpot mises à jour s'y marquent d'un « ! » jaune.
+    changements: ChangementsOut | None = None
 
 
 class ContenuEtudeCarteOut(BaseModel):
@@ -613,6 +628,8 @@ class EtatPhasageCarteOut(BaseModel):
     analyse: AnalyseCarteOut | None = None
     #: Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre.
     depot_possible: bool = True
+    #: Documents de l'étude dont l'analyse peut se lancer (PHA-08), les plus récents d'abord.
+    documents_analysables: list[DocumentAnalysableOut] = Field(default_factory=list)
 
 
 def contenu_carte_out(modele: EtudeJsonV6) -> ContenuCarteOut:
@@ -629,12 +646,16 @@ def contenu_carte_out(modele: EtudeJsonV6) -> ContenuCarteOut:
 
 
 def apercu_carte_out(
-    modele: EtudeJsonV6, montants: MontantsHubSpotOut | None = None
+    modele: EtudeJsonV6,
+    montants: MontantsHubSpotOut | None = None,
+    changements: ChangementsOut | None = None,
 ) -> ApercuCarteOut:
-    """Aperçu servi à la carte, à partir du payload projeté (PHA-06), et les montants que son
-    application écrira dans HubSpot."""
+    """Aperçu servi à la carte, à partir du payload projeté (PHA-06), les montants que son
+    application écrira dans HubSpot, et ce qui change (PHA-09)."""
     # Itérer un modèle rend ses champs tels quels, sans sérialisation.
-    return ApercuCarteOut(**dict(contenu_carte_out(modele)), montants_hubspot=montants)
+    return ApercuCarteOut(
+        **dict(contenu_carte_out(modele)), montants_hubspot=montants, changements=changements
+    )
 
 
 def analyse_carte_out(

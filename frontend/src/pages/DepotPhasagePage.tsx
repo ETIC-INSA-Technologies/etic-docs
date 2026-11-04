@@ -6,10 +6,12 @@ import { Button } from "../components/Button";
 import { ChampFichier } from "../components/ChampFichier";
 import { EtatRequete } from "../components/EtatRequete";
 import { ChampContexte } from "../components/phasage/ChampContexte";
+import { ChampNature } from "../components/phasage/ChampNature";
 import { useFichierPhasage } from "../hooks/useFichierPhasage";
 import { useContexteDepot, useDeposerAvecJeton } from "../hooks/usePhasage";
 import { refusChamp } from "../lib/erreurs";
 import { EXEMPLE_CONTEXTE_DEPOT } from "../lib/phasage";
+import type { NatureSource } from "../types/api";
 
 /**
  * AUTH-09 — page de dépôt du phasage technique.
@@ -119,12 +121,26 @@ function Formulaire({ jeton }: { jeton: string }) {
       onReessayer={() => void lecture.refetch()}
       lignesSquelette={3}
     >
-      {lecture.data && <FormulaireDepot jeton={jeton} contexte={lecture.data.contexte} />}
+      {lecture.data && (
+        <FormulaireDepot
+          jeton={jeton}
+          contexte={lecture.data.contexte}
+          natures={lecture.data.natures}
+        />
+      )}
     </EtatRequete>
   );
 }
 
-function FormulaireDepot({ jeton, contexte }: { jeton: string; contexte: string | null }) {
+function FormulaireDepot({
+  jeton,
+  contexte,
+  natures,
+}: {
+  jeton: string;
+  contexte: string | null;
+  natures: readonly NatureSource[];
+}) {
   const depot = useDeposerAvecJeton();
   // Son refus est prononcé AVANT l'envoi : le lien n'a pas été présenté, il sert encore.
   const pdf = useFichierPhasage(contexte ?? "");
@@ -137,6 +153,7 @@ function FormulaireDepot({ jeton, contexte }: { jeton: string; contexte: string 
     const formulaire = new FormData();
     formulaire.append("jeton", jeton);
     formulaire.append("fichier", fichier);
+    pdf.joindreNature(formulaire);
     // Dans la même requête que le fichier : le lien est consommé dès qu'il est présenté.
     pdf.joindreContexte(formulaire);
     depot.mutate(formulaire);
@@ -149,8 +166,15 @@ function FormulaireDepot({ jeton, contexte }: { jeton: string; contexte: string 
         Le document est rangé dans le dossier de l'étude et analysé pour en extraire les phases,
         les livrables et la répartition des JEH.
       </p>
+      {/* Seules les natures que l'étude admet : une nature refusée consommerait le lien. */}
+      <ChampNature
+        valeur={pdf.nature}
+        onChange={pdf.setNature}
+        desactive={depot.isPending}
+        admises={natures}
+      />
       <ChampFichier
-        libelle="Phasage technique"
+        libelle="Document"
         indice={`Un fichier PDF, de ${TAILLE_MAX_PHASAGE_LIBELLE} au plus.`}
         accept={ACCEPT_PHASAGE}
         desactive={depot.isPending}
@@ -177,7 +201,7 @@ function FormulaireDepot({ jeton, contexte }: { jeton: string; contexte: string 
       <div>
         <Button
           variante="primaire"
-          disabled={pdf.fichier === null}
+          disabled={!pdf.pret}
           occupe={depot.isPending}
           onClick={() => void envoyer()}
         >
@@ -228,7 +252,7 @@ const CONDUITES: Record<string, { titre: string; conduite: string }> = {
   format_non_accepte: {
     titre: "Fichier refusé",
     conduite:
-      "Choisissez le PDF du phasage technique, puis demandez un nouveau lien depuis la carte de la transaction.",
+      "Choisissez le PDF du document, puis demandez un nouveau lien depuis la carte de la transaction.",
   },
   contenu_incoherent: {
     titre: "Fichier refusé",
@@ -290,6 +314,15 @@ function conduite(erreur: unknown): { titre: string; conduite: string; consomme:
       consomme: false,
     };
   }
+  // La nature est contrôlée APRÈS le jeton, qui seul dit l'étude : le lien est consommé.
+  if (refusChamp(erreur, "nature") !== null) {
+    return {
+      titre: "Nature non admise",
+      conduite:
+        "Cette étude n'admet pas ce type de document. Demandez un nouveau lien depuis la carte de la transaction et choisissez une autre nature.",
+      consomme: true,
+    };
+  }
   if (erreur.estServiceExterneIndisponible) {
     return { ...CONDUITE_SERVICE_EXTERNE, consomme: true };
   }
@@ -347,7 +380,7 @@ function RefusServeur({ erreur }: { erreur: unknown }) {
 function Depose({ nomFichier, etat }: { nomFichier: string; etat: string }) {
   return (
     <section>
-      <Titre>Phasage déposé, analyse lancée</Titre>
+      <Titre>Document déposé, analyse lancée</Titre>
       <div role="status">
         <p className="max-w-prose text-sm text-ink">
           <span className="font-medium">{nomFichier}</span> a été déposé dans le dossier de

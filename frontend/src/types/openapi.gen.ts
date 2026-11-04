@@ -947,6 +947,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/phasage/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lance l'analyse d'un document de l'étude — PC, CE ou BC (PHA-08, HUB-07)
+         * @description Analyse un document de l'étude choisi dans `documents_analysables` de l'état du phasage :
+         *     un Google Docs ou Slides exporté en PDF pour la seule analyse, **sans fichier déposé**, ou
+         *     un PDF importé lu tel quel. Le document n'est jamais modifié, déplacé ni mis à la corbeille.
+         *
+         *     `eticdocs.write` requis. Mêmes refus que l'admin (`POST /phasage/{etude_id}/document`) :
+         *     `404`, `409 document_non_analysable`, `409 format_non_analysable`, `409
+         *     document_absent_du_drive`, `400 export_trop_volumineux`, `400 fichier_trop_volumineux`,
+         *     `422` sur `contexte`, `409 analyse_deja_ouverte` sans `reprise`, et ceux de MET-10.
+         */
+        post: operations["phasage_document_api_v1_carte_phasage_document_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/phasage/lien-depot": {
         parameters: {
             query?: never;
@@ -1966,6 +1993,11 @@ export interface paths {
          *     déjà une analyse ouverte est refusé (`409 analyse_deja_ouverte`) ; avec elle, l'analyse
          *     ouverte est supprimée et la nouvelle commence, dans la même transaction (§15.40). Une
          *     analyse close est remplacée sans reprise.
+         *
+         *     `nature` (PHA-08) est obligatoire, sans valeur par défaut : `422` si elle manque, et sur
+         *     `nature` si l'étude ne l'admet pas (un BC sous une étude CE). Le fichier est rangé sous
+         *     `<identifiant> - Phasage - <titre>.pdf`, ou `<identifiant> - <PC|CE|BC> (source) -
+         *     <titre>.pdf`.
          */
         post: operations["deposer_depuis_admin_api_v1_phasage_post"];
         delete?: never;
@@ -2013,7 +2045,9 @@ export interface paths {
          *     **Le contexte facultatif est contrôlé avant le jeton** (décision de Lino du 2026-10-28) :
          *     trop long, `422` sur `contexte` et le lien n'est pas consommé — l'utilisateur raccourcit
          *     son texte et redépose avec le même lien. Ce contrôle ne lit rien de l'étude ni du membre :
-         *     le jeton reste la première chose qui ouvre l'accès à une donnée.
+         *     le jeton reste la première chose qui ouvre l'accès à une donnée. La `nature` (PHA-08) l'est
+         *     aussi : absente ou inconnue, `422` du schéma, lien intact ; non admise par l'étude — un BC
+         *     sous une étude CE —, `422` sur `nature` après le jeton, qui seul dit l'étude.
          */
         post: operations["deposer_depuis_lien_api_v1_phasage_depot_post"];
         delete?: never;
@@ -2038,7 +2072,8 @@ export interface paths {
          *     Le jeton est **vérifié sans être consommé** : le lien sert encore au dépôt. Mêmes refus que
          *     le dépôt, avant toute lecture d'étude : `401` (lien illisible, inconnu, échu ou déjà
          *     utilisé), `403` (droit `write` retiré depuis l'émission, compte `disabled` ou `alumni`),
-         *     `502` (ETIC Members indisponible). Le contexte est la seule donnée d'étude servie à la page.
+         *     `502` (ETIC Members indisponible). Le contexte et les natures que l'étude admet (PHA-08) sont
+         *     les seules données d'étude servies à la page.
          */
         post: operations["contexte_du_lien_api_v1_phasage_depot_contexte_post"];
         delete?: never;
@@ -2167,6 +2202,35 @@ export interface paths {
          *     correction (PHA-04, écarts nommés) ; `502` / `409` de MET-10.
          */
         post: operations["corriger_api_v1_phasage__etude_id__corriger_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/{etude_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lance l'analyse d'un document de l'étude — PC, CE ou BC (PHA-08, ADM-06)
+         * @description Analyse un document de l'étude choisi dans `documents_analysables` de l'état : un Google
+         *     Docs ou Slides exporté en PDF pour la seule analyse, **sans fichier déposé**, ou un PDF
+         *     importé lu tel quel. Le document n'est jamais modifié, déplacé ni mis à la corbeille.
+         *
+         *     Refus, sans rien créer : `404` (document d'une autre étude), `409 document_non_analysable`
+         *     (ni PC, ni CE, ni BC admis sous l'étude), `409 format_non_analysable`, `409
+         *     document_absent_du_drive`, `400 export_trop_volumineux` (au-delà de 10 Mo : le message dit
+         *     d'exporter le document en PDF et de le déposer), `400 fichier_trop_volumineux`, `422` sur
+         *     `contexte`, `409 analyse_deja_ouverte` sans `reprise`, `409 type_contrat_sans_phasage`, ceux
+         *     de MET-10. Le contexte suit la règle du dépôt.
+         */
+        post: operations["lancer_depuis_document_api_v1_phasage__etude_id__document_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2612,6 +2676,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Document Id */
+            document_id: number | null;
             /** Duree Analyse S */
             duree_analyse_s: number | null;
             /** Ecarts */
@@ -2638,6 +2704,14 @@ export interface components {
             manques: components["schemas"]["ManqueOut"][];
             prix_jeh_defaut: components["schemas"]["PrixJehDefautOut"] | null;
             repartition: components["schemas"]["RepartitionOut"] | null;
+            resultat: components["schemas"]["ResultatAnalyseOut"] | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "phasage" | "PC" | "CE" | "BC";
+            /** Source Libelle */
+            source_libelle: string;
             /**
              * Updated At
              * Format: date-time
@@ -2668,6 +2742,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Document Id */
+            document_id: number | null;
             /** Duree Analyse S */
             duree_analyse_s: number | null;
             /** Ecarts */
@@ -2701,6 +2777,14 @@ export interface components {
             nb_appels_ia: number;
             prix_jeh_defaut: components["schemas"]["PrixJehDefautOut"] | null;
             repartition: components["schemas"]["RepartitionOut"] | null;
+            resultat: components["schemas"]["ResultatAnalyseOut"] | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "phasage" | "PC" | "CE" | "BC";
+            /** Source Libelle */
+            source_libelle: string;
             /**
              * Updated At
              * Format: date-time
@@ -2714,6 +2798,7 @@ export interface components {
          *     Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
          */
         ApercuCarteOut: {
+            changements?: components["schemas"]["ChangementsOut"] | null;
             /** Elements Client */
             elements_client: components["schemas"]["ElementClientCarteOut"][];
             /** Livrables */
@@ -2797,9 +2882,10 @@ export interface components {
          *     les phases avec leurs intervenants et leurs JEH, les livrables, les éléments client et les
          *     totaux. Les intervenants n'y sont que des identifiants de contact : l'écran les nomme comme
          *     partout ailleurs, depuis HubSpot (MET-18). Rien n'est écrit tant que l'utilisateur n'a pas
-         *     confirmé.
+         *     confirmé. `changements` dit ce qui change par rapport au JSON en vigueur et à HubSpot.
          */
         ApercuOut: {
+            changements: components["schemas"]["ChangementsOut"] | null;
             json_etude: components["schemas"]["EtudeJsonV6"];
         };
         /**
@@ -2992,9 +3078,15 @@ export interface components {
             etude_id: number;
             /**
              * Fichier
-             * @description Phasage technique, au format PDF.
+             * @description Fichier à analyser, au format PDF : phasage technique, PC, CE ou BC.
              */
             fichier: string;
+            /**
+             * Nature
+             * @description Nature du fichier déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, `CE` (étude CE seulement) ou `BC` (étude BC seulement).
+             * @enum {string}
+             */
+            nature: "phasage" | "PC" | "CE" | "BC";
             /**
              * Reprise
              * @description Remplace l'analyse ouverte par une nouvelle (PHA-05, §15.40).
@@ -3011,7 +3103,7 @@ export interface components {
             contexte?: string | null;
             /**
              * Fichier
-             * @description Phasage technique, au format PDF.
+             * @description Fichier à analyser, au format PDF : phasage technique, PC, CE ou BC.
              */
             fichier: string;
             /**
@@ -3019,6 +3111,12 @@ export interface components {
              * @description Jeton du lien de dépôt, à usage unique.
              */
             jeton: string;
+            /**
+             * Nature
+             * @description Nature du fichier déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, `CE` (étude CE seulement) ou `BC` (étude BC seulement).
+             * @enum {string}
+             */
+            nature: "phasage" | "PC" | "CE" | "BC";
         };
         /** Body_importer_document_api_v1_documents_post */
         Body_importer_document_api_v1_documents_post: {
@@ -3142,6 +3240,39 @@ export interface components {
             tronque: boolean;
         };
         /**
+         * ChampModifieOut
+         * @description Un champ d'un élément, avant et après l'application (PHA-09) — valeurs **rédigées**,
+         *     prêtes à afficher (« 420,00 € », « 31/03/2027 », « Oui ») ; `null` : vide.
+         */
+        ChampModifieOut: {
+            /** Apres */
+            apres: string | null;
+            /** Avant */
+            avant: string | null;
+            /** Champ */
+            champ: string;
+            /** Libelle */
+            libelle: string;
+        };
+        /**
+         * ChangementsOut
+         * @description Ce que l'application d'une analyse prête changera (PHA-09) : les six blocs, dans l'ordre
+         *     de l'écran ; les propriétés HubSpot mises à jour, montants puis dates ; l'avertissement,
+         *     non bloquant, d'un montant total imprimé par le document qui n'est pas celui que
+         *     l'application écrira — `null` sinon.
+         *
+         *     Se lit sur les changements calculés par le service (`analyse_phasage.changements`) :
+         *     `model_validate(..., from_attributes=True)`.
+         */
+        ChangementsOut: {
+            /** Avertissement Montant */
+            avertissement_montant?: string | null;
+            /** Differences */
+            differences: components["schemas"]["DifferencesBlocOut"][];
+            /** Proprietes Hubspot */
+            proprietes_hubspot: components["schemas"]["ProprieteMiseAJourOut"][];
+        };
+        /**
          * CibleGenerationOut
          * @description Ce que l'aperçu a examiné : le type, ses désignations répondues — l'intervenant retenu,
          *     repris du document d'origine pour un RMAV —, et le document d'origine d'un avenant. Les
@@ -3156,6 +3287,21 @@ export interface components {
             livrable_id: string | null;
             /** Type Document Id */
             type_document_id: number;
+        };
+        /**
+         * CibleManqueOut
+         * @description L'élément qu'une ligne « À compléter » ouvre à la correction, et lui seul (PHA-10) :
+         *     `type` désigne l'éditeur, `rang` la position de l'élément dans sa liste, à partir de 0 —
+         *     `null` pour la synthèse et pour une liste entière (« aucune phase »).
+         */
+        CibleManqueOut: {
+            /** Rang */
+            rang: number | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "phase" | "livrable" | "element_client" | "synthese";
         };
         /**
          * CleTemplateOut
@@ -3236,12 +3382,15 @@ export interface components {
         };
         /**
          * ContexteDepotOut
-         * @description Ce que la page de dépôt lit de l'étude : son seul contexte commun (PHA-01), pour
-         *     pré-remplir son champ. `null` sans contexte.
+         * @description Ce que la page de dépôt lit de l'étude : son contexte commun (PHA-01), pour pré-remplir
+         *     son champ — `null` sans contexte —, et les natures que l'étude admet (PHA-08), seules
+         *     proposées : une nature refusée consommerait le lien.
          */
         ContexteDepotOut: {
             /** Contexte */
             contexte: string | null;
+            /** Natures */
+            natures: ("phasage" | "PC" | "CE" | "BC")[];
         };
         /**
          * ContexteEtude
@@ -3596,6 +3745,61 @@ export interface components {
              * @enum {string}
              */
             type_client: "particulier" | "entreprise";
+        };
+        /**
+         * DifferencesBlocOut
+         * @description Ce qui change dans un bloc du JSON d'étude si l'analyse est appliquée (PHA-09).
+         *
+         *     Phases reconnues à leur numéro, livrables et éléments client à leur nom. `inchanges` compte
+         *     les éléments qui ne changent pas, que l'écran replie en une ligne (« 3 phases
+         *     inchangées »).
+         */
+        DifferencesBlocOut: {
+            /** Ajoutes */
+            ajoutes: components["schemas"]["ElementModifieOut"][];
+            /**
+             * Bloc
+             * @enum {string}
+             */
+            bloc: "synthese" | "phases" | "livrables" | "elements_client" | "acompte" | "type_client";
+            /** Inchanges */
+            inchanges: number;
+            /** Libelle */
+            libelle: string;
+            /** Modifies */
+            modifies: components["schemas"]["ElementModifieOut"][];
+            /** Retires */
+            retires: components["schemas"]["ElementModifieOut"][];
+        };
+        /**
+         * DocumentAnalysableOut
+         * @description Un document de l'étude qui peut être la source d'une analyse (PHA-08) : une PC, une CE
+         *     ou un BC admis sous le type de contrat de l'étude, généré (Google Docs ou Slides) ou
+         *     importé en PDF. `id` est le `document_id` à envoyer pour lancer l'analyse.
+         */
+        DocumentAnalysableOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            /** Lien Drive */
+            lien_drive: string;
+            /**
+             * Nature
+             * @enum {string}
+             */
+            nature: "PC" | "CE" | "BC";
+            /** Nature Libelle */
+            nature_libelle: string;
+            /** Nom Fichier */
+            nom_fichier: string;
+            /** Statut */
+            statut: string;
+            /** Statut Libelle */
+            statut_libelle: string;
         };
         /**
          * DocumentCarteIn
@@ -4050,6 +4254,33 @@ export interface components {
             /** Utilisation */
             utilisation?: string | null;
         };
+        /** ElementClientResultatOut */
+        ElementClientResultatOut: {
+            /** Fonctionnalites */
+            fonctionnalites: string | null;
+            /** Format */
+            format: string | null;
+            /** Nom */
+            nom: string;
+            /** Phases */
+            phases: number[];
+            /** Ressources */
+            ressources: string | null;
+            /** Utilisation */
+            utilisation: string | null;
+        };
+        /**
+         * ElementModifieOut
+         * @description Un élément d'un bloc — « Phase 3 — Recette », un livrable ou un élément client par son
+         *     nom, ou le bloc lui-même (synthèse, acompte, type de client). Ajouté ou retiré, `champs`
+         *     porte ses valeurs (`avant` nul) ; modifié, les seuls champs qui changent.
+         */
+        ElementModifieOut: {
+            /** Champs */
+            champs: components["schemas"]["ChampModifieOut"][];
+            /** Libelle */
+            libelle: string;
+        };
         /**
          * EntreeCorrespondanceOut
          * @description Un nom propre au portail : la clé qui le règle, ce qu'il désigne, sa valeur en vigueur.
@@ -4145,6 +4376,8 @@ export interface components {
              * @default true
              */
             depot_possible: boolean;
+            /** Documents Analysables */
+            documents_analysables: components["schemas"]["DocumentAnalysableOut"][];
         };
         /**
          * EtatPhasageOut
@@ -4161,6 +4394,8 @@ export interface components {
              * @default true
              */
             depot_possible: boolean;
+            /** Documents Analysables */
+            documents_analysables: components["schemas"]["DocumentAnalysableOut"][];
             /**
              * Phasage Attendu
              * @default true
@@ -4911,6 +5146,42 @@ export interface components {
             jeton: string;
         };
         /**
+         * LancementDocumentCarteIn
+         * @description Corps du lancement de l'analyse d'un document de l'étude depuis la carte (PHA-08) : la
+         *     transaction, le document, le contexte et la reprise de zéro — la forme de l'admin.
+         */
+        LancementDocumentCarteIn: {
+            /** Contexte */
+            contexte?: string | null;
+            /** Document Id */
+            document_id: number;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /**
+             * Reprise
+             * @default false
+             */
+            reprise: boolean;
+        };
+        /**
+         * LancementDocumentIn
+         * @description Lancer l'analyse d'un document de l'étude (PHA-08) : le document, le contexte de
+         *     l'étude — mêmes règles qu'au dépôt (PHA-01) : il remplace le contexte en vigueur, et absent,
+         *     vide ou blanc, il l'efface ; 4000 caractères au plus — et la reprise de zéro (PHA-05), qui
+         *     remplace une analyse ouverte au lieu d'être refusée.
+         */
+        LancementDocumentIn: {
+            /** Contexte */
+            contexte?: string | null;
+            /** Document Id */
+            document_id: number;
+            /**
+             * Reprise
+             * @default false
+             */
+            reprise: boolean;
+        };
+        /**
          * LienCanalSlackCarteOut
          * @description Canal Slack des intervenants désigné par la transaction (HUB-14), lu sans appel à Slack.
          */
@@ -5092,6 +5363,21 @@ export interface components {
             /** Numero */
             numero: number | null;
         };
+        /** LivrableResultatOut */
+        LivrableResultatOut: {
+            /** Fonctionnalites */
+            fonctionnalites: string | null;
+            /** Format */
+            format: string | null;
+            /** Nom */
+            nom: string;
+            /** Phase */
+            phase: number | null;
+            /** Ressources */
+            ressources: string | null;
+            /** Utilisation */
+            utilisation: string | null;
+        };
         /**
          * LivrableSectionCarteOut
          * @description Une ligne de la section « Livrables » (MET-20) : un livrable du JSON d'étude et ses
@@ -5115,15 +5401,23 @@ export interface components {
          * ManqueOut
          * @description Un champ que le document ne dit pas (PHA-02), tel que l'écran le pointe.
          *
-         *     `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) ;
-         *     `champ_libelle` le dit en langage métier (« Phase 1 · date de début »,
-         *     `libelles.libelle_champ_phasage`) : ni l'admin ni la carte ne traduisent le chemin.
+         *     `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`).
+         *
+         *     `bloquant` (PHA-10, classé par le backend) : vrai pour ce sans quoi le JSON ne se calcule
+         *     pas — aucune phase, une phase sans JEH, non située, ou numérotée deux fois —, qui retient
+         *     l'analyse `incomplete` ; faux pour le reste, qui n'empêche pas l'application. Les bloquants
+         *     viennent d'abord. `element_libelle` nomme la ligne « À compléter » en langage métier
+         *     (« Phase 2 — nombre de JEH », `libelles.libelle_element_phasage`) : ni l'admin ni la carte
+         *     ne traduisent le chemin. `cible` dit l'éditeur qu'elle ouvre.
          */
         ManqueOut: {
+            /** Bloquant */
+            bloquant: boolean;
             /** Champ */
             champ: string;
-            /** Champ Libelle */
-            champ_libelle: string;
+            cible: components["schemas"]["CibleManqueOut"];
+            /** Element Libelle */
+            element_libelle: string;
             /** Raison */
             raison: string;
         };
@@ -5417,9 +5711,9 @@ export interface components {
          * @description Analyse de phasage appliquée au JSON (§5.4.1, PHA-06).
          *
          *     Trace **quelle** analyse a produit les blocs de provenance phasage : sans elle, une
-         *     synthèse ou des phases venues d'un PDF ne se rattachent à rien. Les trois champs sont
-         *     posés ensemble par l'application d'une analyse confirmée, et restent nuls tant qu'aucune
-         *     ne l'a été.
+         *     synthèse ou des phases venues d'un PDF ne se rattachent à rien. Les champs sont posés
+         *     ensemble par l'application d'une analyse confirmée, et restent nuls tant qu'aucune ne l'a
+         *     été.
          */
         Phasage: {
             /** Analyse Id */
@@ -5428,6 +5722,8 @@ export interface components {
             applique_le?: string | null;
             /** Fichier */
             fichier?: string | null;
+            /** Source */
+            source?: ("phasage" | "PC" | "CE" | "BC") | null;
         };
         /**
          * Phase
@@ -5548,7 +5844,7 @@ export interface components {
             /** Intervenants */
             intervenants?: components["schemas"]["IntervenantPhase"][];
             /** Nb Jeh */
-            nb_jeh: number;
+            nb_jeh: number | null;
             /**
              * Offerte
              * @default false
@@ -5581,6 +5877,36 @@ export interface components {
             nb_jeh: number;
             /** Numero */
             numero: number;
+            /** Titre */
+            titre: string;
+        };
+        /**
+         * PhaseResultatOut
+         * @description Une phase du résultat d'une analyse **incomplète**, telle que l'éditeur « À compléter »
+         *     la pré-remplit (PHA-10) : nombre de JEH, prix et planification peuvent y manquer (`null`).
+         *     `numero` est l'`origine` à renvoyer avec la correction.
+         */
+        PhaseResultatOut: {
+            /** Date Debut */
+            date_debut: string | null;
+            /** Date Fin */
+            date_fin: string | null;
+            /** Description */
+            description: string | null;
+            /** Nb Jeh */
+            nb_jeh: number | null;
+            /** Numero */
+            numero: number;
+            /** Offerte */
+            offerte: boolean;
+            /** Optionnelle */
+            optionnelle: boolean;
+            /** Prix Jeh */
+            prix_jeh: number | null;
+            /** Semaine Debut */
+            semaine_debut: number | null;
+            /** Semaine Fin */
+            semaine_fin: number | null;
             /** Titre */
             titre: string;
         };
@@ -5673,6 +5999,23 @@ export interface components {
             nom: string;
             /** Type */
             type: string;
+        };
+        /**
+         * ProprieteMiseAJourOut
+         * @description Une propriété de la transaction HubSpot que l'application mettra à jour (§15.46) — ce
+         *     que l'aperçu marque d'un « ! » jaune : son nom interne logique (`montant_total_sans_frais`,
+         *     `date_de_fin`…), son libellé, sa valeur actuelle — reflet de HubSpot à la dernière
+         *     synchronisation, `null` si vide — et la nouvelle, rédigées.
+         */
+        ProprieteMiseAJourOut: {
+            /** Actuelle */
+            actuelle: string | null;
+            /** Libelle */
+            libelle: string;
+            /** Nouvelle */
+            nouvelle: string;
+            /** Propriete */
+            propriete: string;
         };
         /**
          * ProvenanceOut
@@ -5786,6 +6129,21 @@ export interface components {
             intervenants: string[];
             /** Phases */
             phases: components["schemas"]["PhaseRepartitionOut"][];
+        };
+        /**
+         * ResultatAnalyseOut
+         * @description Le résultat d'une analyse **incomplète** (PHA-10), que l'éditeur « À compléter »
+         *     pré-remplit élément par élément : sans aperçu — le JSON ne se calcule pas encore —, il dit
+         *     ce que le document a donné, trous compris.
+         */
+        ResultatAnalyseOut: {
+            /** Elements Client */
+            elements_client: components["schemas"]["ElementClientResultatOut"][];
+            /** Livrables */
+            livrables: components["schemas"]["LivrableResultatOut"][];
+            /** Phases */
+            phases: components["schemas"]["PhaseResultatOut"][];
+            synthese: components["schemas"]["SyntheseResultatOut"];
         };
         /**
          * ResumeCarteOut
@@ -6081,6 +6439,15 @@ export interface components {
             objectifs: string[];
             /** Type Document Id */
             type_document_id: number;
+        };
+        /** SyntheseResultatOut */
+        SyntheseResultatOut: {
+            /** Description */
+            description: string | null;
+            /** Limites */
+            limites: string | null;
+            /** Objectifs */
+            objectifs: string | null;
         };
         /**
          * TauxRetributionIn
@@ -9841,6 +10208,93 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CorrectionPhasageCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    phasage_document_api_v1_carte_phasage_document_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LancementDocumentCarteIn"];
             };
         };
         responses: {
@@ -14303,6 +14757,96 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CorrectionsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lancer_depuis_document_api_v1_phasage__etude_id__document_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LancementDocumentIn"];
             };
         };
         responses: {

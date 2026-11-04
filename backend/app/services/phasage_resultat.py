@@ -11,7 +11,8 @@ trois choses, à partir de la transaction et de ses contacts que l'appelant lui 
    tous les JEH à l'unique intervenant, ou la répartition saisie par l'utilisateur s'ils sont
    plusieurs ;
 2. les **blocs de provenance phasage** du JSON d'étude (§5.4) — synthèse, phases, livrables,
-   éléments client — prêts à être fusionnés dans un payload ;
+   éléments client, et l'acompte et le type de client qu'une PC, une CE ou un BC écrivent
+   (PHA-09) — prêts à être fusionnés dans un payload ;
 3. les **écarts** avec la transaction, qui mettent l'analyse en attente (PHA-04).
 
 Pourquoi un module à part de la machine à états : ce sont les fonctions dont dépend « l'aperçu
@@ -34,12 +35,24 @@ from typing import Any, Final, Protocol
 
 from pydantic import TypeAdapter, ValidationError
 
+from app.core import libelles
 from app.core.constants import ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAISIR
 from app.core.errors import champ_refuse
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.corrections import PhaseCorrigeeIn
-from app.schemas.etude_json import IntervenantPhase, repartition_juste
-from app.schemas.extraction_phasage import ExtractionPhasage, Manque
+from app.schemas.etude_json import EtudeJsonV6, IntervenantPhase, repartition_juste
+from app.schemas.extraction_phasage import (
+    CHAMPS_PLANIFICATION,
+    RAISON_NUMERO_EN_DOUBLE,
+    RAISON_PLANIFICATION_ABSENTE,
+    CibleManque,
+    ElementClientExtrait,
+    ExtractionPhasage,
+    FicheEtude,
+    LivrableExtrait,
+    Manque,
+    PhaseExtraite,
+)
 from app.services import coherence_json
 from app.services.redaction_incoherences import phrase_repartition
 
@@ -55,6 +68,12 @@ RAISON_JEH_PHASE_ABSENT: Final[str] = "Le document n'indique pas le nombre de JE
 #: phases — donc déclaré prêt, et son application **effacerait** les phases déjà présentes
 #: dans le JSON d'étude (PHA-06 remplace intégralement).
 RAISON_AUCUNE_PHASE: Final[str] = "Le document ne décrit aucune phase."
+#: Une phase **à 0** — 0 JEH ou un prix du JEH nul —, offerte ou optionnelle comprise : une
+#: phase gratuite se marque offerte et garde ses JEH, facturés 0 € (GEN-16).
+RAISON_PHASE_A_ZERO: Final[str] = (
+    "Une phase n'est jamais à 0 : donnez ses JEH et son prix, et marquez-la offerte si elle "
+    "est gratuite."
+)
 
 #: Valeur d'un écart `repartition_a_saisir` : la répartition manque, celle qui a été saisie ne
 #: tombe plus juste sur les phases, elle donne des JEH à un contact qui n'est plus
@@ -132,36 +151,185 @@ def lire_repartition(brut: Any) -> Repartition | None:
         return None
 
 
-# --- Manques ------------------------------------------------------------------------------
+# --- Manques (PHA-10) ---------------------------------------------------------------------
+#
+# **Le backend classe les manques, pas l'IA** (§15.44). Les **bloquants** — ce sans quoi le
+# JSON d'étude ne se calcule pas : aucune phase, une phase sans nombre de JEH, une phase
+# à 0, une phase située ni en semaines ni en dates, deux phases du même numéro —
+# sont **calculés sur le résultat**, jamais lus dans la liste du fournisseur : une correction
+# qui comble un trou le fait disparaître sans que personne n'ait à retirer une ligne. Ils
+# retiennent l'analyse `incomplete`. Tous les
+# autres manques — ceux que le document déclare et qui restent vides — sont **facultatifs** :
+# ils n'empêchent pas l'application, et une génération qui en a besoin le signale (GEN-04).
+
+#: Champs d'une phase dont le manque est un bloquant : le nombre de JEH, le prix du JEH (nul),
+#: la planification et le numéro. Un manque du fournisseur sur l'un d'eux n'est pas servi tel
+#: quel : le bloquant calculé le remplace, en reprenant sa raison s'il porte le même chemin.
+_CHAMPS_BLOQUANTS: Final[frozenset[str]] = frozenset(
+    {"nb_jeh", "prix_jeh", "numero", *CHAMPS_PLANIFICATION}
+)
+
+#: Cible d'un manque — l'éditeur que la ligne « À compléter » ouvre (PHA-10) — par liste du
+#: résultat ; tout autre chemin ouvre la synthèse.
+_CIBLES: Final[Mapping[str, CibleManque]] = {
+    "phases": "phase",
+    "livrables": "livrable",
+    "elements_client": "element_client",
+    "synthese": "synthese",
+}
+
+#: Un chemin de manque découpé (`libelles.segments`).
+_Segments = Sequence[tuple[str, int | None]]
 
 
-def manques_d_application(extraction: ExtractionPhasage) -> list[Manque]:
-    """Manques que le **JSON d'étude** impose en plus de ceux du document (PHA-02, MET-06).
+@dataclass(frozen=True, slots=True)
+class ManqueClasse:
+    """Un manque tel que l'écran le sert (PHA-10) : le manque, s'il bloque l'application, et
+    l'élément à corriger — `cible` et `rang`, sa position dans la liste à partir de 0, `None`
+    pour la liste entière ou la synthèse."""
 
-    Le schéma d'extraction décrit ce que le document dit, et accepte donc un nombre de JEH nul.
-    Le JSON d'étude, lui, calcule un prix de phase à partir de lui : sans lui, la phase ne
-    s'écrit pas. Le déclarer manquant ici plutôt que de le remplacer par zéro est exactement la
-    règle de PHA-02 — rien n'est inféré, et un devis à 0 € n'est pas un devis.
+    manque: Manque
+    bloquant: bool
+    cible: CibleManque
+    rang: int | None
 
-    Le cas le plus grave qu'ils couvrent est l'**absence totale de phases** : voir
-    `RAISON_AUCUNE_PHASE`.
 
-    Ils ne sont **pas** ajoutés au résultat conservé : celui-ci reste ce que le fournisseur a
-    rendu. Ils s'ajoutent à sa liste de manques au moment de l'afficher et de décider de l'état.
+def _classe(manque: Manque, bloquant: bool, decoupe: _Segments) -> ManqueClasse:
+    if not decoupe:
+        return ManqueClasse(manque, bloquant, "synthese", None)
+    nom, rang = decoupe[0]
+    return ManqueClasse(manque, bloquant, _CIBLES.get(nom, "synthese"), rang)
+
+
+def manques_bloquants(extraction: ExtractionPhasage) -> list[Manque]:
+    """Ce sans quoi le JSON d'étude ne se calcule pas (PHA-10), calculé sur le résultat.
+
+    - **Aucune phase** : un document qui n'en est pas un, ou une extraction qui a échoué sans le
+      dire ; appliqué, il effacerait les phases du JSON (PHA-06 remplace intégralement).
+    - **Une phase sans nombre de JEH** : le JSON calcule un prix de phase à partir de lui ; le
+      remplacer par zéro produirait un devis faux (PHA-02 : rien n'est inféré).
+    - **Une phase à 0** — 0 JEH, ou un prix du JEH nul — même offerte ou optionnelle : une
+      phase gratuite se marque offerte et garde ses JEH (GEN-16).
+    - **Une phase située ni en semaines ni en dates** (PHA-02).
+    - **Deux phases du même numéro** : le JSON, qui y rattache les livrables (GEN-16), les
+      refuserait à l'écriture.
+
+    Un manque du fournisseur au même chemin prête sa raison ; sinon, celle du backend.
     """
-    manques: list[Manque] = []
-    declares = {manque.champ for manque in extraction.manques}
-    if not extraction.phases and "phases" not in declares:
-        manques.append(Manque(champ="phases", raison=RAISON_AUCUNE_PHASE))
+    raisons = {manque.champ: manque.raison for manque in extraction.manques}
+    bloquants: list[Manque] = []
+
+    def ajouter(champ: str, raison: str, *, preter: bool = True) -> None:
+        bloquants.append(
+            Manque(champ=champ, raison=raisons.get(champ, raison) if preter else raison)
+        )
+
+    if not extraction.phases:
+        ajouter("phases", RAISON_AUCUNE_PHASE)
+    numeros: set[int] = set()
     for rang, phase in enumerate(extraction.phases):
-        if phase.nb_jeh is None and f"phases[{rang}].nb_jeh" not in declares:
-            manques.append(Manque(champ=f"phases[{rang}].nb_jeh", raison=RAISON_JEH_PHASE_ABSENT))
-    return manques
+        chemin = f"phases[{rang}]"
+        for champ, regle in _bloquants_de_phase(phase):
+            # Planification : le chemin que le fournisseur a déclaré, s'il en a déclaré un.
+            declare = champ
+            if regle is _NON_SITUEE:
+                declare = next(
+                    (nom for nom in CHAMPS_PLANIFICATION if f"{chemin}.{nom}" in raisons), champ
+                )
+            # Une phase à 0 garde la raison du backend : celle du fournisseur dirait le JEH
+            # absent, et tairait que la phase peut être offerte.
+            ajouter(f"{chemin}.{declare}", regle.raison, preter=regle is not _A_ZERO)
+        if phase.numero in numeros:
+            ajouter(f"{chemin}.numero", RAISON_NUMERO_EN_DOUBLE)
+        numeros.add(phase.numero)
+    return bloquants
 
 
-def manques(extraction: ExtractionPhasage) -> list[Manque]:
-    """Tous les manques d'un résultat : ceux du document, puis ceux de l'application."""
-    return [*extraction.manques, *manques_d_application(extraction)]
+def _bloquant_par_nature(decoupe: _Segments) -> bool:
+    """Vrai si ce chemin désigne ce que les bloquants calculés couvrent : la liste des phases,
+    ou le nombre de JEH, le prix du JEH, la planification ou le numéro d'une phase."""
+    if not decoupe or decoupe[0][0] != "phases":
+        return False
+    return decoupe[0][1] is None or (len(decoupe) > 1 and decoupe[1][0] in _CHAMPS_BLOQUANTS)
+
+
+def _reste_vide(extraction: ExtractionPhasage, decoupe: _Segments) -> bool:
+    """Vrai si le champ que désigne ce chemin est encore vide dans le résultat — ou si le chemin
+    ne désigne rien qu'on sache relire : un manque inconnu reste affiché plutôt que tu."""
+    valeur: Any = extraction
+    for nom, rang in decoupe:
+        if not hasattr(valeur, nom):
+            return True
+        valeur = getattr(valeur, nom)
+        if rang is not None:
+            if not isinstance(valeur, list) or rang >= len(valeur):
+                return True
+            valeur = valeur[rang]
+    return valeur is None or valeur == [] or valeur == ""
+
+
+def manques_classes(extraction: ExtractionPhasage) -> list[ManqueClasse]:
+    """Tous les manques d'un résultat, les bloquants d'abord (PHA-10), puis les facultatifs :
+    ceux que le document déclare, hors bloquants, et que rien n'a comblés depuis — une
+    correction de l'aperçu qui remplit le champ le fait quitter la liste."""
+    classes = [
+        _classe(manque, True, libelles.segments(manque.champ))
+        for manque in manques_bloquants(extraction)
+    ]
+    for manque in extraction.manques:
+        decoupe = libelles.segments(manque.champ)
+        if not _bloquant_par_nature(decoupe) and _reste_vide(extraction, decoupe):
+            classes.append(_classe(manque, False, decoupe))
+    return classes
+
+
+# --- Fiche de l'étude (PHA-09) ------------------------------------------------------------
+
+#: Champs d'une phase du JSON d'étude que le document décide : ceux du schéma d'extraction. Ni
+#: intervenants, ni ligne de la transaction, ni prix de phase calculé.
+_CHAMPS_PHASE_DOCUMENT: Final[tuple[str, ...]] = tuple(PhaseExtraite.model_fields)
+
+
+def valeurs_phase(phase: Any) -> dict[str, Any]:
+    """Les valeurs d'une phase du JSON d'étude que le document décide (`_CHAMPS_PHASE_DOCUMENT`),
+    telles que la fiche de l'étude les transmet et que l'aperçu de ce qui change les compare
+    (PHA-09). Une phase située en semaines n'y porte que ses semaines : ses dates sont
+    **calculées** depuis la signature (MET-06), pas écrites."""
+    valeurs = {champ: getattr(phase, champ) for champ in _CHAMPS_PHASE_DOCUMENT}
+    if phase.semaine_debut is not None and phase.semaine_fin is not None:
+        valeurs["date_debut"] = valeurs["date_fin"] = None
+    return valeurs
+
+
+def fiche_etude(modele: EtudeJsonV6 | None) -> FicheEtude | None:
+    """Ce que l'étude sait déjà (PHA-09) : les blocs du JSON que l'analyse écrit, dans la forme
+    du résultat d'extraction — ou `None` si elle n'en sait rien, et l'analyse procède comme sur
+    un premier phasage.
+
+    Une phase située en semaines n'y porte que ses semaines (`valeurs_phase`) : transmettre ses
+    dates calculées les ferait passer pour des dates du document. Un livrable n'y porte pas son
+    identifiant (MET-20) : il se reconnaît à son nom, et l'application le lui rend
+    (`etudes_json.reprendre_identifiants`).
+    """
+    if modele is None:
+        return None
+    fiche = FicheEtude.model_validate(
+        {
+            "synthese": modele.synthese.model_dump(),
+            "phases": [valeurs_phase(phase) for phase in modele.phases],
+            "livrables": [
+                livrable.model_dump(include=set(LivrableExtrait.model_fields))
+                for livrable in modele.livrables
+            ],
+            "elements_client": [
+                element.model_dump(include=set(ElementClientExtrait.model_fields))
+                for element in modele.elements_client
+            ],
+            "acompte": None if modele.acompte is None else modele.acompte.model_dump(),
+            "type_client": modele.type_client,
+        }
+    )
+    return None if fiche.vide else fiche
 
 
 # --- Complément (PHA-04) ------------------------------------------------------------------
@@ -409,12 +577,20 @@ def blocs_phasage(extraction: ExtractionPhasage, complement: Complement) -> dict
         )
     # Les livrables portent leur phase de rattachement (GEN-16), pas d'identifiant : celui-ci
     # est repris ou attribué à l'écriture (`etudes_json.payload_avec_phasage`, MET-20).
-    return {
+    blocs: dict[str, Any] = {
         "synthese": extraction.synthese.model_dump(),
         "phases": phases,
         "livrables": [livrable.model_dump() for livrable in extraction.livrables],
         "elements_client": [element.model_dump() for element in extraction.elements_client],
     }
+    # L'acompte et le type de client du document remplacent leurs blocs (PHA-09) ; absents, la
+    # clé l'est aussi et l'étude garde les siens. Un pourcentage que le document n'écrit pas est
+    # repris à l'écriture (`etudes_json.payload_avec_phasage`).
+    if extraction.acompte is not None:
+        blocs["acompte"] = extraction.acompte.model_dump()
+    if extraction.type_client is not None:
+        blocs["type_client"] = extraction.type_client
+    return blocs
 
 
 # --- Correction des phases et des livrables (PHA-06, GEN-17) -------------------------------
@@ -443,6 +619,55 @@ MESSAGE_LISTES_AVEC_PHASES: Final[str] = (
 MESSAGE_PHASE_NON_SITUEE: Final[str] = (
     "La phase {numero} n'est située ni en semaines ni en dates : donnez ses semaines."
 )
+MESSAGE_PHASE_SANS_JEH: Final[str] = "Donnez le nombre de JEH de la phase {numero}."
+MESSAGE_PHASE_A_ZERO: Final[str] = (
+    "La phase {numero} ne peut pas être à 0 : donnez ses JEH et son prix, et marquez-la offerte "
+    "si elle est gratuite."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Regle:
+    """Un bloquant d'une phase (PHA-10) : la raison que « À compléter » affiche, et le message
+    du refus d'une correction qui l'ajouterait (PHA-06)."""
+
+    raison: str
+    message: str
+
+
+_SANS_JEH: Final = _Regle(RAISON_JEH_PHASE_ABSENT, MESSAGE_PHASE_SANS_JEH)
+_A_ZERO: Final = _Regle(RAISON_PHASE_A_ZERO, MESSAGE_PHASE_A_ZERO)
+_NON_SITUEE: Final = _Regle(RAISON_PLANIFICATION_ABSENTE, MESSAGE_PHASE_NON_SITUEE)
+
+
+#: Un bloquant constaté : le champ de la phase qui le porte, et sa règle.
+_Bloquant = tuple[str, _Regle]
+
+
+def _chiffrage(*, nb_jeh: int | None, prix_jeh: float | None) -> _Bloquant | None:
+    """Le bloquant du chiffrage d'une phase, s'il en a un : pas de nombre de JEH, ou une phase
+    **à 0** — 0 JEH, ou un prix du JEH nul (`None` : le prix par défaut, jamais nul, ADM-04).
+    Aucune phase n'est à 0, offerte ou optionnelle comprise : une phase gratuite se marque
+    offerte, et garde ses JEH, que comptent les JEH par intervenant et la rétribution (GEN-16).
+    Une phase facturée à 0 abaisserait aussi le montant écrit dans HubSpot sans le dire."""
+    if nb_jeh is None:
+        return ("nb_jeh", _SANS_JEH)
+    if nb_jeh == 0 or prix_jeh == 0:
+        return ("nb_jeh" if nb_jeh == 0 else "prix_jeh", _A_ZERO)
+    return None
+
+
+def _bloquants_de_phase(phase: PhaseExtraite) -> list[_Bloquant]:
+    """Les bloquants d'une phase de résultat — la seule liste des règles, que
+    `manques_bloquants` affiche et que `_refuser_nouveaux_bloquants` refuse. Le numéro en
+    double, qui tient à deux phases, est jugé à part ; la non-planification est portée par
+    `semaine_debut`, à défaut du chemin que le fournisseur a déclaré (`manques_bloquants`)."""
+    chiffrage = _chiffrage(nb_jeh=phase.nb_jeh, prix_jeh=phase.prix_jeh)
+    bloquants = [chiffrage] if chiffrage is not None else []
+    if not phase.planifiee:
+        bloquants.append(("semaine_debut", _NON_SITUEE))
+    return bloquants
+
 
 #: `details.errors[0].type` d'une correction qui n'a pas autant de phases que ce qu'elle corrige.
 TYPE_NOMBRE_DE_PHASES: Final[str] = "nombre_de_phases"
@@ -511,6 +736,21 @@ def appliquer_corrections(
     return donnees
 
 
+def refuser_phases_non_chiffrees(phases: Sequence[Mapping[str, Any]]) -> None:
+    """Refuse en `422` sur `phases` la première phase d'un payload corrigé
+    (`appliquer_corrections`, fenêtre de génération) sans nombre de JEH, ou à 0 JEH
+    (`_chiffrage`) : la correction est écrite dans le JSON et dans HubSpot (MET-19). Une phase
+    que le JSON portait déjà à 0 est refusée aussi : la fenêtre en saisit les JEH, elle la répare
+    plutôt que de la réécrire. Le prix du JEH n'est pas jugé : la fenêtre ne le corrige pas
+    (PHA-06), elle ne saurait donc réparer celui qu'elle refuserait."""
+    for phase in phases:
+        bloquant = _chiffrage(nb_jeh=phase.get("nb_jeh"), prix_jeh=None)
+        if bloquant is not None:
+            raise champ_refuse(
+                "phases", bloquant[1].message.format(numero=phase["numero"]), type_="value_error"
+            )
+
+
 def repartition_du_payload(phases: Sequence[Mapping[str, Any]]) -> Repartition:
     """La répartition de phases corrigées (`appliquer_corrections`) telle qu'envoyée, **0 JEH
     compris** : de quoi la juger (`repartition_a_revoir`, `intervenants_omis`) avant que la
@@ -553,17 +793,27 @@ def extraction_corrigee(
     `phases_modulables` (décision du 2026-10-27) : les phases envoyées portent leur `origine`,
     même nulle — l'appelant le lit sur ce que le client a écrit, pas sur la valeur ; elles
     s'ajoutent et se retirent (`_phases_reconstruites`). Sinon, elles se corrigent à leur place,
-    comme dans la fenêtre — ce que renvoie une carte d'avant cette décision. Une correction ne
-    peut pas laisser l'analyse prête mais incomplète : elle est refusée en `422` sur `phases`
-    (`_exiger_phases_completes`).
+    comme dans la fenêtre — ce que renvoie une carte d'avant cette décision. Les manques
+    déclarés par le document suivent leur phase : renumérotés avec elle, retirés avec elle.
+
+    Une correction ne peut pas **ajouter** de manque bloquant (PHA-06, PHA-10) — une phase
+    ajoutée sans semaines, une phase située qui ne l'est plus, une phase chiffrée qui ne l'est
+    plus : refusée en `422` sur `phases` (`_refuser_nouveaux_bloquants`). Elle peut en laisser :
+    une analyse incomplète se comble un élément à la fois.
     """
     actuelles = extraction.model_dump()
+    origines: list[int | None] = list(range(len(extraction.phases)))
     if phases is not None and phases_modulables:
         # Les rattachements désignent les phases renumérotées : une liste omise garderait les
         # numéros d'avant, et rattacherait ses éléments à une autre phase, ou à aucune.
         if livrables is None or elements_client is None:
             raise champ_refuse("phases", MESSAGE_LISTES_AVEC_PHASES, type_="value_error")
         actuelles["phases"] = _phases_reconstruites(actuelles["phases"], phases)
+        rangs = {phase.numero: rang for rang, phase in enumerate(extraction.phases)}
+        origines = [
+            None if phase.get("origine") is None else rangs[phase["origine"]] for phase in phases
+        ]
+        actuelles["manques"] = _manques_suivant_les_phases(actuelles["manques"], origines)
     donnees = appliquer_corrections(
         actuelles,
         phases=phases,
@@ -592,8 +842,27 @@ def extraction_corrigee(
             type_="value_error",
         ) from exc
     if phases is not None:
-        _exiger_phases_completes(corrigee)
+        _refuser_nouveaux_bloquants(extraction, corrigee, origines)
     return corrigee
+
+
+def _manques_suivant_les_phases(
+    manques_: Sequence[Mapping[str, Any]], origines: Sequence[int | None]
+) -> list[dict[str, Any]]:
+    """Les manques du document, leurs chemins de phase renumérotés (`phases[i]` devient le rang
+    de la phase qui vient de `i`) ; ceux d'une phase retirée disparaissent avec elle."""
+    nouveaux = {origine: rang for rang, origine in enumerate(origines) if origine is not None}
+    suivis = []
+    for manque in manques_:
+        decoupe = libelles.segments(manque["champ"])
+        if not decoupe or decoupe[0][0] != "phases" or decoupe[0][1] is None:
+            suivis.append(dict(manque))
+        elif (rang := nouveaux.get(decoupe[0][1])) is not None:
+            suite = "".join(
+                f".{nom}" if indice is None else f".{nom}[{indice}]" for nom, indice in decoupe[1:]
+            )
+            suivis.append({**manque, "champ": f"phases[{rang}]{suite}"})
+    return suivis
 
 
 def _phases_reconstruites(
@@ -619,28 +888,24 @@ def _phases_reconstruites(
     ]
 
 
-def _exiger_phases_completes(corrigee: ExtractionPhasage) -> None:
-    """Refuse en `422` une correction qui rendrait le résultat incomplet (PHA-02). Enregistrée,
-    elle laisserait une analyse prête sans aperçu, que la confirmation renverrait à l'état
-    incomplet.
+def _refuser_nouveaux_bloquants(
+    avant: ExtractionPhasage, corrigee: ExtractionPhasage, origines: Sequence[int | None]
+) -> None:
+    """Refuse en `422` une correction qui ajoute un manque bloquant (PHA-06, PHA-10) : aucune
+    phase, ou un bloquant de phase (`_bloquants_de_phase`) qu'elle ne portait pas — ajoutée
+    (`origine` nulle), ou venue d'une phase qui ne l'avait pas. Enregistrée, elle ferait d'une
+    analyse prête une analyse incomplète. Un bloquant que la phase d'origine portait déjà reste
+    admis : l'analyse incomplète se comble un élément à la fois, et la correction d'une phase
+    n'oblige pas à combler celles des autres.
 
-    La décision est celle de l'analyse (`manques`) ; seul le message est propre à la correction,
-    qui nomme les deux cas qu'elle peut créer — aucune phase, une phase non située. Une analyse
-    prête n'a aucun manque : tout manque restant vient de la correction."""
-    restants = manques(corrigee)
-    if not restants:
-        return
+    `origines` : pour chaque phase corrigée, le rang de la phase d'`avant` dont elle vient."""
     if not corrigee.phases:
         raise champ_refuse("phases", MESSAGE_AUCUNE_PHASE, type_="value_error")
-    for phase in corrigee.phases:
-        if not phase.planifiee:
-            raise champ_refuse(
-                "phases",
-                MESSAGE_PHASE_NON_SITUEE.format(numero=phase.numero),
-                type_="value_error",
-            )
-    raise champ_refuse(
-        "phases",
-        f"La correction laisse l'analyse incomplète : {restants[0].raison}",
-        type_="value_error",
-    )
+    for phase, origine in zip(corrigee.phases, origines, strict=True):
+        deja = set() if origine is None else set(_bloquants_de_phase(avant.phases[origine]))
+        for bloquant in _bloquants_de_phase(phase):
+            if bloquant not in deja:
+                _, regle = bloquant
+                raise champ_refuse(
+                    "phases", regle.message.format(numero=phase.numero), type_="value_error"
+                )

@@ -53,7 +53,7 @@ import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
@@ -1133,9 +1133,17 @@ def _ecrire_resynchronisation(
 #: appliquée, date, fichier source) est écrit à part, depuis l'analyse elle-même.
 BLOCS_PHASAGE: Final[tuple[str, ...]] = ("synthese", "phases", "livrables", "elements_client")
 
+#: Blocs qu'une analyse remplace **quand le document les donne** (PHA-09) : l'acompte et le type
+#: de client d'une PC, d'une CE ou d'un BC. Absents des blocs, l'étude garde les siens.
+BLOCS_ANALYSE_FACULTATIFS: Final[tuple[str, ...]] = ("acompte", "type_client")
+
 
 def payload_avec_phasage(
-    ligne: EtudeJson | None, blocs: Mapping[str, Any], *, phasage: Mapping[str, Any]
+    ligne: EtudeJson | None,
+    blocs: Mapping[str, Any],
+    *,
+    phasage: Mapping[str, Any],
+    pourcentage_acompte_defaut: float | None = None,
 ) -> dict[str, Any]:
     """Payload courant dont les blocs de provenance phasage sont **intégralement** remplacés.
 
@@ -1143,11 +1151,25 @@ def payload_avec_phasage(
     analyse précédente avait posés et que la nouvelle ne cite plus doit disparaître. Une fusion
     laisserait des phases fantômes dans le devis. Les blocs dont HubSpot fait foi, eux, ne sont
     pas touchés — c'est la contrepartie exacte de MET-09, qui ne touche pas à ceux-ci.
+
+    L'acompte et le type de client (`BLOCS_ANALYSE_FACULTATIFS`) ne sont remplacés que si les
+    blocs les portent. Un acompte sans pourcentage garde celui de l'étude, à défaut
+    `pourcentage_acompte_defaut` (ADM-04) : le bloc en exige un (GEN-18).
     """
     charge = dict(ligne.payload) if ligne is not None else {}
     anciens = charge.get("livrables")
+    acompte_actuel = charge.get("acompte")
     for bloc in BLOCS_PHASAGE:
         charge[bloc] = blocs[bloc]
+    for bloc in BLOCS_ANALYSE_FACULTATIFS:
+        if blocs.get(bloc) is not None:
+            charge[bloc] = blocs[bloc]
+    if isinstance(acompte := blocs.get("acompte"), Mapping) and acompte.get("pourcentage") is None:
+        repris = acompte_actuel.get("pourcentage") if isinstance(acompte_actuel, Mapping) else None
+        charge["acompte"] = {
+            **acompte,
+            "pourcentage": repris if repris is not None else pourcentage_acompte_defaut,
+        }
     # Un livrable reconnu à son nom garde son identifiant (MET-20) : un PVFR qui le désigne
     # continue de le désigner. Les autres en reçoivent un neuf à l'écriture (`_preparer`).
     charge["livrables"] = reprendre_identifiants(
@@ -1157,9 +1179,19 @@ def payload_avec_phasage(
     return charge
 
 
+class ProjectionPhasage(NamedTuple):
+    """L'application d'un phasage préparée sans rien écrire (`projeter_phasage`) : l'étude, la
+    ligne du JSON en vigueur, et l'écriture validée — que `appliquer_phasage` pose telle
+    quelle."""
+
+    etude: Etude
+    ligne: EtudeJson | None
+    ecriture: _Ecriture
+
+
 def projeter_phasage(
     db: Session, *, etude_id: int, blocs: Mapping[str, Any], phasage: Mapping[str, Any]
-) -> tuple[Etude, EtudeJson | None, _Ecriture]:
+) -> ProjectionPhasage:
     """Prépare l'application sans rien écrire : c'est **l'aperçu** de PHA-06.
 
     Aperçu et application passent par la même préparation, donc par la même validation
@@ -1169,16 +1201,21 @@ def projeter_phasage(
     """
     etude = etudes.obtenir(db, etude_id)
     ligne = chercher(db, etude_id)
-    charge = payload_avec_phasage(ligne, blocs, phasage=phasage)
+    acompte = blocs.get("acompte")
+    defaut = (
+        parametres.pourcentage_acompte_defaut(db)
+        if isinstance(acompte, Mapping) and acompte.get("pourcentage") is None
+        else None
+    )
+    charge = payload_avec_phasage(ligne, blocs, phasage=phasage, pourcentage_acompte_defaut=defaut)
     # Une application conserve la fraîcheur HubSpot de la ligne (MET-08) : elle n'a rien relu.
-    return etude, ligne, _preparer(db, etude=etude, ligne=ligne, payload=charge)
+    return ProjectionPhasage(etude, ligne, _preparer(db, etude=etude, ligne=ligne, payload=charge))
 
 
 def appliquer_phasage(
     db: Session,
     *,
-    etude_id: int,
-    blocs: Mapping[str, Any],
+    projection: ProjectionPhasage,
     phasage: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
@@ -1186,7 +1223,9 @@ def appliquer_phasage(
 ) -> tuple[EtudeJson, EtudeJsonV6]:
     """Écrit les blocs de provenance phasage d'une analyse confirmée (PHA-06) et journalise.
 
-    `details` complète l'entrée d'audit : le prix du JEH par défaut appliqué (PHA-04).
+    `projection` : celle que `projeter_phasage` a préparée, avec le même bloc `phasage` —
+    l'appelant y a lu ce qu'il journalise (le montant imprimé, PHA-09) sans projeter deux
+    fois. `details` complète l'entrée d'audit : le prix du JEH par défaut appliqué (PHA-04).
 
     Synchrone : l'appelant l'a déjà fait précéder de la resynchronisation (MET-10) et du
     contrôle de cohérence (PHA-04), qui sont, eux, asynchrones. Rien n'est demandé à HubSpot
@@ -1196,7 +1235,7 @@ def appliquer_phasage(
     Passe par `_ecrire` comme l'édition et la resynchronisation : chemin d'écriture unique du
     JSON d'étude (DATA-01), donc mêmes colonnes dénormalisées et même validation.
     """
-    etude, ligne, ecriture = projeter_phasage(db, etude_id=etude_id, blocs=blocs, phasage=phasage)
+    etude, ligne, ecriture = projection
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
     audit.enregistrer_membre(
         db,
@@ -1234,7 +1273,9 @@ def payload_avec_correction(
     phases à leur place, livrables remplacés dans leur nouvel ordre. Chaque livrable garde
     l'identifiant que l'éditeur a renvoyé, un livrable ajouté en reçoit un à l'écriture
     (`_preparer`, MET-20). Une étude à un seul intervenant le voit recevoir tous les JEH d'une
-    phase renvoyée sans répartition (PHA-05) : l'éditeur ne la saisit qu'à plusieurs.
+    phase renvoyée sans répartition (PHA-05) : l'éditeur ne la saisit qu'à plusieurs. Une phase
+    renvoyée sans nombre de JEH — le champ vidé —, ou à 0 JEH, est refusée en `422`
+    (`phasage_resultat.refuser_phases_non_chiffrees`) : une phase gratuite se marque offerte.
     """
     charge = dict(ligne.payload) if ligne is not None else {}
     personnes = charge.get("personnes") or {}
@@ -1251,6 +1292,7 @@ def payload_avec_correction(
         intervenants=intervenants,
     )
     if phases is not None:
+        phasage_resultat.refuser_phases_non_chiffrees(corrige["phases"])
         corrige["phases"] = lignes_hubspot.delier_modifiees(corrige)
     return corrige
 

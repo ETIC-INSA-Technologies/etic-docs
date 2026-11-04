@@ -398,4 +398,7 @@ def test_l_issue_principale_est_celle_qui_leve_un_ecart(
     """La carte et l'admin mettent en avant la première issue : celle des écarts, pas une règle
     à eux — deux intervenants ne font pas de la répartition l'issue d'un total faux, et une
     issue sans formulaire à l'écran n'est pas mise en avant."""
-    assert issues_analyse(etat, ecarts, repartition_possible=repartition_possible) == attendu
+    assert (
+        issues_analyse(etat, ecarts, repartition_possible=repartition_possible, bloquants=True)
+        == attendu
+    )

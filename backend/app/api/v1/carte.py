@@ -33,6 +33,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Respons
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.api.v1.phasage import lancer as lancer_analyse
 from app.auth import depot_phasage
 from app.auth.deps import Principal, get_principal_carte, get_principal_carte_action
 from app.core import chronometrage, libelles
@@ -71,6 +72,7 @@ from app.schemas.carte import (
     FraicheurCarteOut,
     IncoherenceCarteOut,
     IntervenantCarteOut,
+    LancementDocumentCarteIn,
     LienCanalSlackCarteOut,
     LivrableSectionCarteOut,
     RepartitionCarteIn,
@@ -896,6 +898,41 @@ async def lien_depot(
         depot_phasage.emettre_jeton, etude_id=etude.id, membre_id=principal.membre_id
     )
     return LienDepotOut(url=depot_phasage.url_depot(jeton))
+
+
+@router.post(
+    "/phasage/document",
+    summary="Lance l'analyse d'un document de l'étude — PC, CE ou BC (PHA-08, HUB-07)",
+)
+async def phasage_document(
+    db: SessionDb,
+    principal: CarteAction,
+    request: Request,
+    taches: BackgroundTasks,
+    donnees: LancementDocumentCarteIn,
+) -> AnalyseCarteOut:
+    """Analyse un document de l'étude choisi dans `documents_analysables` de l'état du phasage :
+    un Google Docs ou Slides exporté en PDF pour la seule analyse, **sans fichier déposé**, ou
+    un PDF importé lu tel quel. Le document n'est jamais modifié, déplacé ni mis à la corbeille.
+
+    `eticdocs.write` requis. Mêmes refus que l'admin (`POST /phasage/{etude_id}/document`) :
+    `404`, `409 document_non_analysable`, `409 format_non_analysable`, `409
+    document_absent_du_drive`, `400 export_trop_volumineux`, `400 fichier_trop_volumineux`,
+    `422` sur `contexte`, `409 analyse_deja_ouverte` sans `reprise`, et ceux de MET-10.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    depot = await analyse_phasage.lancer_depuis_document(
+        db,
+        etude_id=etude.id,
+        document_id=donnees.document_id,
+        principal=principal,
+        reprise=donnees.reprise,
+        contexte=donnees.contexte,
+        request=request,
+    )
+    ligne = await lancer_analyse(db, taches, depot)
+    return await run_in_threadpool(analyse_carte_out, ligne)
 
 
 @router.post("/phasage/reverifier", summary="Revérifie l'analyse sans appeler l'IA (PHA-05)")

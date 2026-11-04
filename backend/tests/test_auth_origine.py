@@ -45,7 +45,7 @@ def test_s3_une_ecriture_par_cookie_d_une_autre_origine_est_refusee(
         CHEMIN_DEPOT_ADMIN,
         headers={**COOKIE, **entetes},
         files={"fichier": ("phasage.pdf", b"%PDF-1.7", "application/pdf")},
-        data={"etude_id": "1"},
+        data={"etude_id": "1", "nature": "phasage"},
     )
 
     assert _refusee(reponse)

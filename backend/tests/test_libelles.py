@@ -85,6 +85,7 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         (libelles.CONTROLES_PHASAGE, constants.CONTROLES_PHASAGE),
         (libelles.ETATS_ANALYSE, constants.ETATS_ANALYSE),
         (libelles.ECARTS_PHASAGE, constants.ECARTS_PHASAGE),
+        (libelles.SOURCES_ANALYSE, constants.SOURCES_ANALYSE),
         (libelles.FORMATS_BALISE, constants.FORMATS_BALISE),
         # Les deux formats remplissables d'un template (ADM-03, GEN-03) : le domaine vit dans
         # `integrations/docs_slides.py`, comme celui des services externes dans `base.py`.
@@ -136,8 +137,9 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # désigne sous toute convention (`DESIGNATIONS_CONTRAT`, §15.29). Vingt-cinq avec la
     # signature électronique (Lot 3) : statuts d'un envoi, d'un signataire, rôles des signataires.
     # Vingt-six avec les valeurs du type de contact (`TYPES_CONTACT`, SIG-02). Vingt-sept avec la
-    # validité d'un intervenant (`VALIDITES_INTERVENANT`).
-    assert len(tables) == 27
+    # validité d'un intervenant (`VALIDITES_INTERVENANT`). Vingt-neuf avec les sources d'une
+    # analyse et les blocs qu'elle écrit (PHA-08, PHA-09).
+    assert len(tables) == 29
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]
@@ -167,3 +169,16 @@ def test_le_chemin_d_un_manque_se_lit_en_langage_metier(chemin: str, attendu: st
     """Les listes comptent depuis 1 ; seule la tête est capitalisée. L'admin regroupe les
     manques en coupant sur `SEPARATEUR_CHAMP` : la forme exacte fait partie du contrat."""
     assert libelles.libelle_champ_phasage(chemin) == attendu
+
+
+@pytest.mark.parametrize(
+    ("chemin", "attendu"),
+    [
+        ("phases[1].nb_jeh", "Phase 2 — nombre de JEH"),
+        ("phases", "Phases"),
+        ("synthese.limites", "Synthèse — limites de l'étude"),
+    ],
+)
+def test_une_ligne_a_completer_nomme_l_element_puis_son_champ(chemin: str, attendu: str) -> None:
+    """PHA-10 : « Phase 2 — nombre de JEH »."""
+    assert libelles.libelle_element_phasage(chemin) == attendu

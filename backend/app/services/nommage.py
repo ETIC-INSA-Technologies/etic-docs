@@ -2,7 +2,8 @@
 désignation d'un document déjà référencé.
 
 Les règles de forme (références, noms de fichier) sont pures, dans `core/references.py` ; ce
-module y apporte ce que seule la base sait.
+module y apporte ce que seule la base sait, et le nom d'un fichier déposé pour une analyse,
+qui n'est pas un document de l'étude (`nom_fichier_depot`, PHA-08).
 
 **Numéro d'intervenant** : le rang du premier RM de l'intervenant dans l'étude — le premier
 intervenant qui reçoit un RM, généré ou importé, est le n° 1. Il est **porté par le RM**
@@ -20,6 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import natures
+from app.core.constants import SOURCE_ANALYSE_PHASAGE
 from app.core.errors import conflict
 from app.core.references import Designation, bloc_nom
 from app.models import Document, Etude, TypeDocument
@@ -106,6 +108,32 @@ def attribuer(
             etude_id=document.etude_id,
         )
     document.numero_intervenant = numero
+
+
+#: Désignation d'un fichier déposé pour une analyse (PHA-08), selon sa nature : le phasage
+#: technique, ou la PC, la CE ou le BC qui sert de source sans être un document de l'étude.
+_DESIGNATIONS_DEPOT: Final[dict[str, str]] = {
+    SOURCE_ANALYSE_PHASAGE: "Phasage",
+    **{code: f"{code} (source)" for code in natures.NATURES_ANALYSABLES},
+}
+
+
+def nom_fichier_depot(etude: Etude, source: str) -> str:
+    """Nom standardisé d'un fichier déposé pour une analyse (§15.40, PHA-08) :
+    `<numéro> - Phasage - <titre>.pdf` pour un phasage, `<numéro> - BC (source) - <titre>.pdf`
+    pour une PC, une CE ou un BC.
+
+    Le nom déposé par l'utilisateur est écarté : seul ce nom désigne le fichier dans le dossier
+    de l'étude, sans qu'on le confonde avec un document de l'étude. Le titre est celui de la
+    transaction, relu à la resynchronisation qui précède le dépôt ; une barre oblique y devient
+    un tiret, pour que `nom_fichier_sur` n'en garde pas que la fin, et il est borné pour que la
+    borne du nom n'emporte pas l'extension. Sans titre : `<numéro> - Phasage.pdf`.
+    """
+    from app.services.documents import nom_fichier_sur
+
+    titre = (etude.titre or "").replace("/", "-").replace("\\", "-")[:200].strip()
+    base = f"{etude.numero} - {_DESIGNATIONS_DEPOT[source]}" + (f" - {titre}" if titre else "")
+    return nom_fichier_sur(base + ".pdf")
 
 
 def designation(document: Document) -> Designation:

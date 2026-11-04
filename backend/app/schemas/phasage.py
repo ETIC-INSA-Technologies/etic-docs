@@ -17,18 +17,21 @@ rien. L'état de l'analyse, lui, ne diverge pas — `AnalyseBaseOut` le déclare
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import libelles
-from app.core.constants import ECARTS_PHASAGE
+from app.core.constants import ECARTS_PHASAGE, ETAT_ANALYSE_INCOMPLETE
 from app.integrations.drive import lien_fichier
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude_json import EtudeJsonV6, IntervenantPhase
+from app.schemas.etude_json.v6 import SourceAnalyse
+from app.schemas.extraction_phasage import CibleManque
 from app.schemas.incoherence import LigneComparaison
 
 #: États d'une analyse (PHA-03) — miroir de `constants.ETATS_ANALYSE`, et donc du `CHECK` de
@@ -48,17 +51,33 @@ CodeEcart = Literal[
 ]
 
 
+class CibleManqueOut(BaseModel):
+    """L'élément qu'une ligne « À compléter » ouvre à la correction, et lui seul (PHA-10) :
+    `type` désigne l'éditeur, `rang` la position de l'élément dans sa liste, à partir de 0 —
+    `null` pour la synthèse et pour une liste entière (« aucune phase »)."""
+
+    type: CibleManque
+    rang: int | None
+
+
 class ManqueOut(BaseModel):
     """Un champ que le document ne dit pas (PHA-02), tel que l'écran le pointe.
 
-    `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) ;
-    `champ_libelle` le dit en langage métier (« Phase 1 · date de début »,
-    `libelles.libelle_champ_phasage`) : ni l'admin ni la carte ne traduisent le chemin.
+    `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`).
+
+    `bloquant` (PHA-10, classé par le backend) : vrai pour ce sans quoi le JSON ne se calcule
+    pas — aucune phase, une phase sans JEH, non située, ou numérotée deux fois —, qui retient
+    l'analyse `incomplete` ; faux pour le reste, qui n'empêche pas l'application. Les bloquants
+    viennent d'abord. `element_libelle` nomme la ligne « À compléter » en langage métier
+    (« Phase 2 — nombre de JEH », `libelles.libelle_element_phasage`) : ni l'admin ni la carte
+    ne traduisent le chemin. `cible` dit l'éditeur qu'elle ouvre.
     """
 
     champ: str
-    champ_libelle: str
     raison: str
+    bloquant: bool
+    element_libelle: str
+    cible: CibleManqueOut
 
 
 #: Issues d'une analyse en attente (PHA-05) — miroir de `constants.ISSUES_ECART`.
@@ -108,6 +127,71 @@ class ErreurAnalyseOut(BaseModel):
     message: str
 
 
+BlocAnalyse = Literal[
+    "synthese", "phases", "livrables", "elements_client", "acompte", "type_client"
+]
+
+
+class ChampModifieOut(BaseModel):
+    """Un champ d'un élément, avant et après l'application (PHA-09) — valeurs **rédigées**,
+    prêtes à afficher (« 420,00 € », « 31/03/2027 », « Oui ») ; `null` : vide."""
+
+    champ: str
+    libelle: str
+    avant: str | None
+    apres: str | None
+
+
+class ElementModifieOut(BaseModel):
+    """Un élément d'un bloc — « Phase 3 — Recette », un livrable ou un élément client par son
+    nom, ou le bloc lui-même (synthèse, acompte, type de client). Ajouté ou retiré, `champs`
+    porte ses valeurs (`avant` nul) ; modifié, les seuls champs qui changent."""
+
+    libelle: str
+    champs: list[ChampModifieOut]
+
+
+class DifferencesBlocOut(BaseModel):
+    """Ce qui change dans un bloc du JSON d'étude si l'analyse est appliquée (PHA-09).
+
+    Phases reconnues à leur numéro, livrables et éléments client à leur nom. `inchanges` compte
+    les éléments qui ne changent pas, que l'écran replie en une ligne (« 3 phases
+    inchangées »)."""
+
+    bloc: BlocAnalyse
+    libelle: str
+    ajoutes: list[ElementModifieOut]
+    modifies: list[ElementModifieOut]
+    retires: list[ElementModifieOut]
+    inchanges: int
+
+
+class ProprieteMiseAJourOut(BaseModel):
+    """Une propriété de la transaction HubSpot que l'application mettra à jour (§15.46) — ce
+    que l'aperçu marque d'un « ! » jaune : son nom interne logique (`montant_total_sans_frais`,
+    `date_de_fin`…), son libellé, sa valeur actuelle — reflet de HubSpot à la dernière
+    synchronisation, `null` si vide — et la nouvelle, rédigées."""
+
+    propriete: str
+    libelle: str
+    actuelle: str | None
+    nouvelle: str
+
+
+class ChangementsOut(BaseModel):
+    """Ce que l'application d'une analyse prête changera (PHA-09) : les six blocs, dans l'ordre
+    de l'écran ; les propriétés HubSpot mises à jour, montants puis dates ; l'avertissement,
+    non bloquant, d'un montant total imprimé par le document qui n'est pas celui que
+    l'application écrira — `null` sinon.
+
+    Se lit sur les changements calculés par le service (`analyse_phasage.changements`) :
+    `model_validate(..., from_attributes=True)`."""
+
+    differences: list[DifferencesBlocOut]
+    proprietes_hubspot: list[ProprieteMiseAJourOut]
+    avertissement_montant: str | None = None
+
+
 class ApercuOut(BaseModel):
     """L'aperçu d'une analyse `prete` (PHA-06) — exactement ce qui serait écrit.
 
@@ -115,12 +199,74 @@ class ApercuOut(BaseModel):
     les phases avec leurs intervenants et leurs JEH, les livrables, les éléments client et les
     totaux. Les intervenants n'y sont que des identifiants de contact : l'écran les nomme comme
     partout ailleurs, depuis HubSpot (MET-18). Rien n'est écrit tant que l'utilisateur n'a pas
-    confirmé.
+    confirmé. `changements` dit ce qui change par rapport au JSON en vigueur et à HubSpot.
     """
 
     model_config = SORTIE_COMPLETE
 
     json_etude: EtudeJsonV6
+    changements: ChangementsOut | None = None
+
+
+class PhaseResultatOut(BaseModel):
+    """Une phase du résultat d'une analyse **incomplète**, telle que l'éditeur « À compléter »
+    la pré-remplit (PHA-10) : nombre de JEH, prix et planification peuvent y manquer (`null`).
+    `numero` est l'`origine` à renvoyer avec la correction."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    numero: int
+    titre: str
+    description: str | None
+    nb_jeh: int | None
+    prix_jeh: float | None
+    semaine_debut: int | None
+    semaine_fin: int | None
+    date_debut: date | None
+    date_fin: date | None
+    offerte: bool
+    optionnelle: bool
+
+
+class ElementResultatOut(BaseModel):
+    """Champs texte d'un livrable ou d'un élément client du résultat (PHA-10)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    nom: str
+    fonctionnalites: str | None
+    utilisation: str | None
+    ressources: str | None
+    format: str | None
+
+
+class LivrableResultatOut(ElementResultatOut):
+    phase: int | None
+
+
+class ElementClientResultatOut(ElementResultatOut):
+    phases: list[int]
+
+
+class SyntheseResultatOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    description: str | None
+    objectifs: str | None
+    limites: str | None
+
+
+class ResultatAnalyseOut(BaseModel):
+    """Le résultat d'une analyse **incomplète** (PHA-10), que l'éditeur « À compléter »
+    pré-remplit élément par élément : sans aperçu — le JSON ne se calcule pas encore —, il dit
+    ce que le document a donné, trous compris."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    synthese: SyntheseResultatOut
+    phases: list[PhaseResultatOut]
+    livrables: list[LivrableResultatOut]
+    elements_client: list[ElementClientResultatOut]
 
 
 class RepartitionIn(BaseModel):
@@ -176,14 +322,22 @@ class AnalyseBaseOut(BaseModel):
     etude_id: int
     etat: EtatAnalyse
     etat_libelle: str
-    #: Nom du PDF analysé, tel qu'il a été déposé.
+    #: Source de l'analyse (PHA-08) et son libellé (« Convention d'étude »).
+    source: SourceAnalyse
+    source_libelle: str
+    #: Document de l'étude analysé, quand la source en est un ; `null` pour un fichier déposé.
+    document_id: int | None = None
+    #: Nom du fichier analysé : standardisé au dépôt, ou celui du document de l'étude.
     fichier: str
-    #: Lien d'ouverture du PDF sur le Drive, déduit de son identifiant sans appel Drive
-    #: (INT-04). Le phasage n'est pas un document d'étude (§15.11) : c'est ici, et non dans la
-    #: liste des documents, que l'écran le propose.
+    #: Lien d'ouverture du fichier sur le Drive, déduit de son identifiant sans appel Drive
+    #: (INT-04). Un fichier déposé n'est pas un document d'étude (§15.11) : c'est ici, et non
+    #: dans la liste des documents, que l'écran le propose.
     lien_drive: str
-    #: Manques du document **et** ceux que l'application impose (PHA-02, MET-06).
+    #: Manques classés par le backend (PHA-10) : les bloquants d'abord, puis les facultatifs.
     manques: list[ManqueOut] = Field(default_factory=list)
+    #: Le résultat d'une analyse `incomplete`, que l'éditeur « À compléter » pré-remplit
+    #: (PHA-10) ; `null` dans tout autre état — une analyse prête a son aperçu.
+    resultat: ResultatAnalyseOut | None = None
     #: Écarts avec la transaction ; vide hors de l'état `en_attente`, et vide aussi en attente
     #: d'un HubSpot indisponible (rien n'a pu être confronté, voir `erreur`).
     ecarts: list[EcartOut] = Field(default_factory=list)
@@ -230,6 +384,23 @@ class AnalyseOut(AnalyseBaseOut):
     apercu: ApercuOut | None = None
 
 
+class DocumentAnalysableOut(BaseModel):
+    """Un document de l'étude qui peut être la source d'une analyse (PHA-08) : une PC, une CE
+    ou un BC admis sous le type de contrat de l'étude, généré (Google Docs ou Slides) ou
+    importé en PDF. `id` est le `document_id` à envoyer pour lancer l'analyse."""
+
+    model_config = SORTIE_COMPLETE
+
+    id: int
+    nature: Literal["PC", "CE", "BC"]
+    nature_libelle: str
+    nom_fichier: str
+    lien_drive: str
+    statut: str
+    statut_libelle: str
+    created_at: datetime
+
+
 class EtatPhasageOut(BaseModel):
     """Ce qu'une étude a comme analyse — ou rien (PHA-03, ADM-06 ; la carte a sa forme, cf.
     `carte.py`, `EtatPhasageCarteOut`).
@@ -245,6 +416,8 @@ class EtatPhasageOut(BaseModel):
     phasage_attendu: bool = True
     #: Vrai si un dépôt est admis sans reprise de zéro : aucune analyse ouverte (§15.40).
     depot_possible: bool = True
+    #: Documents de l'étude dont l'analyse peut se lancer (PHA-08), les plus récents d'abord.
+    documents_analysables: list[DocumentAnalysableOut] = Field(default_factory=list)
 
 
 class LienDepotOut(BaseModel):
@@ -275,29 +448,62 @@ class JetonDepotIn(BaseModel):
     jeton: Annotated[str, Field(max_length=200)]
 
 
+class LancementDocumentIn(BaseModel):
+    """Lancer l'analyse d'un document de l'étude (PHA-08) : le document, le contexte de
+    l'étude — mêmes règles qu'au dépôt (PHA-01) : il remplace le contexte en vigueur, et absent,
+    vide ou blanc, il l'efface ; 4000 caractères au plus — et la reprise de zéro (PHA-05), qui
+    remplace une analyse ouverte au lieu d'être refusée."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: int = Field(ge=1)
+    contexte: str | None = None
+    reprise: bool = False
+
+
 class ContexteDepotOut(BaseModel):
-    """Ce que la page de dépôt lit de l'étude : son seul contexte commun (PHA-01), pour
-    pré-remplir son champ. `null` sans contexte."""
+    """Ce que la page de dépôt lit de l'étude : son contexte commun (PHA-01), pour pré-remplir
+    son champ — `null` sans contexte —, et les natures que l'étude admet (PHA-08), seules
+    proposées : une nature refusée consommerait le lien."""
 
     model_config = SORTIE_COMPLETE
 
     contexte: str | None
+    natures: list[SourceAnalyse]
 
 
-def _manques_out(extraction: Any) -> list[ManqueOut]:
-    """Manques d'un résultat : ceux du document, puis ceux que l'application impose."""
-    from app.services import phasage_resultat
-
-    if extraction is None:
-        return []
+def _manques_out(classes: Sequence[Any]) -> list[ManqueOut]:
+    """Manques classés par le backend (`phasage_resultat.manques_classes`, PHA-10) : bloquants,
+    puis facultatifs."""
     return [
         ManqueOut(
-            champ=manque.champ,
-            champ_libelle=libelles.libelle_champ_phasage(manque.champ),
-            raison=manque.raison,
+            champ=classe.manque.champ,
+            raison=classe.manque.raison,
+            bloquant=classe.bloquant,
+            element_libelle=libelles.libelle_element_phasage(classe.manque.champ),
+            cible=CibleManqueOut(type=classe.cible, rang=classe.rang),
         )
-        for manque in phasage_resultat.manques(extraction)
+        for classe in classes
     ]
+
+
+def changements_out(changements: Any) -> ChangementsOut:
+    """`ChangementsOut` des changements calculés par le service (`analyse_phasage.changements`)."""
+    return ChangementsOut.model_validate(changements, from_attributes=True)
+
+
+def document_analysable_out(document: Any) -> DocumentAnalysableOut:
+    """`DocumentAnalysableOut` d'un document de l'étude analysable (PHA-08)."""
+    return DocumentAnalysableOut(
+        id=document.id,
+        nature=document.type_document.nature,
+        nature_libelle=document.type_document.libelle,
+        nom_fichier=document.nom_fichier,
+        lien_drive=lien_fichier(document.drive_file_id),
+        statut=document.statut,
+        statut_libelle=libelles.libelle(libelles.STATUTS_DOCUMENT, document.statut),
+        created_at=document.created_at,
+    )
 
 
 def analyse_out(analyse: AnalysePhasage, apercu: ApercuOut | None = None) -> AnalyseOut:
@@ -324,6 +530,7 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
     )
 
     extraction = analyse_phasage.resultat_valide(analyse)
+    classes = [] if extraction is None else phasage_resultat.manques_classes(extraction)
     complement = analyse_phasage.complement_conserve(analyse)
     # Un écart retiré du contrat qu'une analyse en attente porterait encore n'est pas servi :
     # sans écart, l'issue est de revérifier, ce qui le recalcule.
@@ -345,9 +552,15 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
         "etude_id": analyse.etude_id,
         "etat": analyse.etat,
         "etat_libelle": libelles.libelle(libelles.ETATS_ANALYSE, analyse.etat),
+        "source": analyse.source,
+        "source_libelle": libelles.libelle(libelles.SOURCES_ANALYSE, analyse.source),
+        "document_id": analyse.document_id,
         "fichier": analyse.nom_fichier,
         "lien_drive": lien_fichier(analyse.drive_file_id),
-        "manques": _manques_out(extraction),
+        "manques": _manques_out(classes),
+        "resultat": ResultatAnalyseOut.model_validate(extraction)
+        if extraction is not None and analyse.etat == ETAT_ANALYSE_INCOMPLETE
+        else None,
         "ecarts": [
             EcartOut(
                 ecart=code,
@@ -361,6 +574,7 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
             analyse.etat,
             [redaction for _, redaction in redactions],
             repartition_possible=repartition is not None,
+            bloquants=extraction is None or any(classe.bloquant for classe in classes),
         ),
         "prix_jeh_defaut": None
         if defaut is None
@@ -381,9 +595,9 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
     }
 
 
-def apercu_out(modele: EtudeJsonV6) -> ApercuOut:
-    """Aperçu servi à l'écran, à partir du payload projeté (PHA-06)."""
-    return ApercuOut(json_etude=modele)
+def apercu_out(modele: EtudeJsonV6, changements: ChangementsOut | None = None) -> ApercuOut:
+    """Aperçu servi à l'écran, à partir du payload projeté (PHA-06), et ce qui change (PHA-09)."""
+    return ApercuOut(json_etude=modele, changements=changements)
 
 
 def _repartition_out(proposee: Any, extraction: Any) -> RepartitionOut | None:

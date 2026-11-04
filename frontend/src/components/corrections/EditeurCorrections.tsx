@@ -62,6 +62,7 @@ export function EditeurCorrections({
   repartitionStricte,
   phasesModulables = false,
   prixJeh = null,
+  rangCible,
   avertissement,
   libelleEnregistrer,
   occupe,
@@ -82,6 +83,10 @@ export function EditeurCorrections({
   /** Le prix du JEH se corrige (l'aperçu d'une analyse, PHA-04) : prix par défaut et phases qui
    *  le reçoivent. Absent : pas de champ de prix. */
   prixJeh?: PrixJehCorrigeable | null;
+  /** Ne montre que l'élément qu'une ligne « À compléter » ouvre, à ce rang de sa liste (les
+   *  listes non visées arrivent `null`) : les autres restent tels quels (ils partent inchangés
+   *  avec leur liste), et ne retiennent pas l'envoi. `null` : la liste entière. */
+  rangCible?: number | null;
   /** L'avertissement bref qui précède l'écriture. */
   avertissement: ReactNode;
   libelleEnregistrer: string;
@@ -107,14 +112,24 @@ export function EditeurCorrections({
       ...optionsPhases,
     ];
 
+  // Un rang borne aussi le contrôle : un élément qu'on ne montre pas ne retient pas l'envoi.
+  const ouvert = rangCible === undefined || rangCible === null;
+  const dansLaCible = (rang: number) => ouvert || rangCible === rang;
   const invalide =
     (saisiePhases ?? []).some(
-      (phase) =>
-        erreursPhase(phase).length > 0 ||
-        (repartitionStricte && resteARepartir(phase, intervenants) !== null),
+      (phase, rang) =>
+        dansLaCible(rang) &&
+        (erreursPhase(phase).length > 0 ||
+          (repartitionStricte && resteARepartir(phase, intervenants) !== null)),
     ) ||
-    (saisieLivrables ?? []).some((livrable) => erreursLivrable(livrable).length > 0) ||
-    (saisieElements ?? []).some((element) => erreursLivrable(element).length > 0);
+    (saisieLivrables ?? []).some(
+      (livrable, rang) =>
+        dansLaCible(rang) && erreursLivrable(livrable).length > 0,
+    ) ||
+    (saisieElements ?? []).some(
+      (element, rang) =>
+        dansLaCible(rang) && erreursLivrable(element).length > 0,
+    );
 
   function modifierPhase(rang: number, champs: Partial<PhaseSaisie>) {
     setSaisiePhases((avant) =>
@@ -155,7 +170,8 @@ export function EditeurCorrections({
       {saisiePhases !== null && (
         <section className="space-y-3">
           <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Phases</h3>
-          {saisiePhases.map((phase, rang) => (
+          {saisiePhases.map((phase, rang) =>
+            !dansLaCible(rang) ? null : (
             <EditeurPhase
               key={phase.cle}
               phase={phase}
@@ -165,11 +181,14 @@ export function EditeurCorrections({
               onModifier={(champs) => modifierPhase(rang, champs)}
               // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
               onRetirer={
-                phasesModulables && saisiePhases.length > 1 ? () => retirerPhase(rang) : undefined
+                phasesModulables && ouvert && saisiePhases.length > 1
+                  ? () => retirerPhase(rang)
+                  : undefined
               }
             />
-          ))}
-          {phasesModulables && (
+            ),
+          )}
+          {phasesModulables && ouvert && (
             <Button
               taille="sm"
               disabled={occupe}
@@ -193,14 +212,15 @@ export function EditeurCorrections({
           {saisieLivrables.length === 0 && (
             <p className="text-sm text-muted">Aucun livrable.</p>
           )}
-          {saisieLivrables.map((livrable, rang) => (
+          {saisieLivrables.map((livrable, rang) =>
+            !dansLaCible(rang) ? null : (
             <EditeurLivrable
               key={livrable.cle}
               numero={rang + 1}
               livrable={livrable}
               phases={phasesRattachables}
-              premier={rang === 0}
-              dernier={rang === saisieLivrables.length - 1}
+              premier={rang === 0 || !ouvert}
+              dernier={rang === saisieLivrables.length - 1 || !ouvert}
               occupe={occupe}
               onModifier={(champs) => modifierLivrable(rang, champs)}
               onDeplacer={(sens) =>
@@ -212,16 +232,21 @@ export function EditeurCorrections({
                 )
               }
             />
-          ))}
-          <Button
-            taille="sm"
-            disabled={occupe}
-            onClick={() =>
-              setSaisieLivrables((avant) => (avant === null ? avant : [...avant, nouveauLivrable()]))
-            }
-          >
-            Ajouter un livrable
-          </Button>
+            ),
+          )}
+          {ouvert && (
+            <Button
+              taille="sm"
+              disabled={occupe}
+              onClick={() =>
+                setSaisieLivrables((avant) =>
+                  avant === null ? avant : [...avant, nouveauLivrable()],
+                )
+              }
+            >
+              Ajouter un livrable
+            </Button>
+          )}
         </section>
       )}
 
@@ -231,14 +256,15 @@ export function EditeurCorrections({
             Éléments à fournir par le client
           </h3>
           {saisieElements.length === 0 && <p className="text-sm text-muted">Aucun élément.</p>}
-          {saisieElements.map((element, rang) => (
+          {saisieElements.map((element, rang) =>
+            !dansLaCible(rang) ? null : (
             <EditeurElementClient
               key={element.cle}
               numero={rang + 1}
               element={element}
               phases={phasesRattachables}
-              premier={rang === 0}
-              dernier={rang === saisieElements.length - 1}
+              premier={rang === 0 || !ouvert}
+              dernier={rang === saisieElements.length - 1 || !ouvert}
               occupe={occupe}
               onModifier={(champs) => modifierElement(rang, champs)}
               onDeplacer={(sens) =>
@@ -250,18 +276,21 @@ export function EditeurCorrections({
                 )
               }
             />
-          ))}
-          <Button
-            taille="sm"
-            disabled={occupe}
-            onClick={() =>
-              setSaisieElements((avant) =>
-                avant === null ? avant : [...avant, nouvelElementClient()],
-              )
-            }
-          >
-            Ajouter un élément
-          </Button>
+            ),
+          )}
+          {ouvert && (
+            <Button
+              taille="sm"
+              disabled={occupe}
+              onClick={() =>
+                setSaisieElements((avant) =>
+                  avant === null ? avant : [...avant, nouvelElementClient()],
+                )
+              }
+            >
+              Ajouter un élément
+            </Button>
+          )}
         </section>
       )}
 

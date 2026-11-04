@@ -8,6 +8,7 @@ import {
   deposerAvecJeton,
   deposerDepuisAdmin,
   getEtatPhasage,
+  lancerDepuisDocument,
   lireContexteDepot,
   repartirPhasage,
   reverifierPhasage,
@@ -18,6 +19,7 @@ import type {
   ContexteDepot,
   CorrectionsEcriture,
   EtatPhasage,
+  LancementDocumentEcriture,
   RepartitionEcriture,
 } from "../types/api";
 import { invaliderApresSynchro } from "./useEtudes";
@@ -113,6 +115,13 @@ function useActionPhasage<T>(
  *  `fichier`, `etude_id` et, pour une reprise de zéro, `reprise`. */
 export function useDeposerPhasage(etudeId: string) {
   return useActionPhasage<FormData>(etudeId, deposerDepuisAdmin);
+}
+
+/** PHA-08 — analyse d'un document de l'étude (PC, CE ou BC), sans dépôt de fichier. */
+export function useLancerDepuisDocument(etudeId: string) {
+  return useActionPhasage<LancementDocumentEcriture>(etudeId, (corps) =>
+    lancerDepuisDocument(etudeId, corps),
+  );
 }
 
 /** PHA-05 — revérification, sans nouvel appel au fournisseur d'IA. */

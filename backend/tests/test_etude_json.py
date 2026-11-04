@@ -955,6 +955,7 @@ def test_met07_le_bloc_phasage_porte_l_analyse_appliquee(
                 "analyse_id": "ANA-7",
                 "applique_le": "2026-09-01T09:00:00Z",
                 "fichier": "phasage-0421.pdf",
+                "source": "CE",
             }
         },
     )
@@ -964,4 +965,6 @@ def test_met07_le_bloc_phasage_porte_l_analyse_appliquee(
         "analyse_id": "ANA-7",
         "applique_le": "2026-09-01T09:00:00Z",
         "fichier": "phasage-0421.pdf",
+        # La source de l'analyse appliquée (PHA-08), ajout facultatif sans nouvelle version.
+        "source": "CE",
     }

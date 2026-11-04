@@ -5,22 +5,30 @@ import {
   useEtatPhasage,
 } from "../hooks/usePhasage";
 import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../hooks/useSaisies";
-import { analyseEnAttenteDUneIssue, analyseFermee, tonEtatAnalyse } from "../lib/phasage";
+import {
+  analyseEnAttenteDUneIssue,
+  analyseFermee,
+  separerManques,
+  tonEtatAnalyse,
+} from "../lib/phasage";
 import { formaterDateHeure, formaterDuree } from "../lib/format";
-import type { AnalysePhasage } from "../types/api";
-import { ApercuPhasage } from "./ApercuPhasage";
+import type { AnalysePhasage, DocumentAnalysable } from "../types/api";
+import { ApercuPhasage, ApercuResultat } from "./ApercuPhasage";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
 import { Card, CardBody, CardHeader, Donnee } from "./Card";
 import { EtatRequete } from "./EtatRequete";
 import { ErrorState } from "./ErrorState";
 import { LienExterne } from "./LienExterne";
+import { ACompleter } from "./phasage/ACompleter";
+import { ChangementsAnalyse } from "./phasage/ChangementsAnalyse";
 import { EtatCourant } from "./phasage/EtatCourant";
 import { FormulaireDepot } from "./phasage/FormulaireDepot";
 import { CorrectionApercu } from "./phasage/CorrectionApercu";
 import { FormulaireContexte } from "./phasage/FormulaireContexte";
 import { ConfirmationEnLigne } from "./phasage/ConfirmationEnLigne";
 import { IssuesAttente } from "./phasage/IssuesAttente";
+import { LancerDepuisDocument } from "./phasage/LancerDepuisDocument";
 
 /**
  * ADM-06 — dépôt et suivi du phasage depuis la vue d'une étude : un
@@ -59,11 +67,12 @@ export function PhasageEtude({ etudeId }: { etudeId: string }) {
             etudeId={etudeId}
             analyse={etat.data.analyse}
             depotPossible={etat.data.depot_possible}
+            documents={etat.data.documents_analysables}
             enInterrogation={etat.isFetching}
             onActualiser={() => void etat.refetch()}
           />
         ) : (
-          <PremiereAnalyse etudeId={etudeId} />
+          <PremiereAnalyse etudeId={etudeId} documents={etat.data.documents_analysables} />
         ))}
     </EtatRequete>
   );
@@ -89,17 +98,35 @@ function SansPhasage() {
 /** Aucune analyse n'a jamais eu lieu : ce n'est pas une erreur, c'est le point
  *  de départ de toute étude — d'où une invitation à déposer, et non un message
  *  d'échec. */
-function PremiereAnalyse({ etudeId }: { etudeId: string }) {
+function PremiereAnalyse({
+  etudeId,
+  documents,
+}: {
+  etudeId: string;
+  documents: readonly DocumentAnalysable[];
+}) {
   return (
-    <Card>
-      <CardHeader titre="Analyse du phasage technique" />
-      <CardBody>
-        <p className="mb-4 max-w-prose text-sm text-muted">
-          Aucune analyse n'a encore eu lieu pour cette étude.
-        </p>
-        <FormulaireDepot etudeId={etudeId} contexte={null} libelleBouton="Déposer et lancer l'analyse" />
-      </CardBody>
-    </Card>
+    <div className="space-y-4">
+      <Card>
+        <CardHeader titre="Analyse du phasage technique" />
+        <CardBody>
+          <p className="mb-4 max-w-prose text-sm text-muted">
+            Aucune analyse n'a encore eu lieu pour cette étude.
+          </p>
+          <FormulaireDepot
+            etudeId={etudeId}
+            contexte={null}
+            libelleBouton="Déposer et lancer l'analyse"
+          />
+        </CardBody>
+      </Card>
+      <LancerDepuisDocument
+        etudeId={etudeId}
+        documents={documents}
+        contexte={null}
+        reprise={false}
+      />
+    </div>
   );
 }
 
@@ -109,18 +136,23 @@ function SuiviAnalyse({
   etudeId,
   analyse,
   depotPossible,
+  documents,
   enInterrogation,
   onActualiser,
 }: {
   etudeId: string;
   analyse: AnalysePhasage;
   depotPossible: boolean;
+  documents: readonly DocumentAnalysable[];
   enInterrogation: boolean;
   onActualiser: () => void;
 }) {
   const enCours = analyse.etat === "en_cours";
   const fermee = analyseFermee(analyse.etat);
   const saisies = useSaisies();
+  const { bloquants } = separerManques(analyse.manques);
+  const aDesManques =
+    ["incomplete", "en_attente", "prete"].includes(analyse.etat);
 
   return (
     <div className="space-y-4">
@@ -129,11 +161,12 @@ function SuiviAnalyse({
           titre="Analyse du phasage technique"
           description={
             <>
-              Document analysé :{" "}
+              {analyse.source_libelle} :{" "}
               <LienExterne href={analyse.lien_drive} className="font-medium">
                 {analyse.fichier}
               </LienExterne>{" "}
-              · déposé le {formaterDateHeure(analyse.created_at)}
+              · {analyse.document_id === null ? "déposé" : "lancée"} le{" "}
+              {formaterDateHeure(analyse.created_at)}
               {/* `typeof` et non `!== null` : un backend plus ancien n'envoie pas le champ. */}
               {typeof analyse.duree_analyse_s === "number" &&
                 ` · analysé en ${formaterDuree(analyse.duree_analyse_s)}`}
@@ -160,29 +193,59 @@ function SuiviAnalyse({
         </CardBody>
       </Card>
 
-      {analyseEnAttenteDUneIssue(analyse.etat) && (
-        <IssuesAttente etudeId={etudeId} analyse={analyse} />
-      )}
+      {/* Une correction ouverte, où qu'elle soit, retient la confirmation. */}
+      <SaisiesContext value={saisies.signaler}>
+        {/* L'analyse n'a pas tout établi : la liste précède l'aperçu. */}
+        {aDesManques && (
+          <ACompleter
+            // Repart de l'état servi : une ligne comblée quitte la liste.
+            key={analyse.updated_at}
+            etudeId={etudeId}
+            analyse={analyse}
+            corrigeable={analyse.etat !== "en_attente"}
+          />
+        )}
 
-      {analyse.etat === "prete" && analyse.apercu && (
-        <>
-          <ApercuPhasage apercu={analyse.apercu} />
-          {/* GEN-17 : l'éditeur des phases porte aussi la répartition de leurs JEH. */}
-          <SaisiesContext value={saisies.signaler}>
-            <CorrectionApercu
-              key={analyse.updated_at}
-              etudeId={etudeId}
-              analyse={analyse}
-              apercu={analyse.apercu}
-            />
+        {analyseEnAttenteDUneIssue(analyse.etat) && (
+          <IssuesAttente etudeId={etudeId} analyse={analyse} />
+        )}
+
+        {analyse.etat === "incomplete" && (
+          <>
+            {analyse.resultat && <ApercuResultat resultat={analyse.resultat} />}
+            <Confirmation etudeId={etudeId} saisieEnCours={saisies.enCours} bloquee />
+          </>
+        )}
+
+        {analyse.etat === "prete" && analyse.apercu && (
+          <>
+            {analyse.apercu.changements && (
+              <ChangementsAnalyse changements={analyse.apercu.changements} />
+            )}
+            <ApercuPhasage apercu={analyse.apercu} />
+            {/* GEN-17 : l'éditeur des phases porte aussi la répartition de leurs JEH. */}
+            <CorrectionApercu key={analyse.updated_at} etudeId={etudeId} analyse={analyse} />
             <PreciserAClaude
               etudeId={etudeId}
               analyse={analyse}
               retenu={saisies.cles.has("correction")}
             />
-          </SaisiesContext>
-          <Confirmation etudeId={etudeId} saisieEnCours={saisies.enCours} />
-        </>
+            <Confirmation
+              etudeId={etudeId}
+              saisieEnCours={saisies.enCours}
+              bloquee={bloquants.length > 0}
+            />
+          </>
+        )}
+      </SaisiesContext>
+
+      {!enCours && (
+        <LancerDepuisDocument
+          etudeId={etudeId}
+          documents={documents}
+          contexte={analyse.contexte}
+          reprise={!depotPossible}
+        />
       )}
 
       {fermee && depotPossible && (
@@ -244,7 +307,16 @@ function PreciserAClaude({
  * remplacement intégral et non une fusion. Elle attend qu'une correction ouverte soit
  * enregistrée ou annulée : confirmer l'appliquerait sans elle.
  */
-function Confirmation({ etudeId, saisieEnCours }: { etudeId: string; saisieEnCours: boolean }) {
+function Confirmation({
+  etudeId,
+  saisieEnCours,
+  bloquee = false,
+}: {
+  etudeId: string;
+  saisieEnCours: boolean;
+  /** Un manque bloquant reste : rien ne s'applique tant que la liste « À compléter » le porte. */
+  bloquee?: boolean;
+}) {
   const application = useAppliquerPhasage(etudeId);
 
   return (
@@ -271,13 +343,19 @@ function Confirmation({ etudeId, saisieEnCours }: { etudeId: string; saisieEnCou
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           variante="primaire"
-          disabled={saisieEnCours}
+          disabled={saisieEnCours || bloquee}
           occupe={application.isPending}
           onClick={() => application.mutate()}
         >
           Confirmer et appliquer au JSON d'étude
         </Button>
-        {saisieEnCours && <span className="text-xs text-muted">{MOTIF_SAISIE_EN_COURS}</span>}
+        {bloquee ? (
+          <span className="text-xs text-muted">
+            Complétez d'abord ce qui est nécessaire pour appliquer.
+          </span>
+        ) : (
+          saisieEnCours && <span className="text-xs text-muted">{MOTIF_SAISIE_EN_COURS}</span>
+        )}
       </div>
     </div>
   );

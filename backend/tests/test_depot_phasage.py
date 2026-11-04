@@ -91,6 +91,8 @@ def _analyse_appliquee(db: Session, etude, *, contexte: str) -> None:
         AnalysePhasage(
             etude_id=etude.id,
             drive_file_id="PDF-1",
+            source="phasage",
+            fichier_depose=True,
             etat="appliquee",
             ecarts=[],
             contexte=contexte,
@@ -107,7 +109,7 @@ def _deposer(
     return client.post(
         CHEMIN_DEPOT,
         files={"fichier": (nom, contenu, "application/pdf")},
-        data={"jeton": jeton, **champs},
+        data={"jeton": jeton, "nature": "phasage", **champs},
     )
 
 
@@ -242,7 +244,10 @@ def test_pha01_la_page_lit_le_contexte_de_l_etude_sans_consommer_le_lien(
     reponse = client.post(CHEMIN_CONTEXTE, json={"jeton": jeton})
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {"contexte": "La phase 2 est offerte."}
+    assert reponse.json() == {
+        "contexte": "La phase 2 est offerte.",
+        "natures": ["phasage", "PC", "CE"],
+    }
     assert db.query(JetonDepot).one().consomme_at is None
 
 
@@ -254,7 +259,23 @@ def test_pha01_une_etude_sans_analyse_n_a_pas_de_contexte(
     reponse = client.post(CHEMIN_CONTEXTE, json={"jeton": jeton})
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {"contexte": None}
+    assert reponse.json() == {"contexte": None, "natures": ["phasage", "PC", "CE"]}
+
+
+def test_pha08_la_page_ne_propose_que_les_natures_qu_une_etude_bc_admet(
+    client, requete_carte, entetes_write, make_etude
+):
+    """Une nature refusée consommerait le lien : la page ne propose que celles de l'étude."""
+    cadre = make_etude(numero="0422", hubspot_deal_id="DEAL-0422", type_contrat="CC")
+    etude_bc = make_etude(
+        numero="04221", hubspot_deal_id="DEAL-04221", type_contrat="BC", convention_cadre=cadre
+    )
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude_bc).json()["url"])
+
+    reponse = client.post(CHEMIN_CONTEXTE, json={"jeton": jeton})
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["natures"] == ["phasage", "PC", "BC"]
 
 
 def test_auth09_la_lecture_du_contexte_refuse_un_lien_deja_utilise(
@@ -418,15 +439,16 @@ def test_auth09_un_lien_expire_est_refuse(
 def test_auth09_le_jeton_fixe_l_etude_la_route_n_en_recoit_aucune(application) -> None:
     """CA d'AUTH-09 : le lien est rattaché à **une** étude — il n'en ouvre aucune autre.
 
-    Tenu par construction : la route de dépôt ne reçoit que le jeton, le fichier et un
-    contexte facultatif en texte libre, aucun champ d'étude. Il n'existe donc pas de jeton
+    Tenu par construction : la route de dépôt ne reçoit que le jeton, le fichier, sa nature
+    (PHA-08) et un contexte facultatif en texte libre, aucun champ d'étude. Il n'existe donc
+    pas de jeton
     « présenté pour une autre étude ».
     """
     schema = application.openapi()["paths"][CHEMIN_DEPOT]["post"]
     assert not schema.get("parameters")
     reference = schema["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
     corps = application.openapi()["components"]["schemas"][reference.rsplit("/", 1)[-1]]
-    assert set(corps["properties"]) == {"jeton", "fichier", "contexte"}
+    assert set(corps["properties"]) == {"jeton", "fichier", "nature", "contexte"}
 
 
 def test_auth09_un_jeton_de_forme_inattendue_est_refuse(client, drive_simule) -> None:
@@ -591,6 +613,7 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
         "elements_client",
         "totaux",
         "montants_hubspot",
+        "changements",
     }
     # Aucun montant ne change dans HubSpot : le prix, les JEH et les frais y sont déjà — le JSON
     # reflète les JEH de la transaction, et un texte qui les annoncerait mentirait. Seules les

@@ -83,7 +83,7 @@ def _deposer(client, entetes, etude, *, contenu=PDF_PHASAGE, nom="phasage.pdf", 
         RACINE,
         headers=entetes,
         files={"fichier": (nom, contenu, "application/pdf")},
-        data={"etude_id": etude.id, **champs},
+        data={"etude_id": etude.id, "nature": "phasage", **champs},
     )
 
 
@@ -345,9 +345,9 @@ def test_pha05_reprendre_de_zero_remplace_l_analyse_precedente_et_jette_son_pdf(
 def test_le_nom_du_phasage_est_standardise(titre, attendu):
     """§15.40 : `<numéro> - Phasage - <titre>.pdf` ; une barre oblique ne tronque pas le titre."""
     from app.models import Etude
-    from app.services.analyse_phasage import nom_fichier_phasage
+    from app.services.nommage import nom_fichier_depot
 
-    assert nom_fichier_phasage(Etude(numero="2392", titre=titre)) == attendu
+    assert nom_fichier_depot(Etude(numero="2392", titre=titre), "phasage") == attendu
 
 
 def test_un_depot_remplace_aussi_une_analyse_appliquee(
@@ -1164,6 +1164,8 @@ def test_pha05_une_reprise_de_zero_pendant_l_appel_ne_trouble_pas_la_nouvelle(
                 AnalysePhasage(
                     etude_id=autre.get(Etude, etude.id).id,
                     drive_file_id=premiere.drive_file_id,
+                    source="phasage",
+                    fichier_depose=True,
                     etat="en_cours",
                     ecarts=[],
                     contexte=None,
@@ -1282,7 +1284,8 @@ def test_pha06_l_apercu_reflete_exactement_le_resultat(
     ]
     assert [livrable["nom"] for livrable in json_etude["livrables"]] == ["Site vitrine"]
     assert [element["nom"] for element in json_etude["elements_client"]] == ["Chartre graphique"]
-    assert set(apercu) == {"json_etude"}
+    # À côté du payload, ce que son application changera (PHA-09) — rien d'autre.
+    assert set(apercu) == {"json_etude", "changements"}
 
 
 def test_met06_les_semaines_se_datent_depuis_la_signature(
@@ -1733,14 +1736,16 @@ def test_pha04_le_controle_reprend_la_transaction_lue_par_la_resynchronisation(
 def test_pha06_une_confirmation_remplace_integralement_les_blocs_de_phasage(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """PHA-06 : une phase d'une analyse précédente que la nouvelle ne cite plus disparaît."""
+    """PHA-06, PHA-09 : une phase ou un livrable d'une analyse précédente que la nouvelle ne cite
+    plus disparaît — la liste que le document donne fait foi."""
     _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
     client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 
     allegee = extraction_complete()
     allegee["phases"] = allegee["phases"][:1]
     allegee["phases"][0]["nb_jeh"] = 20
-    allegee["livrables"] = []
+    allegee["livrables"][0]["nom"] = "Maquettes"
+    allegee["livrables"][0]["phase"] = 1
     ia_factice.programmer(ExtractionPhasage.model_validate(allegee))
     hubspot(proprietes={"montant_total_sans_frais": "9000"})
     _deposer(client, entetes_manage, etude, nom="phasage-v2.pdf")
@@ -1748,7 +1753,7 @@ def test_pha06_une_confirmation_remplace_integralement_les_blocs_de_phasage(
 
     payload = _json_etude(db, etude)
     assert len(payload["phases"]) == 1
-    assert payload["livrables"] == []
+    assert [livrable["nom"] for livrable in payload["livrables"]] == ["Maquettes"]
 
 
 def test_pha06_une_analyse_en_attente_ne_s_applique_pas(
@@ -1922,7 +1927,12 @@ def test_pha03_une_etude_sans_analyse_n_est_pas_une_erreur(client, entetes_manag
     """PHA-03 : l'écran doit pouvoir inviter à déposer, pas afficher un échec."""
     corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()
 
-    assert corps == {"analyse": None, "phasage_attendu": True, "depot_possible": True}
+    assert corps == {
+        "analyse": None,
+        "phasage_attendu": True,
+        "depot_possible": True,
+        "documents_analysables": [],
+    }
 
 
 def test_pha03_abandonner_ferme_l_analyse_sans_rien_ecrire(

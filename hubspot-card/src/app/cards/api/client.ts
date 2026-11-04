@@ -205,7 +205,8 @@ const TIMEOUT_MS = 15_000;
  * l'utilisateur le sache. 90 s laissent la marge de NFR-10 sous le plafond de 120 s du SDK.
  *
  * Le prennent les routes de la generation (simulation et saisies de sa fenetre comprises),
- * l'export PDF et l'envoi en signature, qui exporte le PDF.
+ * l'export PDF, l'envoi en signature, qui exporte le PDF, et l'analyse d'un document de l'étude,
+ * qui l'exporte aussi.
  */
 const TIMEOUT_GENERATION_MS = 90_000;
 
@@ -474,6 +475,32 @@ export function demanderLienDepot(hubspotDealId: string): Promise<LienDepot> {
 }
 
 /**
+ * Analyse d'un document de l'étude — PC, CE ou BC — choisi dans `documents_analysables` (PHA-08).
+ * Le document n'est jamais modifié. Avec une analyse ouverte, `reprise` l'abandonne pour la
+ * remplacer : sans lui, le serveur refuse (409). Les refus (format, taille, document absent du
+ * Drive) arrivent avec leur message rédigé. `contexte` : celui de l'étude, renvoyé tel quel —
+ * absent, le serveur l'effacerait. Timeout long : la route exporte le document en PDF (jusqu'à
+ * 40 s) avant de répondre, comme l'export d'un document généré.
+ */
+export function lancerAnalyseDocument(
+  hubspotDealId: string,
+  documentId: number,
+  reprise: boolean,
+  contexte: string | null,
+): Promise<AnalysePhasage> {
+  return appeler<AnalysePhasage>('/phasage/document', {
+    methode: 'POST',
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      document_id: documentId,
+      reprise,
+      ...(contexte ? { contexte } : {}),
+    },
+    timeout: TIMEOUT_GENERATION_MS,
+  });
+}
+
+/**
  * Première issue de l'attente (PHA-05) : recontrôler la cohérence du résultat **conservé** après
  * correction de HubSpot. Aucun appel au fournisseur d'IA — le travail déjà fait est re-jugé.
  */
@@ -666,7 +693,8 @@ export interface PhaseCorrigee {
   description: string | null;
   offerte: boolean;
   optionnelle: boolean;
-  nb_jeh: number;
+  /** `null` : phase d'une analyse incomplète laissée sans nombre de JEH (PHA-10). */
+  nb_jeh: number | null;
   /** Prix du JEH, sur l'apercu d'une analyse seulement (PHA-04) : `null`, le prix par defaut des
    *  parametres ; omis, le prix en place. La fenetre de generation ne l'envoie pas. */
   prix_jeh?: number | null;

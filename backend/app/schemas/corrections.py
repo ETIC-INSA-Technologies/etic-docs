@@ -165,7 +165,11 @@ class PhaseCorrigeeIn(BaseModel):
     description: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
     offerte: bool = False
     optionnelle: bool = False
-    nb_jeh: int = Field(ge=0)
+    #: Nombre de JEH de la phase. `null` sur l'aperçu d'une analyse incomplète seulement : une
+    #: phase que le document ne chiffre pas, et que la correction ne chiffre pas encore, y reste
+    #: à compléter (PHA-10). La fenêtre de génération le refuse. Aucune phase n'est à 0 JEH
+    #: (`phasage_resultat._chiffrage`) : une phase gratuite se marque offerte.
+    nb_jeh: int | None = Field(ge=0)
     #: Prix du JEH de la phase, en euros, au centime — sur l'aperçu d'une analyse seulement
     #: (PHA-04). `null` : le prix par défaut des paramètres ; omis : le prix en place. La
     #: fenêtre de génération l'ignore.

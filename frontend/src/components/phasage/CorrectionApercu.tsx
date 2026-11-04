@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useCorrigerPhasage } from "../../hooks/usePhasage";
 import { useSaisieSignalee } from "../../hooks/useSaisies";
-import type { AnalysePhasage, ApercuPhasage } from "../../types/api";
+import type { CibleCorrection } from "../../lib/corrections";
+import type { AnalysePhasage } from "../../types/api";
 import { Button } from "../Button";
 import { Card, CardBody, CardHeader } from "../Card";
 import { EditeurCorrections } from "../corrections/EditeurCorrections";
@@ -20,33 +21,15 @@ import { EditeurCorrections } from "../corrections/EditeurCorrections";
 export function CorrectionApercu({
   etudeId,
   analyse,
-  apercu,
 }: {
   etudeId: string;
   analyse: AnalysePhasage;
-  apercu: ApercuPhasage;
 }) {
-  const correction = useCorrigerPhasage(etudeId);
   const [ouverte, setOuverte] = useState(false);
-  // Ouverte, la correction retient la confirmation : la saisie serait perdue sans un mot.
-  useSaisieSignalee("correction", ouverte);
-  const payload = apercu.json_etude;
-  const phases = payload.phases ?? [];
-  // Intervenants entre qui répartir les JEH : ceux de la répartition (PHA-05), servie à
-  // plusieurs seulement — seul, l'intervenant reçoit du serveur tous les JEH, sans saisie.
-  const intervenants = analyse.repartition?.intervenants ?? [];
-
   if (!ouverte) {
     return (
       <div>
-        <Button
-          taille="sm"
-          variante="discret"
-          onClick={() => {
-            correction.reset();
-            setOuverte(true);
-          }}
-        >
+        <Button taille="sm" variante="discret" onClick={() => setOuverte(true)}>
           Corriger les phases, les livrables et les éléments client
         </Button>
       </div>
@@ -54,14 +37,60 @@ export function CorrectionApercu({
   }
 
   return (
+    <FormulaireCorrection
+      etudeId={etudeId}
+      analyse={analyse}
+      titre="Corriger avant de confirmer"
+      onFermer={() => setOuverte(false)}
+    />
+  );
+}
+
+/**
+ * PHA-10 — la correction d'UN élément, ouverte par sa ligne « À compléter » : la phase 2, ce
+ * livrable, cet élément client, jamais le formulaire entier. Sur une analyse incomplète, le
+ * résultat que le document a donné, trous compris, pré-remplit l'éditeur.
+ */
+export function FormulaireCorrection({
+  etudeId,
+  analyse,
+  titre,
+  cible,
+  onFermer,
+}: {
+  etudeId: string;
+  analyse: AnalysePhasage;
+  titre: string;
+  cible?: CibleCorrection;
+  onFermer: () => void;
+}) {
+  const correction = useCorrigerPhasage(etudeId);
+  // Ouverte, la correction retient la confirmation : la saisie serait perdue sans un mot.
+  useSaisieSignalee("correction", true);
+  // Prête : le payload que l'application écrirait ; incomplète : le résultat, sans aperçu.
+  const source = analyse.apercu?.json_etude ?? analyse.resultat;
+  const phases = source?.phases ?? [];
+  // Intervenants entre qui répartir les JEH : ceux de la répartition (PHA-05), servie à
+  // plusieurs seulement — seul, l'intervenant reçoit du serveur tous les JEH, sans saisie.
+  const intervenants = analyse.repartition?.intervenants ?? [];
+  // Une cible n'envoie que sa liste : les autres ne sont ni lues ni réécrites.
+  const type = cible?.type;
+
+  return (
     <Card>
-      <CardHeader titre="Corriger avant de confirmer" />
+      <CardHeader titre={titre} />
       <CardBody>
         <EditeurCorrections
-          phases={phases}
-          livrables={payload.livrables ?? []}
-          elementsClient={payload.elements_client ?? []}
-          optionsPhases={[]}
+          phases={type === undefined || type === "phase" ? phases : null}
+          livrables={type === undefined || type === "livrable" ? (source?.livrables ?? []) : null}
+          elementsClient={
+            type === undefined || type === "element_client" ? (source?.elements_client ?? []) : null
+          }
+          optionsPhases={
+            type === undefined || type === "phase"
+              ? []
+              : phases.map(({ numero, titre: nom }) => ({ numero, titre: nom }))
+          }
           intervenants={intervenants}
           repartitionStricte
           phasesModulables
@@ -70,14 +99,13 @@ export function CorrectionApercu({
             defaut: analyse.prix_jeh_defaut?.prix_jeh ?? null,
             phases: analyse.prix_jeh_defaut?.phases ?? [],
           }}
+          rangCible={cible?.rang}
           avertissement="Rien n'est écrit au JSON d'étude avant la confirmation."
-          libelleEnregistrer="Corriger l'aperçu"
+          libelleEnregistrer={cible ? "Enregistrer" : "Corriger l'aperçu"}
           occupe={correction.isPending}
           erreur={correction.error}
-          onAnnuler={() => setOuverte(false)}
-          onEnregistrer={(corps) =>
-            correction.mutate(corps, { onSuccess: () => setOuverte(false) })
-          }
+          onAnnuler={onFermer}
+          onEnregistrer={(corps) => correction.mutate(corps, { onSuccess: onFermer })}
         />
       </CardBody>
     </Card>

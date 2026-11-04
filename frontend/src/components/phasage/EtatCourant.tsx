@@ -1,12 +1,10 @@
 import { formaterDateHeure } from "../../lib/format";
-import { grouperManques } from "../../lib/phasage";
-import type { AnalysePhasage, EcartPhasage, ManquePhasage } from "../../types/api";
+import type { AnalysePhasage, EcartPhasage } from "../../types/api";
 import { EcartIncoherence } from "../EcartIncoherence";
 
 /** Ce que l'état courant veut dire, et ce qu'il appelle — une phrase par état,
  *  jamais le code machine. */
 export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
-  const manques = analyse.manques;
   const ecarts = analyse.ecarts;
   // Le contrôle de cohérence n'a pas pu avoir lieu : une liste d'écarts vide
   // n'y veut PAS dire « aucun écart », et le taire ferait confirmer sans filet.
@@ -28,9 +26,9 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
       return (
         <div className="space-y-3">
           <p className="max-w-prose text-sm text-ink">
-            L'analyse a abouti, mais le document ne dit pas tout ce que l'étude attend.
+            L'analyse a abouti, mais le document ne dit pas tout ce que l'étude attend : complétez
+            ce qui est nécessaire pour appliquer.
           </p>
-          <Manques manques={manques} />
         </div>
       );
 
@@ -57,7 +55,6 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
             </p>
           )}
           {ecarts.length > 0 && <Ecarts ecarts={ecarts} />}
-          {manques.length > 0 && <Manques manques={manques} />}
           <AvisPrixJehDefaut analyse={analyse} />
         </div>
       );
@@ -104,7 +101,7 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
   }
 }
 
-/* -- Manques, écarts et avertissement ------------------------------------- */
+/* -- Écarts et avertissement ------------------------------------- */
 
 /** PHA-04 — le prix du JEH par défaut appliqué aux phases que le phasage ne
  *  chiffre pas : un avertissement, pas un écart. Le message vient du serveur. */
@@ -114,35 +111,6 @@ function AvisPrixJehDefaut({ analyse }: { analyse: AnalysePhasage }) {
   return (
     <div role="status" className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2">
       <p className="max-w-prose text-sm text-ink">{avis.message}</p>
-    </div>
-  );
-}
-
-/** PHA-02 — ce que le document ne dit pas, groupé par ce que cela concerne.
- *  Le chemin brut du champ ne sort jamais : il n'a de sens que pour un développeur. */
-function Manques({ manques }: { manques: ManquePhasage[] }) {
-  const groupes = grouperManques(manques);
-  if (groupes.length === 0) return null;
-
-  return (
-    <div>
-      <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
-        {manques.length === 1 ? "Information manquante" : `${manques.length} informations manquantes`}
-      </h3>
-      <ul className="space-y-2">
-        {groupes.map((groupe) => (
-          <li key={groupe.titre} className="rounded-md border border-line px-3 py-2">
-            <p className="text-sm font-medium text-ink">{groupe.titre}</p>
-            <ul className="mt-1 space-y-1">
-              {groupe.manques.map((manque) => (
-                <li key={manque.chemin} className="text-sm text-muted">
-                  <span className="text-ink">{manque.libelle}</span> — {manque.raison}
-                </li>
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

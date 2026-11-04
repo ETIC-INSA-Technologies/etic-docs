@@ -1024,12 +1024,141 @@ export const TAILLE_MAX_CONTEXTE = 4000;
 /**
  * Un champ que le document ne dit pas (`ManqueOut`, PHA-02). `champ` est un **chemin pointé**
  * dans le résultat (`phases[0].intervenants[2].nb_jeh`), jamais affiché : il sert de clé.
- * `champ_libelle` et `raison` sont rédigés par le serveur.
+ * `element_libelle` et `raison` sont rédigés par le serveur.
  */
 export interface ManquePhasage {
   champ: string;
-  champ_libelle: string;
   raison: string;
+  /** Retient l'analyse en `incomplete` et grise « Appliquer » (PHA-10) ; sinon, facultatif. */
+  bloquant: boolean;
+  /** Intitulé de la ligne « À compléter », rédigé : « Phase 2 — nombre de JEH ». */
+  element_libelle: string;
+  /** L'élément que la ligne ouvre à la correction, et lui seul. */
+  cible: CibleManque;
+}
+
+/**
+ * Éditeur qu'une ligne « À compléter » ouvre (`CibleManqueOut`) : le type de liste et le rang de
+ * l'élément dans cette liste, à partir de 0 ; `rang` nul pour la synthèse et une liste entière.
+ */
+export interface CibleManque {
+  type: 'phase' | 'livrable' | 'element_client' | 'synthese';
+  rang: number | null;
+}
+
+/** Source d'une analyse (`SourceAnalyse`, PHA-08) : le phasage technique, ou un document. */
+export type SourceAnalyse = 'phasage' | 'PC' | 'CE' | 'BC';
+
+/** Document de l'étude dont l'analyse peut se lancer (`DocumentAnalysableOut`, PHA-08). */
+export interface DocumentAnalysable {
+  id: number;
+  nature: 'PC' | 'CE' | 'BC';
+  nature_libelle: string;
+  nom_fichier: string;
+  lien_drive: string;
+  statut: string;
+  statut_libelle: string;
+  created_at: string;
+}
+
+/** Synthèse du résultat d'une analyse incomplète (`SyntheseResultatOut`). */
+export interface SyntheseResultat {
+  description: string | null;
+  objectifs: string | null;
+  limites: string | null;
+}
+
+/** Phase du résultat d'une analyse incomplète (`PhaseResultatOut`) : ce que le document ne dit
+ *  pas reste `null`. */
+export interface PhaseResultat {
+  numero: number;
+  titre: string;
+  description: string | null;
+  nb_jeh: number | null;
+  prix_jeh: number | null;
+  semaine_debut: number | null;
+  semaine_fin: number | null;
+  date_debut: string | null;
+  date_fin: string | null;
+  offerte: boolean;
+  optionnelle: boolean;
+}
+
+/** Livrable du résultat d'une analyse incomplète (`LivrableResultatOut`). */
+export interface LivrableResultat {
+  nom: string;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  format: string | null;
+  phase: number | null;
+}
+
+/** Élément à fournir par le client du résultat (`ElementClientResultatOut`). */
+export interface ElementClientResultat {
+  nom: string;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  format: string | null;
+  phases: number[];
+}
+
+/** Résultat d'une analyse `incomplete` (`ResultatAnalyseOut`, PHA-10), servi dans cet état seul. */
+export interface ResultatAnalyse {
+  synthese: SyntheseResultat;
+  phases: PhaseResultat[];
+  livrables: LivrableResultat[];
+  elements_client: ElementClientResultat[];
+}
+
+/** Un champ d'un élément modifié (`ChampModifieOut`, PHA-09) : valeurs rédigées. */
+export interface ChampModifie {
+  champ: string;
+  libelle: string;
+  avant: string | null;
+  apres: string | null;
+}
+
+/** Un élément ajouté, modifié ou retiré (`ElementModifieOut`) ; `champs` n'a de ligne que pour
+ *  un élément modifié. */
+export interface ElementModifie {
+  libelle: string;
+  champs: ChampModifie[];
+}
+
+/** Ce qui change pour un bloc du JSON d'étude (`DifferencesBlocOut`, PHA-09). */
+export interface DifferencesBloc {
+  bloc:
+    | 'synthese'
+    | 'phases'
+    | 'livrables'
+    | 'elements_client'
+    | 'acompte'
+    | 'type_client';
+  libelle: string;
+  ajoutes: ElementModifie[];
+  modifies: ElementModifie[];
+  retires: ElementModifie[];
+  /** Nombre d'éléments qui ne changent pas, repliés en une ligne (« 3 phases inchangées »). */
+  inchanges: number;
+}
+
+/** Une propriété HubSpot que l'application mettra à jour (`ProprieteMiseAJourOut`, PHA-09). */
+export interface ProprieteHubSpot {
+  propriete: string;
+  libelle: string;
+  /** Valeur actuelle rédigée ; `null` : propriété vide. */
+  actuelle: string | null;
+  nouvelle: string;
+}
+
+/** Ce que l'application changerait (`ChangementsOut`, PHA-09). */
+export interface ChangementsApercu {
+  differences: DifferencesBloc[];
+  proprietes_hubspot: ProprieteHubSpot[];
+  /** Écart entre le total imprimé du document et le montant écrit ; `null` ou absent : aucun. */
+  avertissement_montant?: string | null;
 }
 
 /** Issue qui lève l'attente d'une analyse (`IssueAnalyse`, PHA-05). */
@@ -1194,6 +1323,8 @@ export interface ApercuPhasage {
   totaux: TotauxApercu;
   /** Montants que l'application écrira dans la transaction HubSpot (§15.39). */
   montants_hubspot?: MontantsHubSpot | null;
+  /** Ce qui change par rapport au JSON et à HubSpot (PHA-09) ; `null` ou absent : rien servi. */
+  changements?: ChangementsApercu | null;
 }
 
 /** Montants que l'application d'un phasage écrira dans HubSpot (`MontantsHubSpotOut`). */
@@ -1222,6 +1353,14 @@ export interface AnalysePhasage {
    */
   lien_drive: string;
   manques: ManquePhasage[];
+  /** Ce que l'analyse a lu : le phasage technique déposé, ou une PC, une CE ou un BC (PHA-08). */
+  source: SourceAnalyse;
+  /** Texte de la source, rédigé par le serveur. */
+  source_libelle: string;
+  /** Document de l'étude analysé ; `null` : fichier déposé. */
+  document_id: number | null;
+  /** Résultat d'une analyse `incomplete` seulement (PHA-10) : l'éditeur « À compléter » le lit. */
+  resultat: ResultatAnalyse | null;
   /** Vide hors de l'état `en_attente` — et vide **aussi** quand le contrôle n'a pas pu avoir lieu. */
   ecarts: EcartPhasage[];
   /**
@@ -1267,6 +1406,8 @@ export interface EtatPhasage {
   analyse: AnalysePhasage | null;
   /** Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre. */
   depot_possible: boolean;
+  /** Documents de l'étude dont l'analyse peut se lancer (PHA-08), les plus récents d'abord. */
+  documents_analysables: DocumentAnalysable[];
 }
 
 /**

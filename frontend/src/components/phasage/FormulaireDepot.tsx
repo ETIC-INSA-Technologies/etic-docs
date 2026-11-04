@@ -7,10 +7,11 @@ import { Button } from "../Button";
 import { ChampFichier } from "../ChampFichier";
 import { ErrorState } from "../ErrorState";
 import { ChampContexte } from "./ChampContexte";
+import { ChampNature } from "./ChampNature";
 import { ConfirmationEnLigne } from "./ConfirmationEnLigne";
 
 /**
- * Dépôt d'un PDF, avec ou sans reprise de zéro, et le contexte de l'étude — pré-rempli, commun
+ * Dépôt d'un PDF — sa nature (phasage, PC, CE ou BC) obligatoire, sans valeur présélectionnée —, avec ou sans reprise de zéro, et le contexte de l'étude — pré-rempli, commun
  * à tous — que la première analyse reçoit avec le document (PHA-01). Ce qui est envoyé le
  * remplace ; un champ vidé l'efface.
  *
@@ -50,6 +51,7 @@ export function FormulaireDepot({
     const formulaire = new FormData();
     formulaire.append("fichier", fichier);
     formulaire.append("etude_id", etudeId);
+    pdf.joindreNature(formulaire);
     if (reprise) formulaire.append("reprise", "true");
     pdf.joindreContexte(formulaire);
     depot.mutate(formulaire, { onSuccess: pdf.vider, onSettled: () => setAConfirmer(null) });
@@ -63,8 +65,9 @@ export function FormulaireDepot({
 
   return (
     <div className="space-y-2">
+      <ChampNature valeur={pdf.nature} onChange={pdf.setNature} desactive={fige} />
       <ChampFichier
-        libelle={`Phasage technique (PDF, ${TAILLE_MAX_PHASAGE_LIBELLE} au plus)`}
+        libelle={`Document (PDF, ${TAILLE_MAX_PHASAGE_LIBELLE} au plus)`}
         accept={ACCEPT_PHASAGE}
         desactive={fige}
         onChoisir={choisir}
@@ -98,7 +101,7 @@ export function FormulaireDepot({
         <Button
           variante="primaire"
           taille="sm"
-          disabled={pdf.fichier === null}
+          disabled={!pdf.pret}
           occupe={depot.isPending}
           onClick={() => void lancer()}
         >

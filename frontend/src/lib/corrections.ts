@@ -57,7 +57,8 @@ export interface PhaseServie {
   description?: string | null;
   offerte?: boolean;
   optionnelle?: boolean;
-  nb_jeh: number;
+  /** `null` : le document ne le dit pas (analyse incomplète) — la ligne « À compléter » le demande. */
+  nb_jeh: number | null;
   /** Prix du JEH : servi par l'aperçu d'une analyse, pas par une demande de génération. */
   prix_jeh?: number | null;
   semaine_debut?: number | null;
@@ -204,7 +205,7 @@ export function phasesInitiales(
       titre: phase.titre,
       description: texte(phase.description),
       statut: statutDe(phase),
-      nbJeh: String(phase.nb_jeh),
+      nbJeh: nombre(phase.nb_jeh),
       prixJeh,
       prixJehDepart: prixJeh,
       semaineDebut: nombre(phase.semaine_debut),
@@ -237,6 +238,13 @@ export function nouvellePhase(
     semaineFin: "",
     repartition: Object.fromEntries(intervenants.map((contact) => [contact, ""])),
   };
+}
+
+/** L'élément qu'une ligne « À compléter » ouvre, et lui seul : `rang` (à partir de 0) désigne
+ *  sa position dans sa liste, `null` la liste entière (« aucune phase »). */
+export interface CibleCorrection {
+  type: "phase" | "livrable" | "element_client";
+  rang: number | null;
 }
 
 /** Les trois listes de l'éditeur ; `null` : liste non éditée. */
@@ -442,7 +450,8 @@ export function phaseCorrigee(phase: PhaseSaisie, intervenants: readonly string[
     description: phase.description.trim() || null,
     offerte: phase.statut === "offerte",
     optionnelle: phase.statut === "optionnelle",
-    nb_jeh: entierSaisi(phase.nbJeh) ?? 0,
+    // Vide : le JEH d'une phase que la correction ne touche pas reste inconnu (`null`), et non 0.
+    nb_jeh: entierSaisi(phase.nbJeh),
     // Un prix inchangé n'est pas envoyé : omis, le serveur garde le prix en place ; `null`
     // (champ vidé) demande le prix par défaut des paramètres.
     ...(phase.prixJeh === null || phase.prixJeh.trim() === phase.prixJehDepart

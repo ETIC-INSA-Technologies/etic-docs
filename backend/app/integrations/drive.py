@@ -90,6 +90,11 @@ MIME_PRESENTATION: Final[str] = "application/vnd.google-apps.presentation"
 #: Format de l'export « à la demande » de GEN-05.
 MIME_PDF: Final[str] = "application/pdf"
 
+#: Code d'un export refusé par le Drive parce qu'il dépasse 10 Mo (`exportSizeLimitExceeded`,
+#: `DriveClient.exporter_pdf_en_memoire`).
+CODE_EXPORT_TROP_VOLUMINEUX: Final[str] = "export_trop_volumineux"
+_RAISON_EXPORT_TROP_VOLUMINEUX: Final[bytes] = b"exportSizeLimitExceeded"
+
 #: Forme publique et universelle d'un lien Drive : `open?id=` redirige vers le bon visualiseur
 #: quel que soit le type, là où `file/d/<id>/view` ne convient qu'aux fichiers binaires.
 BASE_LIEN_DRIVE: Final[str] = "https://drive.google.com/open?id="
@@ -111,9 +116,10 @@ TAILLE_BLOC_OCTETS: Final[int] = 5 * 1024 * 1024
 #: Champs demandés à Drive — le strict nécessaire (moins de données, réponses plus légères).
 _CHAMPS_FICHIER: Final[str] = "id, name, mimeType, parents"
 
-#: Champs du `files.get` d'un fichier (`DriveClient.fichier`) : ceux d'un fichier et la
-#: corbeille. Ce qui dit qu'un template a changé n'est pas ici (`INTEGRATIONS.md` §3.3).
-_CHAMPS_FICHIER_LU: Final[str] = f"{_CHAMPS_FICHIER}, trashed"
+#: Champs du `files.get` d'un fichier (`DriveClient.fichier`) : ceux d'un fichier, la
+#: corbeille et la taille — ce qui refuse un PDF trop lourd avant de le télécharger (PHA-08).
+#: Ce qui dit qu'un template a changé n'est pas ici (`INTEGRATIONS.md` §3.3).
+_CHAMPS_FICHIER_LU: Final[str] = f"{_CHAMPS_FICHIER}, trashed, size"
 
 #: Propriété privée (`appProperties`) posée sur chaque copie, avec une valeur tirée au hasard
 #: pour **cette** copie : c'est elle, et non le nom, qui retrouve une copie dont l'appel a
@@ -147,15 +153,21 @@ class FichierDrive:
     parents: tuple[str, ...] = ()
     #: Fichier mis à la corbeille : toujours lisible par son identifiant, mais plus utilisable.
     corbeille: bool = False
+    #: Taille en octets d'un fichier binaire (un PDF), lue par `fichier` ; `None` pour un Google
+    #: Docs ou Slides, que le Drive ne mesure pas, et quand elle n'a pas été demandée.
+    taille: int | None = None
 
     @classmethod
     def depuis_api(cls, brut: dict[str, Any]) -> FichierDrive:
+        # Le Drive sert la taille en chaîne (`"204800"`).
+        taille = str(brut.get("size", ""))
         return cls(
             id=str(brut.get("id", "")),
             nom=str(brut.get("name", "")),
             mime_type=str(brut.get("mimeType", "")),
             parents=tuple(brut.get("parents") or ()),
             corbeille=bool(brut.get("trashed", False)),
+            taille=int(taille) if taille.isdigit() else None,
         )
 
 
@@ -777,27 +789,52 @@ class DriveClient(ClientGoogle):
         source = await self.fichier(file_id)
         if source is None or source.corbeille or not source.parents:
             raise ValueError(f"Document introuvable dans le Drive partagé : {file_id!r}")
-        dossier_id = source.parents[0]
+        contenu = await self.exporter_pdf_en_memoire(file_id)
+        fichier = await self.televerser(
+            dossier_id=source.parents[0], nom=nom, flux=io.BytesIO(contenu), mime_type=MIME_PDF
+        )
+        return fichier, contenu
 
+    async def exporter_pdf_en_memoire(self, file_id: str) -> bytes:
+        """Le PDF d'un document natif Google (Docs, Slides), **sans rien déposer** : les octets
+        de `files.export`, que l'analyse d'un document de l'étude envoie au fournisseur d'IA
+        (PHA-08) et que `exporter_pdf` dépose à côté du document (GEN-05).
+
+        L'API plafonne l'export à 10 Mo et refuse au-delà (`403 exportSizeLimitExceeded`) : ce
+        refus sort en `IntegrationError(code="export_trop_volumineux")`, que l'appelant traduit
+        en consigne — exporter le document en PDF et le déposer. Tout autre refus sort comme
+        d'ordinaire (`http_<status>`).
+
+        **Pas de rejeu** : son délai (`GOOGLE_TIMEOUT_EXPORT_SECONDS`, 40 s) est le plus long de
+        tous, et trois tentatives dépasseraient les 90 s après lesquels la carte abandonne.
+        """
         _, http_error = _charger_google()
 
         def _exporter() -> bytes:
             # `files.export` n'a pas de `supportsAllDrives` : le paramètre n'existe pas sur cette
             # méthode, et l'export fonctionne sur un Drive partagé sans lui.
-            return (
-                self._service(self._delai_export)
-                .files()
-                .export_media(fileId=file_id, mimeType=MIME_PDF)
-                .execute(num_retries=0)
-            )
+            try:
+                return (
+                    self._service(self._delai_export)
+                    .files()
+                    .export_media(fileId=file_id, mimeType=MIME_PDF)
+                    .execute(num_retries=0)
+                )
+            except http_error as exc:
+                if _export_trop_volumineux(exc):
+                    raise _ExportTropVolumineuxError from exc
+                raise
 
-        contenu = bytes(
-            await self._appeler(_exporter, http_error, "exporter un document en PDF") or b""
-        )
-        fichier = await self.televerser(
-            dossier_id=dossier_id, nom=nom, flux=io.BytesIO(contenu), mime_type=MIME_PDF
-        )
-        return fichier, contenu
+        try:
+            contenu = await self._appeler(_exporter, http_error, "exporter un document en PDF")
+        except _ExportTropVolumineuxError as exc:
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                CODE_EXPORT_TROP_VOLUMINEUX,
+                "Le Drive refuse d'exporter ce document en PDF : plus de 10 Mo.",
+                403,
+            ) from exc
+        return bytes(contenu or b"")
 
     async def supprimer(self, file_id: str) -> bool:
         """Met un fichier à la corbeille du Drive partagé. Rend `False` s'il n'y était plus.
@@ -1049,6 +1086,20 @@ class DriveClient(ClientGoogle):
         """Service Drive **propre au thread courant** (`httplib2` n'est pas thread-safe), au
         délai d'une lecture par défaut. À n'appeler que dans une fonction passée à `_appeler`."""
         return self._service_du_thread("drive", "v3", self._timeout if delai is None else delai)
+
+
+class _ExportTropVolumineuxError(Exception):
+    """Marque, levée dans le thread de l'appel, d'un export refusé au-delà de 10 Mo : elle
+    traverse `_appeler`, qui ne traduit que les erreurs Google génériques."""
+
+
+def _export_trop_volumineux(erreur: Any) -> bool:
+    """Vrai si l'`HttpError` d'un export dit son dépassement de 10 Mo — `403` portant la raison
+    `exportSizeLimitExceeded` dans son corps."""
+    contenu = getattr(erreur, "content", b"") or b""
+    if isinstance(contenu, str):
+        contenu = contenu.encode("utf-8", "replace")
+    return _RAISON_EXPORT_TROP_VOLUMINEUX in contenu
 
 
 #: Client partagé par le processus — voir `client_drive_partage`.

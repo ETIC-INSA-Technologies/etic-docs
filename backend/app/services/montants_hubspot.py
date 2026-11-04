@@ -21,7 +21,10 @@ ici, et nulle part ailleurs :
 
 **Un seul écart** (`ecart`) répond à « qu'est-ce qui change dans HubSpot ? » : l'écriture
 n'envoie que lui, et les textes qui l'annoncent — le bouton d'alignement, l'aperçu du phasage
-(`message_montants`) — le rédigent (`rediger`).
+(`annoncer`, `message_montants`, `differences_analyse.proprietes_hubspot`) — le rédigent
+(`rediger`). Montants et dates écrites avec eux (PHA-09) y sont des propriétés de la cible
+comme les autres : une table (`PROPRIETES_ECRITES`) dit comment chacune se lit, se compare,
+s'écrit et se rédige.
 
 **Règle effective** d'un frais (`regles_effectives`) : celle que la fixation a enregistrée — sauf
 une règle « montant » dont HubSpot ne porte plus le frais — ; à défaut, le montant de HubSpot si
@@ -45,7 +48,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
+from datetime import date
 from functools import partial
+from types import MappingProxyType
 from typing import Any, Final, Literal
 
 from sqlalchemy.orm import Session
@@ -67,7 +72,7 @@ from app.core.typographie import montant_francais
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.integrations.hubspot import HubSpotClient
 from app.models import EtudeJson, Incoherence
-from app.schemas.etude_json import EtudeJsonV6, RegleFrais, Transaction
+from app.schemas.etude_json import EtudeJsonV6, RegleFrais
 from app.services import audit, coherence_json, etudes, etudes_json, lignes_hubspot, parametres
 from app.services.acompte import prix_sans_frais
 
@@ -232,9 +237,10 @@ def proprietes_cibles(cibles: MontantsCibles) -> dict[str, float]:
 
 @dataclass(frozen=True, slots=True)
 class Cible:
-    """Ce que la transaction doit porter : ses propriétés de montant, et ses lignes (§15.41)."""
+    """Ce que la transaction doit porter : ses propriétés — les montants, et les dates qu'un
+    geste écrit avec eux (PHA-09), au format `AAAA-MM-JJ` —, et ses lignes (§15.41)."""
 
-    proprietes: dict[str, float]
+    proprietes: dict[str, float | str]
     lignes: list[lignes_hubspot.LigneCible]
 
 
@@ -243,13 +249,17 @@ def cible(
     regles: Mapping[str, RegleFrais],
     *,
     fixes: Mapping[str, float] | None = None,
+    dates: Mapping[str, str] | None = None,
 ) -> Cible:
     """Le calcul unique (`montants_cibles`), en propriétés et en lignes : une ligne par phase
     vendue et une par frais connu, d'un montant égal à sa propriété — le montant total est
-    alors leur somme."""
-    montants = montants_cibles(modele, regles, fixes=fixes)
+    alors leur somme. `dates` : les propriétés de date écrites avec les montants (`ecrire`)."""
+    return _cible(modele, montants_cibles(modele, regles, fixes=fixes), dates)
+
+
+def _cible(modele: EtudeJsonV6, montants: MontantsCibles, dates: Mapping[str, str] | None) -> Cible:
     return Cible(
-        proprietes=proprietes_cibles(montants),
+        proprietes={**proprietes_cibles(montants), **(dates or {})},
         lignes=lignes_hubspot.cibles(modele, montants.frais),
     )
 
@@ -260,16 +270,17 @@ def _plan(cible_: Cible, modele: EtudeJsonV6) -> lignes_hubspot.PlanLignes:
     return lignes_hubspot.planifier(cible_.lignes, [ligne.model_dump() for ligne in modele.lignes])
 
 
-def ecart(cibles: Mapping[str, float], transaction: Mapping[str, Any]) -> dict[str, float]:
+def ecart(
+    cibles: Mapping[str, float | str], transaction: Mapping[str, Any]
+) -> dict[str, float | str]:
     """Ce qui change dans HubSpot : les propriétés de `cibles` que `transaction` ne porte pas
-    déjà, au centime — absentes comprises. La seule réponse à cette question : l'écriture
-    n'envoie qu'elles, et les textes qui annoncent l'écriture ne citent qu'elles."""
+    déjà — un montant au centime, une date au jour (`PROPRIETES_ECRITES`), absentes comprises.
+    La seule réponse à cette question : l'écriture n'envoie qu'elles, et les textes qui
+    annoncent l'écriture ne citent qu'elles."""
     return {
         nom: valeur
         for nom, valeur in cibles.items()
-        if not coherence_json.egal_au_centime(
-            coherence_json.montant_hubspot(transaction, nom), valeur
-        )
+        if not PROPRIETES_ECRITES[nom].egale(PROPRIETES_ECRITES[nom].lire(transaction, nom), valeur)
     }
 
 
@@ -280,17 +291,91 @@ def transaction_projetee(proprietes: Mapping[str, Any], cibles: MontantsCibles) 
     return {**proprietes, **{nom: _texte(v) for nom, v in proprietes_cibles(cibles).items()}}
 
 
-def _reflet(transaction: Transaction) -> dict[str, float | None]:
-    """Propriétés de la transaction connues du JSON : son bloc `transaction`, reflet de HubSpot
-    à la dernière synchronisation — montants et nombre de JEH. Un JSON écrit avant que le
-    bloc ne porte les JEH les a vides : ils sont alors annoncés, au pire à tort, jamais tus."""
+def reflet_transaction(modele: EtudeJsonV6) -> dict[str, float | str | None]:
+    """Propriétés de la transaction connues du JSON : ses blocs `transaction` et `dates`, reflet
+    de HubSpot à la dernière synchronisation — montants, nombre de JEH et dates. Un JSON écrit
+    avant que le bloc ne porte les JEH les a vides : ils sont alors annoncés, au pire à tort,
+    jamais tus."""
+    transaction = modele.transaction
     return {
         PROPRIETE_NB_JEH: transaction.nombre_de_jeh,
         **{
             propriete: getattr(transaction, champ)
             for champ, propriete in coherence_json.PROPRIETES_MONTANTS.items()
         },
+        **{
+            propriete: None if (jour := getattr(modele.dates, champ)) is None else jour.isoformat()
+            for champ, propriete in coherence_json.PROPRIETES_DATES.items()
+        },
     }
+
+
+# --- Propriétés écrites ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _Propriete:
+    """Une propriété de la transaction que l'écriture porte : son libellé, comment la lire dans
+    une transaction, la comparer à sa cible, l'écrire, et la dire en clair."""
+
+    libelle: str
+    lire: Callable[[Mapping[str, Any], str], Any]
+    egale: Callable[[Any, Any], bool]
+    texte: Callable[[Any], str]
+    former: Callable[[Any], str]
+
+
+def _montant(libelle: str, former: Callable[[Any], str] = montant_francais) -> _Propriete:
+    """Un montant (ou un nombre de JEH) : lu au centime, égal au centime, écrit en nombre."""
+    return _Propriete(
+        libelle, coherence_json.montant_hubspot, coherence_json.egal_au_centime, _texte, former
+    )
+
+
+def _date(libelle: str) -> _Propriete:
+    """Une date (PHA-09) : lue et écrite en `AAAA-MM-JJ`, égale au jour, dite en `JJ/MM/AAAA`."""
+    return _Propriete(
+        libelle,
+        coherence_json.date_hubspot,
+        lambda lue, cible_: lue == cible_,
+        str,
+        lambda valeur: date.fromisoformat(valeur).strftime("%d/%m/%Y"),
+    )
+
+
+#: Propriétés que l'écriture porte, dans l'ordre où un texte les cite : les montants (§15.39),
+#: puis les dates qu'une analyse écrit avec eux (PHA-09). Table unique : l'écart, l'écriture,
+#: son audit et les textes qui l'annoncent la lisent.
+PROPRIETES_ECRITES: Final[Mapping[str, _Propriete]] = MappingProxyType(
+    {
+        PROPRIETE_PRIX_TOTAL: _montant(libelles.PROPRIETES_HUBSPOT[PROPRIETE_PRIX_TOTAL]),
+        PROPRIETE_NB_JEH: _montant(
+            libelles.PROPRIETES_HUBSPOT[PROPRIETE_NB_JEH], lambda valeur: str(int(valeur))
+        ),
+        **{
+            coherence_json.PROPRIETES_MONTANTS[champ]: _montant(
+                libelles.PROPRIETES_HUBSPOT[coherence_json.PROPRIETES_MONTANTS[champ]]
+            )
+            for champ in coherence_json.FRAIS.values()
+        },
+        PROPRIETE_MONTANT: _montant("Montant total"),
+        **{
+            propriete: _date(libelles.PROPRIETES_HUBSPOT[propriete])
+            for propriete in coherence_json.PROPRIETES_DATES.values()
+        },
+    }
+)
+
+
+def libelle_propriete(nom: str) -> str:
+    """Le libellé d'une propriété écrite (« Montant total sans frais »)."""
+    return PROPRIETES_ECRITES[nom].libelle
+
+
+def rediger_valeur(nom: str, valeur: Any) -> str | None:
+    """La valeur d'une propriété écrite, en clair (« 12 000,00 € », « 31/03/2027 ») ; `None`
+    pour une valeur vide."""
+    return None if valeur is None else PROPRIETES_ECRITES[nom].former(valeur)
 
 
 # --- Rédaction ------------------------------------------------------------------------------
@@ -300,55 +385,64 @@ def _minuscule(libelle: str) -> str:
     return libelle[:1].lower() + libelle[1:]
 
 
-#: Propriété écrite → (libellé, mise en forme de la valeur), dans l'ordre où un texte les cite.
-_TERMES: Final[dict[str, tuple[str, Callable[[float], str]]]] = {
-    PROPRIETE_PRIX_TOTAL: (
-        _minuscule(libelles.PROPRIETES_HUBSPOT[PROPRIETE_PRIX_TOTAL]),
-        montant_francais,
-    ),
-    PROPRIETE_NB_JEH: (
-        _minuscule(libelles.PROPRIETES_HUBSPOT[PROPRIETE_NB_JEH]),
-        lambda valeur: str(int(valeur)),
-    ),
-    **{
-        coherence_json.PROPRIETES_MONTANTS[champ]: (
-            _minuscule(libelles.CHAMPS_JSON_ETUDE[f"transaction.{champ}"]),
-            montant_francais,
-        )
-        for champ in coherence_json.FRAIS.values()
-    },
-    PROPRIETE_MONTANT: ("montant total", montant_francais),
-}
-
-
-def rediger(ecrites: Mapping[str, float]) -> str | None:
+def rediger(ecrites: Mapping[str, float | str]) -> str | None:
     """Les propriétés écrites, en clair (« montant total sans frais 12 000,00 €, nombre de JEH
     30, … ») ; `None` s'il n'y en a aucune."""
     termes = [
-        f"{libelle} {former(ecrites[nom])}"
-        for nom, (libelle, former) in _TERMES.items()
+        f"{_minuscule(propriete.libelle)} {propriete.former(ecrites[nom])}"
+        for nom, propriete in PROPRIETES_ECRITES.items()
         if nom in ecrites
     ]
     return ", ".join(termes) or None
 
 
-def _annonce(modele: EtudeJsonV6, regles: Mapping[str, RegleFrais]) -> str | None:
-    """Ce qu'écrire la cible de `modele` changera dans HubSpot, en clair — propriétés, puis
-    lignes ; `None` si rien ne change. Lu sans appel à HubSpot, dans les reflets du JSON."""
-    cible_ = cible(modele, regles)
-    textes = [
-        rediger(ecart(cible_.proprietes, _reflet(modele.transaction))),
-        lignes_hubspot.rediger_plan(_plan(cible_, modele)),
-    ]
+@dataclass(frozen=True, slots=True)
+class Annonce:
+    """Ce qu'écrire la cible d'un modèle changera dans HubSpot, lu sans appel dans les reflets
+    du JSON (dernière synchronisation, NFR-10) : les montants calculés, le reflet lu, les
+    propriétés qui changent (`ecart`) et ce que deviendront les lignes."""
+
+    montants: MontantsCibles
+    reflet: dict[str, float | str | None]
+    changees: dict[str, float | str]
+    plan: lignes_hubspot.PlanLignes
+
+
+def annoncer(
+    modele: EtudeJsonV6,
+    regles: Mapping[str, RegleFrais],
+    *,
+    dates: Mapping[str, str] | None = None,
+) -> Annonce:
+    """L'`Annonce` de la cible de `modele` — `dates` comme pour `ecrire`. Calculée une fois,
+    elle sert les textes qui annoncent l'écriture et l'aperçu de ce qui change (PHA-09)."""
+    montants = montants_cibles(modele, regles)
+    cible_ = _cible(modele, montants, dates)
+    reflet = reflet_transaction(modele)
+    return Annonce(
+        montants=montants,
+        reflet=reflet,
+        changees=ecart(cible_.proprietes, reflet),
+        plan=_plan(cible_, modele),
+    )
+
+
+def _rediger_annonce(annonce: Annonce) -> str | None:
+    """Ce que l'écriture changera dans HubSpot, en clair — montants, puis lignes ; `None` si
+    rien ne change. Les dates n'y sont pas dites : l'aperçu les annonce une à une
+    (`differences_analyse.proprietes_hubspot`)."""
+    dates = coherence_json.PROPRIETES_DATES.values()
+    montants = {nom: valeur for nom, valeur in annonce.changees.items() if nom not in dates}
+    textes = [rediger(montants), lignes_hubspot.rediger_plan(annonce.plan)]
     return " ; ".join(texte for texte in textes if texte) or None
 
 
-def message_montants(modele: EtudeJsonV6, regles: Mapping[str, RegleFrais]) -> str | None:
-    """Ce que l'application d'un phasage, dont `modele` est le payload projeté, écrira dans
-    HubSpot — `None` si rien ne change. Les blocs `transaction` et `lignes` reflètent HubSpot
-    à la dernière synchronisation : des lignes que le phasage remplace y sont annoncées
-    supprimées (§15.41)."""
-    texte = _annonce(modele, regles)
+def message_montants(annonce: Annonce) -> str | None:
+    """Ce que l'application d'un phasage, dont l'`annonce` est celle du payload projeté,
+    écrira dans HubSpot — `None` si rien ne change. Les blocs `transaction` et `lignes`
+    reflètent HubSpot à la dernière synchronisation : des lignes que le phasage remplace y sont
+    annoncées supprimées (§15.41)."""
+    texte = _rediger_annonce(annonce)
     return None if texte is None else f"Écrit aussi dans HubSpot : {texte}."
 
 
@@ -390,7 +484,7 @@ def libelle_alignement(
         modele = etudes_json.modele_valide(ligne)
     except AppError:
         return None
-    texte = _annonce(modele, regles_etude(db, modele))
+    texte = _rediger_annonce(annoncer(modele, regles_etude(db, modele)))
     return None if texte is None else f"Écrire dans HubSpot : {texte}"
 
 
@@ -438,6 +532,7 @@ async def ecrire(
     regles: Mapping[str, RegleFrais] | None = None,
     lus: parametres.Lus = None,
     fixes: Mapping[str, float] | None = None,
+    dates: Mapping[str, str] | None = None,
     journaliser_sans_changement: bool = False,
     retard_admis: bool = False,
 ) -> Ecriture:
@@ -445,6 +540,11 @@ async def ecrire(
     (`regles_etude`, avec les réglages déjà lus `lus`), sauf `regles` que le geste fixe ; `fixes`
     comme pour `montants_cibles` —, valide le geste, puis resynchronise sur la transaction
     écrite — sans la relire — et relie les phases aux lignes créées.
+
+    `dates` : des propriétés de date de la transaction (`date_signature`, `date_de_fin`, au
+    format `AAAA-MM-JJ`) que le geste écrit **avec** les montants (PHA-09, §15.46) — l'analyse
+    d'une PC, d'une CE ou d'un BC qui les donne. Même envoi, même audit, même remise en état :
+    un refus de HubSpot défait les dates comme les montants. Seules celles qui changent partent.
 
     **`ecrire` possède la transaction de la base du geste.** Ce que l'appelant y a écrit avant
     (phasage appliqué, correction, règles des frais) est envoyé à la base (`flush`) avec les
@@ -472,7 +572,7 @@ async def ecrire(
     """
     if regles is None:
         regles = await run_in_threadpool(lambda: regles_etude(db, modele, lus=lus))
-    cible_ = cible(modele, regles, fixes=fixes)
+    cible_ = cible(modele, regles, fixes=fixes, dates=dates)
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     numero, deal_id = etude.numero, etude.hubspot_deal_id
 
@@ -583,8 +683,10 @@ async def _envoyer(
     lue = etudes.proprietes_transaction(objet)
     lignes_lues = lignes_hubspot.reflet(await client.lignes_transaction(deal_id))
     plan = lignes_hubspot.planifier(cible_.lignes, lignes_lues)
+    # Montants et dates dans le même envoi (PHA-09) : une date ne part que si HubSpot ne la
+    # porte pas déjà.
     changees = ecart(cible_.proprietes, lue)
-    textes = {nom: _texte(valeur) for nom, valeur in changees.items()}
+    textes = {nom: PROPRIETES_ECRITES[nom].texte(valeur) for nom, valeur in changees.items()}
 
     if not changees and plan.vide:
         if journaliser_sans_changement:
@@ -599,9 +701,7 @@ async def _envoyer(
     if changees:
         await journaliser(
             {
-                "hubspot_avant": {
-                    nom: coherence_json.montant_hubspot(lue, nom) for nom in changees
-                },
+                "hubspot_avant": {nom: PROPRIETES_ECRITES[nom].lire(lue, nom) for nom in changees},
                 "hubspot_apres": changees,
             }
         )

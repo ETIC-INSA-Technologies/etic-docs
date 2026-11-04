@@ -20,6 +20,9 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+from app.core import natures
+from app.core.constants import SOURCE_ANALYSE_PHASAGE
+
 #: Statuts de document (DATA-03), dans l'ordre du cycle de vie.
 STATUTS_DOCUMENT: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -324,6 +327,33 @@ CHAMPS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
         "utilisation": "utilisation prévue",
         "ressources": "ressources nécessaires",
         "format": "format de livraison",
+        "offerte": "offerte",
+        "optionnelle": "optionnelle",
+        "phase": "phase de rattachement",
+        "actif": "acompte demandé",
+        "pourcentage": "pourcentage d'acompte",
+    }
+)
+
+#: Blocs du JSON d'étude qu'une analyse écrit (PHA-09), tels que l'aperçu de ce qui change les
+#: nomme (`services/differences_analyse.py`).
+BLOCS_ANALYSE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "synthese": "Synthèse",
+        "phases": "Phases",
+        "livrables": "Livrables",
+        "elements_client": "Éléments à fournir par le client",
+        "acompte": "Acompte",
+        "type_client": "Type de client",
+    }
+)
+
+#: Sources d'une analyse (PHA-08) — `constants.SOURCES_ANALYSE` : le phasage technique, puis les
+#: natures analysables, sous leur libellé de nature.
+SOURCES_ANALYSE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        SOURCE_ANALYSE_PHASAGE: "Phasage technique",
+        **{code: natures.NATURES[code].libelle for code in natures.NATURES_ANALYSABLES},
     }
 )
 
@@ -337,11 +367,48 @@ ELEMENTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: Séparateur des segments d'un chemin traduit. L'admin coupe dessus pour regrouper les manques
-#: par phase ou par livrable (`frontend/src/lib/phasage.ts::grouperManques`).
+#: Séparateur des segments d'un chemin traduit.
 SEPARATEUR_CHAMP: Final[str] = " · "
 
-_SEGMENT: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z_]\w*)(?:\[(\d+)\])?$")
+_SEGMENT: Final[re.Pattern[str]] = re.compile(r"([A-Za-z_]\w*)(?:\[(\d+)\])?")
+
+
+def segments(chemin: str) -> list[tuple[str, int | None]]:
+    """Le chemin d'un manque, `liste[rang].champ`, découpé en segments `(nom, rang)` — seule
+    grammaire de ce chemin : `phases[0].intervenants[1]` donne `[("phases", 0),
+    ("intervenants", 1)]`, `synthese.objectifs` `[("synthese", None), ("objectifs", None)]`.
+
+    Les espaces autour d'un segment sont retirés et un segment vide ignoré. Un segment hors de
+    cette grammaire est rendu tel quel, sans rang : il ne désigne aucun champ connu, et
+    s'affiche plutôt que de se taire.
+
+    Ici et non à côté de `Manque` (`schemas/extraction_phasage.py`) : le noyau, qui le traduit
+    (`libelle_champ_phasage`), n'importe pas les schémas.
+    """
+    decoupe: list[tuple[str, int | None]] = []
+    for brut in chemin.split("."):
+        segment = brut.strip()
+        if not segment:
+            continue
+        trouve = _SEGMENT.fullmatch(segment)
+        if trouve is None:
+            decoupe.append((segment, None))
+        else:
+            decoupe.append((trouve[1], None if trouve[2] is None else int(trouve[2])))
+    return decoupe
+
+
+def _morceaux_phasage(chemin: str) -> list[str]:
+    """Les segments d'un chemin de manque traduits, le premier capitalisé."""
+    morceaux = [
+        CHAMPS_PHASAGE.get(nom, nom)
+        if rang is None
+        else f"{ELEMENTS_PHASAGE.get(nom, nom)} {rang + 1}"
+        for nom, rang in segments(chemin)
+    ]
+    if morceaux:
+        morceaux[0] = morceaux[0][:1].upper() + morceaux[0][1:]
+    return morceaux
 
 
 def libelle_champ_phasage(chemin: str) -> str:
@@ -351,21 +418,20 @@ def libelle_champ_phasage(chemin: str) -> str:
     Un segment inconnu est rendu tel quel plutôt que tu : un champ ajouté au schéma
     d'extraction doit apparaître imparfaitement, jamais disparaître de la liste des manques.
     """
-    morceaux = []
-    for segment in (brut.strip() for brut in chemin.split(".")):
-        if not segment:
-            continue
-        trouve = _SEGMENT.match(segment)
-        if trouve is None:
-            morceaux.append(segment)
-        elif trouve[2] is None:
-            morceaux.append(CHAMPS_PHASAGE.get(trouve[1], trouve[1]))
-        else:
-            morceaux.append(f"{ELEMENTS_PHASAGE.get(trouve[1], trouve[1])} {int(trouve[2]) + 1}")
-    if not morceaux:
-        return chemin
-    morceaux[0] = morceaux[0][:1].upper() + morceaux[0][1:]
-    return SEPARATEUR_CHAMP.join(morceaux)
+    return SEPARATEUR_CHAMP.join(_morceaux_phasage(chemin)) or chemin
+
+
+#: Séparateur entre l'élément et son champ dans la ligne « À compléter » (PHA-10).
+SEPARATEUR_ELEMENT: Final[str] = " — "
+
+
+def libelle_element_phasage(chemin: str) -> str:
+    """Chemin d'un manque tel que la liste « À compléter » le nomme (PHA-10) : l'élément, puis
+    son champ — `phases[1].nb_jeh` devient « Phase 2 — nombre de JEH », `phases` « Phases »."""
+    morceaux = _morceaux_phasage(chemin)
+    if len(morceaux) <= 1:
+        return morceaux[0] if morceaux else chemin
+    return f"{morceaux[0]}{SEPARATEUR_ELEMENT}{SEPARATEUR_CHAMP.join(morceaux[1:])}"
 
 
 #: Vocabulaire d'action du journal d'audit (`DATABASE.md` §4.7,

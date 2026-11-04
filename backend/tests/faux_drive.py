@@ -100,6 +100,9 @@ class FauxServiceDrive:
         #: Exception levée par la prochaine `files.copy` **après** qu'elle a créé la copie : un
         #: délai dépassé ou un `5xx` alors que Google a bien copié (`DriveClient.copier`).
         self.erreur_copie: BaseException | None = None
+        #: Documents natifs dont l'export dépasserait 10 Mo : `files.export` les refuse en
+        #: `403 exportSizeLimitExceeded`, comme la vraie API.
+        self.exports_trop_volumineux: set[str] = set()
         self._sequence = itertools.count(1)
 
     # -- API `googleapiclient` ------------------------------------------------------------
@@ -392,6 +395,10 @@ class _FauxFichiers:
             return _Requete(self._service, None, erreur=erreur_http(404))
         if not str(fichier["mimeType"]).startswith(PREFIXE_MIME_GOOGLE):
             return _Requete(self._service, None, erreur=erreur_http(403))
+        if fichier["id"] in self._service.exports_trop_volumineux:
+            # La vraie API refuse au-delà de 10 Mo, raison nommée dans le corps (PHA-08).
+            corps = b'{"error": {"errors": [{"reason": "exportSizeLimitExceeded"}]}}'
+            return _Requete(self._service, None, erreur=erreur_http(403, corps))
         texte = self._service.textes.get(fichier["id"], "")
         return _Requete(self._service, b"%PDF-1.7 " + texte.encode("utf-8"))
 
@@ -737,9 +744,9 @@ def requete_en_panne(service: FauxServiceDrive, status: int) -> _Requete:
     return _Requete(service, None, erreur=erreur_http(status))
 
 
-def erreur_http(status: int) -> BaseException:
+def erreur_http(status: int, contenu: bytes = b"") -> BaseException:
     """`HttpError` telle que `googleapiclient` la lève — pour exercer sa traduction."""
     import httplib2
     from googleapiclient.errors import HttpError
 
-    return HttpError(httplib2.Response({"status": status}), b"", uri="https://drive.test")
+    return HttpError(httplib2.Response({"status": status}), contenu, uri="https://drive.test")

@@ -191,7 +191,7 @@ export type AnalysePhasage = S["AnalyseOut"];
  *  côté (`etat_libelle`), rédigé par le serveur. */
 export type EtatAnalyse = AnalysePhasage["etat"];
 /** Champ que le document ne dit pas : `champ` est un chemin pointé dans le résultat
- *  (`phases[0].date_debut`), `champ_libelle` sa traduction rédigée par le serveur. */
+ *  (`phases[0].date_debut`), `element_libelle` sa traduction rédigée par le serveur. */
 export type ManquePhasage = S["ManqueOut"];
 /** Écart avec la transaction : code, libellé et les deux valeurs comparées
  *  (`etic_docs`, `hubspot`), rédigés par le serveur. */
@@ -205,6 +205,20 @@ export type ContexteEcriture = S["ContexteIn"];
 /** L'aperçu d'une analyse prête : le payload que l'application écrirait. Les intervenants
  *  n'y sont que des identifiants de contact, nommés depuis HubSpot à l'affichage. */
 export type ApercuPhasage = S["ApercuOut"];
+/** Ce que l'application d'une analyse changera : différences par bloc, propriétés HubSpot mises
+ *  à jour, avertissement sur le montant, tous rédigés par le serveur. */
+export type ChangementsPhasage = S["ChangementsOut"];
+export type DifferencesBloc = S["DifferencesBlocOut"];
+/** Une propriété de la transaction que l'application mettra à jour, valeurs rédigées. */
+export type ProprieteMiseAJour = S["ProprieteMiseAJourOut"];
+/** Un document de l'étude qui peut être la source d'une analyse (PC, CE ou BC). */
+export type DocumentAnalysable = S["DocumentAnalysableOut"];
+/** Résultat d'une analyse incomplète, trous compris : ce que l'éditeur pré-remplit. */
+export type ResultatAnalyse = S["ResultatAnalyseOut"];
+/** Corps du lancement d'une analyse depuis un document de l'étude. */
+export type LancementDocumentEcriture = S["LancementDocumentIn"];
+/** Nature d'une source d'analyse : phasage, ou PC, CE, BC. */
+export type NatureSource = AnalysePhasage["source"];
 /** De quoi saisir la répartition des JEH quand la transaction a plusieurs intervenants
  *  (PHA-05) : leurs identifiants de contact, et chaque phase avec sa répartition connue. */
 export type RepartitionPhasage = S["RepartitionOut"];

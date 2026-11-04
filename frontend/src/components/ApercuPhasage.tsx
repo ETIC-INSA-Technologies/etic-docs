@@ -1,7 +1,11 @@
 import { useIntervenants } from "../hooks/useEtudes";
 import { formaterEuros, formaterNombre } from "../lib/format";
 import { libelleContact } from "../lib/intervenants";
-import type { ApercuPhasage as Apercu, EtudeJsonPayload } from "../types/api";
+import type {
+  ApercuPhasage as Apercu,
+  EtudeJsonPayload,
+  ResultatAnalyse,
+} from "../types/api";
 import { Card, CardBody, CardHeader, Donnee } from "./Card";
 import { CarteElements, CarteSynthese, TableauPhases } from "./ContenuEtude";
 
@@ -25,6 +29,27 @@ export function ApercuPhasage({ apercu }: { apercu: Apercu }) {
       <CarteSynthese payload={payload} />
       <TableauPhases payload={payload} nomContact={nomContact} signalerSansIntervenant />
       <Totaux payload={payload} nomContact={nomContact} />
+      <CarteElements payload={payload} />
+    </div>
+  );
+}
+
+/**
+ * PHA-10 — l'aperçu d'une analyse INCOMPLÈTE : le JSON d'étude ne se calcule pas encore, il
+ * n'y a donc ni totaux ni payload, seulement le résultat que le document a donné, trous
+ * compris (un nombre de JEH ou des semaines manquants s'affichent « — »). La liste « À
+ * compléter » dit ce qu'il reste à saisir.
+ */
+export function ApercuResultat({ resultat }: { resultat: ResultatAnalyse }) {
+  const connus = useIntervenants();
+  const nomContact = (id: string) => libelleContact(id, connus.data?.items);
+  // Même forme que le payload que les blocs de l'étude savent lire, sans ce qui se calcule.
+  const payload = resultat as unknown as EtudeJsonPayload;
+
+  return (
+    <div className="space-y-4">
+      <CarteSynthese payload={payload} />
+      <TableauPhases payload={payload} nomContact={nomContact} />
       <CarteElements payload={payload} />
     </div>
   );

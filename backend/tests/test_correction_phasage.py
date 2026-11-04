@@ -52,7 +52,7 @@ def _deposer(client, entetes, etude):
         RACINE,
         headers=entetes,
         files={"fichier": ("phasage.pdf", PDF_PHASAGE, "application/pdf")},
-        data={"etude_id": etude.id},
+        data={"etude_id": etude.id, "nature": "phasage"},
     )
 
 

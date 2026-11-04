@@ -33,15 +33,24 @@ const CHEMIN_CONTEXTE = "/api/v1/phasage/depot/contexte";
 
 /** Lecture du contexte de l'étude, sans consommer le lien. Avant la route du dépôt : la
  *  simulation retient la première route dont le fragment figure dans l'URL. */
-function routeContexte(contexte: string | null): [string, () => Response] {
-  return [CHEMIN_CONTEXTE, () => reponseJson({ contexte })];
+function routeContexte(
+  contexte: string | null,
+  natures: readonly string[] = TOUTES_NATURES,
+): [string, () => Response] {
+  return [CHEMIN_CONTEXTE, () => reponseJson({ contexte, natures })];
 }
 
+const TOUTES_NATURES = ["phasage", "PC", "CE", "BC"];
+
 /** Serveur simulé du dépôt. `me` à `null` : aucune session, comme en vrai. */
-function simulerDepot(reponse: (init?: RequestInit) => Response, contexte: string | null = null) {
+function simulerDepot(
+  reponse: (init?: RequestInit) => Response,
+  contexte: string | null = null,
+  natures: readonly string[] = TOUTES_NATURES,
+) {
   const corps: FormData[] = [];
   const { appels } = simulerApi(null, [
-    routeContexte(contexte),
+    routeContexte(contexte, natures),
     [
       "/api/v1/phasage/depot",
       (_url, init) => {
@@ -54,10 +63,13 @@ function simulerDepot(reponse: (init?: RequestInit) => Response, contexte: strin
 }
 
 /** Le formulaire n'apparaît qu'une fois le contexte de l'étude lu. */
-async function choisirFichier(fichier: File) {
-  fireEvent.change(await screen.findByLabelText(/Phasage technique/), {
+async function choisirFichier(fichier: File, nature: string | null = "phasage") {
+  fireEvent.change(await screen.findByLabelText("Document"), {
     target: { files: [fichier] },
   });
+  if (nature !== null) {
+    fireEvent.change(screen.getByLabelText("Nature du document"), { target: { value: nature } });
+  }
 }
 
 function deposer() {
@@ -82,7 +94,7 @@ describe("page de dépôt du phasage", () => {
     await choisirFichier(pdf());
     deposer();
 
-    await screen.findByText("Phasage déposé, analyse lancée");
+    await screen.findByText("Document déposé, analyse lancée");
 
     // Le multipart porte exactement ce que le contrat attend : le jeton et le fichier.
     expect(corps).toHaveLength(1);
@@ -117,7 +129,7 @@ describe("page de dépôt du phasage", () => {
     expect(lecture?.methode).toBe("POST");
     deposer();
 
-    await screen.findByText("Phasage déposé, analyse lancée");
+    await screen.findByText("Document déposé, analyse lancée");
     expect((corps[0] as FormData).get("contexte")).toBe("La phase 2 est offerte.");
   });
 
@@ -131,7 +143,7 @@ describe("page de dépôt du phasage", () => {
     });
     deposer();
 
-    await screen.findByText("Phasage déposé, analyse lancée");
+    await screen.findByText("Document déposé, analyse lancée");
     expect((corps[0] as FormData).has("contexte")).toBe(false);
   });
 
@@ -150,7 +162,7 @@ describe("page de dépôt du phasage", () => {
     await screen.findByText("Lien expiré");
     expect(screen.getByText(/rouvrez le dépôt depuis la carte/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Réessayer/ })).toBeNull();
-    expect(screen.queryByLabelText(/Phasage technique/)).toBeNull();
+    expect(screen.queryByLabelText("Document")).toBeNull();
     expect(screen.queryByRole("button", { name: /Déposer/ })).toBeNull();
   });
 
@@ -166,7 +178,7 @@ describe("page de dépôt du phasage", () => {
     expect(screen.getByText("27 / 4000 caractères")).toBeTruthy();
     deposer();
 
-    await screen.findByText("Phasage déposé, analyse lancée");
+    await screen.findByText("Document déposé, analyse lancée");
     expect(corps).toHaveLength(1);
     expect((corps[0] as FormData).get("contexte")).toBe("La phase 3 est offerte.");
   });
@@ -296,7 +308,7 @@ describe("page de dépôt du phasage", () => {
 
     await choisirFichier(pdf());
     deposer();
-    await screen.findByText("Phasage déposé, analyse lancée");
+    await screen.findByText("Document déposé, analyse lancée");
     expect((corps[0] as FormData).get("jeton")).toBe(JETON);
   });
 
@@ -313,7 +325,7 @@ describe("page de dépôt du phasage", () => {
 
     await choisirFichier(pdf());
     deposer();
-    await screen.findByText("Phasage déposé, analyse lancée");
+    await screen.findByText("Document déposé, analyse lancée");
     expect((corps[0] as FormData).get("jeton")).toBe(JETON);
   });
 
@@ -338,5 +350,70 @@ describe("page de dépôt du phasage", () => {
     await waitFor(() => {
       expect(appels).toHaveLength(0);
     });
+  });
+});
+
+describe("nature du document déposé (PHA-08)", () => {
+  it("n'envoie rien tant qu'aucune nature n'est choisie, et n'en présélectionne aucune", async () => {
+    const { corps } = simulerDepot(() => reponseJson(ANALYSE));
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await choisirFichier(pdf(), null);
+    const nature = screen.getByLabelText<HTMLSelectElement>("Nature du document");
+    expect(nature.value).toBe("");
+    const bouton = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Déposer et lancer l'analyse",
+    });
+    expect(bouton.disabled).toBe(true);
+    deposer();
+    expect(corps).toHaveLength(0);
+
+    fireEvent.change(nature, { target: { value: "BC" } });
+    expect(bouton.disabled).toBe(false);
+  });
+
+  it("ne propose que les natures que l'étude admet, lues avec le contexte", async () => {
+    simulerDepot(() => reponseJson(ANALYSE), null, ["phasage", "PC", "CE"]);
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await choisirFichier(pdf(), null);
+    const options = Array.from(
+      screen.getByLabelText<HTMLSelectElement>("Nature du document").options,
+      (option) => option.value,
+    );
+
+    expect(options).toEqual(["", "phasage", "PC", "CE"]);
+  });
+
+  it("joint la nature choisie au dépôt", async () => {
+    const { corps } = simulerDepot(() => reponseJson(ANALYSE));
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await choisirFichier(pdf(), "PC");
+    deposer();
+
+    await screen.findByText("Document déposé, analyse lancée");
+    expect((corps[0] as FormData).get("nature")).toBe("PC");
+  });
+
+  it("dit qu'une nature refusée par le serveur a consommé le lien", async () => {
+    simulerDepot(() =>
+      reponseErreur("validation_error", 422, {
+        errors: [
+          {
+            loc: ["body", "nature"],
+            msg: "Un BC ne s'analyse pas sous une CE.",
+            type: "nature_non_admise",
+          },
+        ],
+      }),
+    );
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await choisirFichier(pdf(), "BC");
+    deposer();
+
+    await screen.findByText("Nature non admise");
+    expect(screen.getByText(/consommé par cette tentative/)).toBeTruthy();
   });
 });

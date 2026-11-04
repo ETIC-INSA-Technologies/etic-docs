@@ -52,14 +52,18 @@ function LigneFacultative({
 }
 
 /** Phase de rattachement d'un livrable : « Phase 2 », ou l'absence dite. */
-function phaseDuLivrable(livrable: LivrableApercu): string {
+export function phaseDuLivrable(
+  livrable: Pick<LivrableApercu, 'phase'>,
+): string {
   return livrable.phase === null
     ? 'Aucune phase de rattachement.'
     : `Phase ${livrable.phase}`;
 }
 
 /** Phases d'un élément à fournir par le client (GEN-16) : « Phases 1, 3 », ou l'absence dite. */
-function phasesDeLElement(element: ElementClientApercu): string {
+export function phasesDeLElement(
+  element: Pick<ElementClientApercu, 'phases'>,
+): string {
   if (element.phases.length === 0) {
     return 'Aucune phase de rattachement.';
   }
@@ -102,7 +106,9 @@ function BlocLivrable({
 }
 
 /** Semaines d'une phase, telles que le phasage les donne. */
-function semainesDePhase(phase: PhaseApercu): string | null {
+export function semainesDePhase(
+  phase: Pick<PhaseApercu, 'semaine_debut' | 'semaine_fin'>,
+): string | null {
   // Le JSON d'étude ne sert jamais une semaine sans l'autre.
   const debut = phase.semaine_debut;
   const fin = phase.semaine_fin;
@@ -113,7 +119,9 @@ function semainesDePhase(phase: PhaseApercu): string | null {
 }
 
 /** Dates d'une phase, calculées depuis la signature — une date seule, jamais une heure. */
-function periodeDePhase(phase: PhaseApercu): string | null {
+export function periodeDePhase(
+  phase: Pick<PhaseApercu, 'date_debut' | 'date_fin'>,
+): string | null {
   if (phase.date_debut && phase.date_fin) {
     return `${formaterDate(phase.date_debut)} → ${formaterDate(phase.date_fin)}`;
   }

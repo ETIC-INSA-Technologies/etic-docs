@@ -32,7 +32,6 @@ from app.schemas.etude_json import EtudeJsonV6, RegleFrais, ReglesFrais
 from app.schemas.frais import (
     FraisOut,
     LigneFraisOut,
-    MontantsHubSpotOut,
     RegleFraisOut,
     SaisieFraisIn,
 )
@@ -156,13 +155,6 @@ async def fixer(
     if ecriture.resynchronisation is not None:
         return ecriture.resynchronisation.modele
     return avec_regles or modele
-
-
-def montants_hubspot_out(db: Session, modele: EtudeJsonV6) -> MontantsHubSpotOut:
-    """Ce que l'application d'un phasage, dont `modele` est l'aperçu, changera dans HubSpot —
-    le calcul unique, sur ses règles effectives —, rédigé."""
-    regles = montants_hubspot.regles_etude(db, modele)
-    return MontantsHubSpotOut(message=montants_hubspot.message_montants(modele, regles))
 
 
 def frais_out(db: Session, modele: EtudeJsonV6) -> FraisOut:

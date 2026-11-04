@@ -374,7 +374,7 @@ def test_l_apercu_du_phasage_annonce_ce_qui_change_dans_hubspot() -> None:
     """Les frais en montant, inchangés, ne sont pas annoncés."""
     modele = _modele(TRANSACTION_CONCORDANTE, _phases(10, 20, 5))
 
-    message = montants_hubspot.message_montants(modele, EN_MONTANT)
+    message = montants_hubspot.message_montants(montants_hubspot.annoncer(modele, EN_MONTANT))
 
     assert _espaces(message) == (
         "Écrit aussi dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
@@ -387,7 +387,7 @@ def test_l_apercu_du_phasage_n_annonce_pas_des_jeh_inchanges() -> None:
     texte est exactement l'écart que l'écriture enverra."""
     modele = _modele(TRANSACTION_CONCORDANTE, _phases(10, 20, prix=420.0))
 
-    message = montants_hubspot.message_montants(modele, EN_MONTANT)
+    message = montants_hubspot.message_montants(montants_hubspot.annoncer(modele, EN_MONTANT))
 
     assert _espaces(message) == (
         "Écrit aussi dans HubSpot : montant total sans frais 12 600,00 €, "
@@ -652,6 +652,57 @@ async def _envoyer(
         contexte={},
     )
     return ecrite, journal
+
+
+async def _envoyer_dates(
+    client: _HubSpotFactice, dates: dict[str, str], *, valider: Any = None
+) -> Any:
+    """`_envoyer` d'une cible sans montant ni ligne, avec des dates (PHA-09)."""
+
+    async def journaliser(_ecrit: Any) -> None:
+        return None
+
+    async def valider_() -> None:
+        client.appels.append("valider")
+        if valider is not None:
+            raise valider
+
+    return await montants_hubspot._envoyer(
+        client,  # type: ignore[arg-type]
+        "D1",
+        montants_hubspot.Cible(proprietes=dict(dates), lignes=[]),
+        journaliser=journaliser,
+        valider=valider_,
+        journaliser_sans_changement=False,
+        contexte={},
+    )
+
+
+async def test_pha09_les_dates_partent_avec_les_montants_et_sont_defaites_avec_eux() -> None:
+    """PHA-09 : la date de fin que le document écrit part dans l'écriture des montants ; la
+    base qui refuse ensuite le geste fait défaire HubSpot — la date y reprend sa valeur."""
+    client = _HubSpotFactice()
+    client.proprietes = {"date_de_fin": "2027-02-28", "date_signature": "2026-11-02"}
+
+    with pytest.raises(montants_hubspot._Interrompue):
+        await _envoyer_dates(
+            client,
+            {"date_de_fin": "2027-03-31", "date_signature": "2026-11-02"},
+            valider=RuntimeError("base indisponible"),
+        )
+
+    assert client.appels == ["transaction", "valider", "transaction"]
+    assert client.proprietes["date_de_fin"] == "2027-02-28"
+
+
+async def test_pha09_une_date_que_hubspot_porte_deja_ne_part_pas() -> None:
+    client = _HubSpotFactice()
+    client.proprietes = {"date_de_fin": "2027-03-31"}
+
+    ecrite = await _envoyer_dates(client, {"date_de_fin": "2027-03-31"})
+
+    assert ecrite is None
+    assert client.appels == ["valider"]
 
 
 async def test_l_audit_part_avant_la_premiere_ecriture(monkeypatch) -> None:

@@ -19,6 +19,7 @@ import type {
   CorrectionsEcriture,
   EtatPhasage,
   JetonDepotEcriture,
+  LancementDocumentEcriture,
   RepartitionEcriture,
 } from "../types/api";
 import { api } from "./client";
@@ -76,6 +77,18 @@ export function lireContexteDepot(jeton: string, signal?: AbortSignal) {
  */
 export function deposerDepuisAdmin(formulaire: FormData) {
   return api.post<AnalysePhasage>("/api/v1/phasage", undefined, { bodyBrut: formulaire });
+}
+
+/**
+ * `POST /api/v1/phasage/{etude_id}/document` — lance l'analyse d'un document de l'étude (PC, CE
+ * ou BC), choisi dans `documents_analysables` : aucun fichier n'est déposé. `contexte` remplace
+ * celui de l'étude, et son absence l'efface ; `reprise` remplace une analyse ouverte.
+ */
+export function lancerDepuisDocument(etudeId: string, corps: LancementDocumentEcriture) {
+  return api.post<AnalysePhasage>(
+    `/api/v1/phasage/${encodeURIComponent(etudeId)}/document`,
+    corps,
+  );
 }
 
 /** `GET /api/v1/phasage/{etude_id}` — état courant, manques, écarts et, dans le

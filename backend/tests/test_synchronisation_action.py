@@ -369,7 +369,7 @@ def _deposer_phasage(client, entetes_manage, etude, ia_factice, extraction=None)
         "/api/v1/phasage",
         headers=entetes_manage,
         files={"fichier": ("phasage.pdf", PDF_PHASAGE, "application/pdf")},
-        data={"etude_id": etude.id},
+        data={"etude_id": etude.id, "nature": "phasage"},
     )
 
 

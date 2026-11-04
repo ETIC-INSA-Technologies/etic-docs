@@ -31,6 +31,7 @@ from app.core.constants import (
     FAMILLE_COMMERCIAL,
     FAMILLE_CONTRACTUEL,
     FAMILLE_INTERVENANT,
+    TYPES_AVEC_PHASAGE,
     TYPES_CONTRAT,
 )
 
@@ -119,6 +120,9 @@ class DefinitionNature:
     #: Le document porte le **numéro de son intervenant** (§15.29) : le RM, dont le premier fixe
     #: ce numéro, cité par sa référence (`RM2`) et par son nom de fichier.
     numero_intervenant: bool = False
+    #: Un document de cette nature peut être la source d'une analyse (PHA-08, §15.43) : la PC,
+    #: la CE et le BC, sous les contrats où ils se génèrent (`source_analyse_admise`).
+    source_analyse: bool = False
 
 
 #: Phases, livrables et éléments à fournir par le client : ce que corrige la génération d'une
@@ -137,6 +141,7 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         _CLIENT,
         demande_acompte=True,
         corrections=_PHASES_ET_LIVRABLES,
+        source_analyse=True,
     ),
     DefinitionNature(
         "NDA",
@@ -152,6 +157,7 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         accepte_avenants=True,
         demande_acompte=True,
         corrections=_PHASES_ET_LIVRABLES,
+        source_analyse=True,
     ),
     DefinitionNature(
         "CC",
@@ -168,6 +174,7 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         accepte_avenants=True,
         demande_acompte=True,
         corrections=_PHASES_ET_LIVRABLES,
+        source_analyse=True,
     ),
     DefinitionNature(
         "CEAV",
@@ -324,6 +331,27 @@ def contrats_admis(nature: str | None) -> tuple[str, ...]:
         if origine in TYPES_CONTRAT:
             return (origine,)
     return TYPES_CONTRAT
+
+
+#: Codes des natures dont un document peut être la source d'une analyse (PHA-08) — miroir de
+#: `constants.SOURCES_ANALYSE`, hors le phasage technique, qui n'est pas un document d'étude.
+NATURES_ANALYSABLES: Final[tuple[str, ...]] = tuple(
+    code for code, definie in NATURES.items() if definie.source_analyse
+)
+
+
+def source_analyse_admise(nature: str | None, type_contrat: str) -> bool:
+    """Vrai si un document de cette nature peut être la source d'une analyse d'une étude de ce
+    type de contrat (PHA-08) : la CE sous une étude CE, le BC sous une étude BC, la PC sous
+    l'une ou l'autre — les contrats où elle se génère (`contrats_admis`) qui ont un phasage
+    (`constants.TYPES_AVEC_PHASAGE`). Un type libre n'en est jamais une."""
+    definie = definition(nature)
+    return (
+        definie is not None
+        and definie.source_analyse
+        and type_contrat in TYPES_AVEC_PHASAGE
+        and type_contrat in contrats_admis(nature)
+    )
 
 
 def porte_numero_intervenant(nature: str | None) -> bool:

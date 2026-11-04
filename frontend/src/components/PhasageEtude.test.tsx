@@ -41,13 +41,18 @@ import {
 import type {
   AnalysePhasage,
   ApercuPhasage,
+  ChangementsPhasage,
+  DocumentAnalysable,
   EcartPhasage,
   EtatPhasage,
+  ManquePhasage,
   RepartitionPhasage,
+  ResultatAnalyse,
 } from "../types/api";
 
 /** Aperçu complet : c'est le payload que l'application écrirait. */
 const APERCU = {
+  changements: null,
   json_etude: {
     ...JSON_ETUDE.payload,
     synthese: { description: "Refonte du site vitrine", objectifs: "Doubler le trafic", limites: null },
@@ -90,6 +95,120 @@ const APERCU = {
     },
   },
 } satisfies ApercuPhasage;
+
+/** La convention d'étude, un document de l'étude que l'analyse peut lire. */
+const DOCUMENT_CE = {
+  id: 31,
+  nature: "CE",
+  nature_libelle: "Convention d'étude",
+  nom_fichier: "CE - Refonte du site",
+  lien_drive: "https://docs.google.com/presentation/d/ce-31",
+  statut: "brouillon",
+  statut_libelle: "Généré",
+  created_at: "2026-09-02T09:00:00Z",
+} satisfies DocumentAnalysable;
+
+/** Ce que le document a donné d'une analyse incomplète : la phase 2 n'a pas de JEH. */
+const RESULTAT_INCOMPLET = {
+  synthese: { description: "Refonte du site vitrine", objectifs: null, limites: null },
+  phases: [
+    {
+      numero: 1,
+      titre: "Cadrage",
+      description: null,
+      nb_jeh: 4,
+      prix_jeh: null,
+      semaine_debut: 1,
+      semaine_fin: 2,
+      date_debut: null,
+      date_fin: null,
+      offerte: false,
+      optionnelle: false,
+    },
+    {
+      numero: 2,
+      titre: "Développement",
+      description: "Le site",
+      nb_jeh: null,
+      prix_jeh: null,
+      semaine_debut: 3,
+      semaine_fin: 6,
+      date_debut: null,
+      date_fin: null,
+      offerte: false,
+      optionnelle: false,
+    },
+  ],
+  livrables: [],
+  elements_client: [],
+} satisfies ResultatAnalyse;
+
+const MANQUE_JEH_PHASE_2 = {
+  champ: "phases[1].nb_jeh",
+  element_libelle: "Phase 2 — nombre de JEH",
+  raison: "Le document n'indique pas le nombre de JEH de cette phase.",
+  bloquant: true,
+  cible: { type: "phase", rang: 1 },
+} satisfies ManquePhasage;
+
+const MANQUE_DESCRIPTION_PHASE_1 = {
+  champ: "phases[0].description",
+  element_libelle: "Phase 1 — description",
+  raison: "Aucune description pour cette phase.",
+  bloquant: false,
+  cible: { type: "phase", rang: 0 },
+} satisfies ManquePhasage;
+
+const MANQUE_OBJECTIFS = {
+  champ: "synthese.objectifs",
+  element_libelle: "Synthèse — objectifs",
+  raison: "Le document n'énonce pas d'objectifs.",
+  bloquant: false,
+  cible: { type: "synthese", rang: null },
+} satisfies ManquePhasage;
+
+/** Ce que l'application changera : une phase ajoutée, une modifiée, un livrable retiré, deux
+ *  phases inchangées, des montants à écrire dans HubSpot et un montant imprimé qui diffère. */
+const CHANGEMENTS = {
+  differences: [
+    {
+      bloc: "phases",
+      libelle: "Phases",
+      ajoutes: [
+        { libelle: "Phase 3 — Recette", champs: [{ champ: "nb_jeh", libelle: "JEH", avant: null, apres: "2" }] },
+      ],
+      modifies: [
+        {
+          libelle: "Phase 1 — Cadrage",
+          champs: [{ champ: "prix_jeh", libelle: "Prix du JEH", avant: "400,00 €", apres: "450,00 €" }],
+        },
+      ],
+      retires: [],
+      inchanges: 2,
+    },
+    {
+      bloc: "livrables",
+      libelle: "Livrables",
+      ajoutes: [],
+      modifies: [],
+      retires: [
+        { libelle: "Ancien livrable", champs: [{ champ: "format", libelle: "Format", avant: null, apres: "PDF" }] },
+      ],
+      inchanges: 0,
+    },
+    { bloc: "synthese", libelle: "Synthèse", ajoutes: [], modifies: [], retires: [], inchanges: 0 },
+  ],
+  proprietes_hubspot: [
+    {
+      propriete: "montant_total_sans_frais",
+      libelle: "Montant total sans frais",
+      actuelle: null,
+      nouvelle: "2 250,00 €",
+    },
+    { propriete: "date_de_fin", libelle: "Date de fin", actuelle: "01/03/2027", nouvelle: "31/03/2027" },
+  ],
+  avertissement_montant: "Le document imprime 9 000 € ; le total calculé est de 2 250,00 €.",
+} satisfies ChangementsPhasage;
 
 /** Deux intervenants sur la transaction : la phase 1 est pré-remplie, la phase 2 est à saisir.
  *  Le contact 102 n'a pas de nom connu dans HubSpot. */
@@ -160,6 +279,7 @@ function simulerPhasage(etats: EtatPhasage[], echec?: { url: string; reponse: Re
   }
 
   const { appels } = simulerApi(MEMBRE_MANAGE, [
+    ["/api/v1/phasage/42/document", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/reverifier", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/completer", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/repartir", (url, init) => action(url, init)],
@@ -196,14 +316,126 @@ function pdf(nom = "phasage.pdf") {
   return new File(["%PDF-1.7 contenu"], nom, { type: "application/pdf" });
 }
 
+/** Choisit le fichier d'un dépôt et sa nature — obligatoire, sans valeur présélectionnée. */
+function choisirDocument(fichier: File, nature: string | null = "phasage") {
+  fireEvent.change(screen.getByLabelText(/Document \(PDF/), { target: { files: [fichier] } });
+  if (nature !== null) {
+    fireEvent.change(screen.getByLabelText("Nature du document"), { target: { value: nature } });
+  }
+}
+
 describe("phasage d'une étude", () => {
+  it("exige la nature du document : aucune n'est présélectionnée, l'envoi est refusé sans elle", async () => {
+    const { actions } = simulerPhasage([etat()]);
+    rendre();
+
+    await screen.findByText(/Aucune analyse n'a encore eu lieu/);
+    const nature = screen.getByLabelText<HTMLSelectElement>("Nature du document");
+    expect(nature.value).toBe("");
+    expect([...nature.options].map((option) => option.textContent)).toEqual([
+      "Choisir…",
+      "Phasage technique",
+      "Proposition commerciale",
+      "Convention d'étude",
+      "Bon de commande",
+    ]);
+
+    choisirDocument(pdf(), null);
+    const bouton = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Déposer et lancer l'analyse",
+    });
+    expect(bouton.disabled).toBe(true);
+    fireEvent.click(bouton);
+    expect(actions).toHaveLength(0);
+
+    fireEvent.change(nature, { target: { value: "BC" } });
+    expect(bouton.disabled).toBe(false);
+    fireEvent.click(bouton);
+    await waitFor(() => expect(actions).toHaveLength(1));
+    const corps = actions[0]?.corps as FormData;
+    expect(corps.get("nature")).toBe("BC");
+  });
+
+  it("lance l'analyse d'un document de l'étude, sans dépôt de fichier", async () => {
+    const { actions } = simulerPhasage([etat({ documents_analysables: [DOCUMENT_CE] })]);
+    rendre();
+
+    await screen.findByText("Analyser un document de l'étude");
+    expect(screen.getByText(/Convention d'étude · Généré/)).toBeTruthy();
+    fireEvent.change(screen.getAllByLabelText("Contexte de l'étude (facultatif)").at(-1)!, {
+      target: { value: "La phase 3 est offerte." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: `Analyser ${DOCUMENT_CE.nom_fichier}` }));
+
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/document");
+    // Un JSON, pas un multipart : aucun fichier ne part. Pas de reprise sans analyse ouverte.
+    expect(actions[0]?.corps).toEqual({
+      document_id: 31,
+      contexte: "La phase 3 est offerte.",
+      reprise: false,
+    });
+  });
+
+  it("confirme la reprise avant de remplacer une analyse ouverte par un document", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        depot_possible: false,
+        documents_analysables: [DOCUMENT_CE],
+        analyse: analyse({ etat: "prete", etat_libelle: "Prête à appliquer", apercu: APERCU }),
+      }),
+    ]);
+    rendre();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: `Analyser ${DOCUMENT_CE.nom_fichier}` }),
+    );
+    // Rien ne part avant la confirmation.
+    await screen.findByText(/remplace l'analyse en cours/);
+    expect(actions).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Oui, remplacer l'analyse" }));
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/document");
+    expect(actions[0]?.corps).toMatchObject({ document_id: 31, reprise: true });
+  });
+
+  it("dit le refus du serveur sur un document, avec son message", async () => {
+    simulerPhasage([etat({ documents_analysables: [DOCUMENT_CE] })], {
+      url: "/phasage/42/document",
+      reponse: reponseErreur("conflict", 409, { raison: "document_absent_du_drive" }),
+    });
+    rendre();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: `Analyser ${DOCUMENT_CE.nom_fichier}` }),
+    );
+    await screen.findByText("Refus : conflict.");
+  });
+
+  it("montre la source de l'analyse en cours", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          source: "CE",
+          source_libelle: "Convention d'étude",
+          document_id: 31,
+          etat: "en_cours",
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText(/Convention d'étude :/);
+  });
+
   it("invite à déposer quand l'étude n'a jamais eu d'analyse", async () => {
     const { actions } = simulerPhasage([etat()]);
     rendre();
 
     await screen.findByText(/Aucune analyse n'a encore eu lieu/);
 
-    fireEvent.change(screen.getByLabelText(/Phasage technique/), { target: { files: [pdf()] } });
+    choisirDocument(pdf());
     fireEvent.click(screen.getByRole("button", { name: "Déposer et lancer l'analyse" }));
 
     await waitFor(() => {
@@ -211,6 +443,7 @@ describe("phasage d'une étude", () => {
     });
     const corps = actions[0]?.corps as FormData;
     expect(corps.get("etude_id")).toBe("42");
+    expect(corps.get("nature")).toBe("phasage");
     expect((corps.get("fichier") as File).name).toBe("phasage.pdf");
     // Un premier dépôt n'est pas une reprise : l'envoyer en ferait une.
     expect(corps.get("reprise")).toBeNull();
@@ -223,7 +456,7 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText(/Aucune analyse n'a encore eu lieu/);
-    fireEvent.change(screen.getByLabelText(/Phasage technique/), { target: { files: [pdf()] } });
+    choisirDocument(pdf());
     fireEvent.change(screen.getByLabelText("Contexte de l'étude (facultatif)"), {
       target: { value: "  La phase 3 est offerte au client.\n" },
     });
@@ -241,7 +474,7 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText(/une convention cadre n'a pas de phases propres/);
-    expect(screen.queryByLabelText(/Phasage technique/)).toBeNull();
+    expect(screen.queryByLabelText(/Document \(PDF/)).toBeNull();
   });
 
   it("interroge l'état tant que l'analyse travaille, et s'arrête ensuite", async () => {
@@ -289,42 +522,155 @@ describe("phasage d'une étude", () => {
     expect(intervalleInterrogation(null, debut)).toBe(false);
   });
 
-  it("dit ce qui manque en langage métier, jamais par son chemin de champ", async () => {
+  it("dit ce qui manque en « À compléter » : bloquants d'abord, facultatifs repliés", async () => {
     simulerPhasage([
       etat({
         analyse: analyse({
           etat: "incomplete",
           etat_libelle: "Informations manquantes",
-          manques: [
-            {
-              champ: "phases[0].date_debut",
-              champ_libelle: "Phase 1 · date de début",
-              raison: "Aucune date n'est indiquée pour cette phase.",
-            },
-            {
-              champ: "phases[0].intervenants[1].nb_jeh",
-              champ_libelle: "Phase 1 · intervenant 2 · nombre de JEH",
-              raison: "Le document n'indique pas le nombre de JEH de cet intervenant.",
-            },
-            {
-              champ: "synthese.objectifs",
-              champ_libelle: "Synthèse · objectifs de l'étude",
-              raison: "Le document n'énonce pas d'objectifs.",
-            },
-          ],
+          resultat: RESULTAT_INCOMPLET,
+          manques: [MANQUE_JEH_PHASE_2, MANQUE_DESCRIPTION_PHASE_1, MANQUE_OBJECTIFS],
         }),
       }),
     ]);
     rendre();
 
-    await screen.findByText("3 informations manquantes");
-    expect(screen.getByText("Phase 1")).toBeTruthy();
-    expect(screen.getByText("date de début")).toBeTruthy();
-    expect(screen.getByText("intervenant 2 · nombre de JEH")).toBeTruthy();
-    expect(screen.getByText("Synthèse")).toBeTruthy();
-    expect(screen.getByText("objectifs de l'étude")).toBeTruthy();
-    // Le chemin brut ne sort jamais à l'écran.
-    expect(screen.queryByText(/phases\[0\]/)).toBeNull();
+    await screen.findByText("À compléter");
+    expect(screen.getByText("1 pour appliquer · 2 facultatifs")).toBeTruthy();
+    // Le bloquant est nommé par son élément ; le chemin brut ne sort jamais.
+    expect(screen.getByText("Phase 2 — nombre de JEH")).toBeTruthy();
+    expect(screen.queryByText(/phases\[/)).toBeNull();
+    // Les facultatifs sont repliés sous leur compte.
+    const replie = screen.getByText("Facultatifs (2)").closest("details");
+    expect(replie).toBeTruthy();
+    expect(replie?.open).toBe(false);
+    expect(replie?.textContent).toContain("Phase 1 — description");
+    expect(replie?.textContent).toContain("Synthèse — objectifs");
+  });
+
+  it("n'applique pas une analyse incomplète : le bouton reste désactivé", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "incomplete",
+          etat_libelle: "Informations manquantes",
+          resultat: RESULTAT_INCOMPLET,
+          manques: [MANQUE_JEH_PHASE_2],
+        }),
+      }),
+    ]);
+    rendre();
+
+    const bouton = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Confirmer et appliquer au JSON d'étude",
+    });
+    expect(bouton.disabled).toBe(true);
+    fireEvent.click(bouton);
+    expect(actions).toHaveLength(0);
+    // L'aperçu part du résultat : la phase sans JEH s'y lit.
+    expect(screen.getByText("Développement")).toBeTruthy();
+  });
+
+  it("ouvre la correction de la seule phase de la ligne, et l'envoie", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "incomplete",
+          etat_libelle: "Informations manquantes",
+          resultat: RESULTAT_INCOMPLET,
+          manques: [MANQUE_JEH_PHASE_2],
+        }),
+      }),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Compléter Phase 2 — nombre de JEH" }));
+
+    // Seule la phase 2 est ouverte : ni la phase 1, ni les livrables.
+    await screen.findByText("Phase 2", { selector: "p" });
+    expect(screen.queryByText("Phase 1", { selector: "p" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ajouter un livrable" })).toBeNull();
+    // Sans JEH, l'envoi est retenu.
+    const enregistrer = screen.getByRole<HTMLButtonElement>("button", { name: "Enregistrer" });
+    expect(enregistrer.disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("JEH"), { target: { value: "3" } });
+    expect(enregistrer.disabled).toBe(false);
+    fireEvent.click(enregistrer);
+
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/corriger");
+    const corps = actions[0]?.corps as { phases: { origine: number; nb_jeh: number | null }[] };
+    // La phase 1, non ouverte, repart telle quelle — son JEH connu — ; la phase 2 porte 3.
+    expect(corps.phases.map((phase) => [phase.origine, phase.nb_jeh])).toEqual([
+      [1, 4],
+      [2, 3],
+    ]);
+  });
+
+  it("montre une analyse prête avec ses facultatifs repliés, et reste applicable", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          apercu: APERCU,
+          manques: [MANQUE_OBJECTIFS],
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("À compléter");
+    expect(screen.getByText("Facultatifs (1)")).toBeTruthy();
+    const bouton = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Confirmer et appliquer au JSON d'étude",
+    });
+    expect(bouton.disabled).toBe(false);
+  });
+
+  it("présente l'aperçu dans l'ordre : à compléter, ce qui change, HubSpot, avertissement", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          apercu: { ...APERCU, changements: CHANGEMENTS },
+          manques: [MANQUE_OBJECTIFS],
+        }),
+      }),
+    ]);
+    rendre();
+
+    const titres = (
+      await screen.findAllByRole("heading", { level: 2 })
+    ).map((titre) => titre.textContent);
+    const ordre = ["À compléter", "Ce qui change", "Mis à jour dans HubSpot"].map((titre) =>
+      titres.indexOf(titre),
+    );
+    expect(ordre.every((rang) => rang >= 0)).toBe(true);
+    expect([...ordre].sort((a, b) => a - b)).toEqual(ordre);
+
+    // Ce qui change : ajout, modification (ancienne → nouvelle), retrait, inchangés repliés.
+    expect(screen.getByText("Phase 3 — Recette")).toBeTruthy();
+    expect(screen.getByText("Ajout")).toBeTruthy();
+    expect(screen.getByText("Modification")).toBeTruthy();
+    expect(screen.getByText("Retrait")).toBeTruthy();
+    expect(screen.getByText("2 250,00 €")).toBeTruthy();
+    expect(screen.getByText("Phases : 2 inchangés")).toBeTruthy();
+
+    // Mis à jour dans HubSpot : une ligne par propriété, avec son « ! » jaune.
+    expect(screen.getByText("Montant total sans frais")).toBeTruthy();
+    expect(screen.getByText(/vide →/)).toBeTruthy();
+    expect(screen.getAllByText("!")).toHaveLength(CHANGEMENTS.proprietes_hubspot.length);
+
+    // L'avertissement sur le montant n'empêche rien.
+    expect(screen.getByText(/Le document imprime 9 000 €/)).toBeTruthy();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: "Confirmer et appliquer au JSON d'étude",
+      }).disabled,
+    ).toBe(false);
   });
 
   it("ne met côte à côte que deux valeurs comparables, et dit quoi faire de chaque écart", async () => {
@@ -426,9 +772,7 @@ describe("phasage d'une étude", () => {
     expect(actions[1]?.corps).toEqual({ contexte: "La phase 2 court du 3 au 28 mars." });
 
     // 3 — reprendre de zéro : un nouveau PDF, et l'analyse ouverte est abandonnée.
-    fireEvent.change(screen.getByLabelText(/Phasage technique/), {
-      target: { files: [pdf("phasage-corrige.pdf")] },
-    });
+    choisirDocument(pdf("phasage-corrige.pdf"));
     fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
     fireEvent.click(await screen.findByRole("button", { name: "Oui, abandonner" }));
     await waitFor(() => expect(actions).toHaveLength(3));
@@ -563,13 +907,7 @@ describe("phasage d'une étude", () => {
         analyse: analyse({
           etat: "incomplete",
           etat_libelle: "Informations manquantes",
-          manques: [
-            {
-              champ: "phases[0].nb_jeh",
-              champ_libelle: "Phase 1 · nombre de JEH",
-              raison: "Pas de JEH indiqué.",
-            },
-          ],
+          manques: [MANQUE_JEH_PHASE_2],
         }),
       }),
     ]);
@@ -972,9 +1310,7 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("Sortir de l'attente");
-    fireEvent.change(screen.getByLabelText(/Phasage technique/), {
-      target: { files: [pdf("phasage-corrige.pdf")] },
-    });
+    choisirDocument(pdf("phasage-corrige.pdf"));
     fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
     // Premier temps, une fois le PDF contrôlé : la question, aucun appel.
     expect(
@@ -1001,6 +1337,7 @@ describe("phasage d'une étude", () => {
           etat: "prete",
           etat_libelle: "Prête à appliquer",
           apercu: {
+            ...APERCU,
             json_etude: {
               ...APERCU.json_etude,
               phases: [

@@ -34,8 +34,17 @@ from app.schemas.carte import (
     analyse_carte_out,
     apercu_carte_out,
 )
-from app.schemas.phasage import AnalyseOut, EtatPhasageOut, analyse_out, apercu_out
-from app.services import analyse_phasage, etudes, frais
+from app.schemas.frais import MontantsHubSpotOut
+from app.schemas.phasage import (
+    AnalyseOut,
+    DocumentAnalysableOut,
+    EtatPhasageOut,
+    analyse_out,
+    apercu_out,
+    changements_out,
+    document_analysable_out,
+)
+from app.services import analyse_phasage, etudes
 
 
 class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
@@ -46,24 +55,28 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
     def __init__(
         self,
         analyse: Callable[[AnalysePhasage, Any], AnalyseT],
-        apercu: Callable[[Any], Any],
-        etat: Callable[[AnalyseT | None, bool, bool], EtatT],
+        apercu: Callable[..., Any],
+        etat: Callable[[AnalyseT | None, bool, bool, list[DocumentAnalysableOut]], EtatT],
     ) -> None:
         self.analyse, self.apercu, self.etat = analyse, apercu, etat
 
-    def apercu_servi(self, db: Session, modele: Any) -> Any:
-        """Aperçu du payload projeté ; `db` ne sert qu'à la carte (`_SurfaceCarte`)."""
-        return self.apercu(modele)
+    def apercu_servi(self, modele: Any, changements: analyse_phasage.Changements) -> Any:
+        """Aperçu du payload projeté et ses changements."""
+        return self.apercu(modele, changements_out(changements))
 
     def analyse_servie(self, db: Session, ligne: AnalysePhasage) -> AnalyseT:
-        """Sortie d'une ligne, aperçu compris si elle est `prete` (PHA-06).
+        """Sortie d'une ligne, aperçu compris si elle est `prete` (PHA-06), avec ce que son
+        application changera (PHA-09) — calculé une fois, sur ce que l'aperçu a lu.
 
         L'aperçu n'est construit que dans cet état : ailleurs, il n'y a rien à appliquer, et
         une analyse `en_attente` dont on afficherait l'aperçu laisserait croire qu'elle est
         applicable.
         """
-        modele = None if ligne.etat != ETAT_ANALYSE_PRETE else analyse_phasage.apercu(db, ligne)
-        return self.analyse(ligne, None if modele is None else self.apercu_servi(db, modele))
+        apercu = None if ligne.etat != ETAT_ANALYSE_PRETE else analyse_phasage.apercu(db, ligne)
+        if apercu is None:
+            return self.analyse(ligne, None)
+        changements = analyse_phasage.changements(apercu)
+        return self.analyse(ligne, self.apercu_servi(apercu.modele, changements))
 
     def etat_servi(self, db: Session, etude_id: int) -> EtatT:
         """État du phasage d'une étude — `analyse: null` si elle n'en a jamais eu (PHA-03).
@@ -76,37 +89,59 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
         etude = etudes.obtenir(db, etude_id)
         analyse_phasage.echouer_si_interrompue(db, etude_id)
         ligne = analyse_phasage.de_l_etude(db, etude_id)
+        attendu = analyse_phasage.attend_un_phasage(etude)
         return self.etat(
             None if ligne is None else self.analyse_servie(db, ligne),
             ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS,
-            analyse_phasage.attend_un_phasage(etude),
+            attendu,
+            [
+                document_analysable_out(document)
+                for document in analyse_phasage.documents_analysables(db, etude)
+            ]
+            if attendu
+            else [],
         )
 
 
 def _etat_admin(
-    analyse: AnalyseOut | None, depot_possible: bool, phasage_attendu: bool
+    analyse: AnalyseOut | None,
+    depot_possible: bool,
+    phasage_attendu: bool,
+    documents: list[DocumentAnalysableOut],
 ) -> EtatPhasageOut:
     return EtatPhasageOut(
-        analyse=analyse, depot_possible=depot_possible, phasage_attendu=phasage_attendu
+        analyse=analyse,
+        depot_possible=depot_possible,
+        phasage_attendu=phasage_attendu,
+        documents_analysables=documents,
     )
 
 
 def _etat_carte(
-    analyse: AnalyseCarteOut | None, depot_possible: bool, phasage_attendu: bool
+    analyse: AnalyseCarteOut | None,
+    depot_possible: bool,
+    phasage_attendu: bool,
+    documents: list[DocumentAnalysableOut],
 ) -> EtatPhasageCarteOut:
     """`phasage_attendu` est écarté : la carte le tient du contexte (`/carte/contexte`)."""
-    return EtatPhasageCarteOut(analyse=analyse, depot_possible=depot_possible)
+    return EtatPhasageCarteOut(
+        analyse=analyse, depot_possible=depot_possible, documents_analysables=documents
+    )
 
 
 class _SurfaceCarte(_Surface[AnalyseCarteOut, EtatPhasageCarteOut]):
     """La carte : même état, aperçu restreint aux blocs de provenance phasage (HUB-07), et les
     montants que l'application écrira."""
 
-    def apercu_servi(self, db: Session, modele: Any) -> Any:
+    def apercu_servi(self, modele: Any, changements: analyse_phasage.Changements) -> Any:
         """Aperçu de la carte, et les montants que l'application écrira dans HubSpot (§15.39) :
         calculés sur le payload projeté — son bloc `transaction` reflète HubSpot à la dernière
-        synchronisation —, sans appel externe."""
-        return apercu_carte_out(modele, frais.montants_hubspot_out(db, modele))
+        synchronisation —, sans appel externe, avec ses changements."""
+        return apercu_carte_out(
+            modele,
+            MontantsHubSpotOut(message=changements.message_montants),
+            changements_out(changements),
+        )
 
 
 _ADMIN: _Surface[AnalyseOut, EtatPhasageOut] = _Surface(analyse_out, apercu_out, _etat_admin)

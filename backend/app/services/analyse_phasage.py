@@ -43,7 +43,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from contextlib import suppress
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -51,11 +52,11 @@ from time import perf_counter
 from typing import Any, Final
 
 from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core import chronometrage, libelles
+from app.core import chronometrage, libelles, natures
 from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
     ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
@@ -67,6 +68,9 @@ from app.core.constants import (
     ETAT_ANALYSE_INCOMPLETE,
     ETAT_ANALYSE_PRETE,
     ETATS_ANALYSE_OUVERTS,
+    ORIGINE_DOCUMENT_GENERE,
+    SOURCE_ANALYSE_PHASAGE,
+    SOURCES_ANALYSE,
     TYPES_AVEC_PHASAGE,
 )
 from app.core.db import SessionLocal, conflit_si_doublon
@@ -80,7 +84,14 @@ from app.core.errors import (
 )
 from app.core.horloge import en_utc, maintenant
 from app.integrations.base import IntegrationError
-from app.integrations.drive import DriveClient, client_drive_partage
+from app.integrations.drive import (
+    CODE_EXPORT_TROP_VOLUMINEUX,
+    MIME_DOCUMENT,
+    MIME_PDF,
+    MIME_PRESENTATION,
+    DriveClient,
+    client_drive_partage,
+)
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
 from app.integrations.ia.base import (
     ECHEANCE_ANALYSE_SECONDES,
@@ -93,22 +104,25 @@ from app.integrations.ia.base import (
     ReponseRejeteeError,
     ResultatAnalyse,
 )
-from app.models import AnalysePhasage, Etude
+from app.models import AnalysePhasage, Document, Etude, EtudeJson, TypeDocument
 from app.schemas.corrections import CorrectionsIn, PhaseCorrigeeIn
-from app.schemas.etude_json import IntervenantPhase
-from app.schemas.extraction_phasage import ExtractionPhasage
+from app.schemas.etude_json import EtudeJsonV6, IntervenantPhase, RegleFrais
+from app.schemas.extraction_phasage import ExtractionPhasage, FicheEtude
 from app.services import (
     audit,
     coherence_json,
+    differences_analyse,
     documents,
     etudes,
     etudes_json,
     montants_hubspot,
+    nommage,
     parametres,
     phasage_resultat,
     prompts_ia,
     synchronisation_action,
 )
+from app.services.generation.export_pdf import RAISON_DOCUMENT_ABSENT_DU_DRIVE
 
 logger = logging.getLogger(__name__)
 
@@ -317,7 +331,21 @@ def resultat_valide(ligne: AnalysePhasage) -> ExtractionPhasage | None:
 # --- Aperçu (PHA-06) ---------------------------------------------------------------------
 
 
-def apercu(db: Session, ligne: AnalysePhasage) -> Any | None:
+@dataclass(frozen=True, slots=True)
+class Apercu:
+    """L'aperçu d'une analyse `prete` (PHA-06) et ce qu'il a lu pour se construire, que les
+    changements qu'il annonce reprennent sans relire (`changements`)."""
+
+    #: Le JSON d'étude tel qu'il serait persisté.
+    modele: EtudeJsonV6
+    extraction: ExtractionPhasage
+    #: La ligne du JSON en vigueur, lue par la projection.
+    actuelle: EtudeJson | None
+    #: Règles effectives des frais du payload projeté (`montants_hubspot.regles_etude`).
+    regles: dict[str, RegleFrais]
+
+
+def apercu(db: Session, ligne: AnalysePhasage) -> Apercu | None:
     """Aperçu d'une analyse `prete` — ou `None` si son résultat ne s'applique pas (PHA-06).
 
     C'est le JSON d'étude tel qu'il serait persisté, champs calculés compris (MET-06) : l'écran
@@ -332,17 +360,64 @@ def apercu(db: Session, ligne: AnalysePhasage) -> Any | None:
     recomplète avant d'écrire.
     """
     extraction = resultat_valide(ligne)
-    if extraction is None or phasage_resultat.manques(extraction):
+    if extraction is None or phasage_resultat.manques_bloquants(extraction):
         return None
     complement = complement_conserve(ligne)
     if complement is None or complement.repartition is None:
         return None
 
     blocs = phasage_resultat.blocs_phasage(extraction, complement)
-    _, _, ecriture = etudes_json.projeter_phasage(
+    projection = etudes_json.projeter_phasage(
         db, etude_id=ligne.etude_id, blocs=blocs, phasage=_bloc_phasage(ligne)
     )
-    return ecriture.modele
+    modele = projection.ecriture.modele
+    return Apercu(
+        modele=modele,
+        extraction=extraction,
+        actuelle=projection.ligne,
+        regles=montants_hubspot.regles_etude(db, modele),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Changements:
+    """Ce que l'application d'une analyse prête changera (PHA-09) : dans le JSON d'étude, bloc
+    par bloc, et dans HubSpot — les propriétés marquées d'un « ! » jaune —, l'avertissement
+    d'un montant total imprimé que l'application n'écrira pas, et le texte qui résume ce que
+    l'application écrit dans HubSpot (`montants_hubspot.message_montants`)."""
+
+    differences: tuple[differences_analyse.DifferencesBloc, ...]
+    proprietes_hubspot: tuple[differences_analyse.ProprieteHubSpot, ...]
+    avertissement_montant: str | None
+    message_montants: str | None
+
+
+def _json_en_vigueur(ligne: EtudeJson | None) -> EtudeJsonV6 | None:
+    """Le JSON d'étude en vigueur, validé — ou `None` s'il n'y en a pas ou s'il est illisible."""
+    if ligne is None:
+        return None
+    try:
+        return etudes_json.modele_valide(ligne)
+    except (AppError, ValueError):
+        return None
+
+
+def changements(apercu_: Apercu) -> Changements:
+    """Les changements qu'annonce l'aperçu d'une analyse prête, contre le JSON en vigueur et
+    les reflets qu'il garde de HubSpot — sans appel externe (NFR-10), sur ce que l'aperçu a
+    déjà lu : ni la ligne, ni les règles des frais ne sont relues."""
+    modele, extraction = apercu_.modele, apercu_.extraction
+    annonce = montants_hubspot.annoncer(
+        modele, apercu_.regles, dates=differences_analyse.dates_a_ecrire(extraction.dates)
+    )
+    return Changements(
+        differences=differences_analyse.differences(_json_en_vigueur(apercu_.actuelle), modele),
+        proprietes_hubspot=differences_analyse.proprietes_hubspot(annonce),
+        avertissement_montant=differences_analyse.avertissement_montant_imprime(
+            extraction.montant_total_imprime, annonce.montants.montant
+        ),
+        message_montants=montants_hubspot.message_montants(annonce),
+    )
 
 
 def complement_conserve(ligne: AnalysePhasage) -> phasage_resultat.Complement | None:
@@ -417,6 +492,7 @@ def _bloc_phasage(ligne: AnalysePhasage) -> dict[str, Any]:
         "analyse_id": str(ligne.id),
         "applique_le": ligne.applique_le.isoformat() if ligne.applique_le else None,
         "fichier": ligne.nom_fichier,
+        "source": ligne.source,
     }
 
 
@@ -436,23 +512,182 @@ def verifier_fichier(nom_fichier: str | None, contenu: bytes) -> None:
     if len(contenu) > TAILLE_MAX_PDF_OCTETS:
         raise invalid_request(
             MESSAGE_TAILLE,
-            raison="fichier_trop_volumineux",
+            raison=RAISON_FICHIER_TROP_VOLUMINEUX,
             taille_max_octets=TAILLE_MAX_PDF_OCTETS,
         )
 
 
-def nom_fichier_phasage(etude: Etude) -> str:
-    """Nom standardisé du PDF sur le Drive : `<numéro> - Phasage - <titre>.pdf` (§15.40).
+MESSAGE_NATURE_NON_ADMISE: Final[str] = (
+    "Un {nature} ne se lit pas sous une étude {type_contrat} : choisissez le phasage, la "
+    "proposition commerciale ou le contrat de l'étude."
+)
 
-    Le nom déposé par l'utilisateur est écarté : seul ce nom désigne le phasage de l'étude
-    dans son dossier. Le titre est celui de la transaction, relu à la resynchronisation qui
-    précède le dépôt ; une barre oblique y devient un tiret, pour que `nom_fichier_sur` n'en
-    garde pas que la fin, et il est borné pour que la borne du nom n'emporte pas l'extension.
-    Sans titre : `<numéro> - Phasage.pdf`.
+
+def natures_admises(type_contrat: str) -> list[str]:
+    """Natures d'un fichier déposé qu'une étude de ce type de contrat admet (PHA-08), dans
+    l'ordre de `SOURCES_ANALYSE` : le phasage et la PC sous une étude CE ou BC, la CE sous une
+    étude CE, le BC sous une étude BC. Servies à la page de dépôt, qui ne propose qu'elles : une
+    nature refusée y consommerait le lien."""
+    return [
+        source
+        for source in SOURCES_ANALYSE
+        if source == SOURCE_ANALYSE_PHASAGE or natures.source_analyse_admise(source, type_contrat)
+    ]
+
+
+def verifier_nature(etude: Etude, nature: str) -> None:
+    """Refuse en `422` sur `nature` la nature d'un fichier déposé que l'étude n'admet pas
+    (`natures_admises`). La liste fermée des natures est tenue par le schéma de la route."""
+    if nature in natures_admises(etude.type_contrat):
+        return
+    raise champ_refuse(
+        "nature",
+        MESSAGE_NATURE_NON_ADMISE.format(nature=nature, type_contrat=etude.type_contrat),
+        type_="nature_non_admise",
+    )
+
+
+# --- Documents de l'étude analysables (PHA-08) ------------------------------------------
+
+MESSAGE_DOCUMENT_INTROUVABLE: Final[str] = "Ce document n'appartient pas à cette étude."
+MESSAGE_DOCUMENT_NON_ANALYSABLE: Final[str] = (
+    "Seuls la proposition commerciale et le contrat de l'étude (sa convention d'étude ou son "
+    "bon de commande) s'analysent."
+)
+MESSAGE_FORMAT_NON_ANALYSABLE: Final[str] = (
+    "Ce document n'est ni un Google Docs, ni un Google Slides, ni un PDF : exportez-le en PDF "
+    "et déposez-le."
+)
+MESSAGE_EXPORT_TROP_VOLUMINEUX: Final[str] = (
+    "Le Drive ne sait pas exporter ce document en PDF : il dépasse 10 Mo. Exportez-le en PDF "
+    "vous-même et déposez-le."
+)
+MESSAGE_DOCUMENT_ABSENT_DU_DRIVE: Final[str] = (
+    "Le fichier de ce document n'est plus dans le Drive de l'étude."
+)
+
+#: `details.raison` d'un PDF au-delà de la borne du dépôt (PHA-01), déposé ou lu dans le Drive.
+RAISON_FICHIER_TROP_VOLUMINEUX: Final[str] = "fichier_trop_volumineux"
+#: `details.raison` d'un document de l'étude ni Google Docs, ni Google Slides, ni PDF (PHA-08).
+RAISON_FORMAT_NON_ANALYSABLE: Final[str] = "format_non_analysable"
+
+
+def _format_analysable(document: Document) -> bool:
+    """Vrai si le fichier d'un document s'analyse (PHA-08) : un document généré est un Google
+    Docs ou Slides, que le Drive exporte en PDF ; un document importé ne s'analyse que s'il est
+    un PDF — un `.docx` ou un `.pptx` déposé ne s'exporte pas. Lu sans appel au Drive (NFR-10) :
+    l'origine et l'extension du nom suffisent ; le type réel est relu au lancement."""
+    if document.origine == ORIGINE_DOCUMENT_GENERE:
+        return True
+    return PurePosixPath(document.nom_fichier).suffix.lower() == EXTENSION_PDF
+
+
+def documents_analysables(db: Session, etude: Etude) -> list[Document]:
+    """Les documents de l'étude qui peuvent être la source d'une analyse (PHA-08), les plus
+    récents d'abord : PC, CE ou BC admis sous son type de contrat
+    (`natures.source_analyse_admise`), dans un format que l'analyse lit. Aucun sous une CC."""
+    lignes = db.scalars(
+        select(Document)
+        .join(TypeDocument, Document.type_document_id == TypeDocument.id)
+        .options(contains_eager(Document.type_document))
+        .where(
+            Document.etude_id == etude.id,
+            TypeDocument.nature.in_(natures.NATURES_ANALYSABLES),
+        )
+        .order_by(Document.created_at.desc(), Document.id.desc())
+    ).all()
+    return [
+        document
+        for document in lignes
+        if natures.source_analyse_admise(document.type_document.nature, etude.type_contrat)
+        and _format_analysable(document)
+    ]
+
+
+def _document_analysable(db: Session, etude: Etude, document_id: int) -> Document:
+    """Le document de l'étude choisi comme source, ou le refus qui dit pourquoi il n'en est pas
+    une : `404` d'une autre étude ou inconnu, `409 document_non_analysable` hors PC, CE et BC
+    admis, `409 format_non_analysable` hors Google Docs, Slides et PDF."""
+    document = db.get(Document, document_id)
+    if document is None or document.etude_id != etude.id:
+        raise not_found(MESSAGE_DOCUMENT_INTROUVABLE, document_id=document_id)
+    nature = document.type_document.nature
+    if not natures.source_analyse_admise(nature, etude.type_contrat):
+        raise conflict(
+            MESSAGE_DOCUMENT_NON_ANALYSABLE,
+            raison="document_non_analysable",
+            nature=nature,
+            type_contrat=etude.type_contrat,
+        )
+    if not _format_analysable(document):
+        raise conflict(MESSAGE_FORMAT_NON_ANALYSABLE, raison=RAISON_FORMAT_NON_ANALYSABLE)
+    return document
+
+
+class DocumentIllisibleError(Exception):
+    """Le fichier d'un document de l'étude ne se lit pas pour l'analyse (PHA-08) — erreur de
+    **domaine**, sans statut HTTP : `raison` est son code machine, `message` ce que
+    l'utilisateur lit, `details` ce qui l'accompagne. Le lancement la traduit en refus
+    (`refus`) ; la tâche de fond qui relit le document en fait l'erreur de l'analyse échouée,
+    sans rien décoder."""
+
+    def __init__(self, raison: str, message: str, **details: Any) -> None:
+        super().__init__(message)
+        self.raison = raison
+        self.message = message
+        self.details = details
+
+    def refus(self) -> AppError:
+        """Le refus du lancement : `400` pour un fichier trop lourd, que l'utilisateur doit
+        alléger ou exporter lui-même ; `409` pour un document qui n'est plus lisible tel quel."""
+        fabrique = invalid_request if self.raison in _RAISONS_TROP_LOURD else conflict
+        return fabrique(self.message, raison=self.raison, **self.details)
+
+
+#: Raisons d'un fichier trop lourd pour l'analyse, refusées en `400` au lancement.
+_RAISONS_TROP_LOURD: Final[frozenset[str]] = frozenset(
+    {RAISON_FICHIER_TROP_VOLUMINEUX, CODE_EXPORT_TROP_VOLUMINEUX}
+)
+
+
+def _refuser_trop_lourd(taille: int | None) -> None:
+    """Refuse un PDF au-delà de la borne du dépôt (`TAILLE_MAX_PDF_OCTETS`, PHA-01)."""
+    if taille is not None and taille > TAILLE_MAX_PDF_OCTETS:
+        raise DocumentIllisibleError(
+            RAISON_FICHIER_TROP_VOLUMINEUX, MESSAGE_TAILLE, taille_max_octets=TAILLE_MAX_PDF_OCTETS
+        )
+
+
+async def contenu_du_document(drive: DriveClient, drive_file_id: str) -> bytes:
+    """Le PDF d'un document de l'étude, pour la seule analyse (PHA-08) — **rien n'est déposé**.
+
+    Un Google Docs ou un Google Slides est exporté par le Drive, en mémoire ; un PDF importé est
+    lu tel quel, dans la borne du dépôt (`TAILLE_MAX_PDF_OCTETS`) — sa taille, lue avec ses
+    métadonnées, le refuse avant de le télécharger. Le document n'est ni modifié, ni déplacé, ni
+    mis à la corbeille. Lève `DocumentIllisibleError` : `document_absent_du_drive` (jeté à la
+    main), `format_non_analysable`, `export_trop_volumineux` (au-delà des 10 Mo de l'export,
+    avec la consigne de l'exporter et de le déposer), `fichier_trop_volumineux`.
     """
-    titre = (etude.titre or "").replace("/", "-").replace("\\", "-")[:200].strip()
-    base = f"{etude.numero} - Phasage" + (f" - {titre}" if titre else "")
-    return documents.nom_fichier_sur(base + EXTENSION_PDF)
+    fichier = await drive.fichier(drive_file_id)
+    if fichier is None or fichier.corbeille:
+        raise DocumentIllisibleError(
+            RAISON_DOCUMENT_ABSENT_DU_DRIVE, MESSAGE_DOCUMENT_ABSENT_DU_DRIVE
+        )
+    if fichier.mime_type in (MIME_DOCUMENT, MIME_PRESENTATION):
+        try:
+            return await drive.exporter_pdf_en_memoire(drive_file_id)
+        except IntegrationError as exc:
+            if exc.code != CODE_EXPORT_TROP_VOLUMINEUX:
+                raise
+            raise DocumentIllisibleError(
+                CODE_EXPORT_TROP_VOLUMINEUX, MESSAGE_EXPORT_TROP_VOLUMINEUX
+            ) from exc
+    if fichier.mime_type != MIME_PDF:
+        raise DocumentIllisibleError(RAISON_FORMAT_NON_ANALYSABLE, MESSAGE_FORMAT_NON_ANALYSABLE)
+    _refuser_trop_lourd(fichier.taille)
+    contenu = await drive.telecharger(drive_file_id)
+    _refuser_trop_lourd(len(contenu))
+    return contenu
 
 
 def _verifier_etude(db: Session, etude_id: int) -> Etude:
@@ -473,11 +708,16 @@ def _ouvrir_analyse(
     etude: Etude,
     drive_file_id: str,
     nom_fichier: str,
+    source: str,
+    document_id: int | None,
     membre_id: str,
     reprise: bool,
     contexte: str | None,
 ) -> tuple[AnalysePhasage, AnalysePhasage | None]:
     """Crée la ligne d'analyse en **supprimant la précédente** (§15.40) — et rend les deux.
+
+    `source` et `document_id` : la nature du fichier analysé, et le document de l'étude qu'il
+    est quand c'en est un (PHA-08).
 
     La précédente, quel que soit son état, est verrouillée puis supprimée dans la **même
     transaction** que la création : une étude n'a jamais deux analyses, ni zéro pendant un
@@ -508,6 +748,9 @@ def _ouvrir_analyse(
         ligne = AnalysePhasage(
             etude_id=etude.id,
             drive_file_id=drive_file_id,
+            source=source,
+            document_id=document_id,
+            fichier_depose=document_id is None,
             etat=ETAT_ANALYSE_EN_COURS,
             ecarts=[],
             contexte=contexte,
@@ -535,6 +778,7 @@ async def deposer(
     etude_id: int,
     nom_fichier: str | None,
     contenu: bytes,
+    nature: str,
     principal: Principal,
     reprise: bool = False,
     contexte: str | None = None,
@@ -542,20 +786,25 @@ async def deposer(
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> DepotPhasage:
-    """Dépose un phasage et ouvre l'analyse qu'il lance (PHA-01, PHA-03).
+    """Dépose un fichier et ouvre l'analyse qu'il lance (PHA-01, PHA-03, PHA-08).
+
+    `nature` est celle que l'utilisateur a choisie au dépôt — `phasage`, `PC`, `CE` ou `BC`,
+    sans valeur présélectionnée : la route l'exige. L'étude doit l'admettre
+    (`verifier_nature` : pas de BC sous une étude CE).
 
     Ordre des opérations, et ce qu'il garantit (NFR-06) :
 
-    1. le contexte éventuel est admissible, l'étude est éligible, le fichier est un PDF de
-       taille acceptable, et la **clé du fournisseur d'IA est lisible** — tout ce qui peut
-       refuser le dépôt est vérifié avant que quoi que ce soit ne soit déposé ou écrit ;
+    1. le contexte éventuel est admissible, l'étude est éligible et admet la nature, le
+       fichier est un PDF de taille acceptable, et la **clé du fournisseur d'IA est lisible** —
+       tout ce qui peut refuser le dépôt est vérifié avant que quoi que ce soit ne soit déposé
+       ou écrit ;
     2. une analyse déjà ouverte refuse le dépôt (`409`), sauf reprise de zéro (PHA-05) ;
     3. **MET-10** : le JSON d'étude est resynchronisé, et le dépôt refusé si HubSpot est
        indisponible ou l'étude incohérente. Au titre d'une action de **phasage** : déposer un
        phasage, c'est reprendre le phasage, et un `phasage_incoherent` seul ne le refuse pas ;
     4. le PDF est déposé dans le dossier Drive de l'étude (INT-03) sous le nom standardisé de
-       `nom_fichier_phasage`, titre relu à l'étape 3 — sans ligne `documents`, le phasage
-       n'étant pas un document d'étude (§15.11) ;
+       sa nature (`nommage.nom_fichier_depot`), titre relu à l'étape 3 — sans ligne
+       `documents` : un fichier déposé n'est pas un document d'étude (§15.11) ;
     5. la ligne d'analyse naît `en_cours`, à la place de la précédente, supprimée (§15.40),
        avec l'identifiant Drive du fichier et le contexte du dépôt. Une fois la transaction
        validée, l'appelant lance la tâche de fond sur son identifiant, et met à la corbeille
@@ -580,21 +829,12 @@ async def deposer(
     with chronometrage.mesurer_dans(etapes, "verifications"):
         texte_contexte = contexte_de_depot(contexte)
         etude = await run_in_threadpool(_verifier_etude, db, etude_id)
+        verifier_nature(etude, nature)
         verifier_fichier(nom_fichier, contenu)
         nom_depose = documents.nom_fichier_sur(nom_fichier)
         flux = BytesIO(contenu)
         type_mime = documents.type_mime_controle(nom_depose, flux)
-
-        # Avant le Drive : une clé absente ou illisible refuse le dépôt plutôt que de laisser
-        # un fichier derrière une analyse qui échouerait aussitôt.
-        await run_in_threadpool(parametres.cle_api_ia, db)
-
-        await run_in_threadpool(echouer_si_interrompue, db, etude.id)
-        ouverte_avant = await run_in_threadpool(ouverte, db, etude.id)
-        if ouverte_avant is not None and not reprise:
-            raise conflict(
-                MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte", etat=ouverte_avant.etat
-            )
+        await _verifier_lancement(db, etude, reprise=reprise)
 
     with chronometrage.mesurer_dans(etapes, "resynchronisation"):
         await synchronisation_action.resynchroniser_avant(
@@ -608,7 +848,7 @@ async def deposer(
 
     # Client **du processus**, comme l'import : son cache de dossiers et son verrou évitent que
     # deux dépôts simultanés créent deux dossiers d'étude homonymes.
-    nom = nom_fichier_phasage(etude)
+    nom = nommage.nom_fichier_depot(etude, nature)
     with chronometrage.mesurer_dans(etapes, "drive"):
         fichier = await (drive or client_drive_partage()).televerser_dans_etude(
             etude.numero, etude.type_contrat, nom=nom, flux=flux, mime_type=type_mime
@@ -618,63 +858,192 @@ async def deposer(
             _referencer_depot,
             db,
             etude=etude,
-            drive_file_id=fichier.id,
-            nom_fichier=fichier.nom or nom,
-            nom_depose=nom_depose,
+            source=_Source(drive_file_id=fichier.id, nom_fichier=fichier.nom or nom, nature=nature),
+            contenu=contenu,
+            details={"fichier_depose": nom_depose},
             principal=principal,
             reprise=reprise,
             contexte=texte_contexte,
             request=request,
         )
     depot.analyse.analyse_lancee_le = lancee_le
+    _journaliser_lancement(depot, etapes=etapes, debut=debut)
+    return depot
+
+
+async def _verifier_lancement(db: Session, etude: Etude, *, reprise: bool) -> None:
+    """Ce qui refuse toute nouvelle analyse avant le moindre appel sortant (NFR-06) : une clé du
+    fournisseur d'IA illisible — refusée plutôt que de laisser un fichier derrière une analyse
+    qui échouerait aussitôt —, et une analyse ouverte, sauf reprise de zéro (`409`, PHA-05)."""
+    await run_in_threadpool(parametres.cle_api_ia, db)
+    await run_in_threadpool(echouer_si_interrompue, db, etude.id)
+    ouverte_avant = await run_in_threadpool(ouverte, db, etude.id)
+    if ouverte_avant is not None and not reprise:
+        raise conflict(
+            MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte", etat=ouverte_avant.etat
+        )
+
+
+def _journaliser_lancement(
+    depot: DepotPhasage, *, etapes: Mapping[str, float], debut: float
+) -> None:
+    """Ligne `phasage.depot` des logs applicatifs (NFR-10) : la source, la taille du PDF
+    analysé, la longueur du contexte et la durée de chaque étape — jamais leur contenu."""
     logger.info(
         "phasage.depot",
         extra={
             "analyse_id": depot.analyse.id,
-            "etude_id": etude.id,
-            "taille_octets": len(contenu),
-            "longueur_contexte": len(texte_contexte or ""),
-            "etapes_ms": etapes,
+            "etude_id": depot.analyse.etude_id,
+            "source": depot.analyse.source,
+            "taille_octets": len(depot.contenu),
+            "longueur_contexte": len(depot.analyse.contexte or ""),
+            "etapes_ms": dict(etapes),
             "duree_ms": chronometrage.duree_ms(debut),
         },
     )
+
+
+async def lancer_depuis_document(
+    db: Session,
+    *,
+    etude_id: int,
+    document_id: int,
+    principal: Principal,
+    reprise: bool = False,
+    contexte: str | None = None,
+    drive: DriveClient | None = None,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> DepotPhasage:
+    """Lance l'analyse d'un document de l'étude — sa PC, sa CE ou son BC (PHA-08).
+
+    Même parcours que le dépôt (`deposer`), à ceci près que **rien n'est déposé** : un Google
+    Docs ou un Google Slides est exporté en PDF par le Drive, en mémoire, pour la seule analyse
+    — un PDF importé est lu tel quel (`contenu_du_document`). L'analyse désigne le document
+    (`document_id`, `drive_file_id`, son nom) et le rend tel qu'il était : jamais modifié,
+    déplacé ni mis à la corbeille, ni par cette analyse ni par celle qui la remplacera.
+
+    Refus, avant toute écriture : `404` (document d'une autre étude), `409
+    document_non_analysable` (ni PC, ni CE, ni BC admis sous l'étude : une CE sous un BC, une
+    CC), `409 format_non_analysable` (ni Google Docs, ni Slides, ni PDF), `409
+    document_absent_du_drive`, `400 export_trop_volumineux` (le Drive n'exporte pas au-delà de
+    10 Mo : la consigne dit d'exporter le document et de le déposer), `400
+    fichier_trop_volumineux`, puis ceux du dépôt — contexte (`422`), analyse ouverte sans
+    reprise (`409`), clé du fournisseur, MET-10.
+
+    `contexte` suit la règle du dépôt (PHA-01) : il remplace le contexte de l'étude, et vide,
+    l'efface. L'analyse remplacée ne perd que son fichier déposé, s'il en avait un.
+    """
+    lancee_le = maintenant()
+    debut = perf_counter()
+    etapes: dict[str, float] = {}
+    with chronometrage.mesurer_dans(etapes, "verifications"):
+        texte_contexte = contexte_de_depot(contexte)
+        etude = await run_in_threadpool(_verifier_etude, db, etude_id)
+        document = await run_in_threadpool(_document_analysable, db, etude, document_id)
+        source = _Source(
+            drive_file_id=document.drive_file_id,
+            nom_fichier=document.nom_fichier,
+            nature=str(document.type_document.nature),
+            document_id=document.id,
+        )
+        await _verifier_lancement(db, etude, reprise=reprise)
+
+    with chronometrage.mesurer_dans(etapes, "resynchronisation"):
+        await synchronisation_action.resynchroniser_avant(
+            db,
+            etude_id=etude.id,
+            action=synchronisation_action.ACTION_PHASAGE,
+            principal=principal,
+            hubspot=hubspot,
+            request=request,
+        )
+
+    with chronometrage.mesurer_dans(etapes, "drive"):
+        try:
+            contenu = await contenu_du_document(
+                drive or client_drive_partage(), source.drive_file_id
+            )
+        except DocumentIllisibleError as exc:
+            raise exc.refus() from exc
+    with chronometrage.mesurer_dans(etapes, "referencement"):
+        depot = await run_in_threadpool(
+            _referencer_depot,
+            db,
+            etude=etude,
+            source=source,
+            contenu=contenu,
+            details={"document_id": source.document_id},
+            principal=principal,
+            reprise=reprise,
+            contexte=texte_contexte,
+            request=request,
+        )
+    depot.analyse.analyse_lancee_le = lancee_le
+    _journaliser_lancement(depot, etapes=etapes, debut=debut)
     return depot
+
+
+@dataclass(frozen=True, slots=True)
+class _Source:
+    """Le fichier qu'une nouvelle analyse lit (PHA-08) : où il est, son nom, sa nature, et le
+    document de l'étude qu'il est — `None` pour un fichier déposé."""
+
+    drive_file_id: str
+    nom_fichier: str
+    nature: str
+    document_id: int | None = None
 
 
 @dataclass(frozen=True)
 class DepotPhasage:
-    """Ce que rend un dépôt : l'analyse ouverte, et le PDF de celle qu'elle remplace (§15.40)."""
+    """Ce que rend le lancement d'une analyse : l'analyse ouverte, le PDF qu'elle lit — que la
+    tâche de fond analyse sans le relire —, et le fichier déposé de celle qu'elle remplace
+    (§15.40)."""
 
     analyse: AnalysePhasage
-    #: À mettre à la corbeille une fois la transaction validée ; `None` sans analyse remplacée.
+    #: À mettre à la corbeille une fois la transaction validée ; `None` sans analyse remplacée,
+    #: ou quand celle-ci lisait un document de l'étude, qui ne part jamais à la corbeille.
     pdf_remplace: str | None
+    contenu: bytes = field(repr=False)
+
+
+def _fichier_depose(analyse: AnalysePhasage) -> str | None:
+    """Le fichier qu'une analyse remplacée avait **déposé**, à mettre à la corbeille — `None` si
+    elle lisait un document de l'étude (PHA-08), même supprimé depuis : son fichier, que
+    l'analyse ne met jamais à la corbeille, y est déjà parti avec lui."""
+    return analyse.drive_file_id if analyse.fichier_depose else None
 
 
 def _referencer_depot(
     db: Session,
     *,
     etude: Etude,
-    drive_file_id: str,
-    nom_fichier: str,
-    nom_depose: str,
+    source: _Source,
+    contenu: bytes,
+    details: Mapping[str, Any],
     principal: Principal,
     reprise: bool,
     contexte: str | None,
     request: Any,
 ) -> DepotPhasage:
-    """Ouvre l'analyse et journalise le dépôt (PHA-07) — synchrone, dans la transaction.
+    """Ouvre l'analyse et journalise son lancement (PHA-07) — synchrone, dans la transaction.
 
-    L'entrée `phasage.depot` dit le nom du fichier tel que déposé (`fichier_depose`), que le
-    nom standardisé remplace partout ailleurs, et l'analyse remplacée (`remplace`), seule
-    trace qui en reste (§15.40). Un dépôt qui écrit, réécrit ou efface le contexte de l'étude
-    laisse en outre sa propre entrée `phasage.contexte`, comme un « compléter » ; longueur
-    nulle pour un contexte effacé.
+    L'entrée `phasage.depot` dit la source (`source`, et `document_id` pour un document de
+    l'étude), le nom du fichier tel que déposé (`fichier_depose`), que le nom standardisé
+    remplace partout ailleurs, et l'analyse remplacée (`remplace`), seule trace qui en reste
+    (§15.40). Un lancement qui écrit, réécrit ou efface le contexte de l'étude laisse en outre
+    sa propre entrée `phasage.contexte`, comme un « compléter » ; longueur nulle pour un
+    contexte effacé.
     """
+    drive_file_id, nom_fichier = source.drive_file_id, source.nom_fichier
     ligne, precedente = _ouvrir_analyse(
         db,
         etude=etude,
         drive_file_id=drive_file_id,
         nom_fichier=nom_fichier,
+        source=source.nature,
+        document_id=source.document_id,
         membre_id=principal.membre_id,
         reprise=reprise,
         contexte=contexte,
@@ -698,9 +1067,10 @@ def _referencer_depot(
         details={
             "etude_id": etude.id,
             "numero": etude.numero,
+            "source": source.nature,
             "drive_file_id": drive_file_id,
             "fichier": nom_fichier,
-            "fichier_depose": nom_depose,
+            **dict(details),
             "reprise": reprise,
             "remplace": remplace,
         },
@@ -717,7 +1087,9 @@ def _referencer_depot(
             request=request,
         )
     return DepotPhasage(
-        analyse=ligne, pdf_remplace=None if precedente is None else precedente.drive_file_id
+        analyse=ligne,
+        pdf_remplace=None if precedente is None else _fichier_depose(precedente),
+        contenu=contenu,
     )
 
 
@@ -784,8 +1156,15 @@ class _Preparation:
     etude_id: int
     nom_fichier: str
     drive_file_id: str
+    #: Source analysée (PHA-08), et si c'est un document de l'étude : « compléter » le relit
+    #: alors par un export, et non comme un fichier déposé.
+    nature: str
+    document_de_l_etude: bool
     contexte: str | None
     resultat_precedent: ExtractionPhasage | None
+    #: Ce que l'étude sait déjà (PHA-09), pour une nouvelle analyse ; `None` pour « compléter »,
+    #: dont la fiche de base la reprend déjà (§15.47), et pour une étude qui ne sait rien.
+    fiche_etude: FicheEtude | None
     consignes: Consignes
 
 
@@ -809,28 +1188,41 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
     if contenu is None:
         try:
             with chronometrage.mesurer_dans(etapes, "drive"):
-                contenu = await client_drive_partage().telecharger(preparation.drive_file_id)
+                drive = client_drive_partage()
+                if preparation.document_de_l_etude:
+                    contenu = await contenu_du_document(drive, preparation.drive_file_id)
+                else:
+                    contenu = await drive.telecharger(preparation.drive_file_id)
         except IntegrationError as exc:
             return await run_in_threadpool(
                 _echouer, analyse_id, code=exc.code, message=MESSAGE_DOCUMENT_PERDU
             )
+        except DocumentIllisibleError as exc:  # document jeté, ou devenu trop lourd
+            return await run_in_threadpool(
+                _echouer, analyse_id, code=exc.raison, message=exc.message
+            )
 
+    # La fiche de base n'a de sens qu'avec un contexte qui la modifie : « compléter » en pose
+    # toujours un, et sans lui l'appel rendrait la même fiche.
+    precedent = preparation.resultat_precedent if preparation.contexte else None
     demande: DemandeAnalyse[ExtractionPhasage] = DemandeAnalyse(
         document=DocumentAAnalyser(nom=preparation.nom_fichier, contenu=contenu),
         schema=ExtractionPhasage,
         contexte=preparation.contexte,
-        # La fiche de base n'a de sens qu'avec un contexte qui la modifie : « compléter » en
-        # pose toujours un, et sans lui l'appel rendrait la même fiche.
-        resultat_precedent=preparation.resultat_precedent if preparation.contexte else None,
+        resultat_precedent=precedent,
         consignes=preparation.consignes,
+        nature=preparation.nature,
+        fiche_etude=preparation.fiche_etude if precedent is None else None,
     )
     logger.info(
         "appel au fournisseur d'IA pour un phasage",
         extra={
             "analyse_id": analyse_id,
             "etude_id": preparation.etude_id,
+            "source": preparation.nature,
             "longueur_contexte": len(preparation.contexte or ""),
-            "fiche_de_base": preparation.resultat_precedent is not None,
+            "fiche_de_base": precedent is not None,
+            "fiche_etude": demande.fiche_etude is not None,
         },
     )
     try:
@@ -866,15 +1258,37 @@ def _preparer_appel(analyse_id: int) -> _Preparation | None:
                 extra={"analyse_id": analyse_id},
             )
             return None
+        precedent = resultat_valide(ligne)
         return _Preparation(
             fournisseur=fournisseur_ia(db),
             etude_id=ligne.etude_id,
             nom_fichier=ligne.nom_fichier,
             drive_file_id=ligne.drive_file_id,
+            nature=ligne.source,
+            document_de_l_etude=not ligne.fichier_depose,
             contexte=ligne.contexte,
-            resultat_precedent=resultat_valide(ligne),
+            resultat_precedent=precedent,
+            fiche_etude=_fiche_etude(db, ligne.etude_id) if precedent is None else None,
             consignes=prompts_ia.consignes(db, prompts_ia.ANALYSE_PHASAGE),
         )
+
+
+def _fiche_etude(db: Session, etude_id: int) -> FicheEtude | None:
+    """La fiche de l'étude (PHA-09), tirée de son JSON — ou `None` si elle n'en a pas, s'il ne
+    sait encore rien de ce que l'analyse écrit, ou s'il est illisible : l'analyse procède
+    alors comme sur un premier phasage, et l'incident est journalisé."""
+    ligne = etudes_json.chercher(db, etude_id)
+    modele = _json_en_vigueur(ligne)
+    if modele is not None:
+        # Un JSON valide que le schéma d'extraction refuse est illisible pour la fiche.
+        with suppress(ValueError):
+            return phasage_resultat.fiche_etude(modele)
+    if ligne is not None:
+        logger.warning(
+            "fiche de l'étude non transmise : JSON d'étude illisible",
+            extra={"etude_id": etude_id},
+        )
+    return None
 
 
 def _consigner_resultat(analyse_id: int, resultat: ResultatAnalyse[ExtractionPhasage]) -> bool:
@@ -1033,8 +1447,8 @@ def _prealable_evaluation(
                 etat=ETAT_ANALYSE_ECHOUEE,
                 erreur={"code": "sans_resultat", "message": MESSAGE_SANS_RESULTAT},
             )
-        elif phasage_resultat.manques(extraction):
-            _poser(ligne, etat=ETAT_ANALYSE_INCOMPLETE)
+        elif phasage_resultat.manques_bloquants(extraction):
+            _poser(ligne, etat=_etat_conclu(None))
         else:
             prealable = _Prealable(
                 etude=db.get(Etude, ligne.etude_id),  # type: ignore[arg-type]
@@ -1109,14 +1523,19 @@ def _conclure(
         return ligne
     controle = controler(db, ligne, prealable.extraction, lecture)
     ligne.complement = controle.complement.persiste()
-    _poser(
-        ligne,
-        etat=ETAT_ANALYSE_EN_ATTENTE if controle.ecarts else ETAT_ANALYSE_PRETE,
-        ecarts=controle.ecarts,
-    )
+    _poser(ligne, etat=_etat_conclu(controle), ecarts=controle.ecarts)
     db.commit()
     db.refresh(ligne)
     return ligne
+
+
+def _etat_conclu(controle: Controle | None) -> str:
+    """L'état que prend un résultat évalué (PHA-03) : `incomplete` sans contrôle — il lui reste
+    un manque bloquant, et rien n'est confronté à HubSpot —, `en_attente` si le contrôle trouve
+    des écarts (PHA-04), sinon `prete`."""
+    if controle is None:
+        return ETAT_ANALYSE_INCOMPLETE
+    return ETAT_ANALYSE_EN_ATTENTE if controle.ecarts else ETAT_ANALYSE_PRETE
 
 
 @dataclass(frozen=True, slots=True)
@@ -1540,6 +1959,10 @@ def _consigner_repartition(
 
 # --- Correction de l'aperçu avant confirmation (PHA-06, GEN-17) --------------------------
 
+#: États où le résultat d'une analyse se corrige sans appel à l'IA : prête, avant sa
+#: confirmation (PHA-06), ou incomplète, pour en combler les manques (PHA-10).
+ETATS_CORRIGEABLES: Final[tuple[str, ...]] = (ETAT_ANALYSE_INCOMPLETE, ETAT_ANALYSE_PRETE)
+
 MESSAGE_CORRECTION_INCOHERENTE: Final[str] = (
     "Cette correction rend l'analyse incohérente avec la transaction HubSpot ({ecarts}) : "
     "rien n'a été enregistré. Reprenez-la, ou corrigez la transaction."
@@ -1555,7 +1978,16 @@ async def corriger(
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> AnalysePhasage:
-    """Corrige le résultat d'une analyse **prête** avant sa confirmation (PHA-06, GEN-17).
+    """Corrige le résultat d'une analyse **prête** avant sa confirmation (PHA-06, GEN-17), ou
+    d'une analyse **incomplète** pour en combler les manques (PHA-10) — sans appel à l'IA.
+
+    Une analyse incomplète se comble un élément à la fois : la correction peut laisser des
+    manques bloquants — l'analyse reste alors incomplète —, mais pas en ajouter
+    (`phasage_resultat.extraction_corrigee`). Celle qui comble le dernier fait passer l'analyse
+    à `prete`, ou `en_attente` si un écart avec HubSpot subsiste (PHA-04) : l'état est recalculé
+    sur le résultat corrigé, confronté à la transaction relue. Sur une analyse incomplète, une
+    correction dont aucune phase ne porte de répartition laisse celle-ci au contrôle : une
+    transaction à plusieurs intervenants met alors l'analyse en attente d'une répartition.
 
     **Le résultat conservé est corrigé**, plutôt que les corrections portées par la
     confirmation : l'aperçu recalculé est celui de la ligne, il survit à une relecture et la
@@ -1589,12 +2021,13 @@ async def corriger(
         else [element.model_dump() for element in corrections.elements_client]
     )
     ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
-    if ligne.etat != ETAT_ANALYSE_PRETE:
+    if ligne.etat not in ETATS_CORRIGEABLES:
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
     extraction = resultat_valide(ligne)
     if extraction is None:  # pragma: no cover - une analyse prête a un résultat lisible
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
     modulables = _phases_modulables(corrections.phases)
+    incomplete = ligne.etat == ETAT_ANALYSE_INCOMPLETE
     corrigee = phasage_resultat.extraction_corrigee(
         extraction,
         phases=phases,
@@ -1616,12 +2049,23 @@ async def corriger(
     lecture = await _lire_transaction(etude, client)
     # Les intervenants de la transaction **relue**, pas ceux du dernier contrôle : un intervenant
     # ajouté ou retiré dans HubSpot depuis l'analyse change ce que la correction doit porter.
-    saisie = _repartition_corrigee(corrigee, phases, lecture[1])
+    # Sur une analyse incomplète, l'éditeur cite chaque intervenant à 0 tant que rien n'est
+    # réparti : un contact cité à 0 partout ne compte pas (PHA-06), une répartition toute à 0
+    # n'en est donc pas une — la répartition est laissée au contrôle (PHA-05).
+    sans_repartition = phases is not None and not any(
+        jeh["nb_jeh"] for phase in phases for jeh in phase["intervenants"]
+    )
+    saisie = (
+        None
+        if incomplete and sans_repartition
+        else _repartition_corrigee(corrigee, phases, lecture[1])
+    )
     return await run_in_threadpool(
         _consigner_correction,
         db,
         analyse_id=ligne.id,
         corrigee=corrigee,
+        incomplete=incomplete,
         saisie=saisie,
         phases_modulables=modulables,
         lecture=lecture,
@@ -1731,6 +2175,7 @@ def _consigner_correction(
     *,
     analyse_id: int,
     corrigee: ExtractionPhasage,
+    incomplete: bool,
     saisie: phasage_resultat.Repartition | None,
     phases_modulables: bool,
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
@@ -1739,9 +2184,20 @@ def _consigner_correction(
     request: Any,
 ) -> AnalysePhasage:
     """Contrôle la correction (PHA-04), puis la range sur la ligne relue verrouillée et
-    journalise — ou refuse sans rien écrire."""
+    journalise — ou refuse sans rien écrire.
+
+    `incomplete` : l'état sur lequel `corriger` a construit la correction — `incomplete`, ou
+    `prete` sinon. Une ligne relue dans un autre état a bougé depuis : la correction est
+    refusée (`409 analyse_non_prete`), comme sur une analyse close.
+
+    Une analyse **prête** que la transaction contredirait après correction la refuse (`409
+    correction_incoherente`) ; une analyse **incomplète** prend l'état que la correction lui
+    donne (PHA-10, `_etat_conclu`) : `incomplete` s'il reste un manque bloquant — rien n'est
+    confronté —, sinon `en_attente` ou `prete` selon le contrôle, comme au retour du
+    fournisseur."""
     ligne = _verrouiller(db, analyse_id)
-    if ligne is None or ligne.etat != ETAT_ANALYSE_PRETE:
+    etat_lu = ETAT_ANALYSE_INCOMPLETE if incomplete else ETAT_ANALYSE_PRETE
+    if ligne is None or ligne.etat != etat_lu:
         raise conflict(
             MESSAGE_PAS_APPLICABLE,
             raison="analyse_non_prete",
@@ -1750,17 +2206,21 @@ def _consigner_correction(
     # Le prix du JEH par défaut de l'aperçu, comme à l'application : un réglage changé depuis
     # l'analyse ne doit pas changer le prix des phases qui le reçoivent quand on corrige autre
     # chose. Le réglage courant ne sert qu'à défaut ; une nouvelle analyse ou une revérification
-    # le reprend.
+    # le reprend. Rien n'est confronté tant qu'il reste un manque bloquant (PHA-10).
     conserve = complement_conserve(ligne)
-    controle = controler(
-        db,
-        ligne,
-        corrigee,
-        lecture,
-        saisie=saisie,
-        prix_jeh=None if conserve is None else conserve.prix_jeh,
+    controle = (
+        None
+        if phasage_resultat.manques_bloquants(corrigee)
+        else controler(
+            db,
+            ligne,
+            corrigee,
+            lecture,
+            saisie=saisie,
+            prix_jeh=None if conserve is None else conserve.prix_jeh,
+        )
     )
-    if controle.ecarts:
+    if controle is not None and controle.ecarts and not incomplete:
         codes = [ecart["ecart"] for ecart in controle.ecarts]
         cites = ", ".join(libelles.libelle(libelles.ECARTS_PHASAGE, code) for code in codes)
         raise conflict(
@@ -1776,7 +2236,14 @@ def _consigner_correction(
         # retirées ou déplacées la décaleraient. Un seul intervenant n'en a pas besoin, et s'il
         # en revient un second, elle se ressaisit sur les phases actuelles.
         ligne.repartition = None
-    ligne.complement = controle.complement.persiste()
+    if controle is not None:
+        ligne.complement = controle.complement.persiste()
+    if incomplete:
+        _poser(
+            ligne,
+            etat=_etat_conclu(controle),
+            ecarts=() if controle is None else controle.ecarts,
+        )
     _journaliser_action(
         db,
         ligne,
@@ -1958,7 +2425,7 @@ async def appliquer(
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     lecture = await _lire_transaction(etude, client)
     lus = await run_in_threadpool(parametres.valeurs, db, _CLES_PARAMETRES)
-    ligne, modele = await run_in_threadpool(
+    ligne, modele, extraction = await run_in_threadpool(
         _ecrire_application,
         db,
         analyse_id=ligne.id,
@@ -1967,15 +2434,17 @@ async def appliquer(
         principal=principal,
         request=request,
     )
-    # Un refus de HubSpot lève ici (`502`), la base annulée : rien n'est appliqué.
+    # Un refus de HubSpot lève ici (`502`), la base annulée : rien n'est appliqué — ni les
+    # montants, ni les dates que le document écrit (PHA-09), défaites avec eux.
     ecriture = await montants_hubspot.ecrire(
         db,
         client,
         etude_id=ligne.etude_id,
         modele=modele,
         lus=lus,
+        dates=differences_analyse.dates_a_ecrire(extraction.dates),
         action=audit.ACTION_PHASAGE_MONTANTS,
-        details={"analyse_id": ligne.id},
+        details={"analyse_id": ligne.id, "source": ligne.source},
         principal=principal,
         request=request,
         retard_admis=True,
@@ -2011,7 +2480,7 @@ def _ecrire_application(
     lus: parametres.Lus,
     principal: Principal,
     request: Any,
-) -> tuple[AnalysePhasage, Any]:
+) -> tuple[AnalysePhasage, Any, ExtractionPhasage]:
     """Contrôle une dernière fois, écrit, clôt et journalise — dans une seule transaction, que
     `montants_hubspot.ecrire` ne valide qu'une fois HubSpot écrit (`appliquer`).
 
@@ -2040,7 +2509,7 @@ def _ecrire_application(
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
 
     extraction = resultat_valide(ligne)
-    if extraction is None or phasage_resultat.manques(extraction):
+    if extraction is None or phasage_resultat.manques_bloquants(extraction):
         _poser(ligne, etat=ETAT_ANALYSE_INCOMPLETE)
         db.commit()
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
@@ -2072,14 +2541,31 @@ def _ecrire_application(
     ligne.applique_le = datetime.now(UTC)
     # Le prix du JEH par défaut appliqué, et à quelles phases (PHA-04) : l'audit en garde trace.
     defaut = phasage_resultat.prix_par_defaut(extraction, controle.complement)
+    bloc = _bloc_phasage(ligne)
+    projection = etudes_json.projeter_phasage(
+        db, etude_id=ligne.etude_id, blocs=blocs, phasage=bloc
+    )
+    # Le montant total que le document imprime, s'il diffère de celui que l'application écrira
+    # (PHA-09) : annoncé à l'aperçu, il n'arrête rien, et l'audit le garde.
+    imprime = extraction.montant_total_imprime
+    if imprime is not None:
+        projete = projection.ecriture.modele
+        calcule = montants_hubspot.montants_cibles(
+            projete, montants_hubspot.regles_etude(db, projete, lus=lus)
+        ).montant
+        if not differences_analyse.montant_imprime_different(imprime, calcule):
+            imprime = None
     ligne_json, modele = etudes_json.appliquer_phasage(
         db,
-        etude_id=ligne.etude_id,
-        blocs=blocs,
-        phasage=_bloc_phasage(ligne),
+        projection=projection,
+        phasage=bloc,
         principal=principal,
         request=request,
-        details={"prix_jeh_par_defaut": None if defaut is None else asdict(defaut)},
+        details={
+            "source": ligne.source,
+            "prix_jeh_par_defaut": None if defaut is None else asdict(defaut),
+            "montant_total_imprime": imprime,
+        },
     )
     # Contre la transaction projetée, et le JSON tel que la resynchronisation qui suivra son
     # écriture le laissera — son bloc `transaction`, reflet de la projetée : les montants que
@@ -2097,7 +2583,7 @@ def _ecrire_application(
     )
     _poser(ligne, etat=ETAT_ANALYSE_APPLIQUEE)
     db.flush()
-    return ligne, modele
+    return ligne, modele, extraction
 
 
 def _journaliser_action(

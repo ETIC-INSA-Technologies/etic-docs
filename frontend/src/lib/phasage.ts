@@ -2,8 +2,8 @@
  * Ce qu'une analyse de phasage dit, présenté pour être lu.
  *
  * Le serveur rédige tout ce qui est rédigeable : libellé d'état, libellé
- * d'écart et ses deux valeurs, message d'erreur, champ et raison d'un manque.
- * Ce module ne retraduit rien de tout cela : il regroupe les manques, choisit
+ * d'écart et ses deux valeurs, message d'erreur, élément et raison d'un manque.
+ * Ce module ne retraduit rien de tout cela : il classe les manques, choisit
  * la couleur d'un état et contrôle un fichier avant l'envoi.
  *
  * Aucune table de libellés d'état n'est recopiée ici : `etat` ne voyage jamais
@@ -11,37 +11,43 @@
  */
 import { TAILLE_MAX_PHASAGE_LIBELLE, TAILLE_MAX_PHASAGE_OCTETS } from "../api/phasage";
 import type { TonBadge } from "../components/Badge";
-import type { EtatAnalyse, ManquePhasage } from "../types/api";
+import type { EtatAnalyse, ManquePhasage, NatureSource } from "../types/api";
 
 /* -- Manques ------------------------------------------------------------ */
 
-/** Séparateur des segments d'un `champ_libelle` — `SEPARATEUR_CHAMP` de
- *  `backend/app/core/libelles.py`, qui rédige le chemin. */
-const SEPARATEUR_CHAMP = " · ";
-
-/** Manques regroupés par ce qu'ils concernent (une phase, un livrable, la
- *  synthèse), dans l'ordre où le serveur les donne : une phase dont trois champs
- *  manquent se lit en un bloc, pas en trois lignes éparses. */
-export interface GroupeManques {
-  /** Libellé du groupe : « Phase 2 », « Synthèse », « Livrable 1 ». */
-  titre: string;
-  manques: { chemin: string; libelle: string; raison: string }[];
+/** Manques classés par le serveur : les bloquants retiennent l'analyse et empêchent
+ *  l'application, les facultatifs laissent le champ vide. L'ordre servi est conservé. */
+export function separerManques(manques: readonly ManquePhasage[]): {
+  bloquants: ManquePhasage[];
+  facultatifs: ManquePhasage[];
+} {
+  return {
+    bloquants: manques.filter((manque) => manque.bloquant),
+    facultatifs: manques.filter((manque) => !manque.bloquant),
+  };
 }
 
-export function grouperManques(manques: ManquePhasage[]): GroupeManques[] {
-  const groupes = new Map<string, GroupeManques>();
-  for (const manque of manques) {
-    const complet = manque.champ_libelle;
-    // Le groupe est la tête du chemin métier ; le reste nomme le champ.
-    const morceaux = complet.split(SEPARATEUR_CHAMP);
-    const titre = morceaux.length > 1 ? (morceaux[0] ?? complet) : complet;
-    const libelle = morceaux.length > 1 ? morceaux.slice(1).join(SEPARATEUR_CHAMP) : complet;
-    const groupe = groupes.get(titre) ?? { titre, manques: [] };
-    groupe.manques.push({ chemin: manque.champ, libelle, raison: manque.raison });
-    groupes.set(titre, groupe);
+/** Le compte d'un « À compléter » : « 2 pour appliquer · 3 facultatifs ». */
+export function compteManques(bloquants: number, facultatifs: number): string {
+  const morceaux: string[] = [];
+  if (bloquants > 0) morceaux.push(`${bloquants} pour appliquer`);
+  if (facultatifs > 0) {
+    morceaux.push(`${facultatifs} ${facultatifs === 1 ? "facultatif" : "facultatifs"}`);
   }
-  return [...groupes.values()];
+  return morceaux.join(" · ");
 }
+
+/* -- Natures d'une source -------------------------------------------------- */
+
+/** Natures d'un fichier déposé, dans l'ordre où l'écran les propose. Les libellés sont ceux
+ *  des documents ; la valeur est celle que le serveur attend. Le serveur refuse une nature que
+ *  le type de contrat de l'étude n'admet pas (un BC sous une étude CE). */
+export const NATURES_DEPOT: readonly { valeur: NatureSource; libelle: string }[] = [
+  { valeur: "phasage", libelle: "Phasage technique" },
+  { valeur: "PC", libelle: "Proposition commerciale" },
+  { valeur: "CE", libelle: "Convention d'étude" },
+  { valeur: "BC", libelle: "Bon de commande" },
+];
 
 /* -- Présentation de l'état ------------------------------------------------ */
 
@@ -93,7 +99,7 @@ export const EXEMPLE_CONTEXTE_DEPOT =
  */
 export async function refusPhasageLocal(fichier: File): Promise<string | null> {
   if (!fichier.name.toLowerCase().endsWith(".pdf")) {
-    return "Seul un fichier PDF est accepté. Choisissez le PDF du phasage technique.";
+    return "Seul un fichier PDF est accepté. Choisissez le PDF du document.";
   }
   if (fichier.size > TAILLE_MAX_PHASAGE_OCTETS) {
     return `Le fichier dépasse ${TAILLE_MAX_PHASAGE_LIBELLE}. Allégez le document (images, annexes) puis réessayez.`;

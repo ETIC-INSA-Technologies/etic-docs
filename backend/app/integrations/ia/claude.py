@@ -8,12 +8,14 @@ modèles accessibles à la clé, pour le réglage du modèle dans l'admin (ADM-0
 **Ce qui sort d'ETIC Docs (NFR-05, INT-09), et rien d'autre** — la requête est construite
 ici, et nulle part ailleurs :
 
-1. le PDF du phasage, encodé en base64 dans un bloc `document` ;
+1. le PDF analysé — phasage, PC, CE ou BC (PHA-08) —, encodé en base64 dans un bloc
+   `document` ;
 2. le prompt système en vigueur (`DemandeAnalyse.consignes` : celui de `prompt.py`, ou celui
-   qu'un administrateur a réglé) et la consigne d'analyse de `prompt.py` ;
+   qu'un administrateur a réglé) et la consigne d'analyse de `prompt.py` propre à sa nature ;
 3. le contexte complémentaire de l'étude, quand des utilisateurs en ont rédigé un (PHA-05) ;
-4. la fiche de base, quand on complète une analyse — un objet du schéma d'extraction, qui ne
-   peut porter ni identifiant de contact ni donnée d'annuaire (`extra="forbid"`) ;
+4. la fiche de l'étude, pour une nouvelle analyse (PHA-09), ou la fiche de base, quand on
+   complète une analyse — des objets du schéma d'extraction, qui ne peuvent porter ni
+   identifiant de contact ni donnée d'annuaire (`extra="forbid"`) ;
 5. le schéma attendu, dérivé du modèle Pydantic.
 
 Aucune donnée HubSpot, aucune donnée de l'annuaire, aucun identifiant d'étude ni de
@@ -93,9 +95,10 @@ from app.integrations.ia.base import (
     ResultatAnalyse,
 )
 from app.integrations.ia.prompt import (
-    CONSIGNE_ANALYSE,
+    consigne_analyse,
     consigne_contexte,
     consigne_fiche_de_base,
+    consigne_fiche_etude,
 )
 from app.schemas.extraction_phasage import ResultatExtraction
 
@@ -306,7 +309,8 @@ class FournisseurIAClaude:
 
     @staticmethod
     def _contenu_requete(demande: DemandeAnalyse[Any]) -> list[dict[str, Any]]:
-        """Les blocs de la requête, dans l'ordre : document, consigne, contexte, fiche de base.
+        """Les blocs de la requête, dans l'ordre : document, consigne de sa nature, contexte,
+        puis la fiche de l'étude (nouvelle analyse) ou la fiche de base (« compléter »).
 
         Le document vient **en premier** : c'est la source d'autorité, et la documentation
         Anthropic recommande de placer le bloc `document` avant le texte qui l'accompagne.
@@ -320,10 +324,13 @@ class FournisseurIAClaude:
                     "data": base64.standard_b64encode(demande.document.contenu).decode("ascii"),
                 },
             },
-            {"type": "text", "text": CONSIGNE_ANALYSE},
+            {"type": "text", "text": consigne_analyse(demande.nature)},
         ]
         if demande.contexte is not None:
             contenu.append({"type": "text", "text": consigne_contexte(demande.contexte)})
+        if demande.fiche_etude is not None:
+            texte = consigne_fiche_etude(demande.fiche_etude.model_dump_json())
+            contenu.append({"type": "text", "text": texte})
         if demande.resultat_precedent is not None:
             texte = consigne_fiche_de_base(demande.resultat_precedent.model_dump_json())
             contenu.append({"type": "text", "text": texte})

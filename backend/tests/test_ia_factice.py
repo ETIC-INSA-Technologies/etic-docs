@@ -157,7 +157,17 @@ async def test_nfr05_la_demande_ne_porte_que_le_document_le_contexte_et_le_prece
 ) -> None:
     """NFR-05, INT-09 : la structure d'entrée n'a **pas de place** pour une donnée du CRM."""
     champs = set(DemandeAnalyse.__dataclass_fields__)
-    assert champs == {"document", "schema", "contexte", "resultat_precedent", "consignes"}
+    assert champs == {
+        "document",
+        "schema",
+        "contexte",
+        "resultat_precedent",
+        "consignes",
+        # La nature du document (PHA-08) et la fiche de l'étude (PHA-09), dont le schéma
+        # interdit intervenants et identifiants (`FicheEtude`, `extra="forbid"`).
+        "nature",
+        "fiche_etude",
+    }
     assert set(DocumentAAnalyser.__dataclass_fields__) == {"nom", "contenu", "mime_type"}
     # Les consignes ne sont que le prompt système réglé dans l'admin, sans rien de l'étude.
     assert set(Consignes.__dataclass_fields__) == {"systeme"}

@@ -97,6 +97,15 @@ interface ProprietesEditeur {
   occupe: boolean;
   onEnregistrer: (corps: CorrectionsEnvoyees) => void;
   onAnnuler: () => void;
+  /** Un seul élément à compléter (PHA-10) : son type et son rang, à partir de 0 ; `rang` nul :
+   *  la liste entière de ce type. Les autres éléments partent inchangés. */
+  cible?: CibleEditeur;
+}
+
+/** L'élément qu'une ligne « Compléter » ouvre : le type de liste et le rang dans cette liste. */
+export interface CibleEditeur {
+  type: 'phase' | 'livrable' | 'element_client';
+  rang: number | null;
 }
 
 export function EditeurCorrections({
@@ -115,7 +124,18 @@ export function EditeurCorrections({
   occupe,
   onEnregistrer,
   onAnnuler,
+  cible,
 }: ProprietesEditeur) {
+  // Vrai pour la liste qui se montre : toutes sans cible, celle visée avec.
+  const ciblee = (type: CibleEditeur['type']) =>
+    cible === undefined || cible.type === type;
+  // Dans une liste visée, vrai pour l'élément qui se montre : tous, ou le seul de ce rang.
+  const rangVise = (rang: number) =>
+    cible === undefined || cible.rang === null || cible.rang === rang;
+  // Ce qui se valide : les éléments montrés, d'une liste montrée.
+  const montre = (type: CibleEditeur['type'], rang: number) =>
+    ciblee(type) && rangVise(rang);
+  const seul = cible !== undefined && cible.rang !== null;
   const [depart] = useState(() =>
     saisiesInitiales(
       phases,
@@ -145,15 +165,18 @@ export function EditeurCorrections({
 
   const invalide =
     (saisiePhases ?? []).some(
-      (phase) =>
-        erreursPhase(phase).length > 0 ||
-        (repartitionStricte && resteARepartir(phase, intervenants) !== null),
+      (phase, rang) =>
+        montre('phase', rang) &&
+        (erreursPhase(phase).length > 0 ||
+          (repartitionStricte && resteARepartir(phase, intervenants) !== null)),
     ) ||
     (saisieLivrables ?? []).some(
-      (livrable) => erreursLivrable(livrable).length > 0,
+      (livrable, rang) =>
+        montre('livrable', rang) && erreursLivrable(livrable).length > 0,
     ) ||
     (saisieElements ?? []).some(
-      (element) => erreursLivrable(element).length > 0,
+      (element, rang) =>
+        montre('element_client', rang) && erreursLivrable(element).length > 0,
     );
 
   const modifierPhase = (rang: number, champs: Partial<PhaseSaisie>) => {
@@ -205,34 +228,37 @@ export function EditeurCorrections({
   // gras restent au deuxième niveau, sous le titre de section de l'écran qui ouvre l'éditeur.
   return (
     <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
-      {saisiePhases !== null ? (
+      {saisiePhases !== null && ciblee('phase') ? (
         <Flex direction="column" gap="small">
           <Text format={{ fontWeight: 'demibold' }}>
             {`Phases (${saisiePhases.length})`}
           </Text>
-          {saisiePhases.map((phase, rang) => (
-            <PhaseEditee
-              key={phase.cle}
-              phase={phase}
-              intervenants={intervenants}
-              nomsIntervenants={nomsIntervenants}
-              repartitionStricte={repartitionStricte}
-              prix={prixJeh}
-              occupe={occupe}
-              onModifier={(champs) => {
-                modifierPhase(rang, champs);
-              }}
-              // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
-              onRetirer={
-                phasesModulables && saisiePhases.length > 1
-                  ? () => {
-                      retirerPhase(rang);
-                    }
-                  : undefined
-              }
-            />
-          ))}
-          {phasesModulables ? (
+          {saisiePhases.map((phase, rang) =>
+            rangVise(rang) ? (
+              <PhaseEditee
+                key={phase.cle}
+                ouvert={seul}
+                phase={phase}
+                intervenants={intervenants}
+                nomsIntervenants={nomsIntervenants}
+                repartitionStricte={repartitionStricte}
+                prix={prixJeh}
+                occupe={occupe}
+                onModifier={(champs) => {
+                  modifierPhase(rang, champs);
+                }}
+                // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
+                onRetirer={
+                  phasesModulables && saisiePhases.length > 1 && !seul
+                    ? () => {
+                        retirerPhase(rang);
+                      }
+                    : undefined
+                }
+              />
+            ) : null,
+          )}
+          {phasesModulables && !seul ? (
             // En ligne : seul dans la colonne, le bouton en prendrait toute la largeur.
             <Flex direction="row">
               <Button
@@ -257,7 +283,7 @@ export function EditeurCorrections({
         </Flex>
       ) : null}
 
-      {saisieLivrables !== null ? (
+      {saisieLivrables !== null && ciblee('livrable') ? (
         <Flex direction="column" gap="small">
           <Text format={{ fontWeight: 'demibold' }}>
             {`Livrables (${saisieLivrables.length})`}
@@ -265,48 +291,53 @@ export function EditeurCorrections({
           {saisieLivrables.length === 0 ? (
             <Text variant="microcopy">Aucun livrable.</Text>
           ) : null}
-          {saisieLivrables.map((livrable, rang) => (
-            <LivrableEdite
-              key={livrable.cle}
-              numero={rang + 1}
-              livrable={livrable}
-              phases={rattachables}
-              premier={rang === 0}
-              dernier={rang === saisieLivrables.length - 1}
-              occupe={occupe}
-              onModifier={(champs) => {
-                modifierLivrable(rang, champs);
-              }}
-              onDeplacer={(sens) => {
-                setSaisieLivrables((avant) =>
-                  avant === null ? avant : deplacer(avant, rang, sens),
-                );
-              }}
-              onRetirer={() => {
-                setSaisieLivrables((avant) =>
-                  avant === null ? avant : avant.filter((_, r) => r !== rang),
-                );
-              }}
-            />
-          ))}
-          <Flex direction="row">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={occupe}
-              onClick={() => {
-                setSaisieLivrables((avant) =>
-                  avant === null ? avant : [...avant, nouveauLivrable()],
-                );
-              }}
-            >
-              Ajouter un livrable
-            </Button>
-          </Flex>
+          {saisieLivrables.map((livrable, rang) =>
+            rangVise(rang) ? (
+              <LivrableEdite
+                key={livrable.cle}
+                ouvert={seul}
+                numero={rang + 1}
+                livrable={livrable}
+                phases={rattachables}
+                premier={rang === 0}
+                dernier={rang === saisieLivrables.length - 1}
+                occupe={occupe}
+                onModifier={(champs) => {
+                  modifierLivrable(rang, champs);
+                }}
+                onDeplacer={(sens) => {
+                  setSaisieLivrables((avant) =>
+                    avant === null ? avant : deplacer(avant, rang, sens),
+                  );
+                }}
+                onRetirer={() => {
+                  setSaisieLivrables((avant) =>
+                    avant === null ? avant : avant.filter((_, r) => r !== rang),
+                  );
+                }}
+              />
+            ) : null,
+          )}
+          {seul ? null : (
+            <Flex direction="row">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={occupe}
+                onClick={() => {
+                  setSaisieLivrables((avant) =>
+                    avant === null ? avant : [...avant, nouveauLivrable()],
+                  );
+                }}
+              >
+                Ajouter un livrable
+              </Button>
+            </Flex>
+          )}
         </Flex>
       ) : null}
 
-      {saisieElements !== null ? (
+      {saisieElements !== null && ciblee('element_client') ? (
         <Flex direction="column" gap="small">
           <Text format={{ fontWeight: 'demibold' }}>
             {`Éléments à fournir par le client (${saisieElements.length})`}
@@ -314,44 +345,49 @@ export function EditeurCorrections({
           {saisieElements.length === 0 ? (
             <Text variant="microcopy">Aucun élément.</Text>
           ) : null}
-          {saisieElements.map((element, rang) => (
-            <ElementClientEdite
-              key={element.cle}
-              numero={rang + 1}
-              element={element}
-              phases={rattachables}
-              premier={rang === 0}
-              dernier={rang === saisieElements.length - 1}
-              occupe={occupe}
-              onModifier={(champs) => {
-                modifierElement(rang, champs);
-              }}
-              onDeplacer={(sens) => {
-                setSaisieElements((avant) =>
-                  avant === null ? avant : deplacer(avant, rang, sens),
-                );
-              }}
-              onRetirer={() => {
-                setSaisieElements((avant) =>
-                  avant === null ? avant : avant.filter((_, r) => r !== rang),
-                );
-              }}
-            />
-          ))}
-          <Flex direction="row">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={occupe}
-              onClick={() => {
-                setSaisieElements((avant) =>
-                  avant === null ? avant : [...avant, nouvelElementClient()],
-                );
-              }}
-            >
-              Ajouter un élément
-            </Button>
-          </Flex>
+          {saisieElements.map((element, rang) =>
+            rangVise(rang) ? (
+              <ElementClientEdite
+                key={element.cle}
+                ouvert={seul}
+                numero={rang + 1}
+                element={element}
+                phases={rattachables}
+                premier={rang === 0}
+                dernier={rang === saisieElements.length - 1}
+                occupe={occupe}
+                onModifier={(champs) => {
+                  modifierElement(rang, champs);
+                }}
+                onDeplacer={(sens) => {
+                  setSaisieElements((avant) =>
+                    avant === null ? avant : deplacer(avant, rang, sens),
+                  );
+                }}
+                onRetirer={() => {
+                  setSaisieElements((avant) =>
+                    avant === null ? avant : avant.filter((_, r) => r !== rang),
+                  );
+                }}
+              />
+            ) : null,
+          )}
+          {seul ? null : (
+            <Flex direction="row">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={occupe}
+                onClick={() => {
+                  setSaisieElements((avant) =>
+                    avant === null ? avant : [...avant, nouvelElementClient()],
+                  );
+                }}
+              >
+                Ajouter un élément
+              </Button>
+            </Flex>
+          )}
         </Flex>
       ) : null}
 
@@ -399,10 +435,13 @@ export function EditeurCorrections({
 function BlocRepliable({
   resume,
   aCorriger,
+  ouvert = false,
   children,
 }: {
   resume: string;
   aCorriger: boolean;
+  /** Ouvert d'emblée : l'éditeur ne montre que ce bloc. */
+  ouvert?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -410,7 +449,7 @@ function BlocRepliable({
       <Accordion
         title={aCorriger ? `${resume} · à corriger` : resume}
         size="small"
-        defaultOpen={aCorriger}
+        defaultOpen={aCorriger || ouvert}
       >
         <Flex direction="column" gap="extra-small">
           {children}
@@ -434,7 +473,9 @@ function PhaseEditee({
   occupe,
   onModifier,
   onRetirer,
+  ouvert,
 }: {
+  ouvert?: boolean;
   phase: PhaseSaisie;
   intervenants: readonly string[];
   nomsIntervenants: ReadonlyMap<string, string>;
@@ -466,6 +507,7 @@ function PhaseEditee({
     <BlocRepliable
       resume={resume}
       aCorriger={erreurs.length > 0 || (repartitionStricte && reste !== null)}
+      ouvert={ouvert}
     >
       <Input
         label="Titre"
@@ -612,7 +654,9 @@ function LivrableEdite({
   onModifier,
   onDeplacer,
   onRetirer,
+  ouvert,
 }: {
+  ouvert?: boolean;
   numero: number;
   livrable: LivrableSaisi;
   phases: readonly OptionPhase[];
@@ -632,7 +676,11 @@ function LivrableEdite({
     livrable.phase !== null ? `phase ${livrable.phase}` : null,
   );
   return (
-    <BlocRepliable resume={resume} aCorriger={erreurs.length > 0}>
+    <BlocRepliable
+      resume={resume}
+      aCorriger={erreurs.length > 0}
+      ouvert={ouvert}
+    >
       <Input
         label="Nom"
         name={`${nom}-nom`}
@@ -748,7 +796,9 @@ function ElementClientEdite({
   onModifier,
   onDeplacer,
   onRetirer,
+  ouvert,
 }: {
+  ouvert?: boolean;
   numero: number;
   element: ElementClientSaisi;
   phases: readonly OptionPhase[];
@@ -774,6 +824,7 @@ function ElementClientEdite({
     <BlocRepliable
       resume={resume}
       aCorriger={erreurs.length > 0 || element.phases.length === 0}
+      ouvert={ouvert}
     >
       <Input
         label="Nom"

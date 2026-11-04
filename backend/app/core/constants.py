@@ -203,6 +203,14 @@ PROPRIETE_PRIX_TOTAL: Final[str] = "montant_total_sans_frais"
 # lisent pour ne pas presenter ce vide comme « aucun ecart ».
 ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE: Final[str] = "hubspot_indisponible"
 
+# Sources d'une analyse (PHA-08, §15.43), miroir du CHECK de `analyses_phasage.source` et du
+# champ `source` du bloc `phasage` du JSON d'etude : le phasage technique, ou une proposition
+# commerciale, une convention d'etude ou un bon de commande — les codes des natures analysables
+# (`core/natures.NATURES_ANALYSABLES`, qui dit sous quel type de contrat chacune se lit ;
+# `test_natures.py` les confronte).
+SOURCE_ANALYSE_PHASAGE: Final[str] = "phasage"
+SOURCES_ANALYSE: Final[tuple[str, ...]] = (SOURCE_ANALYSE_PHASAGE, "PC", "CE", "BC")
+
 # --- Permissions applicatives (AUTH-02) -------------------------------------------------
 # Declarees et attribuees dans ETIC Members, jamais stockees dans la base d'ETIC Docs.
 # Le prefixe `eticdocs.` est impose par le referentiel central des permissions.

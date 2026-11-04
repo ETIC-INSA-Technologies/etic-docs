@@ -43,12 +43,15 @@ from app.integrations.ia.claude import (
 )
 from app.integrations.ia.prompt import (
     CONSIGNE_ANALYSE,
+    CONSIGNES_ANALYSE,
     CONSIGNES_PHASAGE,
     INTRODUCTION_CONTEXTE,
     INTRODUCTION_FICHE_DE_BASE,
+    INTRODUCTION_FICHE_ETUDE,
     PROMPT_SYSTEME,
+    consigne_fiche_etude,
 )
-from app.schemas.extraction_phasage import ExtractionPhasage
+from app.schemas.extraction_phasage import ExtractionPhasage, FicheEtude
 from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
 
 CLE_API = "sk-ant-test-0123456789abcdef"
@@ -199,6 +202,12 @@ def fournisseur(claude_simule: _Fournisseur) -> FournisseurIAClaude:
     return _fournisseur(claude_simule)
 
 
+def _fiche(**blocs: Any) -> FicheEtude:
+    """La fiche de l'étude d'un phasage complet appliqué (PHA-09)."""
+    complete = {cle: v for cle, v in extraction_complete().items() if cle != "manques"}
+    return FicheEtude.model_validate({**complete, "acompte": None, "type_client": None, **blocs})
+
+
 def _demande(**options: Any) -> DemandeAnalyse[ExtractionPhasage]:
     return DemandeAnalyse(
         document=DocumentAAnalyser(nom="Phasage 0421.pdf", contenu=PDF_PHASAGE),
@@ -291,6 +300,35 @@ async def test_adm04_seul_le_prompt_systeme_vient_de_la_demande(
     assert blocs[1]["text"] == CONSIGNE_ANALYSE
     assert blocs[2]["text"].startswith(INTRODUCTION_CONTEXTE)
     assert blocs[3]["text"].startswith(INTRODUCTION_FICHE_DE_BASE)
+
+
+async def test_pha09_une_ce_part_avec_sa_consigne_et_la_fiche_de_l_etude(
+    fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
+) -> None:
+    """PHA-08, PHA-09 : la consigne est celle de la nature du document, et la fiche de l'étude
+    suit, encadrée, après le contexte — sans fiche de base."""
+    claude_simule.repondre_extraction(extraction_complete())
+    fiche = _fiche(type_client="entreprise")
+
+    await fournisseur.analyser(
+        _demande(contexte="Acompte de 40 %.", nature="CE", fiche_etude=fiche)
+    )
+
+    blocs = claude_simule.corps["messages"][0]["content"]
+    assert blocs[1]["text"] == CONSIGNES_ANALYSE["CE"]
+    assert blocs[2]["text"].startswith(INTRODUCTION_CONTEXTE)
+    assert blocs[3]["text"] == consigne_fiche_etude(fiche.model_dump_json())
+    assert blocs[3]["text"].startswith(f"{INTRODUCTION_FICHE_ETUDE}\n<<<\n")
+    assert len(blocs) == 4
+
+
+def test_pha09_la_fiche_de_l_etude_ne_part_pas_avec_une_fiche_de_base() -> None:
+    """§15.47 : « compléter » n'envoie que sa fiche de base, qui reprend déjà la fiche."""
+    fiche = _fiche()
+    precedent = ExtractionPhasage.model_validate(extraction_complete())
+
+    with pytest.raises(ValueError, match="fiche de base"):
+        _demande(contexte="x", resultat_precedent=precedent, fiche_etude=fiche)
 
 
 def test_adm04_une_consigne_vide_est_refusee() -> None:

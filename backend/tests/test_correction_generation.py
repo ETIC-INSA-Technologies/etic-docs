@@ -534,6 +534,28 @@ def test_gen17_une_phase_offerte_change_les_totaux(client, entetes_manage, etude
     assert payload["totaux"]["nb_jeh_total"] == 30
 
 
+@pytest.mark.parametrize("nb_jeh", [None, 0])
+def test_gen17_un_champ_de_jeh_vide_ou_a_zero_est_refuse(
+    client, entetes_manage, etude, type_pc, nb_jeh
+):
+    """GEN-17 : un nombre de JEH vidé, ou 0 JEH sur une phase qui n'est pas offerte, ferait une
+    phase à 0 € écrite dans HubSpot (MET-19) ; refusé sans rien écrire. Une phase gratuite se
+    marque offerte."""
+    avant = _lire(client, entetes_manage, etude.id)["phases"]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        etude,
+        type_pc,
+        phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=nb_jeh, intervenants=[])],
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert "phase 1" in reponse.text.lower()
+    assert _lire(client, entetes_manage, etude.id)["phases"] == avant
+
+
 def test_pha05_un_seul_intervenant_recoit_tous_les_jeh_d_une_phase_sans_repartition(
     client, entetes_manage, etude, type_pc
 ):

@@ -1153,6 +1153,8 @@ def test_resume_donne_le_lien_du_phasage_technique(
         AnalysePhasage(
             etude_id=etude.id,
             drive_file_id="PDF-1",
+            source="phasage",
+            fichier_depose=True,
             etat="abandonnee",
             ecarts=[],
             contexte=None,

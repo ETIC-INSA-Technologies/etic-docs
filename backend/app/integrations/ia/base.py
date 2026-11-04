@@ -2,9 +2,9 @@
 
 Ce que le backend demande à une IA, et **rien de plus** : analyser un document PDF et en
 rendre un résultat conforme à un schéma imposé, accompagné de la liste de ce qui manque.
-Cinq entrées — le PDF, le schéma attendu, le contexte complémentaire éventuel, un
-résultat précédent éventuel (PHA-05), les consignes en vigueur — et une sortie :
-`ResultatAnalyse`.
+Ses entrées — le PDF et sa nature (PHA-08), le schéma attendu, le contexte complémentaire
+éventuel, la fiche de l'étude (PHA-09) ou un résultat précédent (PHA-05), les consignes en
+vigueur — et une sortie : `ResultatAnalyse`.
 
 Le vocabulaire est celui du **métier**, jamais celui d'un fournisseur : ni « message », ni
 « prompt », ni « token » n'apparaissent dans cette interface. C'est ce qui permet au Lot 3
@@ -15,10 +15,12 @@ Deux implémentations au Lot 2 : `claude.py` (API Anthropic, SDK officiel) et `f
 (déterministe, sans réseau — la suite de tests s'exécute dessus, INT-08).
 
 **Ce qui part chez le fournisseur (NFR-05, INT-09).** Tout ce qu'une implémentation transmet
-est construit à partir de cette `DemandeAnalyse` : le PDF déposé, le contexte complémentaire
-saisi par les utilisateurs, le résultat précédent et les consignes. Rien d'autre n'y entre —
-elle ne porte ni identifiant de transaction, ni contact HubSpot, ni membre de l'annuaire, et
-le schéma attendu (`ResultatExtraction`) interdit lui-même ces champs (`extra="forbid"`).
+est construit à partir de cette `DemandeAnalyse` : le PDF analysé, le contexte complémentaire
+saisi par les utilisateurs, la fiche de l'étude ou le résultat précédent, et les consignes.
+Rien d'autre n'y entre — elle ne porte ni identifiant de transaction, ni contact HubSpot, ni
+membre de l'annuaire, et le schéma attendu (`ResultatExtraction`) comme la fiche de l'étude
+(`FicheEtude`) interdisent eux-mêmes ces champs (`extra="forbid"`). Une PC, une CE ou un BC
+partent tels qu'ils sont, avec les noms qu'ils impriment (§15.45) ; le résultat n'en garde aucun.
 
 **Contrat d'erreur.** Une défaillance du fournisseur sort en `IntegrationError(service=…)`,
 traduite au bord en `502 external_service_unavailable` comme n'importe quelle intégration
@@ -35,8 +37,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields
 from typing import Protocol, runtime_checkable
 
+from app.core.constants import SOURCE_ANALYSE_PHASAGE, SOURCES_ANALYSE
 from app.integrations.base import IntegrationError
-from app.schemas.extraction_phasage import Manque, ResultatExtraction
+from app.schemas.extraction_phasage import FicheEtude, Manque, ResultatExtraction
 
 #: Longueur maximale du contexte complémentaire de l'étude (PHA-01, PHA-05) : quelques
 #: paragraphes, pas de quoi redéfinir tout le phasage. Bornée ici **aussi** : l'API la refuse
@@ -125,7 +128,14 @@ class DemandeAnalyse[ResultatT: ResultatExtraction]:
     PHA-05) : un seul texte, commun à tous, que chaque analyse reprend et peut réécrire.
     `resultat_precedent` est la fiche conservée de cette analyse (« compléter ») : la **base**
     que le fournisseur modifie selon le contexte, et dont il garde ce que le contexte ne touche
-    pas. Absent au premier appel d'un dépôt, qui part du seul document.
+    pas. Absent au premier appel d'une analyse, qui part du document.
+
+    `nature` est la source analysée (PHA-08) : `phasage`, `PC`, `CE` ou `BC` — elle choisit la
+    consigne qui accompagne le document (`prompt.consigne_analyse`). `fiche_etude` est ce que
+    l'étude sait déjà (PHA-09) : les blocs du JSON que l'analyse écrit, sans intervenant ni
+    identifiant HubSpot (`FicheEtude`, `extra="forbid"`), que le document met à jour. Une
+    nouvelle analyse la porte ; « compléter » non, sa fiche de base la reprenant déjà
+    (§15.47) — les deux ensemble sont refusés.
     """
 
     document: DocumentAAnalyser
@@ -134,8 +144,14 @@ class DemandeAnalyse[ResultatT: ResultatExtraction]:
     resultat_precedent: ResultatT | None = None
     #: Textes donnés au modèle, en vigueur pour cette analyse (`services/prompts_ia.py`).
     consignes: Consignes = field(kw_only=True)
+    nature: str = field(default=SOURCE_ANALYSE_PHASAGE, kw_only=True)
+    fiche_etude: FicheEtude | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        if self.nature not in SOURCES_ANALYSE:
+            raise ValueError(f"Source d'analyse inconnue : {self.nature!r}.")
+        if self.fiche_etude is not None and self.resultat_precedent is not None:
+            raise ValueError("La fiche de l'étude ne part pas avec une fiche de base.")
         contexte = self.contexte
         if contexte is not None and not contexte.strip():
             raise ValueError("Un contexte complémentaire vide ne se transmet pas.")

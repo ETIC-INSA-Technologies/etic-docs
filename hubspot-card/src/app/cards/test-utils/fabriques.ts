@@ -148,7 +148,7 @@ export function valeurEtude(
 
 /** État de phasage d'une étude qui n'en a encore reçu aucun. */
 export function etatPhasageVide(): EtatPhasage {
-  return { analyse: null, depot_possible: true };
+  return { analyse: null, depot_possible: true, documents_analysables: [] };
 }
 
 interface OptionsErreur {

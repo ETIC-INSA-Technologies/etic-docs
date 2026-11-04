@@ -14,6 +14,8 @@ fixées ici :
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.core.constants import ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAISIR
@@ -21,8 +23,8 @@ from app.core.errors import AppError
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.etude_json import IntervenantPhase
 from app.schemas.etude_json.v6 import intervenants_ecrits
-from app.schemas.extraction_phasage import ExtractionPhasage
-from app.services import phasage_resultat
+from app.schemas.extraction_phasage import ExtractionPhasage, Manque
+from app.services import etudes_json, phasage_resultat
 from tests.phasage_exemples import (
     REPARTITION_JEANNE_PAUL,
     extraction_complete,
@@ -44,6 +46,11 @@ PAUL = _contact("C-2")
 
 def _extraction(fiche=None) -> ExtractionPhasage:
     return ExtractionPhasage.model_validate(fiche or extraction_complete())
+
+
+def _manques(extraction: ExtractionPhasage) -> list[Manque]:
+    """Tous les manques classés d'un résultat : les bloquants, puis les facultatifs."""
+    return [classe.manque for classe in phasage_resultat.manques_classes(extraction)]
 
 
 def _saisie(brut=None) -> phasage_resultat.Repartition:
@@ -367,7 +374,7 @@ def test_pha02_une_phase_sans_nombre_de_jeh_est_un_manque_pas_un_zero():
     fiche = extraction_complete()
     fiche["phases"][0]["nb_jeh"] = None
 
-    champs = {manque.champ for manque in phasage_resultat.manques(_extraction(fiche))}
+    champs = {manque.champ for manque in _manques(_extraction(fiche))}
 
     assert champs == {"phases[0].nb_jeh"}
 
@@ -383,21 +390,19 @@ def test_pha06_un_document_sans_aucune_phase_est_un_manque_pas_un_resultat_appli
     fiche = extraction_complete()
     fiche["phases"] = []
 
-    champs = {manque.champ for manque in phasage_resultat.manques(_extraction(fiche))}
+    champs = {manque.champ for manque in _manques(_extraction(fiche))}
 
     assert champs == {"phases"}
 
 
 def test_pha02_un_phasage_complet_ne_produit_aucun_manque():
     """CA de PHA-02 : un phasage qui dit ce qu'un phasage réel dit ne réclame rien."""
-    assert phasage_resultat.manques(_extraction()) == []
+    assert _manques(_extraction()) == []
 
 
 def test_pha02_un_phasage_lacunaire_produit_les_manques_correspondants():
     """CA de PHA-02 : une phase ni située ni datée est nommée, et rien n'est inventé."""
-    champs = {
-        manque.champ for manque in phasage_resultat.manques(_extraction(extraction_lacunaire()))
-    }
+    champs = {manque.champ for manque in _manques(_extraction(extraction_lacunaire()))}
 
     assert champs == {"phases[0].semaine_debut", "phases[1].semaine_debut"}
 
@@ -406,6 +411,7 @@ def test_pha02_ce_que_l_analyse_complete_n_est_pas_un_manque_du_document():
     """Le fournisseur peut signaler un prix absent ou des intervenants non nommés, ou des
     dates absentes d'une phase située en semaines : ce ne sont pas des manques."""
     fiche = extraction_complete()
+    fiche["livrables"][0]["format"] = None
     fiche["manques"] = [
         {"champ": "phases[0].prix_jeh", "raison": "Le prix du JEH n'est pas indiqué."},
         {"champ": "phases[1].intervenants", "raison": "Personne n'est affecté."},
@@ -413,7 +419,7 @@ def test_pha02_ce_que_l_analyse_complete_n_est_pas_un_manque_du_document():
         {"champ": "livrables[0].format", "raison": "Le format n'est pas précisé."},
     ]
 
-    champs = [manque.champ for manque in phasage_resultat.manques(_extraction(fiche))]
+    champs = [manque.champ for manque in _manques(_extraction(fiche))]
 
     assert champs == ["livrables[0].format"]
 
@@ -455,7 +461,7 @@ def test_pha06_le_prix_ecrit_par_le_document_prime_sur_le_prix_par_defaut():
 # --- Correction des phases et des livrables (PHA-06, GEN-17) --------------------------------
 
 
-def _phase_corrigee(nb_jeh: int, intervenants: list[dict[str, object]]) -> dict[str, object]:
+def _phase_corrigee(nb_jeh: int | None, intervenants: list[dict[str, object]]) -> dict[str, object]:
     """Une phase telle que l'éditeur la renvoie (`PhaseCorrigeeIn`)."""
     return {
         "titre": "Réalisation",
@@ -483,6 +489,75 @@ def test_gen17_une_correction_qui_change_le_nombre_de_phases_est_refusee():
     assert (erreur["loc"], erreur["type"]) == (
         ["body", "phases"],
         phasage_resultat.TYPE_NOMBRE_DE_PHASES,
+    )
+
+
+@pytest.mark.parametrize(
+    ("nb_jeh", "message"),
+    [
+        (None, phasage_resultat.MESSAGE_PHASE_SANS_JEH),
+        (0, phasage_resultat.MESSAGE_PHASE_A_ZERO),
+    ],
+)
+def test_gen17_la_fenetre_de_generation_refuse_une_phase_non_chiffree(nb_jeh, message):
+    """Un champ de JEH vidé, ou 0 JEH sur une phase qui n'est pas offerte, est refusé : la
+    correction est écrite dans HubSpot (MET-19), dont le montant baisserait en silence. Une
+    phase gratuite se marque offerte."""
+    ligne = SimpleNamespace(payload=_EN_PLACE)
+    with pytest.raises(AppError) as refus:
+        etudes_json.payload_avec_correction(
+            ligne,  # type: ignore[arg-type]
+            phases=[_phase_corrigee(nb_jeh, [])],
+            livrables=None,
+        )
+
+    assert refus.value.http_status == 422
+    erreur = refus.value.details["errors"][0]
+    assert (erreur["loc"], erreur["msg"]) == (["body", "phases"], message.format(numero=1))
+
+
+@pytest.mark.parametrize(
+    ("en_place_jeh", "marque"), [(5, "offerte"), (5, "optionnelle"), (0, None)]
+)
+def test_gen17_aucune_phase_n_est_a_0_jeh(en_place_jeh, marque):
+    """Aucune phase n'est à 0 JEH : ni offerte — elle garde ses JEH, facturés 0 € —, ni
+    optionnelle, ni déjà à 0 dans le JSON, que la fenêtre répare au lieu de la réécrire."""
+    en_place = {"phases": [{**_EN_PLACE["phases"][0], "nb_jeh": en_place_jeh}], "livrables": []}
+    phase = _phase_corrigee(0, []) | ({marque: True} if marque else {"titre": "Cadrage"})
+    with pytest.raises(AppError) as refus:
+        etudes_json.payload_avec_correction(
+            SimpleNamespace(payload=en_place),  # type: ignore[arg-type]
+            phases=[phase],
+            livrables=None,
+        )
+
+    assert refus.value.details["errors"][0]["msg"] == (
+        phasage_resultat.MESSAGE_PHASE_A_ZERO.format(numero=1)
+    )
+
+
+def test_gen17_une_phase_offerte_chiffree_est_admise():
+    corrige = etudes_json.payload_avec_correction(
+        SimpleNamespace(payload=_EN_PLACE),  # type: ignore[arg-type]
+        phases=[{**_phase_corrigee(3, []), "offerte": True}],
+        livrables=None,
+    )
+
+    assert (corrige["phases"][0]["nb_jeh"], corrige["phases"][0]["offerte"]) == (3, True)
+
+
+def test_pha10_une_phase_a_0_jeh_garde_la_raison_du_backend():
+    """Le fournisseur qui déclare le JEH absent d'une phase à 0 tairait qu'elle peut être
+    offerte : la raison affichée est celle du backend."""
+    fiche = extraction_complete()
+    fiche["phases"][1]["nb_jeh"] = 0
+    fiche["manques"] = [{"champ": "phases[1].nb_jeh", "raison": "JEH absent."}]
+
+    (bloquant,) = phasage_resultat.manques_bloquants(_extraction(fiche))
+
+    assert (bloquant.champ, bloquant.raison) == (
+        "phases[1].nb_jeh",
+        phasage_resultat.RAISON_PHASE_A_ZERO,
     )
 
 

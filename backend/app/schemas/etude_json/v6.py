@@ -571,13 +571,17 @@ class LigneTransaction(_Bloc):
     cree_le: datetime | None = None
 
 
+#: Source d'une analyse (PHA-08) : les valeurs de `core/constants.SOURCES_ANALYSE`.
+SourceAnalyse = Literal["phasage", "PC", "CE", "BC"]
+
+
 class Phasage(_Bloc):
     """Analyse de phasage appliquée au JSON (§5.4.1, PHA-06).
 
     Trace **quelle** analyse a produit les blocs de provenance phasage : sans elle, une
-    synthèse ou des phases venues d'un PDF ne se rattachent à rien. Les trois champs sont
-    posés ensemble par l'application d'une analyse confirmée, et restent nuls tant qu'aucune
-    ne l'a été.
+    synthèse ou des phases venues d'un PDF ne se rattachent à rien. Les champs sont posés
+    ensemble par l'application d'une analyse confirmée, et restent nuls tant qu'aucune ne l'a
+    été.
     """
 
     #: Identifiant de l'analyse appliquée (table des analyses de phasage, Lot 2).
@@ -586,6 +590,9 @@ class Phasage(_Bloc):
     #: Fichier source de l'analyse — le phasage technique déposé (PHA-01), désigné par son
     #: identifiant Drive ou son nom de fichier.
     fichier: str | None = Field(default=None, max_length=LONGUEUR_MAX_COURTE)
+    #: Source de l'analyse appliquée (PHA-08) : le phasage technique, ou la PC, la CE ou le BC
+    #: lus — `core/constants.SOURCES_ANALYSE`. Nulle avant la première application qui la pose.
+    source: SourceAnalyse | None = None
 
 
 #: Plage **unique** d'un pourcentage d'acompte (GEN-18, décision du 2026-10-21) : de 1 % à

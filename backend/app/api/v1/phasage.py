@@ -35,6 +35,7 @@ from app.core.constants import PERMISSION_WRITE
 from app.core.db import SessionDb
 from app.core.errors import forbidden
 from app.integrations.drive import client_drive_partage
+from app.models import AnalysePhasage
 from app.schemas.corrections import CorrectionsIn
 from app.schemas.phasage import (
     AnalyseOut,
@@ -42,10 +43,12 @@ from app.schemas.phasage import (
     ContexteIn,
     EtatPhasageOut,
     JetonDepotIn,
+    LancementDocumentIn,
     RepartitionIn,
+    SourceAnalyse,
     analyse_out,
 )
-from app.services import analyse_phasage, etat_phasage
+from app.services import analyse_phasage, etat_phasage, etudes
 from app.services.generation.ecriture import mettre_a_la_corbeille
 
 router = APIRouter(prefix="/phasage", tags=["phasage"])
@@ -58,6 +61,11 @@ DESCRIPTION_CONTEXTE = (
     "Contexte commun de l'étude (PHA-01), 4000 caractères au plus : il remplace le contexte "
     "de l'analyse remplacée et accompagne la première analyse. Vide ou blanc, il l'efface."
 )
+DESCRIPTION_FICHIER = "Fichier à analyser, au format PDF : phasage technique, PC, CE ou BC."
+DESCRIPTION_NATURE = (
+    "Nature du fichier déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, "
+    "`CE` (étude CE seulement) ou `BC` (étude BC seulement)."
+)
 
 
 @router.post("/depot", summary="Dépose un phasage depuis la page de dépôt (PHA-01, AUTH-09)")
@@ -66,7 +74,8 @@ async def deposer_depuis_lien(
     request: Request,
     taches: BackgroundTasks,
     jeton: Annotated[str, Form(description="Jeton du lien de dépôt, à usage unique.")],
-    fichier: Annotated[UploadFile, File(description="Phasage technique, au format PDF.")],
+    fichier: Annotated[UploadFile, File(description=DESCRIPTION_FICHIER)],
+    nature: Annotated[SourceAnalyse, Form(description=DESCRIPTION_NATURE)],
     contexte: Annotated[str | None, Form(description=DESCRIPTION_CONTEXTE)] = None,
 ) -> AnalyseOut:
     """Dépose le PDF du phasage et lance son analyse, au nom du membre du lien (AUTH-09).
@@ -97,7 +106,9 @@ async def deposer_depuis_lien(
     **Le contexte facultatif est contrôlé avant le jeton** (décision de Lino du 2026-10-28) :
     trop long, `422` sur `contexte` et le lien n'est pas consommé — l'utilisateur raccourcit
     son texte et redépose avec le même lien. Ce contrôle ne lit rien de l'étude ni du membre :
-    le jeton reste la première chose qui ouvre l'accès à une donnée.
+    le jeton reste la première chose qui ouvre l'accès à une donnée. La `nature` (PHA-08) l'est
+    aussi : absente ou inconnue, `422` du schéma, lien intact ; non admise par l'étude — un BC
+    sous une étude CE —, `422` sur `nature` après le jeton, qui seul dit l'étude.
     """
     # Garde seule : le service, qui reçoit le texte brut comme depuis l'admin, le normalise.
     analyse_phasage.contexte_de_depot(contexte)
@@ -109,6 +120,7 @@ async def deposer_depuis_lien(
         taches=taches,
         etude_id=autorisation.etude_id,
         fichier=fichier,
+        nature=nature,
         principal=principal,
         contexte=contexte,
     )
@@ -125,12 +137,20 @@ async def contexte_du_lien(
     Le jeton est **vérifié sans être consommé** : le lien sert encore au dépôt. Mêmes refus que
     le dépôt, avant toute lecture d'étude : `401` (lien illisible, inconnu, échu ou déjà
     utilisé), `403` (droit `write` retiré depuis l'émission, compte `disabled` ou `alumni`),
-    `502` (ETIC Members indisponible). Le contexte est la seule donnée d'étude servie à la page.
+    `502` (ETIC Members indisponible). Le contexte et les natures que l'étude admet (PHA-08) sont
+    les seules données d'étude servies à la page.
     """
     autorisation = await run_in_threadpool(depot_phasage.lire_jeton, corps.jeton)
     await _principal_du_lien(autorisation)
-    contexte = await run_in_threadpool(analyse_phasage.contexte_commun, db, autorisation.etude_id)
-    return ContexteDepotOut(contexte=contexte)
+
+    def _lire() -> ContexteDepotOut:
+        etude = etudes.obtenir(db, autorisation.etude_id)
+        return ContexteDepotOut(
+            contexte=analyse_phasage.contexte_commun(db, etude.id),
+            natures=analyse_phasage.natures_admises(etude.type_contrat),
+        )
+
+    return await run_in_threadpool(_lire)
 
 
 async def _principal_du_lien(autorisation: depot_phasage.DepotAutorise) -> Principal:
@@ -150,8 +170,9 @@ async def deposer_depuis_admin(
     principal: Gestion,
     request: Request,
     taches: BackgroundTasks,
-    fichier: Annotated[UploadFile, File(description="Phasage technique, au format PDF.")],
+    fichier: Annotated[UploadFile, File(description=DESCRIPTION_FICHIER)],
     etude_id: Annotated[int, Form(ge=1, description="Étude qui reçoit le phasage.")],
+    nature: Annotated[SourceAnalyse, Form(description=DESCRIPTION_NATURE)],
     reprise: Annotated[
         bool,
         Form(description="Remplace l'analyse ouverte par une nouvelle (PHA-05, §15.40)."),
@@ -164,6 +185,11 @@ async def deposer_depuis_admin(
     déjà une analyse ouverte est refusé (`409 analyse_deja_ouverte`) ; avec elle, l'analyse
     ouverte est supprimée et la nouvelle commence, dans la même transaction (§15.40). Une
     analyse close est remplacée sans reprise.
+
+    `nature` (PHA-08) est obligatoire, sans valeur par défaut : `422` si elle manque, et sur
+    `nature` si l'étude ne l'admet pas (un BC sous une étude CE). Le fichier est rangé sous
+    `<identifiant> - Phasage - <titre>.pdf`, ou `<identifiant> - <PC|CE|BC> (source) -
+    <titre>.pdf`.
     """
     return await _deposer(
         db,
@@ -171,6 +197,7 @@ async def deposer_depuis_admin(
         taches=taches,
         etude_id=etude_id,
         fichier=fichier,
+        nature=nature,
         principal=principal,
         reprise=reprise,
         contexte=contexte,
@@ -184,6 +211,7 @@ async def _deposer(
     taches: BackgroundTasks,
     etude_id: int,
     fichier: UploadFile,
+    nature: str,
     principal: Principal,
     reprise: bool = False,
     contexte: str | None = None,
@@ -191,10 +219,7 @@ async def _deposer(
     """Dépôt commun aux deux surfaces : lire le fichier, déposer, lancer l'analyse.
 
     Le contenu est lu **en mémoire** : PHA-01 borne sa taille, et le contrôler avant le dépôt
-    suppose de l'avoir lu. La tâche de fond n'est ajoutée qu'une fois le dépôt réussi et la
-    transaction validée — une analyse `en_cours` désigne toujours une tâche qui existe. Elle
-    reçoit le contenu déposé, qu'elle n'a pas à relire sur le Drive. Le PDF de l'analyse
-    remplacée part à la corbeille au même moment, et pour la même raison (§15.40).
+    suppose de l'avoir lu.
     """
     contenu = await fichier.read()
     depot = await analyse_phasage.deposer(
@@ -202,15 +227,31 @@ async def _deposer(
         etude_id=etude_id,
         nom_fichier=fichier.filename,
         contenu=contenu,
+        nature=nature,
         principal=principal,
         reprise=reprise,
         contexte=contexte,
         request=request,
     )
+    ligne = await lancer(db, taches, depot)
+    return await run_in_threadpool(analyse_out, ligne)
+
+
+async def lancer(
+    db: Session, taches: BackgroundTasks, depot: analyse_phasage.DepotPhasage
+) -> AnalysePhasage:
+    """Valide le lancement d'une analyse et planifie ce qui le suit — commun au dépôt et au
+    lancement depuis un document, de l'admin comme de la carte.
+
+    La tâche de fond n'est ajoutée qu'une fois la transaction validée — une analyse `en_cours`
+    désigne toujours une tâche qui existe. Elle reçoit le PDF lu au lancement, qu'elle n'a pas à
+    relire sur le Drive. Le fichier **déposé** de l'analyse remplacée part à la corbeille au
+    même moment, et pour la même raison (§15.40) — jamais un document de l'étude (PHA-08).
+    """
     await run_in_threadpool(db.commit)
     ligne = depot.analyse
     await run_in_threadpool(db.refresh, ligne)
-    taches.add_task(analyse_phasage.traiter, ligne.id, document=contenu)
+    taches.add_task(analyse_phasage.traiter, ligne.id, document=depot.contenu)
     # Après l'analyse, que les tâches enchaînées ne retardent pas : un Drive lent ferait vieillir
     # l'analyse `en_cours` avant même son début (`echouer_si_interrompue`). Un échec est
     # journalisé sans défaire le dépôt, déjà validé.
@@ -219,9 +260,45 @@ async def _deposer(
             mettre_a_la_corbeille,
             client_drive_partage(),
             file_id=depot.pdf_remplace,
-            etude_id=etude_id,
+            etude_id=ligne.etude_id,
             raison="phasage remplacé",
         )
+    return ligne
+
+
+@router.post(
+    "/{etude_id}/document",
+    summary="Lance l'analyse d'un document de l'étude — PC, CE ou BC (PHA-08, ADM-06)",
+)
+async def lancer_depuis_document(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    taches: BackgroundTasks,
+    etude_id: IdEtude,
+    corps: Annotated[LancementDocumentIn, Body()],
+) -> AnalyseOut:
+    """Analyse un document de l'étude choisi dans `documents_analysables` de l'état : un Google
+    Docs ou Slides exporté en PDF pour la seule analyse, **sans fichier déposé**, ou un PDF
+    importé lu tel quel. Le document n'est jamais modifié, déplacé ni mis à la corbeille.
+
+    Refus, sans rien créer : `404` (document d'une autre étude), `409 document_non_analysable`
+    (ni PC, ni CE, ni BC admis sous l'étude), `409 format_non_analysable`, `409
+    document_absent_du_drive`, `400 export_trop_volumineux` (au-delà de 10 Mo : le message dit
+    d'exporter le document en PDF et de le déposer), `400 fichier_trop_volumineux`, `422` sur
+    `contexte`, `409 analyse_deja_ouverte` sans `reprise`, `409 type_contrat_sans_phasage`, ceux
+    de MET-10. Le contexte suit la règle du dépôt.
+    """
+    depot = await analyse_phasage.lancer_depuis_document(
+        db,
+        etude_id=etude_id,
+        document_id=corps.document_id,
+        principal=principal,
+        reprise=corps.reprise,
+        contexte=corps.contexte,
+        request=request,
+    )
+    ligne = await lancer(db, taches, depot)
     return await run_in_threadpool(analyse_out, ligne)
 
 

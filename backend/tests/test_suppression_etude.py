@@ -81,6 +81,8 @@ def test_un_phasage_depose_n_est_pas_un_document_a_confirmer(
         AnalysePhasage(
             etude_id=etude.id,
             drive_file_id="drive-phasage",
+            source="phasage",
+            fichier_depose=True,
             etat="appliquee",
             ecarts=[],
             contexte=None,

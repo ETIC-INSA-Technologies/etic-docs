@@ -35,7 +35,7 @@ alors une recopie lisible, et non une table de correspondance à maintenir.
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -43,7 +43,12 @@ from app.schemas.etude_json import DateISO
 
 # Longueur maximale d'un texte libre extrait : celle du JSON d'étude, qui devra l'accepter à
 # l'application (PHA-06). Plus permissif ici ne ferait que déplacer le refus.
-from app.schemas.etude_json.v6 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
+from app.schemas.etude_json.v6 import (
+    LONGUEUR_MAX_COURTE,
+    LONGUEUR_MAX_TEXTE,
+    TypeClient,
+    pourcentage_acompte_admis,
+)
 
 #: Chemin d'un manque et sa raison : assez long pour être lisible, assez court pour qu'une
 #: réponse verbeuse ne remplisse pas la base.
@@ -118,6 +123,11 @@ class Manque(_Bloc):
             "ne jamais proposer de valeur de remplacement."
         ),
     )
+
+
+#: Éditeur qu'une ligne « À compléter » ouvre pour corriger un manque (PHA-10), selon la liste
+#: que son chemin désigne (`core/libelles.segments`).
+CibleManque = Literal["phase", "livrable", "element_client", "synthese"]
 
 
 class ResultatExtraction(_Bloc):
@@ -320,6 +330,88 @@ class ElementClientExtrait(_ElementExtrait):
     )
 
 
+class AcompteExtrait(_Bloc):
+    """Acompte que le document prévoit (GEN-18, PHA-09) — pendant du bloc `acompte` du JSON.
+
+    Le pourcentage tient dans la plage du JSON d'étude (`v6.pourcentage_acompte_admis`), qui
+    devra l'accepter à l'application ; absent, l'application garde celui de l'étude, ou prend
+    le pourcentage par défaut des paramètres.
+    """
+
+    actif: bool = Field(
+        description=(
+            "Vrai si le document demande un acompte au client, faux s'il dit qu'aucun acompte "
+            "n'est demandé."
+        )
+    )
+    pourcentage: float | None = Field(
+        description=(
+            "Part du montant total demandée en acompte, en pourcentage (40 pour 40 %), "
+            "uniquement si elle est écrite."
+        )
+    )
+
+    @model_validator(mode="after")
+    def _plage(self) -> AcompteExtrait:
+        if self.pourcentage is not None and not pourcentage_acompte_admis(self.pourcentage):
+            raise ValueError("le pourcentage d'acompte doit aller de 1 % à 99 %, au centième")
+        return self
+
+
+class DatesExtraites(_Bloc):
+    """Dates de la transaction que le document écrit (PHA-09) — complètes seulement : une date
+    sans jour, sans mois ou sans année n'en est pas une (PHA-02)."""
+
+    signature: DateISO | None = Field(
+        description=(
+            "Date de signature du document, au format AAAA-MM-JJ, uniquement si le jour, le "
+            "mois et l'année sont écrits."
+        )
+    )
+    fin_etude: DateISO | None = Field(
+        description=(
+            "Date de fin de l'étude, au format AAAA-MM-JJ, uniquement si le jour, le mois et "
+            "l'année sont écrits."
+        )
+    )
+
+    @model_validator(mode="after")
+    def _coherence(self) -> DatesExtraites:
+        if self.signature and self.fin_etude and self.fin_etude < self.signature:
+            raise ValueError("la date de fin d'étude précède la date de signature")
+        return self
+
+
+class FicheEtude(_Bloc):
+    """Ce que l'étude sait déjà (PHA-09) : les blocs du JSON que l'analyse écrit, transmis à
+    l'IA avec le document — synthèse, phases sans leurs intervenants, livrables, éléments à
+    fournir par le client, acompte, type de client.
+
+    Mêmes blocs, mêmes champs que le résultat d'extraction : le fournisseur reprend ce que le
+    document ne dit pas sans table de correspondance. `extra="forbid"` tient la minimisation
+    (NFR-05) : ni intervenant, ni identifiant de contact ou de transaction, ni identifiant de
+    livrable n'y entre.
+    """
+
+    synthese: SyntheseExtraite
+    phases: list[PhaseExtraite]
+    livrables: list[LivrableExtrait]
+    elements_client: list[ElementClientExtrait]
+    acompte: AcompteExtrait | None
+    type_client: TypeClient | None
+
+    @property
+    def vide(self) -> bool:
+        """Vrai si l'étude ne sait encore rien de ce que l'analyse écrit : sans fiche, l'analyse
+        procède comme sur un premier phasage (PHA-02)."""
+        return (
+            not (self.phases or self.livrables or self.elements_client)
+            and not any(self.synthese.model_dump().values())
+            and self.acompte is None
+            and self.type_client is None
+        )
+
+
 def _manques_en_dernier(schema: dict[str, Any], modele: type[BaseModel]) -> None:
     """Retire la docstring (`_sans_docstring`) et place `manques` en **dernière** propriété.
 
@@ -354,6 +446,40 @@ class ExtractionPhasage(ResultatExtraction):
     phases: list[PhaseExtraite]
     livrables: list[LivrableExtrait]
     elements_client: list[ElementClientExtrait]
+    #: Ce qu'une PC, une CE ou un BC écrivent en plus du phasage (PHA-09). Par exception aux
+    #: feuilles « obligatoires et nullables », facultatifs **avec valeur par défaut** : un
+    #: résultat conservé avant leur ajout reste lisible. Absents du document, ils ne sont jamais
+    #: un manque (`_CHEMIN_JAMAIS_MANQUANT`) : l'application garde alors ce que l'étude porte.
+    acompte: AcompteExtrait | None = Field(
+        default=None,
+        description=(
+            "Acompte demandé au client, uniquement si le document en parle ; nul sinon, sans "
+            "le déclarer manquant."
+        ),
+    )
+    type_client: TypeClient | None = Field(
+        default=None,
+        description=(
+            "« particulier » ou « entreprise », uniquement si le document dit clairement qui "
+            "est le client ; nul sinon, sans le déclarer manquant."
+        ),
+    )
+    dates: DatesExtraites | None = Field(
+        default=None,
+        description=(
+            "Date de signature et date de fin de l'étude, uniquement si le document en écrit "
+            "une ; nul sinon, sans le déclarer manquant."
+        ),
+    )
+    montant_total_imprime: float | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Montant total de l'étude hors taxes, frais compris, en euros, tel que le document "
+            "l'imprime ; nul s'il n'en imprime pas, sans le déclarer manquant. Ne jamais le "
+            "calculer."
+        ),
+    )
 
     @model_validator(mode="after")
     def _completer_manques(self) -> ExtractionPhasage:
@@ -406,7 +532,7 @@ class ExtractionPhasage(ResultatExtraction):
         jamais un manque (offerte, optionnelle, phases d'un livrable ou d'un élément client :
         GEN-16 ; livrables d'un phasage qui n'en prévoit aucun), ou sur la planification d'une
         phase qui en a déjà une."""
-        if _CHEMIN_RATTACHEMENT.match(champ):
+        if _CHEMIN_RATTACHEMENT.match(champ) or _CHEMIN_JAMAIS_MANQUANT.match(champ):
             return True
         if not self.livrables and _CHEMIN_LIVRABLES.match(champ):
             return True
@@ -434,6 +560,12 @@ _CHEMIN_PHASE: Final[re.Pattern[str]] = re.compile(r"^phases\[(\d+)\]\.(\w+)")
 #: une incohérence du JSON, signalée après application (GEN-16).
 _CHEMIN_RATTACHEMENT: Final[re.Pattern[str]] = re.compile(
     r"^(livrables\[\d+\]\.phase|elements_client\[\d+\]\.phases(\[\d+\])?)$"
+)
+
+#: Acompte, type de client, dates et montant imprimé (PHA-09), ou l'un de leurs champs : jamais
+#: un manque — absents du document, l'étude garde ce qu'elle porte.
+_CHEMIN_JAMAIS_MANQUANT: Final[re.Pattern[str]] = re.compile(
+    r"^(acompte|type_client|dates|montant_total_imprime)(?:$|[.\[])"
 )
 
 #: Liste des livrables, ou l'un de ses champs (`livrables`, `livrables[0].nom`) : sur un

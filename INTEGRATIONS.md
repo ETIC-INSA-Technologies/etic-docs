@@ -66,16 +66,17 @@ parce qu'ils peuvent changer sans nous prévenir.
 
 ### 1.2 Scopes demandés — lecture, et écriture des montants et des lignes (INT-02, NFR-03)
 
-ETIC Docs **lit** le CRM (INT-02) et n'y **écrit** que trois choses : les montants d'une
+ETIC Docs **lit** le CRM (INT-02) et n'y **écrit** que quatre choses : les montants d'une
 transaction, dont HubSpot est le seul stockage (cahier §15.39), l'identifiant de son **canal Slack
-des intervenants** (`slack_intervenant_id`, cahier HUB-14, §15.49), et ses **lignes**, stockage des
-phases vendues (cahier §15.41). Il ne modifie ni contact ni entreprise, aucune autre propriété de
-la transaction, et ne génère aucune facture (cahier §6.5).
+des intervenants** (`slack_intervenant_id`, cahier HUB-14, §15.49), ses **lignes**, stockage des
+phases vendues (cahier §15.41), et ses **dates de signature et de fin d'étude** quand une PC, une
+CE ou un BC analysé les donne (PHA-09, §15.46). Il ne modifie ni contact ni entreprise, aucune
+autre propriété de la transaction, et ne génère aucune facture (cahier §6.5).
 
 | Scope | Pourquoi il est nécessaire |
 |---|---|
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** (`POST /crm/objects/2026-09/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/objects/2026-09/deals/batch/read`, lecture elle aussi), qui vérifie que la transaction de chaque étude existe encore puis lit à la génération les propriétés que désignent les balises (§1.5). C'est enfin l'objet sur la fiche duquel la carte s'affiche. Lit aussi, seule, la propriété `slack_canal_etude_id` à chaque notification de signature (§8.3, cahier INT-12). |
-| `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `montant_total_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par un calcul unique (cahier MET-19, §15.39) et trois gestes : l'application du phasage (PHA-06), la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`phasage.montants`, `frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation sur la transaction écrite ; sans propriété qui change, rien n'est envoyé ni resynchronisé. **Une écriture refusée fait échouer le geste** (§1.6) : ce qui était déjà passé dans HubSpot est défait, rien n'est enregistré dans ETIC Docs, et l'application du phasage, la correction, la fixation et l'alignement répondent `502` en nommant la cause (statut `401` : jeton invalide, à corriger par un administrateur ; `403` : droit manquant ; `404` : transaction ou ligne introuvable ; `429` : HubSpot surchargé, réessayer plus tard ; autre `4xx` : valeur refusée ; sinon service indisponible). Un refus `400` `PROPERTY_DOESNT_EXIST` — propriété absente du portail, correspondance HubSpot qui ne désigne plus rien — est rédigé à part (`ProprieteInconnueError`) : le geste répond `409 conflict` en nommant la propriété et en renvoyant à la page Correspondance HubSpot, suivi de l'état de la remise en état ; le détail par propriété est cherché dans les chaînes du corps, à la racine ou sous `errors[]`. Une panne de la resynchronisation qui suit une écriture acceptée laisse HubSpot juste et le JSON en retard d'une synchronisation, que la suivante rattrape ; l'application le dit dans son `avertissement`. Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39), et le commercial les saisir à la main alors que le phasage les détermine (§15.39). **Seule autre propriété écrite** : `slack_intervenant_id` (nom réglable dans la correspondance HubSpot), l'identifiant du canal Slack des intervenants, écrit **une fois**, à la création du canal par « Canal Slack » (HUB-14, §8.3), jamais remplacé ni vidé par ETIC Docs. Refusée, l'action répond `502` en disant que le canal existe et qu'un nouveau clic le retrouvera par son nom. Justification : c'est le seul stockage du lien entre l'étude et son canal (cahier §15.49) — sans lui, un second clic ne saurait pas quel canal reprendre. |
+| `crm.objects.deals.write` | **Écrire les montants de l'étude** dans la transaction (`PATCH /crm/objects/2026-09/deals/{id}`, `HubSpotClient.modifier_transaction`) : `amount`, `montant_total_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh` — et **seulement** ceux-là, par un calcul unique (cahier MET-19, §15.39) et trois gestes : l'application du phasage (PHA-06), la fixation des frais (HUB-11) et l'alignement des montants (cahier §5.1.1). L'application d'une analyse y joint, **dans le même `PATCH`**, `date_signature` et `date_de_fin` (noms traduits par la correspondance HubSpot, format `AAAA-MM-JJ`) quand le document analysé les écrit complètes (PHA-09) : même audit, même remise en état — une date écrite puis un geste refusé reprend sa valeur lue ; une date que HubSpot porte déjà ne part pas. Les workflows du portail qui se déclenchent sur ces dates partent à l'application (§15.46). Chaque écriture n'envoie que les propriétés qui changent, est journalisée (`phasage.montants`, `frais.fixation`, `transaction.alignement_montants`, détails `hubspot_avant` / `hubspot_apres`, NFR-04) et suivie d'une resynchronisation sur la transaction écrite ; sans propriété qui change, rien n'est envoyé ni resynchronisé. **Une écriture refusée fait échouer le geste** (§1.6) : ce qui était déjà passé dans HubSpot est défait, rien n'est enregistré dans ETIC Docs, et l'application du phasage, la correction, la fixation et l'alignement répondent `502` en nommant la cause (statut `401` : jeton invalide, à corriger par un administrateur ; `403` : droit manquant ; `404` : transaction ou ligne introuvable ; `429` : HubSpot surchargé, réessayer plus tard ; autre `4xx` : valeur refusée ; sinon service indisponible). Un refus `400` `PROPERTY_DOESNT_EXIST` — propriété absente du portail, correspondance HubSpot qui ne désigne plus rien — est rédigé à part (`ProprieteInconnueError`) : le geste répond `409 conflict` en nommant la propriété et en renvoyant à la page Correspondance HubSpot, suivi de l'état de la remise en état ; le détail par propriété est cherché dans les chaînes du corps, à la racine ou sous `errors[]`. Une panne de la resynchronisation qui suit une écriture acceptée laisse HubSpot juste et le JSON en retard d'une synchronisation, que la suivante rattrape ; l'application le dit dans son `avertissement`. Justification : HubSpot est le seul stockage des montants ; sans cette écriture, la carte devrait en garder une copie divergente (§15.39), et le commercial les saisir à la main alors que le phasage les détermine (§15.39). **Autre propriété écrite** : `slack_intervenant_id` (nom réglable dans la correspondance HubSpot), l'identifiant du canal Slack des intervenants, écrit **une fois**, à la création du canal par « Canal Slack » (HUB-14, §8.3), jamais remplacé ni vidé par ETIC Docs. Refusée, l'action répond `502` en disant que le canal existe et qu'un nouveau clic le retrouvera par son nom. Justification : c'est le seul stockage du lien entre l'étude et son canal (cahier §15.49) — sans lui, un second clic ne saurait pas quel canal reprendre. |
 | `crm.objects.line_items.read` | **Lire les lignes** de la transaction à chaque resynchronisation : leurs associations (`GET /crm/objects/2026-09/deals/{id}/associations/line_items`, §1.5) puis leurs propriétés par lecture groupée (`POST /crm/objects/2026-09/line_items/batch/read`, lecture malgré le verbe). Elles alimentent le bloc `lignes` du JSON et les champs des phases (cahier §15.41). Refusé (`403`) : **la resynchronisation échoue**, donc toute action qui la précède (MET-10). |
 | `crm.objects.line_items.write` | **Tenir les lignes** de la transaction (§1.6) : création, modification groupée, archivage, par les mêmes gestes que les montants (application du phasage, correction de la fenêtre de génération, fixation des frais, alignement des montants) — cahier §15.41. Demandé pour cela seul. |
 | `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03). Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07) et celles que désignent les balises — client, signataire, payeur, intervenant —, par lecture groupée (`POST /crm/objects/2026-09/contacts/batch/read`, §1.5). |
@@ -697,10 +698,10 @@ Drive.
 | `files.list` | Résoudre un dossier par son nom sous un parent (INT-03) — y compris, sans le créer, celui d'une étude dont la carte affiche le lien | `corpora=drive`, `driveId`, `supportsAllDrives` |
 | `files.create` (dossier) | Créer un niveau manquant de l'arborescence | |
 | `files.create` (média, `resumable`) | Téléverser un fichier importé ou déposé (ADM-02, PHA-01) | **En flux**, par blocs de 5 Mio : le contenu ne devient jamais un `bytes` en mémoire |
-| `files.get` | Métadonnées d'un fichier — vérification d'un template (ADM-03, avec sa `version`, §3.3), et dossier parent d'un document dont on exporte le PDF (GEN-05) | `404` ⇒ identifiant faux ou hors du Drive partagé, rendu comme « absent », pas comme une panne |
-| `files.get_media` | **Relire le PDF d'un phasage déjà déposé** pour le renvoyer au fournisseur d'IA avec un contexte complémentaire (PHA-05) | Rendu **en un bloc**, contrairement au téléversement : une API d'IA reçoit le document encodé dans le corps de sa requête, et la taille est déjà bornée au dépôt (20 Mio) |
+| `files.get` | Métadonnées d'un fichier — vérification d'un template (ADM-03, avec sa `version`, §3.3), dossier parent d'un document dont on exporte le PDF (GEN-05), et taille (`size`) d'une PC, d'une CE ou d'un BC importés en PDF, refusés au-delà de 20 Mio avant d'être téléchargés (PHA-08) | `404` ⇒ identifiant faux ou hors du Drive partagé, rendu comme « absent », pas comme une panne |
+| `files.get_media` | **Relire le PDF d'un phasage déjà déposé** pour le renvoyer au fournisseur d'IA avec un contexte complémentaire (PHA-05), et **lire une PC, une CE ou un BC importés en PDF** pour les analyser (PHA-08) | Rendu **en un bloc**, contrairement au téléversement : une API d'IA reçoit le document encodé dans le corps de sa requête, et la taille est déjà bornée au dépôt (20 Mio) |
 | `files.copy` | **Copier le template** dans le dossier de l'étude ou de l'intervenant — premier geste de la génération (GEN-03) | Copie **côté serveur** : le contenu ne passe ni par le backend ni par PostgreSQL. La copie garde le `mimeType` de sa source, qui désigne ensuite l'API de remplissage ; elle porte une marque `appProperties` (§3.3) |
-| `files.export` | **Exporter un document en PDF** (GEN-05, « à la demande ») | Rend des octets, que le client reverse aussitôt en fichier dans le même dossier : Drive n'écrit pas un export dans le Drive. Plafond **imposé par l'API : 10 Mio**. Un fichier non natif Google (PDF importé) répond `403 fileNotExportable` |
+| `files.export` | **Exporter un document en PDF** (GEN-05, « à la demande ») ; **lire une PC, une CE ou un BC en Docs ou Slides** pour l'analyser (PHA-08) | Rend des octets : l'export à la demande les reverse aussitôt en fichier dans le même dossier — Drive n'écrit pas un export dans le Drive —, l'analyse les garde **en mémoire**, sans rien déposer (`exporter_pdf_en_memoire`). Plafond **imposé par l'API : 10 Mio** : au-delà, `403 exportSizeLimitExceeded`, que le client rend en `export_trop_volumineux` — l'analyse le refuse avec la consigne d'exporter le document et de le déposer. Un fichier non natif Google (PDF importé) répond `403 fileNotExportable` |
 | `files.update` | Renommer le dossier d'une étude alignée sur sa transaction (§1.5) ; **mettre un fichier ou le dossier d'une étude supprimée à la corbeille** (`trashed`) | Corbeille et non `files.delete` : voir ci-dessous |
 
 **Pas de `files.delete`.** Un brouillon régénéré (GEN-06), la compensation d'une génération
@@ -1120,13 +1121,19 @@ pas** le trafic du SDK (la simulation se fait au niveau du client du SDK).
 
 ### 6.1 Usage et abstraction (INT-08)
 
-L'analyse du phasage technique (cahier §5.6) : extraction structurée d'un PDF, conforme à un
-schéma imposé, avec **déclaration des manques plutôt qu'inférence** (PHA-02).
+L'analyse du phasage technique et des documents commerciaux (cahier §5.6) : extraction structurée
+d'un PDF — phasage, PC, CE ou BC (PHA-08) —, conforme à un schéma imposé, avec **déclaration des
+manques plutôt qu'inférence** (PHA-02). Au-delà des blocs du phasage, le schéma recueille
+l'acompte, le type de client, les dates de signature et de fin d'étude et le montant total imprimé,
+facultatifs et jamais déclarés manquants (PHA-09).
 
-Le backend ne connaît que l'interface neutre de `integrations/ia/base.py` — entrée : PDF, schéma
-attendu, contexte complémentaire de l'étude éventuel (dès le premier appel quand il y en a un) et
-fiche de base éventuelle (« compléter » : la fiche actuelle, que l'IA modifie selon le contexte) ;
-sortie : résultat conforme au schéma et liste des manques. Deux
+Le backend ne connaît que l'interface neutre de `integrations/ia/base.py` — entrée : PDF et sa
+nature (qui choisit la consigne d'analyse), schéma attendu, contexte complémentaire de l'étude
+éventuel (dès le premier appel quand il y en a un), et **soit** la fiche de l'étude (toute nouvelle
+analyse d'une étude qui sait déjà quelque chose : ce que le document met à jour, PHA-09), **soit**
+la fiche de base (« compléter » : la fiche actuelle, que l'IA modifie selon le contexte, §15.47) ;
+sortie : résultat conforme au schéma et liste des manques. Les manques que retient l'analyse sont
+classés par le backend, pas par l'IA (PHA-10). Deux
 implémentations : la réelle et un double sans réseau. Un autre fournisseur s'ajoute comme une
 classe, sans toucher à l'appelant (cahier §3.4, §6.6).
 
@@ -1193,9 +1200,11 @@ trois premiers sur une étude de test, le dernier sur la page Paramètres :
   d'authentification local.
 - **Prompts** : seul le prompt système se règle, dans la sous-page « Prompts IA » des paramètres
   (`DATABASE.md` §4.8, décision §15.42 du cahier), et se rétablit à son texte par défaut, celui
-  de `integrations/ia/prompt.py`. La consigne d'analyse, les introductions du contexte et de la
-  fiche de base et les marqueurs `<<< >>>` qui les encadrent ne se règlent pas. Un texte modifié
-  vaut pour la prochaine analyse.
+  de `integrations/ia/prompt.py`. La consigne d'analyse propre à la nature du document (une PC
+  résume, une CE ou un BC contractualisent), les introductions du contexte, de la fiche de
+  l'étude — priorité au document, conservation de ce qu'il ne dit pas — et de la fiche de base,
+  et les marqueurs `<<< >>>` qui les encadrent ne se règlent pas. Un texte modifié vaut pour la
+  prochaine analyse.
 - **Modèle** : repli sur `claude-sonnet-5-5` à défaut de réglage (deux fois plus rapide au banc
   que `claude-opus-5` pour une extraction équivalente, §6.2). Aucun alias « dernier Sonnet »
   n'existe chez le fournisseur ; la version reste donc figée, et passer à un modèle plus récent
@@ -1222,16 +1231,21 @@ trois premiers sur une étude de test, le dernier sur la page Paramètres :
 
 ### 6.4 Données transmises (NFR-05)
 
-Le PDF du phasage, le contexte complémentaire de l'étude, la fiche de base de « compléter », le
-prompt système en vigueur et la consigne d'analyse (§6.3) — **et rien d'autre**. Aucune donnée issue
-de HubSpot ni de l'annuaire. La lecture du catalogue des modèles (§6.2) n'envoie que la clé : une
-requête `GET` sans corps.
+Le PDF analysé, le contexte complémentaire de l'étude, la fiche de l'étude d'une nouvelle analyse
+ou la fiche de base de « compléter », le prompt système en vigueur et la consigne d'analyse
+(§6.3) — **et rien d'autre**. Aucune donnée lue dans HubSpot ni dans l'annuaire pour l'occasion.
+Une PC, une CE ou un BC partent **tels qu'ils sont**, noms et adresses du client et du signataire
+compris (cahier §15.45) : ETIC Docs n'en conserve rien, le résultat ne nomme personne. La fiche de
+l'étude ne porte que les blocs du JSON que l'analyse écrit — synthèse, phases sans intervenants,
+livrables sans identifiant, éléments client, acompte, type de client (`FicheEtude`). La lecture du
+catalogue des modèles (§6.2) n'envoie que la clé : une requête `GET` sans corps.
 
 Ce n'est pas une intention mais une propriété de structure, vérifiée à trois niveaux :
 la structure d'entrée (`DemandeAnalyse`) n'a pas de champ où loger une donnée du CRM ; le schéma
-d'extraction ne connaît **aucune personne** — les intervenants sont pris en aval parmi les
-contacts de la transaction (PHA-04) — et refuse toute clé inconnue ; et `tests/test_ia_claude.py`
-relit le **corps réellement émis** pour vérifier qu'il ne contient que les blocs attendus.
+d'extraction et la fiche de l'étude ne connaissent **aucune personne** — les intervenants sont
+pris en aval parmi les contacts de la transaction (PHA-04) — et refusent toute clé inconnue ; et
+`tests/test_ia_claude.py` relit le **corps réellement émis** pour vérifier qu'il ne contient que
+les blocs attendus.
 
 ### 6.5 Timeout et retries (NFR-07)
 

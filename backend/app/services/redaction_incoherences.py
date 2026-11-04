@@ -722,7 +722,11 @@ def rediger_ecart(ecart: str, valeurs: Mapping[str, Any]) -> RedactionEcart:
 
 
 def issues_analyse(
-    etat: str, ecarts: Sequence[RedactionEcart], *, repartition_possible: bool
+    etat: str,
+    ecarts: Sequence[RedactionEcart],
+    *,
+    repartition_possible: bool,
+    bloquants: bool,
 ) -> list[str]:
     """Issues qui lèvent l'attente d'une analyse, la principale d'abord (PHA-05).
 
@@ -732,6 +736,10 @@ def issues_analyse(
     tout), revérifier pour une attente sans confrontation (HubSpot n'a pas répondu). Vide hors
     de ces deux états : il n'y a rien à lever. Répartir n'en est une que si la saisie est
     proposée (`repartition_possible`) : un bouton mis en avant doit être à l'écran.
+
+    `bloquants` : faux pour une analyse `incomplete` à qui il ne reste aucun manque bloquant —
+    conservée avant que les manques ne soient classés (PHA-10) : revérifier la recalcule, sans
+    appel à l'IA, et passe d'abord.
     """
     if etat not in (ETAT_ANALYSE_INCOMPLETE, ETAT_ANALYSE_EN_ATTENTE):
         return []
@@ -740,9 +748,10 @@ def issues_analyse(
         for redaction in ecarts
     ]
     premieres = {issues[0] for issues in proposees if issues}
+    incomplete = etat == ETAT_ANALYSE_INCOMPLETE and bloquants
     principale = next(
         (issue for issue in ISSUES_ECART if issue in premieres),
-        ISSUE_COMPLETER if etat == ETAT_ANALYSE_INCOMPLETE else ISSUE_REVERIFIER,
+        ISSUE_COMPLETER if incomplete else ISSUE_REVERIFIER,
     )
     autres = [issue for issues in proposees for issue in issues]
     if etat == ETAT_ANALYSE_INCOMPLETE:

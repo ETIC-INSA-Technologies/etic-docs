@@ -20,6 +20,7 @@ import {
   ErreurApi,
   chargerContexte,
   genererDocument,
+  lancerAnalyseDocument,
   normaliserErreur,
   refusARevoir,
   refusPourIncoherence,
@@ -99,6 +100,37 @@ describe('appel de l’API (AUTH-03)', () => {
         confirmation: false,
       },
     });
+  });
+
+  it('lance l’analyse d’un document avec le contexte de l’étude et le timeout long', async () => {
+    fetchSimule.mockImplementation(async () => reponseJson({}));
+
+    await lancerAnalyseDocument('42', 12, false, 'Phase 3 offerte.');
+    await lancerAnalyseDocument('42', 12, true, null);
+
+    expect(fetchSimule).toHaveBeenNthCalledWith(
+      1,
+      `${BASE_API_CARTE}/phasage/document`,
+      {
+        method: 'POST',
+        timeout: 90_000,
+        body: {
+          hubspot_deal_id: '42',
+          document_id: 12,
+          reprise: false,
+          contexte: 'Phase 3 offerte.',
+        },
+      },
+    );
+    expect(fetchSimule).toHaveBeenNthCalledWith(
+      2,
+      `${BASE_API_CARTE}/phasage/document`,
+      {
+        method: 'POST',
+        timeout: 90_000,
+        body: { hubspot_deal_id: '42', document_id: 12, reprise: true },
+      },
+    );
   });
 });
 

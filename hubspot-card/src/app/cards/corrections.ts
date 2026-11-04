@@ -48,9 +48,10 @@ export interface PhaseServie {
   description: string | null;
   offerte: boolean;
   optionnelle: boolean;
-  nb_jeh: number;
+  /** `null` : le document ne le dit pas (résultat d'une analyse incomplète, PHA-10). */
+  nb_jeh: number | null;
   /** Prix du JEH : servi par l'aperçu d'une analyse, pas par une demande de génération. */
-  prix_jeh?: number;
+  prix_jeh?: number | null;
   semaine_debut: number | null;
   semaine_fin: number | null;
   intervenants: JehIntervenant[];
@@ -452,7 +453,9 @@ export function phaseCorrigee(
     description: texteOuNul(phase.description),
     offerte: phase.statut === 'offerte',
     optionnelle: phase.statut === 'optionnelle',
-    nb_jeh: phase.nbJeh ?? 0,
+    // Une phase non corrigée d'une analyse incomplète garde son vide ; l'éditeur refuse celle
+    // qu'on corrige sans nombre de JEH.
+    nb_jeh: phase.nbJeh,
     ...(avecPrix ? { prix_jeh: phase.prixJeh } : {}),
     semaine_debut: phase.semaineDebut,
     semaine_fin: phase.semaineFin,

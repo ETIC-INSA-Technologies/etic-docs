@@ -27,6 +27,7 @@ import {
   completerPhasage,
   corrigerPhasage,
   demanderLienDepot,
+  lancerAnalyseDocument,
   normaliserErreur,
   refusPourIncoherence,
   repartirPhasage,
@@ -37,6 +38,7 @@ import {
   ETATS_ANALYSE_OUVERTS,
   ETAT_ANALYSE_EN_COURS,
   type AnalysePhasage,
+  type DocumentAnalysable,
   type EtatPhasage,
   type JehIntervenant,
 } from '../api/types.ts';
@@ -64,6 +66,7 @@ const INTERROGATIONS_MAX = 30;
 /** Action d'écriture en cours, pour n'animer que le bouton qui l'a déclenchée. */
 export type ActionPhasage =
   | 'lien'
+  | 'document'
   | 'reverification'
   | 'repartition'
   | 'correction'
@@ -90,6 +93,13 @@ export interface EtatPhasageCarte {
   ouvrirDepot: () => void;
   /** Première issue de l'attente (PHA-05) : recontrôler après correction de HubSpot. */
   reverifier: () => void;
+  /** Documents de l'étude (PC, CE, BC) dont l'analyse peut se lancer (PHA-08). */
+  documentsAnalysables: DocumentAnalysable[];
+  /**
+   * Lance l'analyse d'un document de l'étude (PHA-08). Avec une analyse ouverte, `reprise` la
+   * remplace — l'appelant l'a fait confirmer.
+   */
+  analyserDocument: (documentId: number, reprise: boolean) => void;
   /** Deuxième issue (PHA-05) : relancer l'analyse avec un contexte complémentaire. */
   completer: (texte: string) => void;
   /** Troisième issue (PHA-05) : abandonner l'analyse et demander un lien pour un nouveau PDF. */
@@ -229,10 +239,13 @@ export function usePhasage(
   const appliquerAnalyse = useCallback((servie: AnalysePhasage) => {
     analyseSuivie.current = servie;
     setInterrogations(0);
-    setEtat({
+    setEtat((precedent) => ({
+      // Les documents analysables ne changent pas avec l'analyse : le prochain tour de lecture
+      // les relit.
+      documents_analysables: precedent?.documents_analysables ?? [],
       analyse: servie,
       depot_possible: !ETATS_ANALYSE_OUVERTS.includes(servie.etat),
-    });
+    }));
     setErreur(null);
   }, []);
 
@@ -319,6 +332,24 @@ export function usePhasage(
     [executer, appliquerAnalyse, hubspotDealId, rafraichirContexte],
   );
 
+  // Le contexte de l'étude repart avec le lancement : absent, le serveur l'effacerait.
+  const contexteEtude = etat?.analyse?.contexte ?? null;
+  const analyserDocument = useCallback(
+    (documentId: number, reprise: boolean) => {
+      executer('document', async () => {
+        appliquerAnalyse(
+          await lancerAnalyseDocument(
+            hubspotDealId,
+            documentId,
+            reprise,
+            contexteEtude,
+          ),
+        );
+      });
+    },
+    [executer, appliquerAnalyse, hubspotDealId, contexteEtude],
+  );
+
   const completer = useCallback(
     (texte: string) => {
       executer('completion', async () => {
@@ -354,6 +385,7 @@ export function usePhasage(
     // ouverte : proposer le dépôt reviendrait à afficher un bouton qui disparaît une demi-
     // seconde plus tard — ou, si la lecture échoue, à en proposer un voué au refus.
     depotPossible: etat !== null && etat.depot_possible,
+    documentsAnalysables: etat?.documents_analysables ?? [],
     erreur,
     erreurAction,
     actionEnCours,
@@ -363,6 +395,7 @@ export function usePhasage(
     reverifier,
     repartir,
     corriger,
+    analyserDocument,
     completer,
     reprendreDeZero,
     appliquer,

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.constants import ETATS_ANALYSE
+from app.core.constants import ETATS_ANALYSE, SOURCES_ANALYSE
 from app.models.base import Base, JSONBType, TimestampMixin, bigint_pk, check_in
 
 if TYPE_CHECKING:
@@ -31,8 +31,10 @@ class AnalysePhasage(TimestampMixin, Base):
 
     **Ce qui n'est pas ici : le PDF.** Le fichier vit sur le Drive (INT-04) et n'est désigné
     que par son `drive_file_id`. « Compléter » (PHA-05) le relit à ce moment-là plutôt que de
-    garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu. Ce
-    n'est pas un document d'étude (§15.11) : il n'a pas de ligne dans `documents`.
+    garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu. Un
+    fichier déposé n'est pas un document d'étude (§15.11) : il n'a pas de ligne dans
+    `documents`. Un document de l'étude choisi comme source (PHA-08) en a une, que
+    `document_id` désigne.
 
     **Ce qui n'est pas ici non plus : un nom de personne** (NFR-05). Le résultat d'extraction
     ne nomme personne (amendement du 2026-10-05), et le complément tiré de la transaction
@@ -42,6 +44,7 @@ class AnalysePhasage(TimestampMixin, Base):
     __tablename__ = "analyses_phasage"
     __table_args__ = (
         sa.CheckConstraint(check_in("etat", ETATS_ANALYSE), name="etat"),
+        sa.CheckConstraint(check_in("source", SOURCES_ANALYSE), name="source"),
         # Sous SQLite, le `rowid` réattribuerait l'identifiant de l'analyse qu'un dépôt vient de
         # supprimer : la tâche de fond de l'ancienne écrirait sur la nouvelle. PostgreSQL ne
         # réutilise jamais une valeur d'identité ; la suite de tests doit faire de même.
@@ -58,8 +61,28 @@ class AnalysePhasage(TimestampMixin, Base):
         unique=True,
     )
 
-    #: PDF déposé dans le dossier Drive de l'étude (PHA-01) — la source analysée.
+    #: Fichier analysé (PHA-01, PHA-08) : le PDF déposé dans le dossier Drive de l'étude, ou
+    #: le document de l'étude choisi comme source — Google Docs, Google Slides ou PDF importé —,
+    #: que l'analyse ne modifie, ne déplace ni ne met jamais à la corbeille.
     drive_file_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    #: Source de l'analyse (PHA-08) : `phasage`, `PC`, `CE` ou `BC` — `core/constants.
+    #: SOURCES_ANALYSE`. Nature choisie au dépôt d'un fichier, ou nature du document choisi.
+    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    #: Document de l'étude analysé (PHA-08), quand la source en est un ; nul pour un fichier
+    #: déposé. `drive_file_id` désigne alors ce document même, `nom_fichier` son nom. Le
+    #: document supprimé, l'analyse le reste, sans plus le désigner.
+    document_id: Mapped[int | None] = mapped_column(
+        sa.BigInteger().with_variant(sa.Integer, "sqlite"),
+        sa.ForeignKey("documents.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    #: Vrai si le fichier a été **déposé** pour l'analyse (PHA-01) — son PDF part à la corbeille
+    #: quand elle est remplacée (§15.40) ; faux pour un document de l'étude (PHA-08), même
+    #: supprimé depuis : `document_id` devenu nul ne dit plus d'où venait le fichier.
+    fichier_depose: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
 
     #: État courant (PHA-03) — voir `core/constants.ETATS_ANALYSE`.
     etat: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -99,9 +122,9 @@ class AnalysePhasage(TimestampMixin, Base):
     #: pour l'utilisateur. `NULL` dans tout autre cas.
     erreur: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
 
-    #: Nom du fichier sur le Drive, standardisé au dépôt (`analyse_phasage.nom_fichier_phasage`) —
-    #: recopié dans le bloc Phasage du JSON d'étude à l'application (§5.4.1), et texte du lien
-    #: vers le PDF dans l'admin et la carte.
+    #: Nom du fichier sur le Drive, standardisé au dépôt (`nommage.nom_fichier_depot`), ou celui
+    #: du document de l'étude analysé — recopié dans le bloc Phasage du JSON d'étude à
+    #: l'application (§5.4.1), et texte du lien vers le fichier dans l'admin et la carte.
     #: Gardé ici : le Drive n'est jamais lu pour afficher une analyse (NFR-10).
     nom_fichier: Mapped[str] = mapped_column(sa.Text, nullable=False)
 

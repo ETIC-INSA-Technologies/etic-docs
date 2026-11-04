@@ -655,8 +655,9 @@ class HubSpotClient:
         """Écrit des propriétés de la transaction (`PATCH`), sous leur nom canonique.
 
         Écrit les montants de l'étude, dont HubSpot est le seul stockage
-        (`services/montants_hubspot.py`, §15.39), et l'identifiant du canal Slack des
-        intervenants (`services/canal_intervenants.py`, HUB-14). Les noms sont traduits vers le
+        (`services/montants_hubspot.py`, §15.39), avec eux les dates de signature et de fin
+        qu'un document analysé écrit (PHA-09), et l'identifiant du canal Slack des intervenants
+        (`services/canal_intervenants.py`, HUB-14). Les noms sont traduits vers le
         portail comme à la lecture. Les lectures gardées de cette transaction sont oubliées :
         la suivante relit ce qui vient d'être écrit. Une propriété inconnue du portail fait
         lever `ProprieteInconnueError`.

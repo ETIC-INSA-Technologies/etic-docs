@@ -48,6 +48,7 @@ erDiagram
     TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_TEMPLATES : "template selon le contrat"
     DOCUMENTS ||--o{ DOCUMENTS : "complété par (avenant)"
     DOCUMENTS ||--o{ DOSSIERS_SIGNATURE : "envoyé en signature"
+    DOCUMENTS |o--o{ ANALYSES_PHASAGE : "source de"
 
     ETUDES {
         bigint id PK
@@ -149,7 +150,9 @@ erDiagram
     ANALYSES_PHASAGE {
         bigint id PK
         bigint etude_id FK
-        text drive_file_id "PDF déposé (Drive)"
+        text drive_file_id "fichier analysé (Drive)"
+        text source "phasage, PC, CE, BC"
+        bigint document_id FK "document de l'étude analysé"
         text etat "en_cours … echouee"
         jsonb resultat "extraction conservée"
         jsonb ecarts
@@ -463,7 +466,10 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | Repris dans le bloc `phasage` du JSON d'étude à l'application (§5.4.1) |
 | `etude_id` | `bigint` | `NOT NULL`, `UNIQUE`, FK → `etudes(id)` `ON DELETE CASCADE` | Une seule analyse par étude (voir sous le tableau) |
-| `drive_file_id` | `text` | `NOT NULL` | PDF déposé dans le dossier Drive de l'étude (PHA-01), la source analysée. Le phasage n'est **pas un document d'étude** (cahier §15.11) : aucune ligne `documents` |
+| `drive_file_id` | `text` | `NOT NULL` | Fichier analysé : le PDF déposé dans le dossier Drive de l'étude (PHA-01, PHA-08), qui n'est **pas un document d'étude** (cahier §15.11) et n'a aucune ligne `documents` ; ou le document de l'étude choisi comme source (Google Docs, Google Slides ou PDF importé), que l'analyse ne modifie, ne déplace ni ne met jamais à la corbeille |
+| `source` | `text` | `NOT NULL`, `CHECK` | `phasage`, `PC`, `CE` ou `BC` (PHA-08) : nature choisie au dépôt d'un fichier, ou celle du document choisi |
+| `document_id` | `bigint` | `NULL`, FK → `documents(id)` `ON DELETE SET NULL` | Document de l'étude analysé, quand la source en est un ; `NULL` pour un fichier déposé. Le document supprimé, l'analyse reste et ne le désigne plus |
+| `fichier_depose` | `boolean` | `NOT NULL` | Vrai si le fichier a été déposé pour l'analyse (PHA-01) : son PDF part à la corbeille quand elle est remplacée (cahier §15.40). Faux pour un document de l'étude (PHA-08), même supprimé depuis — `document_id` nul ne le distingue plus d'un dépôt |
 | `etat` | `text` | `NOT NULL`, `CHECK` | `en_cours`, `incomplete`, `en_attente`, `prete`, `appliquee`, `abandonnee`, `echouee` (PHA-03) |
 | `resultat` | `jsonb` | `NULL` | Résultat d'extraction conservé (`schemas/extraction_phasage.py`, PHA-02), que « revérifier » recontrôle sans nouvel appel et que « compléter » renvoie au fournisseur (PHA-05). Une correction de l'aperçu (PHA-06, GEN-17) le **remplace** : le résultat brut du fournisseur n'est alors plus conservé |
 | `complement` | `jsonb` | `NULL` | Complément du dernier contrôle (PHA-04) : `{"prix_jeh": <prix du JEH par défaut lu au contrôle>, "intervenants": [<identifiants « Intervenant.e »>], "repartition": [[{"hubspot_contact_id", "nb_jeh"}], …] \| null}`, gardé pour construire l'aperçu et la saisie de la répartition sans rappeler HubSpot. `NULL` avant tout contrôle |
@@ -471,7 +477,7 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 | `ecarts` | `jsonb` | `NOT NULL` | Écarts avec la transaction au dernier contrôle (PHA-04) : `[{"ecart": …, "valeurs": {"etic_docs": …, "hubspot": …}}]`, vide quand le résultat concorde. Un code que l'API ne connaît plus (`prix_jeh_indetermine`, d'avant le prix du JEH par défaut) n'est pas servi : l'analyse se lit en attente sans écart, et « revérifier » le recalcule |
 | `contexte` | `text` | `NULL` | Contexte complémentaire **de l'étude** (PHA-01, PHA-05) : un seul texte, commun à tous, que le dépôt et « compléter » réécrivent. Il survit au remplacement de l'analyse parce que les écrans pré-remplissent le dépôt suivant avec lui ; un dépôt au champ vide l'efface. `NULL` : aucun contexte |
 | `erreur` | `jsonb` | `NULL` | Ce qui bloque, quand quelque chose bloque : `{"code": …, "message": …}`, message déjà rédigé pour l'utilisateur (NFR-06) |
-| `nom_fichier` | `text` | `NOT NULL` | Nom du PDF sur le Drive, standardisé au dépôt (`<identifiant> - Phasage - <titre>.pdf`, cahier §15.40) : texte du lien affiché, recopié dans le bloc `phasage` du JSON à l'application |
+| `nom_fichier` | `text` | `NOT NULL` | Nom du fichier analysé : standardisé au dépôt (`<identifiant> - Phasage - <titre>.pdf`, `<identifiant> - <PC\|CE\|BC> (source) - <titre>.pdf`, cahier §15.40, PHA-08), ou celui du document de l'étude choisi. Texte du lien affiché, recopié dans le bloc `phasage` du JSON à l'application |
 | `membre_id` | `text` | `NOT NULL` | Membre à l'origine du dépôt (`membre_id` d'ETIC Members, jamais un nom — NFR-05) |
 | `modele` | `text` | `NULL` | Modèle réellement servi au dernier appel au fournisseur (PHA-07) |
 | `nb_appels_ia` | `integer` | `NOT NULL` | Nombre d'appels au fournisseur pour cette analyse |
@@ -688,6 +694,7 @@ Ne sont pas semés les **types libres** — factures (FA, FI, FS, produites par 
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place, sans migration de données ;
   - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`) ;
   - la **dernière migration de version se joue sur des données** dans le job 5 de la CI et `scripts/tester-migration.sh` (étape `cycle-json` de `.github/scripts/migrations_postgres.py`) : payloads semés dans la version précédente (v5) juste avant la migration 0043, relus par le schéma courant (v6) après `upgrade head`, retrouvés après `downgrade`. Le semis suit la version courante : une migration de version qui s'y ajoute apporte son propre semis, sans quoi le contrôle refuse (version semée ≠ version précédente) ;
+  - la **migration 0046** (cahier §15.43) ajoute `analyses_phasage.source`, posée à `phasage` sur les analyses existantes, et `analyses_phasage.document_id`, nul pour elles ; le champ `source` du bloc `phasage` du JSON est un ajout optionnel, sans nouvelle version. Son `downgrade` retire les deux colonnes : une analyse lancée depuis un document y perd sa source ;
   - la **migration 0044** (cahier §15.42, §15.47) réunit les contextes de chaque analyse en un seul texte, dans l'ordre, une ligne vide entre eux — il peut alors dépasser les 4000 caractères admis, et se raccourcit avant le prochain envoi —, et supprime les réglages des trois prompts qui ne se règlent plus, chacun journalisé au niveau `WARNING` (le journal d'audit garde leur texte). Son `downgrade` rétablit `contextes` avec ce texte pour seule entrée, pas les réglages ;
   - la **migration 0043** (v5 → v6) renomme `total_signe_sans_frais` en `montant_total_sans_frais`, le nom de la propriété sur le portail d'ETIC : dans le bloc `transaction` des payloads, dans les sources de balises (`transaction.…` et `hubspot.transaction.…` ; les clés, écrites dans les templates, ne changent pas), dans la clé de correspondance HubSpot (supprimée si elle valait le nouveau nom, devenu le défaut) et dans le détail consigné des incohérences (clés et chemins, `champs` d'un `json_divergent` compris). Le journal d'audit garde l'ancien nom. Son `downgrade` fait l'inverse, sauf là où l'ancien nom désignerait une propriété que le portail n'a plus : la correspondance garde `montant_total_sans_frais`, et une source `hubspot.transaction.montant_total_sans_frais` reste telle quelle ;
   - la **migration 0042** (cahier §15.40) ne garde que la dernière analyse de phasage de chaque étude. Elle n'a pas accès au Drive : le PDF de chaque analyse supprimée est **journalisé** au niveau `WARNING` (étude, identifiant Drive), pour le mettre à la corbeille à la main. Son `downgrade` rétablit les index, pas les analyses ;

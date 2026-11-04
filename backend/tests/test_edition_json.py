@@ -821,7 +821,8 @@ def _ecrire_par_la_resynchronisation(client, entetes_manage, db, etude) -> None:
 
 
 def _ecrire_par_le_phasage(client, entetes_manage, db, etude) -> None:
-    etudes_json.appliquer_phasage(
+    phasage = {"analyse_id": "42", "fichier": "phasage.pdf"}
+    projection = etudes_json.projeter_phasage(
         db,
         etude_id=etude.id,
         blocs={
@@ -830,8 +831,10 @@ def _ecrire_par_le_phasage(client, entetes_manage, db, etude) -> None:
             "livrables": [],
             "elements_client": [],
         },
-        phasage={"analyse_id": "42", "fichier": "phasage.pdf"},
-        principal=_principal_carte(),
+        phasage=phasage,
+    )
+    etudes_json.appliquer_phasage(
+        db, projection=projection, phasage=phasage, principal=_principal_carte()
     )
     db.commit()
 

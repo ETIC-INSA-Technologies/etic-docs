@@ -357,7 +357,7 @@ export function EtudeMilieu({
               </Tab>
             ) : null}
             {contexte.phasage_attendu ? (
-              <Tab tabId="phasage" title="Phasage">
+              <Tab tabId="phasage" title="Analyse">
                 <OngletPhasage phasage={phasage} />
               </Tab>
             ) : null}

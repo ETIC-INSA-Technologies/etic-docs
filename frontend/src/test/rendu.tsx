@@ -101,6 +101,10 @@ export const ANALYSE = {
   etat_libelle: "Analyse en cours",
   fichier: "phasage-technique.pdf",
   lien_drive: "https://drive.google.com/open?id=drive-phasage",
+  source: "phasage",
+  source_libelle: "Phasage technique",
+  document_id: null,
+  resultat: null,
   manques: [],
   ecarts: [],
   issues: [],
@@ -124,6 +128,7 @@ export const ETAT_PHASAGE_VIDE = {
   analyse: null,
   phasage_attendu: true,
   depot_possible: true,
+  documents_analysables: [],
 } satisfies EtatPhasage;
 
 /** Un type de document générable (CE, modifié à volonté) : la fabrique commune des tests. */
