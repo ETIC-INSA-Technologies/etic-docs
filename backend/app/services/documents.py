@@ -122,6 +122,15 @@ FORMATS_IMPORT: Final[dict[str, tuple[str, tuple[bytes, ...]]]] = {
 _OCTETS_SIGNATURE: Final[int] = max(len(s) for _, sigs in FORMATS_IMPORT.values() for s in sigs)
 
 
+async def lien_dossier_etude(etude: Etude) -> str | None:
+    """Lien du dossier `Etudes/<identifiant> - <type>` de l'étude (INT-03), **cherché, jamais
+    créé** : `None` tant qu'aucun fichier n'y a été déposé. Servi à la carte et à l'admin."""
+    dossier_id = await client_drive_partage().chercher_dossier_etude(
+        etude.numero, etude.type_contrat
+    )
+    return None if dossier_id is None else drive_lien_fichier(dossier_id)
+
+
 def lien_drive(drive_file_id: str) -> str:
     """Lien d'ouverture d'un fichier du Drive partagé (HUB-01, ADM-01, INT-04).
 

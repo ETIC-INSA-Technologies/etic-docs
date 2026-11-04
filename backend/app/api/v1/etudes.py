@@ -1,8 +1,10 @@
-"""Études et JSON d'étude (ADM-05, MET-06/07/12, GEN-01).
+"""Études et JSON d'étude (ADM-05, MET-06/07/12, GEN-01), et les actions de la carte sur une
+étude (ADM-06) : frais, taux de rétribution, correction d'incohérence, dossier Drive.
 
 Routeur mince : chemin, permission, schémas, appel de service. Toute la règle vit dans
-`services/etudes.py`, `services/etudes_json.py`, `services/export_json.py` et
-`services/contexte_etude.py`.
+`services/etudes.py`, `services/etudes_json.py`, `services/export_json.py`,
+`services/contexte_etude.py`, `services/frais.py`, `services/retribution.py` et
+`services/alignement_hubspot.py`.
 
 Les routes qui attendent HubSpot restent `async` : leurs services passent leurs accès base par
 `run_in_threadpool`, et la réponse — horodatages posés par la base, seuil de fraîcheur lu dans
@@ -20,9 +22,11 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
+from app.schemas.carte import DossierDriveCarteOut
 from app.schemas.common import Paginated, SensTri
 from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import (
+    CorrectionEtudeOut,
     EtudeJsonEditionIn,
     EtudeJsonIn,
     EtudeJsonOut,
@@ -35,13 +39,19 @@ from app.schemas.etude import (
     TypeContrat,
 )
 from app.schemas.export import ExportEtudesJson
+from app.schemas.frais import FraisIn, FraisOut
+from app.schemas.retribution import FenetreRetributionOut, RetributionIn
 from app.services import (
+    alignement_hubspot,
     contexte_etude,
     creation_etude,
+    documents,
     etudes,
     etudes_json,
     export_json,
+    frais,
     incoherences,
+    retribution,
     suppression_etude,
 )
 
@@ -298,3 +308,121 @@ async def contexte(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> Cont
     est servi partiel et explicitement marqué, jamais complété par des valeurs inventées.
     """
     return await contexte_etude.agreger(db, etude_id=etude_id)
+
+
+# --- Actions de la carte, depuis l'admin (ADM-06) -------------------------------------------
+#
+# Mêmes services, mêmes refus et même audit que les routes de la carte (`api/v1/carte.py`) :
+# seules la garde (`manage`) et la désignation de l'étude (le chemin) changent.
+# TODO(Lot 2 — ADM-06, §8.6) : aucun écran de l'admin n'appelle encore ces routes.
+
+
+@router.get("/{etude_id}/dossier-drive", summary="Lien du dossier Drive de l'étude (INT-03)")
+async def dossier_drive(
+    db: SessionDb, principal: Gestion, etude_id: IdEtude
+) -> DossierDriveCarteOut:
+    """Dossier `Etudes/<identifiant> - <type>` de l'étude, **cherché, jamais créé** : `null`
+    avant le premier dépôt. `502` si Drive ne répond pas."""
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
+    return DossierDriveCarteOut(lien=await documents.lien_dossier_etude(etude))
+
+
+@router.get("/{etude_id}/corrections", summary="Corrections d'incohérence proposées (§5.1.1)")
+def lister_corrections(
+    db: SessionDb, principal: Gestion, etude_id: IdEtude
+) -> list[CorrectionEtudeOut]:
+    """Ce que la carte de chaque transaction concernée proposerait pour cette étude : l'aligner
+    sur sa transaction, aligner ses montants, ou la rattacher à une transaction qui en revendique
+    l'identifiant. Lu dans les incohérences consignées, sans appel à HubSpot ; vide si rien n'est
+    proposé."""
+    proposees = alignement_hubspot.corrections_de_l_etude(db, etude_id)
+    return [
+        CorrectionEtudeOut(hubspot_deal_id=hubspot_deal_id, libelle=correction.libelle)
+        for hubspot_deal_id, correction in proposees.items()
+    ]
+
+
+@router.post("/{etude_id}/corriger", summary="Applique une correction d'incohérence (§5.1.1)")
+async def corriger(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    etude_id: IdEtude,
+    donnees: TransactionHubSpotIn,
+) -> EtudeOut:
+    """Recalcule la correction proposée pour cette transaction et l'applique, comme
+    `POST /carte/corriger` : identifiant, type et convention cadre relus dans HubSpot,
+    rattachement à la transaction désignée, ou montants écrits dans HubSpot.
+
+    `409 conflict` si aucune correction de cette transaction ne fait suivre l'étude (déjà
+    alignée, correction devenue impossible), et les refus de la correction appliquée.
+    """
+    etude = await alignement_hubspot.corriger_etude(
+        db,
+        etude_id=etude_id,
+        hubspot_deal_id=donnees.hubspot_deal_id,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(etudes.sortie, etude)
+
+
+@router.post("/{etude_id}/frais/lecture", summary="Frais de gestion et éco-participation (HUB-11)")
+async def lire_frais(
+    db: SessionDb, principal: Gestion, request: Request, etude_id: IdEtude
+) -> FraisOut:
+    """Frais de l'étude en euros, leur règle effective (§15.39) et la base de leur calcul.
+
+    `POST` : la lecture resynchronise (MET-10). Refus : `502` / `409` de MET-10.
+    """
+    modele = await frais.lire(db, etude_id=etude_id, principal=principal, request=request)
+    return await run_in_threadpool(frais.frais_out, db, modele)
+
+
+@router.put("/{etude_id}/frais", summary="Fixe les frais de gestion et l'éco-participation")
+async def fixer_frais(
+    db: SessionDb, principal: Gestion, request: Request, etude_id: IdEtude, donnees: FraisIn
+) -> FraisOut:
+    """Chaque frais saisi en % du montant total ou en euros devient sa règle (§15.39) ; les
+    montants et les lignes de frais qu'elle donne sont écrits dans HubSpot.
+
+    Refus : `502` / `409` de MET-10 ; `422 pourcentages_excessifs` / `prix_inconnu` ; `502` si
+    HubSpot refuse l'écriture (défaite, rien d'enregistré).
+    """
+    modele = await frais.fixer(
+        db, etude_id=etude_id, saisies=donnees.saisies(), principal=principal, request=request
+    )
+    return await run_in_threadpool(frais.frais_out, db, modele)
+
+
+@router.post(
+    "/{etude_id}/retribution/lecture", summary="Taux de rétribution des intervenants (GEN-08)"
+)
+async def lire_retribution(
+    db: SessionDb, principal: Gestion, request: Request, etude_id: IdEtude
+) -> FenetreRetributionOut:
+    """Un taux par intervenant de l'étude. `POST` : la lecture resynchronise (MET-10) ; refus :
+    `502` / `409` de MET-10."""
+    modele = await retribution.lire(db, etude_id=etude_id, principal=principal, request=request)
+    return retribution.fenetre_out(etude_id, modele)
+
+
+@router.put("/{etude_id}/retribution", summary="Confirme les taux de rétribution (GEN-08)")
+async def confirmer_retribution(
+    db: SessionDb, principal: Gestion, request: Request, etude_id: IdEtude, donnees: RetributionIn
+) -> FenetreRetributionOut:
+    """Écrit dans le JSON d'étude le taux de chaque intervenant cité.
+
+    `confirmation: true` exigé, sinon `422 confirmation_requise` et rien d'écrit. Un taux hors
+    de 50 à 60 % est accepté et signalé `inhabituel` ; `422 intervenant_hors_etude` pour un
+    contact qui n'est pas intervenant de l'étude.
+    """
+    modele = await retribution.confirmer(
+        db,
+        etude_id=etude_id,
+        taux=donnees.couples(),
+        confirmation=donnees.confirmation,
+        principal=principal,
+        request=request,
+    )
+    return retribution.fenetre_out(etude_id, modele)

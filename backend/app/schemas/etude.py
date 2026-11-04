@@ -67,7 +67,7 @@ class EtudeListeOut(EtudeOut):
 
 class TransactionHubSpotIn(BaseModel):
     """Corps des actions qui portent sur une transaction HubSpot : création d'une étude (admin
-    et carte), resynchronisation, alignement et rattachement depuis la carte.
+    et carte), resynchronisation depuis la carte, alignement et rattachement (carte et admin).
 
     **Seul l'identifiant de transaction est un champ d'entrée.** Ni numéro, ni nom de
     transaction, ni type de contrat : tout est relu dans HubSpot par le serveur (§5.1.1, MET-13).
@@ -79,6 +79,20 @@ class TransactionHubSpotIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     hubspot_deal_id: IdentifiantTransaction
+
+
+class CorrectionEtudeOut(BaseModel):
+    """Correction d'incohérence proposée pour une étude (§5.1.1, ADM-06) : celle que la carte de
+    `hubspot_deal_id` proposerait. L'étude y reprend ce que porte HubSpot, sauf l'alignement des
+    montants, qui écrit dans HubSpot ; `POST /etudes/{id}/corriger` la recalcule et l'applique.
+
+    `hubspot_deal_id` est la transaction de l'étude, ou, pour un rattachement, celle qui en
+    revendique l'identifiant et à laquelle l'étude passerait.
+    """
+
+    hubspot_deal_id: str
+    #: Texte du bouton, rédigé par le serveur.
+    libelle: str
 
 
 class DocumentCarteIn(BaseModel):

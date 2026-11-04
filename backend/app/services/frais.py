@@ -1,4 +1,5 @@
-"""Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (HUB-11).
+"""Frais de l'étude fixés depuis la carte (HUB-11) ou l'admin (ADM-06) — frais de gestion et
+éco-participation.
 
 Les frais sont des **montants** en euros, portés par la transaction HubSpot comme les autres
 montants de l'étude (§15.39). Ce que le commercial fixe dans l'onglet Trésorerie, c'est leur

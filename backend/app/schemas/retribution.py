@@ -1,4 +1,4 @@
-"""Rétribution des intervenants fixée depuis la carte — GEN-08 (cahier §5.5).
+"""Rétribution des intervenants fixée depuis la carte ou l'admin — GEN-08, ADM-06 (cahier §5.5).
 
 Le taux d'un intervenant est la part du prix du JEH facturé au client qui lui revient. Il se
 règle dans la fenêtre « Rétribution » de la section « Gestion intervenants » de la carte, comme
@@ -74,13 +74,22 @@ class TauxRetributionIn(BaseModel):
     taux_pourcent: int = Field(ge=0, le=100)
 
 
-class RetributionCarteIn(BaseModel):
-    """Confirmation des taux depuis la carte (GEN-08)."""
+class RetributionIn(BaseModel):
+    """Confirmation des taux depuis l'admin (GEN-08, ADM-06), l'étude désignée par le chemin."""
 
     model_config = ConfigDict(extra="forbid")
 
-    hubspot_deal_id: IdentifiantTransaction
     #: Les taux modifiés. Un intervenant omis garde le taux enregistré : la fenêtre ne remet
     #: pas à zéro ce qu'elle n'a pas changé.
     taux: list[TauxRetributionIn] = Field(min_length=1)
     confirmation: bool = False
+
+    def couples(self) -> list[tuple[str, int]]:
+        """Les taux demandés, `(contact, pourcentage)` (`retribution.confirmer`)."""
+        return [(ligne.hubspot_contact_id, ligne.taux_pourcent) for ligne in self.taux]
+
+
+class RetributionCarteIn(RetributionIn):
+    """Confirmation des taux depuis la carte (GEN-08)."""
+
+    hubspot_deal_id: IdentifiantTransaction

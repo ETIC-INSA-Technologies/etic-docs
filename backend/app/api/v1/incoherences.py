@@ -3,7 +3,8 @@
 Une incohérence se corrige dans HubSpot, et se lève d'elle-même à la vérification suivante
 (synchronisation, ouverture de la carte). La seule écriture offerte ici est cette vérification,
 étendue à toutes les études : elle détecte celles dont la transaction a disparu de HubSpot, que
-rien d'autre ne relit. L'alignement ou le rattachement d'une étude se font depuis la carte.
+rien d'autre ne relit. L'alignement ou le rattachement d'une étude se font depuis la carte, ou
+depuis l'étude dans l'admin (`/etudes/{id}/corrections`, `/etudes/{id}/corriger`).
 """
 
 from __future__ import annotations

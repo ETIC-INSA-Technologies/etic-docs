@@ -1,9 +1,13 @@
-"""Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (HUB-11).
+"""Frais de l'étude fixés depuis la carte (HUB-11) ou l'admin (ADM-06) — frais de gestion et
+éco-participation.
 
 Décision §15.39 : HubSpot est le seul stockage des montants. Le commercial saisit chaque frais en
 **% du prix total signé** (frais compris) ou en **euros** ; le serveur traduit en euros, écrit
 les deux frais **et le montant recalculé** dans la transaction, puis resynchronise. Les
 pourcentages par défaut des Paramètres ne font que pré-remplir la saisie d'un frais absent.
+
+L'admin dispose de la même action, sur l'étude (`/etudes/{id}/frais`) : les tests de lecture,
+d'effet et de refus sont joués sur les deux surfaces (`lire`, `fixer`), avec les mêmes attendus.
 """
 
 from __future__ import annotations
@@ -21,6 +25,8 @@ from tests.conftest import MOTIF_TRANSACTION_HUBSPOT
 
 CHEMIN_LECTURE = "/api/v1/carte/frais/lecture"
 CHEMIN_FIXATION = "/api/v1/carte/frais"
+CHEMIN_ADMIN_LECTURE = "/api/v1/etudes/{}/frais/lecture"
+CHEMIN_ADMIN_FIXATION = "/api/v1/etudes/{}/frais"
 
 
 @pytest.fixture
@@ -50,6 +56,33 @@ def _fixer(requete_carte, entetes, etude, frais_gestion, eco_participation):
             "eco_participation": eco_participation,
         },
         entetes_droits=entetes,
+    )
+
+
+SURFACES = ("carte", "admin")
+
+
+@pytest.fixture(params=SURFACES)
+def lire(request, client, entetes_manage, requete_carte, liaison_carte, entetes_write, etude):
+    """Lecture des frais, depuis la carte ou depuis l'admin (ADM-06)."""
+    if request.param == "carte":
+        return lambda: requete_carte(
+            CHEMIN_LECTURE,
+            corps={"hubspot_deal_id": etude.hubspot_deal_id},
+            entetes_droits=entetes_write,
+        )
+    return lambda: client.post(CHEMIN_ADMIN_LECTURE.format(etude.id), headers=entetes_manage)
+
+
+@pytest.fixture(params=SURFACES)
+def fixer(request, client, entetes_manage, requete_carte, liaison_carte, entetes_write, etude):
+    """Fixation des frais, depuis la carte ou depuis l'admin (ADM-06) : même effet, mêmes refus."""
+    if request.param == "carte":
+        return lambda gestion, eco: _fixer(requete_carte, entetes_write, etude, gestion, eco)
+    return lambda gestion, eco: client.put(
+        CHEMIN_ADMIN_FIXATION.format(etude.id),
+        json={"frais_gestion": gestion, "eco_participation": eco},
+        headers=entetes_manage,
     )
 
 
@@ -87,18 +120,12 @@ def test_sans_solution_le_frais_en_pourcentage_reste_vide(base, pourcentages):
 # --- Lecture ---------------------------------------------------------------------------
 
 
-def test_la_carte_lit_les_frais_leur_base_et_les_defauts(
-    requete_carte, liaison_carte, entetes_write, etude, hubspot
-):
+def test_la_lecture_sert_les_frais_leur_base_et_les_defauts(lire, hubspot):
     """Sans frais dans la transaction, aucun montant n'est inventé : les défauts ne sont servis
     que pour pré-remplir la saisie."""
     hubspot()
 
-    reponse = requete_carte(
-        CHEMIN_LECTURE,
-        corps={"hubspot_deal_id": etude.hubspot_deal_id},
-        entetes_droits=entetes_write,
-    )
+    reponse = lire()
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json() == {
@@ -159,23 +186,50 @@ def test_un_lecteur_ne_lit_pas_les_frais(
     assert reponse.status_code == 403, reponse.text
 
 
+@pytest.mark.parametrize(
+    ("methode", "chemin", "corps"),
+    [
+        ("POST", CHEMIN_ADMIN_LECTURE, None),
+        (
+            "PUT",
+            CHEMIN_ADMIN_FIXATION,
+            {
+                "frais_gestion": {"mode": "montant", "valeur": 100},
+                "eco_participation": {"mode": "montant", "valeur": 10},
+            },
+        ),
+    ],
+)
+def test_l_admin_exige_manage_et_une_etude_existante(
+    client, entetes_write, entetes_manage, etude, hubspot, methode, chemin, corps, db: Session
+):
+    """`eticdocs.write` suffit à la carte, pas à l'admin (AUTH-08) ; une étude inconnue : `404`,
+    sans rien lire ni écrire."""
+    ecritures = hubspot()
+
+    refus = client.request(methode, chemin.format(etude.id), json=corps, headers=entetes_write)
+    absente = client.request(methode, chemin.format(987654), json=corps, headers=entetes_manage)
+
+    assert refus.status_code == 403, refus.text
+    assert erreur(refus)["details"]["required_permission"] == "eticdocs.manage"
+    assert absente.status_code == 404, absente.text
+    assert ecritures == []
+    assert evenements_audit(db) == []
+
+
 # --- Fixation --------------------------------------------------------------------------
 
 
 def test_les_frais_et_le_montant_sont_ecrits_dans_hubspot(
-    client, entetes_manage, requete_carte, liaison_carte, entetes_write, etude, hubspot, db: Session
+    client, entetes_manage, fixer, etude, hubspot, db: Session
 ):
     """Un pourcentage est traduit en euros à la saisie ; les deux frais et le montant recalculé
-    partent dans la transaction, et le JSON les relit — il n'en garde aucune copie à lui."""
+    partent dans la transaction, et le JSON les relit — il n'en garde aucune copie à lui.
+
+    Joué depuis la carte et depuis l'admin : écritures HubSpot, JSON et audit identiques."""
     ecritures = hubspot()
 
-    reponse = _fixer(
-        requete_carte,
-        entetes_write,
-        etude,
-        {"mode": "pourcentage", "valeur": 15},
-        {"mode": "montant", "valeur": 2200},
-    )
+    reponse = fixer({"mode": "pourcentage", "valeur": 15}, {"mode": "montant", "valeur": 2200})
 
     assert reponse.status_code == 200, reponse.text
     assert ecritures == [
@@ -333,14 +387,7 @@ def test_la_lecture_n_ecrit_pas_les_pourcentages_par_defaut(
 
 
 def test_hubspot_qui_refuse_l_ecriture_ne_laisse_rien_dans_etic_docs(
-    requete_carte,
-    liaison_carte,
-    entetes_write,
-    etude,
-    transaction_hubspot,
-    contacts_hubspot,
-    respx_router,
-    db: Session,
+    fixer, etude, transaction_hubspot, contacts_hubspot, respx_router, db: Session
 ):
     transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": "1000"})
     contacts_hubspot()
@@ -348,13 +395,7 @@ def test_hubspot_qui_refuse_l_ecriture_ne_laisse_rien_dans_etic_docs(
         method="PATCH", host=HOTE_HUBSPOT, path__regex=MOTIF_TRANSACTION_HUBSPOT
     ).mock(return_value=httpx.Response(403, json={"message": "scope manquant"}))
 
-    reponse = _fixer(
-        requete_carte,
-        entetes_write,
-        etude,
-        {"mode": "montant", "valeur": 100},
-        {"mode": "montant", "valeur": 10},
-    )
+    reponse = fixer({"mode": "montant", "valeur": 100}, {"mode": "montant", "valeur": 10})
 
     assert reponse.status_code == 502, reponse.text
     assert evenements_audit(db, action=audit.ACTION_FRAIS_FIXATION) == []
@@ -366,14 +407,7 @@ def test_hubspot_qui_refuse_l_ecriture_ne_laisse_rien_dans_etic_docs(
 
 
 def test_une_propriete_inconnue_du_portail_est_un_refus_qui_renvoie_a_la_correspondance(
-    requete_carte,
-    liaison_carte,
-    entetes_write,
-    etude,
-    transaction_hubspot,
-    contacts_hubspot,
-    respx_router,
-    db: Session,
+    fixer, etude, transaction_hubspot, contacts_hubspot, respx_router, db: Session
 ):
     """Pas un « HubSpot ne répond pas, réessayez » : un réglage à corriger, qui le dit."""
     transaction_hubspot(proprietes={"amount": "", "montant_total_sans_frais": "1000"})
@@ -391,13 +425,7 @@ def test_une_propriete_inconnue_du_portail_est_un_refus_qui_renvoie_a_la_corresp
         )
     )
 
-    reponse = _fixer(
-        requete_carte,
-        entetes_write,
-        etude,
-        {"mode": "montant", "valeur": 100},
-        {"mode": "montant", "valeur": 10},
-    )
+    reponse = fixer({"mode": "montant", "valeur": 100}, {"mode": "montant", "valeur": 10})
 
     assert reponse.status_code == 409, reponse.text
     corps = erreur(reponse)
@@ -411,36 +439,22 @@ def test_une_propriete_inconnue_du_portail_est_un_refus_qui_renvoie_a_la_corresp
     assert ligne.payload.get("regles_frais") is None
 
 
-def test_des_pourcentages_qui_atteignent_100_sont_refuses(
-    requete_carte, liaison_carte, entetes_write, etude, hubspot
-):
+def test_des_pourcentages_qui_atteignent_100_sont_refuses(fixer, hubspot):
     hubspot()
 
-    reponse = _fixer(
-        requete_carte,
-        entetes_write,
-        etude,
-        {"mode": "pourcentage", "valeur": 60},
-        {"mode": "pourcentage", "valeur": 40},
-    )
+    reponse = fixer({"mode": "pourcentage", "valeur": 60}, {"mode": "pourcentage", "valeur": 40})
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["type"] == "pourcentages_excessifs"
 
 
 def test_un_pourcentage_sur_un_prix_inconnu_est_refuse(
-    requete_carte, liaison_carte, entetes_write, etude, transaction_hubspot, contacts_hubspot
+    fixer, transaction_hubspot, contacts_hubspot
 ):
     transaction_hubspot(proprietes={"amount": ""})
     contacts_hubspot()
 
-    reponse = _fixer(
-        requete_carte,
-        entetes_write,
-        etude,
-        {"mode": "pourcentage", "valeur": 15},
-        {"mode": "montant", "valeur": 30},
-    )
+    reponse = fixer({"mode": "pourcentage", "valeur": 15}, {"mode": "montant", "valeur": 30})
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["type"] == "prix_inconnu"
@@ -454,12 +468,10 @@ def test_un_pourcentage_sur_un_prix_inconnu_est_refuse(
         {"mode": "taux", "valeur": 15},
     ],
 )
-def test_une_saisie_invalide_est_refusee(
-    requete_carte, liaison_carte, entetes_write, etude, hubspot, saisie
-):
+def test_une_saisie_invalide_est_refusee(fixer, hubspot, saisie):
     hubspot()
 
-    reponse = _fixer(requete_carte, entetes_write, etude, saisie, {"mode": "montant", "valeur": 30})
+    reponse = fixer(saisie, {"mode": "montant", "valeur": 30})
 
     assert reponse.status_code == 422, reponse.text
 

@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.constants import PERMISSION_WRITE
 from app.core.errors import AppError
 from app.models import Etude, Incoherence
-from app.services import alignement_hubspot, etudes
+from app.services import alignement_hubspot, audit, etudes
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_CORRIGER, CHEMIN_CARTE_ETUDES
 
@@ -511,3 +511,182 @@ def test_corriger_une_transaction_sans_etude_ni_incoherence(corriger, db: Sessio
     assert erreur(reponse)["code"] == "conflict"
     assert erreur(reponse)["details"]["hubspot_deal_id"] == "DEAL-9999"
     assert evenements_audit(db) == []
+
+
+# --- Depuis l'admin (ADM-06) ------------------------------------------------------------------
+
+
+@pytest.fixture
+def admin(client, entetes_manage):
+    """L'admin sur une étude : corrections proposées, et application de l'une d'elles."""
+
+    class _Admin:
+        def corrections(self, etude_id: int, entetes: dict[str, str] = entetes_manage):
+            return client.get(f"/api/v1/etudes/{etude_id}/corrections", headers=entetes)
+
+        def corriger(self, etude_id: int, deal_id: str, entetes: dict[str, str] = entetes_manage):
+            return client.post(
+                f"/api/v1/etudes/{etude_id}/corriger",
+                json={"hubspot_deal_id": deal_id},
+                headers=entetes,
+            )
+
+    return _Admin()
+
+
+def _effets(db: Session, etude_id: int) -> tuple[list[tuple[str, bool]], list[tuple[str, str]]]:
+    """Ce qu'une correction laisse sur une étude : ses incohérences (nature, levée) et son
+    journal (action, acteur), dans l'ordre."""
+    lignes = db.query(Incoherence).filter(Incoherence.etude_id == etude_id)
+    incoherences = sorted((i.nature, i.levee_at is not None) for i in lignes)
+    journal = [
+        (e.action, e.acteur_type)
+        for e in evenements_audit(db)
+        if (e.cible_type, e.cible_id) == (audit.CIBLE_ETUDE, str(etude_id))
+    ]
+    return incoherences, journal
+
+
+def test_la_carte_et_l_admin_corrigent_a_l_identique(
+    corriger, carte, admin, transaction_hubspot, make_etude, db: Session
+):
+    """Même incohérence consignée, corrigée par la carte sur une étude et par l'admin sur une
+    autre : même libellé proposé, même étude obtenue, mêmes incohérences levées, même audit."""
+    transaction_hubspot(
+        transactions={"DEAL-4117": ("4118 - EDF", "CC"), "DEAL-5117": ("5118 - EDF", "CC")}
+    )
+    par_la_carte = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
+    par_l_admin = make_etude(numero="5117", hubspot_deal_id="DEAL-5117", type_contrat="CE")
+    proposee_carte = carte("DEAL-4117")["correction"]
+    carte("DEAL-5117")
+    (proposee_admin,) = admin.corrections(par_l_admin.id).json()
+
+    assert corriger("DEAL-4117").status_code == 200
+    reponse = admin.corriger(par_l_admin.id, "DEAL-5117")
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["numero"] == "5118"
+    assert proposee_carte["libelle"] == "Passer l'étude en 4118 (Convention cadre)"
+    assert proposee_admin == {
+        "hubspot_deal_id": "DEAL-5117",
+        "libelle": "Passer l'étude en 5118 (Convention cadre)",
+    }
+    etudes_apres = [_relire(db, e.id) for e in (par_la_carte, par_l_admin)]
+    assert [(e.numero, e.type_contrat) for e in etudes_apres] == [("4118", "CC"), ("5118", "CC")]
+    effets_carte, effets_admin = _effets(db, par_la_carte.id), _effets(db, par_l_admin.id)
+    assert effets_carte == effets_admin
+    incoherences, journal = effets_admin
+    assert incoherences
+    assert all(levee for _, levee in incoherences)
+    assert ("etude.alignement_hubspot", "membre") in journal
+    assert admin.corrections(par_l_admin.id).json() == []
+
+
+def test_l_admin_aligne_une_etude_sans_passer_par_la_carte(
+    client, entetes_manage, admin, transaction_hubspot, make_etude, db: Session
+):
+    """La resynchronisation de l'admin consigne l'écart qu'elle refuse ; la correction proposée
+    s'applique depuis l'étude, et l'incohérence est levée."""
+    etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
+    transaction_hubspot("4117 - EDF", type_contrat="CC")
+    resynchro = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+    assert resynchro.status_code == 409
+
+    assert admin.corrections(etude.id).json() == [
+        {"hubspot_deal_id": "DEAL-4117", "libelle": "Passer l'étude en Convention cadre"}
+    ]
+    reponse = admin.corriger(etude.id, "DEAL-4117")
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["type_contrat"] == "CC"
+    assert db.query(Incoherence).one().levee_at is not None
+    (entree,) = evenements_audit(db, action="etude.alignement_hubspot")
+    assert (entree.acteur_type, entree.details["nouveau_type"]) == ("membre", "CC")
+    second = admin.corriger(etude.id, "DEAL-4117")
+    assert second.status_code == 409
+    assert erreur(second)["code"] == "conflict"
+    assert len(evenements_audit(db, action="etude.alignement_hubspot")) == 1
+
+
+def test_l_admin_rattache_l_etude_a_la_transaction_qui_la_revendique(
+    requete_carte, entetes_write, carte, admin, transaction_hubspot, make_etude, db: Session
+):
+    """La correction d'une autre transaction, sans étude, qui fait suivre celle-ci : proposée
+    sous l'étude, avec la transaction à laquelle elle passerait."""
+    etude = make_etude(numero="4117", hubspot_deal_id="DEAL-A", type_contrat="CE")
+    transaction_hubspot(transactions={"DEAL-B": ("4117 - EDF", "CC")})
+    requete_carte(
+        CHEMIN_CARTE_ETUDES, corps={"hubspot_deal_id": "DEAL-B"}, entetes_droits=entetes_write
+    )
+    carte("DEAL-B")
+
+    assert admin.corrections(etude.id).json() == [
+        {"hubspot_deal_id": "DEAL-B", "libelle": "Rattacher l'étude 4117 à cette transaction"}
+    ]
+    reponse = admin.corriger(etude.id, "DEAL-B")
+
+    assert reponse.status_code == 200, reponse.text
+    etude = _relire(db, etude.id)
+    assert (etude.hubspot_deal_id, etude.type_contrat) == ("DEAL-B", "CC")
+    (rattachement,) = evenements_audit(db, action="etude.rattachement")
+    assert rattachement.details["ancienne_transaction"] == "DEAL-A"
+    assert admin.corrections(etude.id).json() == []
+
+
+def test_l_admin_ne_corrige_pas_une_etude_par_la_transaction_d_une_autre(
+    carte, admin, transaction_hubspot, make_etude, db: Session
+):
+    """La correction proposée pour DEAL-5117 fait suivre l'étude 5117 : demandée depuis l'étude
+    4117, elle est refusée (`409`), rien n'est écrit."""
+    etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117")
+    autre = make_etude(numero="5117", hubspot_deal_id="DEAL-5117", type_contrat="CE")
+    transaction_hubspot(
+        transactions={"DEAL-4117": ("4117 - EDF", "CE"), "DEAL-5117": ("5117 - EDF", "CC")}
+    )
+    carte("DEAL-5117")
+
+    reponse = admin.corriger(etude.id, "DEAL-5117")
+
+    assert reponse.status_code == 409
+    assert erreur(reponse)["details"] == {"etude_id": etude.id, "hubspot_deal_id": "DEAL-5117"}
+    assert _relire(db, autre.id).type_contrat == "CE"
+    assert evenements_audit(db, action="etude.alignement_hubspot") == []
+
+
+def test_un_rattachement_qui_designe_une_autre_etude_est_refuse(
+    requete_carte, entetes_write, carte, transaction_hubspot, make_etude, principal_manage, db
+):
+    """La transaction relue dérive l'identifiant d'une autre étude que celle d'où l'admin agit :
+    refus avant toute écriture (`etude_attendue`)."""
+    etude = make_etude(numero="4117", hubspot_deal_id="DEAL-A")
+    transaction_hubspot(transactions={"DEAL-B": ("4117 - EDF", "CE")})
+
+    refus = _refus_du_service(
+        alignement_hubspot.rattacher_etude(
+            db, hubspot_deal_id="DEAL-B", principal=principal_manage, etude_attendue=etude.id + 1
+        )
+    )
+
+    assert refus.code == "conflict"
+    assert _relire(db, etude.id).hubspot_deal_id == "DEAL-A"
+    assert evenements_audit(db) == []
+
+
+def test_l_admin_exige_manage_et_une_etude_existante(
+    carte, admin, entetes_write, transaction_hubspot, make_etude, db: Session
+):
+    """`eticdocs.write` suffit à la carte, pas à l'admin (AUTH-08) ; étude inconnue : `404`.
+    Une correction pourtant proposée n'est ni lue ni appliquée."""
+    etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117")
+    transaction_hubspot("4118 - EDF")
+    carte("DEAL-4117")
+
+    lecture = admin.corrections(etude.id, entetes=entetes_write)
+    correction = admin.corriger(etude.id, "DEAL-4117", entetes=entetes_write)
+
+    for refus in (lecture, correction):
+        assert refus.status_code == 403, refus.text
+        assert erreur(refus)["details"]["required_permission"] == "eticdocs.manage"
+    assert admin.corrections(987654).status_code == 404
+    assert admin.corriger(987654, "DEAL-4117").status_code == 404
+    assert _relire(db, etude.id).numero == "4117"

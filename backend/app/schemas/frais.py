@@ -1,4 +1,5 @@
-"""Frais de l'étude fixés depuis la carte — frais de gestion et éco-participation (HUB-11).
+"""Frais de l'étude fixés depuis la carte (HUB-11) ou l'admin (ADM-06) — frais de gestion et
+éco-participation.
 
 Le commercial fixe la **règle** de chaque frais (§15.39) : **en pourcentage du montant total**
 (15 %) ou **en montant** (2 000 €). Le serveur enregistre la règle, traduit en euros et écrit
@@ -42,14 +43,23 @@ class FraisCarteLectureIn(BaseModel):
     hubspot_deal_id: IdentifiantTransaction
 
 
-class FraisCarteIn(BaseModel):
-    """Frais de l'étude fixés depuis la carte."""
+class FraisIn(BaseModel):
+    """Frais de l'étude fixés depuis l'admin (ADM-06), l'étude désignée par le chemin."""
 
     model_config = ConfigDict(extra="forbid")
 
-    hubspot_deal_id: IdentifiantTransaction
     frais_gestion: SaisieFraisIn
     eco_participation: SaisieFraisIn
+
+    def saisies(self) -> dict[str, SaisieFraisIn]:
+        """Les deux saisies, par champ de règle (`frais.fixer`)."""
+        return {"frais_gestion": self.frais_gestion, "eco_participation": self.eco_participation}
+
+
+class FraisCarteIn(FraisIn):
+    """Frais de l'étude fixés depuis la carte."""
+
+    hubspot_deal_id: IdentifiantTransaction
 
 
 class RegleFraisOut(BaseModel):

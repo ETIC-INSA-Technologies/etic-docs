@@ -57,6 +57,7 @@ from app.core.errors import (
     CODE_CONTRACT_TYPE_MISMATCH,
     CODE_STUDY_IDENTIFIER_TAKEN,
     AppError,
+    conflict,
     not_found,
 )
 from app.integrations.drive import DriveClient, client_drive_partage
@@ -72,8 +73,8 @@ from app.services import (
 )
 from app.services.numero_etude import IdentifiantEtude
 
-#: Actions de correction : la carte n'en voit que le libellé (`CarteContexteOut.correction`) ;
-#: `POST /carte/corriger` recalcule la correction et applique celle-ci.
+#: Actions de correction : la carte et l'admin n'en voient que le libellé ; `POST /carte/corriger`
+#: et `POST /etudes/{id}/corriger` recalculent la correction et appliquent celle-ci.
 ACTION_ALIGNER: Final[str] = "aligner_etude"
 ACTION_RATTACHER: Final[str] = "rattacher_etude"
 #: Seule correction dans le sens inverse : ETIC Docs écrit les montants dans HubSpot, leur
@@ -83,11 +84,16 @@ ACTION_MONTANTS: Final[str] = "aligner_montants"
 
 @dataclass(frozen=True, slots=True)
 class Correction:
-    """Correction qu'un utilisateur `eticdocs.write` peut déclencher depuis la carte."""
+    """Correction qu'un utilisateur `eticdocs.write` peut déclencher depuis la carte, et un
+    utilisateur `eticdocs.manage` depuis l'admin (ADM-06)."""
 
     action: str
-    #: Texte du bouton, rédigé ici pour que la carte n'ait aucune règle à appliquer.
+    #: Texte du bouton, rédigé ici pour que la carte et l'admin n'aient aucune règle à appliquer.
     libelle: str
+    #: Étude que la correction fait suivre : celle de la transaction, ou, pour un rattachement,
+    #: celle que l'incohérence désigne comme détentrice de l'identifiant (`None` si elle a
+    #: disparu depuis).
+    etude_id: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,7 +186,9 @@ def proposer_correction(
         if doublon is None or details.get("detenteur_revendique") is not False:
             return None
         return Correction(
-            ACTION_RATTACHER, f"Rattacher l'étude {details.get('numero')} à cette transaction"
+            ACTION_RATTACHER,
+            f"Rattacher l'étude {details.get('numero')} à cette transaction",
+            doublon.etude_id,
         )
 
     divergence = par_nature.get(INCOHERENCE_NUMERO_DIVERGENT)
@@ -189,7 +197,7 @@ def proposer_correction(
     if not constats:
         # L'identité concorde : reste, le cas échéant, à reporter les montants dans HubSpot.
         libelle = montants_hubspot.libelle_alignement(db, ligne_json, ouvertes)
-        return None if libelle is None else Correction(ACTION_MONTANTS, libelle)
+        return None if libelle is None else Correction(ACTION_MONTANTS, libelle, etude.id)
     # `raison` : le nom ou le type ne dérivent aucun identifiant — c'est HubSpot qui est faux.
     if any(details.get("raison") for details in constats):
         return None
@@ -206,7 +214,44 @@ def proposer_correction(
         _exiger_faisable(db, etude, numero, type_contrat)
     except AppError:
         return None
-    return Correction(ACTION_ALIGNER, _libelle_alignement(etude, numero, type_contrat))
+    return Correction(ACTION_ALIGNER, _libelle_alignement(etude, numero, type_contrat), etude.id)
+
+
+def correction_proposee(db: Session, hubspot_deal_id: str) -> Correction | None:
+    """Correction que le serveur propose pour cette transaction, recalculée à l'instant sur les
+    incohérences consignées — celle que `POST /carte/corriger` applique."""
+    etude = etudes.chercher_par_deal(db, hubspot_deal_id)
+    return proposer_correction(
+        db,
+        etude=etude,
+        ligne_json=None if etude is None else etudes_json.chercher(db, etude.id),
+        ouvertes=incoherences.ouvertes_pour_transaction(db, hubspot_deal_id),
+    )
+
+
+def corrections_de_l_etude(db: Session, etude_id: int) -> dict[str, Correction]:
+    """Corrections qui font suivre cette étude, par transaction : celles que la carte de chaque
+    transaction proposerait (ADM-06).
+
+    Deux sortes de transactions : celle de l'étude (aligner l'étude, aligner les montants), et
+    chacune de celles, sans étude, qui revendiquent son identifiant (rattacher l'étude). Une
+    correction d'une transaction qui ferait suivre une autre étude n'est pas rendue.
+    """
+    etude = etudes.obtenir(db, etude_id)
+    revendiquantes = db.scalars(
+        select(Incoherence.hubspot_deal_id)
+        .where(Incoherence.etude_id == etude.id)
+        .where(Incoherence.nature == INCOHERENCE_IDENTIFIANT_EN_DOUBLE)
+        .where(Incoherence.levee_at.is_(None))
+        .where(Incoherence.hubspot_deal_id != etude.hubspot_deal_id)
+        .order_by(Incoherence.detectee_at, Incoherence.id)
+    ).all()
+    proposees: dict[str, Correction] = {}
+    for hubspot_deal_id in (etude.hubspot_deal_id, *revendiquantes):
+        correction = correction_proposee(db, hubspot_deal_id)
+        if correction is not None and correction.etude_id == etude.id:
+            proposees[hubspot_deal_id] = correction
+    return proposees
 
 
 # --- Écriture -----------------------------------------------------------------------------
@@ -397,6 +442,7 @@ async def rattacher_etude(
     hubspot: HubSpotClient | None = None,
     drive: DriveClient | None = None,
     request: Any = None,
+    etude_attendue: int | None = None,
 ) -> Etude:
     """Rattache à cette transaction l'étude dont elle dérive l'identifiant.
 
@@ -404,6 +450,10 @@ async def rattacher_etude(
     fusionnée ou renommée dans HubSpot. Si elle la désigne toujours, deux transactions se
     disputent l'étude et c'est à HubSpot de trancher. Le type de contrat suit la nouvelle
     transaction s'il diffère (CE ↔ CC — l'identifiant, lui, est le même par construction).
+
+    `etude_attendue` : l'étude que l'appelant entend rattacher (l'admin, qui agit depuis elle).
+    Une transaction renommée depuis la proposition, qui dériverait l'identifiant d'une autre,
+    est alors refusée (`conflict`) avant toute écriture.
     """
     existante = await run_in_threadpool(etudes.chercher_par_deal, db, hubspot_deal_id)
     if existante is not None:
@@ -418,6 +468,13 @@ async def rattacher_etude(
             f"Aucune étude ne porte l'identifiant {identifiant.numero} : créez-la depuis la "
             "carte de cette transaction.",
             numero=identifiant.numero,
+        )
+    if etude_attendue is not None and etude.id != etude_attendue:
+        raise conflict(
+            f"Cette transaction désigne désormais l'étude {etude.numero}, pas celle à rattacher. "
+            "Rechargez l'étude pour voir les corrections proposées.",
+            hubspot_deal_id=hubspot_deal_id,
+            etude_id=etude_attendue,
         )
     if await etudes.transaction_revendique(client, etude):
         raise AppError(
@@ -500,3 +557,77 @@ def _rattacher(
         },
         request=request,
     )
+
+
+# --- Correction proposée, appliquée depuis la carte ou l'admin -----------------------------
+
+
+async def appliquer(
+    db: Session,
+    *,
+    hubspot_deal_id: str,
+    correction: Correction,
+    principal: Principal,
+    request: Any = None,
+    etude_attendue: int | None = None,
+) -> None:
+    """Applique une correction proposée pour cette transaction (`correction_proposee`).
+
+    `etude_attendue` : seul un rattachement en dépend — l'étude rattachée est celle que dérive
+    la transaction **relue**, et une autre que celle-ci est alors refusée (`rattacher_etude`).
+    """
+    if correction.action == ACTION_RATTACHER:
+        await rattacher_etude(
+            db,
+            hubspot_deal_id=hubspot_deal_id,
+            principal=principal,
+            request=request,
+            etude_attendue=etude_attendue,
+        )
+        return
+    # Aligner l'étude ou ses montants : la proposition en désigne toujours une.
+    assert correction.etude_id is not None
+    if correction.action == ACTION_ALIGNER:
+        await aligner_etude(db, etude_id=correction.etude_id, principal=principal, request=request)
+    else:
+        await montants_hubspot.aligner(
+            db, etude_id=correction.etude_id, principal=principal, request=request
+        )
+
+
+async def corriger_etude(
+    db: Session,
+    *,
+    etude_id: int,
+    hubspot_deal_id: str,
+    principal: Principal,
+    request: Any = None,
+) -> Etude:
+    """Applique depuis l'admin la correction que la carte de `hubspot_deal_id` proposerait, si
+    elle fait suivre cette étude ; sinon `conflict`, rien d'écrit.
+
+    Même recalcul et mêmes services que `POST /carte/corriger` : seule la désignation change,
+    l'étude dans le chemin plutôt que la transaction affichée.
+    """
+
+    def _lire() -> tuple[Etude, Correction | None]:
+        return etudes.obtenir(db, etude_id), correction_proposee(db, hubspot_deal_id)
+
+    etude, correction = await run_in_threadpool(_lire)
+    if correction is None or correction.etude_id != etude_id:
+        raise conflict(
+            "Aucune correction n'est proposée pour cette étude et cette transaction : l'étude "
+            "concorde déjà avec elle, ou la correction n'est plus possible.",
+            etude_id=etude_id,
+            hubspot_deal_id=hubspot_deal_id,
+        )
+    await appliquer(
+        db,
+        hubspot_deal_id=hubspot_deal_id,
+        correction=correction,
+        principal=principal,
+        request=request,
+        etude_attendue=etude_id,
+    )
+    # Même objet que celui que la correction a modifié (carte d'identité de la session).
+    return etude

@@ -1416,3 +1416,36 @@ def test_dossier_drive_sans_droit_du_tout_n_interroge_pas_le_drive(
     assert reponse.status_code == 403, reponse.text
     assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
     assert drive_simule.appels == []
+
+
+def test_dossier_drive_depuis_l_admin_meme_lien_que_la_carte(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_write,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    drive_simule: FauxServiceDrive,
+) -> None:
+    """ADM-06 : l'admin ouvre le même dossier depuis l'étude ; `manage` exigé, `404` sans étude,
+    et aucun refus n'interroge le Drive."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="3732", hubspot_deal_id="DEAL-0421")
+    etudes = drive_simule.dossier(VARIABLES["GOOGLE_SHARED_DRIVE_ID"], SOUS_DOSSIER_ETUDES)
+    drive_simule.dossier(etudes, "3732 - CE")
+    chemin = "/api/v1/etudes/{}/dossier-drive"
+
+    refus = client.get(chemin.format(etude.id), headers=entetes_write)
+    absente = client.get(chemin.format(987654), headers=entetes_manage)
+    assert drive_simule.appels == []
+    admin = client.get(chemin.format(etude.id), headers=entetes_manage)
+    carte = requete_carte(
+        CHEMIN_CARTE_DOSSIER_DRIVE, hubspot_deal_id="DEAL-0421", entetes_droits=entetes_read
+    )
+
+    assert refus.status_code == 403, refus.text
+    assert absente.status_code == 404, absente.text
+    assert admin.status_code == 200, admin.text
+    assert admin.json() == carte.json()
+    assert admin.json()["lien"] is not None

@@ -53,6 +53,26 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("PUT", "/api/v1/etudes/{etude}/json", {"json": {"payload": {}, "confirmation": True}}),
     ("POST", "/api/v1/etudes/{etude}/json/simulation", {"json": {"payload": {}}}),
     ("POST", "/api/v1/etudes/{etude}/resynchroniser", {}),
+    ("GET", "/api/v1/etudes/{etude}/corrections", {}),
+    ("GET", "/api/v1/etudes/{etude}/dossier-drive", {}),
+    ("POST", "/api/v1/etudes/{etude}/corriger", {"json": {"hubspot_deal_id": "DEAL-X"}}),
+    ("POST", "/api/v1/etudes/{etude}/frais/lecture", {}),
+    (
+        "PUT",
+        "/api/v1/etudes/{etude}/frais",
+        {
+            "json": {
+                "frais_gestion": {"mode": "montant", "valeur": 0},
+                "eco_participation": {"mode": "montant", "valeur": 0},
+            }
+        },
+    ),
+    ("POST", "/api/v1/etudes/{etude}/retribution/lecture", {}),
+    (
+        "PUT",
+        "/api/v1/etudes/{etude}/retribution",
+        {"json": {"taux": [{"hubspot_contact_id": "C-1", "taux_pourcent": 55}]}},
+    ),
     ("DELETE", "/api/v1/etudes/{etude}", {}),
     ("GET", "/api/v1/etudes/export", {}),
     ("PATCH", "/api/v1/documents/{document}/statut", {"json": {"statut": "envoye"}}),

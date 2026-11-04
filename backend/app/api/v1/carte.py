@@ -53,7 +53,7 @@ from app.core.db import SessionDb
 from app.core.errors import conflict, forbidden, not_found
 from app.core.horloge import en_utc
 from app.core.natures import CIBLE_INTERVENANT, CIBLE_LIVRABLE
-from app.integrations.drive import client_drive_partage, lien_fichier
+from app.integrations.drive import lien_fichier
 from app.models import Document, DossierSignature, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
     AnalyseCarteOut,
@@ -116,7 +116,6 @@ from app.services import (
     frais,
     generation,
     incoherences,
-    montants_hubspot,
     nommage,
     noms_intervenants,
     retribution,
@@ -694,11 +693,9 @@ async def dossier_drive(
     with chronometrage.mesurer(request, "lecture"):
         etude = await run_in_threadpool(_etude_de, db, hubspot_deal_id)
     with chronometrage.mesurer(request, "drive"):
-        dossier_id = await client_drive_partage().chercher_dossier_etude(
-            etude.numero, etude.type_contrat
-        )
+        lien = await documents.lien_dossier_etude(etude)
     chronometrage.publier(request, response, route="dossier-drive")
-    return DossierDriveCarteOut(lien=None if dossier_id is None else lien_fichier(dossier_id))
+    return DossierDriveCarteOut(lien=lien)
 
 
 @router.post(
@@ -791,42 +788,25 @@ async def corriger(
     _exiger(principal, PERMISSION_WRITE)
 
     hubspot_deal_id = donnees.hubspot_deal_id
-    etude, correction = await run_in_threadpool(_correction_proposee, db, hubspot_deal_id)
+    correction = await run_in_threadpool(
+        alignement_hubspot.correction_proposee, db, hubspot_deal_id
+    )
+    if correction is None:
+        raise conflict(MESSAGE_SANS_CORRECTION, hubspot_deal_id=hubspot_deal_id)
 
     with chronometrage.mesurer(request, "correction"):
-        if etude is not None and correction.action == alignement_hubspot.ACTION_ALIGNER:
-            await alignement_hubspot.aligner_etude(
-                db, etude_id=etude.id, principal=principal, request=request
-            )
-        elif etude is not None and correction.action == alignement_hubspot.ACTION_MONTANTS:
-            await montants_hubspot.aligner(
-                db, etude_id=etude.id, principal=principal, request=request
-            )
-        else:
-            await alignement_hubspot.rattacher_etude(
-                db, hubspot_deal_id=hubspot_deal_id, principal=principal, request=request
-            )
+        await alignement_hubspot.appliquer(
+            db,
+            hubspot_deal_id=hubspot_deal_id,
+            correction=correction,
+            principal=principal,
+            request=request,
+        )
     with chronometrage.mesurer(request, "lecture"):
         sortie = await run_in_threadpool(_contexte_apres_ecriture, db, principal, hubspot_deal_id)
     sortie = await _identifier(request, sortie)
     chronometrage.publier(request, response, route="corriger")
     return sortie
-
-
-def _correction_proposee(
-    db: Session, hubspot_deal_id: str
-) -> tuple[Etude | None, alignement_hubspot.Correction]:
-    """Étude de la transaction et correction que le serveur lui propose ; sinon `conflict`."""
-    etude = etudes.chercher_par_deal(db, hubspot_deal_id)
-    correction = alignement_hubspot.proposer_correction(
-        db,
-        etude=etude,
-        ligne_json=None if etude is None else etudes_json.chercher(db, etude.id),
-        ouvertes=incoherences.ouvertes_pour_transaction(db, hubspot_deal_id),
-    )
-    if correction is None:
-        raise conflict(MESSAGE_SANS_CORRECTION, hubspot_deal_id=hubspot_deal_id)
-    return etude, correction
 
 
 def _contenu_out(db: Session, hubspot_deal_id: str) -> ContenuEtudeCarteOut:
@@ -1290,7 +1270,7 @@ async def retribution_confirmation(
     modele = await retribution.confirmer(
         db,
         etude_id=etude.id,
-        taux=[(ligne.hubspot_contact_id, ligne.taux_pourcent) for ligne in donnees.taux],
+        taux=donnees.couples(),
         confirmation=donnees.confirmation,
         principal=principal,
         request=request,
@@ -1335,10 +1315,7 @@ async def frais_fixation(
     modele = await frais.fixer(
         db,
         etude_id=etude.id,
-        saisies={
-            "frais_gestion": donnees.frais_gestion,
-            "eco_participation": donnees.eco_participation,
-        },
+        saisies=donnees.saisies(),
         principal=principal,
         request=request,
     )

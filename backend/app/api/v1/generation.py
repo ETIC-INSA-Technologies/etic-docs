@@ -1,8 +1,7 @@
 """Génération des documents depuis l'admin — GEN-03 à GEN-07, ADM-06 (cahier §5.5).
 
-La rétribution des intervenants (GEN-08) ne se règle que depuis la carte (`api/v1/carte.py`,
-`/carte/retribution`), comme les frais : l'admin l'affiche, et l'édition libre du JSON
-(MET-17) reste sa voie d'écriture.
+La rétribution des intervenants (GEN-08) et les frais (HUB-11) se règlent sur l'étude
+(`api/v1/etudes.py`, `/etudes/{id}/retribution` et `/etudes/{id}/frais`), comme sur la carte.
 
 Routeur mince : chemin, permission, schémas, appel de service. Toute la règle vit dans
 `services/generation/`. Les actions de la carte, elles, sont dans `api/v1/carte.py` : leur

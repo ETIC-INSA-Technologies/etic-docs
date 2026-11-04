@@ -433,32 +433,51 @@ def _ouvertes(db: Session) -> set[str]:
     return {i.nature for i in db.query(Incoherence).filter(Incoherence.levee_at.is_(None))}
 
 
-def test_la_carte_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
-    requete_carte, entetes_write, etude_en_ecart, db: Session
+@pytest.mark.parametrize("surface", ["carte", "admin"])
+def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
+    client, entetes_manage, requete_carte, entetes_write, etude_en_ecart, surface, db: Session
 ) -> None:
-    """Une étude ancienne : ses frais, portés par HubSpot, ne bougent pas."""
+    """Une étude ancienne : ses frais, portés par HubSpot, ne bougent pas.
+
+    Proposée et appliquée depuis la carte ou depuis l'admin (ADM-06) : même libellé, mêmes
+    écritures dans HubSpot, même audit."""
     etude, ecritures = etude_en_ecart
     assert _ouvertes(db) == {"phasage_incoherent"}
-    contexte = requete_carte(
-        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
-    ).json()
-    assert _espaces(contexte["correction"]["libelle"]) == (
+    libelle_attendu = (
         "Écrire dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
         "montant total 15 840,00 € ; lignes de la transaction : 5 créées"
     )
-
-    reponse = requete_carte(
-        CHEMIN_CARTE_CORRIGER,
-        corps={"hubspot_deal_id": etude.hubspot_deal_id},
-        entetes_droits=entetes_write,
-    )
+    chemin_admin = f"/api/v1/etudes/{etude.id}"
+    if surface == "carte":
+        contexte = requete_carte(
+            CHEMIN_CARTE_CONTEXTE,
+            hubspot_deal_id=etude.hubspot_deal_id,
+            entetes_droits=entetes_write,
+        ).json()
+        assert _espaces(contexte["correction"]["libelle"]) == libelle_attendu
+        reponse = requete_carte(
+            CHEMIN_CARTE_CORRIGER,
+            corps={"hubspot_deal_id": etude.hubspot_deal_id},
+            entetes_droits=entetes_write,
+        )
+    else:
+        (proposee,) = client.get(f"{chemin_admin}/corrections", headers=entetes_manage).json()
+        assert proposee["hubspot_deal_id"] == etude.hubspot_deal_id
+        assert _espaces(proposee["libelle"]) == libelle_attendu
+        reponse = client.post(
+            f"{chemin_admin}/corriger",
+            json={"hubspot_deal_id": etude.hubspot_deal_id},
+            headers=entetes_manage,
+        )
 
     assert reponse.status_code == 200, reponse.text
     assert ecritures == [
         {"montant_total_sans_frais": "14350", "nombre_de_jeh": "35", "amount": "15840"}
     ]
     assert _ouvertes(db) == set()
-    assert reponse.json()["correction"] is None
+    if surface == "carte":
+        assert reponse.json()["correction"] is None
+    assert client.get(f"{chemin_admin}/corrections", headers=entetes_manage).json() == []
     # Deux entrées : les lignes, validées dès leur écriture, puis les montants.
     lignes, montants = evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS)
     assert len(lignes.details["lignes"]["creees"]) == 5

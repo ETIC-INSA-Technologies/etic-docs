@@ -1,4 +1,4 @@
-"""Rétribution des intervenants fixée depuis la carte — GEN-08 (cahier §5.5).
+"""Rétribution des intervenants fixée depuis la carte ou l'admin — GEN-08, ADM-06 (cahier §5.5).
 
 Le taux d'un intervenant est la part du prix du JEH facturé au client qui lui revient. Il se
 règle dans la fenêtre « Rétribution » de la section « Gestion intervenants », comme les frais
