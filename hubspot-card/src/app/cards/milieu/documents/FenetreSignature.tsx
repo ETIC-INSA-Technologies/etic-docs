@@ -15,6 +15,7 @@
  */
 
 import {
+  Alert,
   Button,
   Flex,
   LoadingButton,
@@ -68,27 +69,31 @@ export const idFenetreSignature = (
   documentId: number,
 ) => `etic-docs-signature-${action}-${documentId}`;
 
-/** Les signataires de l'aperçu, dans l'ordre de signature : nom et e-mail, ou le refus. */
+/**
+ * Les signataires de l'aperçu, dans l'ordre de signature : nom et e-mail, ou, dans une alerte
+ * rouge, le refus qui empêche l'envoi et la correction à faire.
+ */
 function SignatairesPrevus({ apercu }: { apercu: ApercuSignature }) {
   const signataires = [...apercu.signataires].sort((a, b) => a.ordre - b.ordre);
   return (
     <Flex direction="column" gap="small">
-      {signataires.map((signataire) => (
-        <Flex key={signataire.role} direction="column" gap="flush">
-          <Text format={{ fontWeight: 'demibold' }}>
-            {`${signataire.ordre}. ${signataire.role_libelle}`}
-          </Text>
-          {signataire.refus !== null ? (
-            <Text>{signataire.refus}</Text>
-          ) : (
+      {signataires.map((signataire) => {
+        const titre = `${signataire.ordre}. ${signataire.role_libelle}`;
+        return signataire.refus !== null ? (
+          <Alert key={signataire.role} title={titre} variant="danger">
+            {signataire.refus}
+          </Alert>
+        ) : (
+          <Flex key={signataire.role} direction="column" gap="flush">
+            <Text format={{ fontWeight: 'demibold' }}>{titre}</Text>
             <Text>
               {[signataire.nom, signataire.email]
                 .filter((partie) => partie !== null && partie !== '')
                 .join(' · ')}
             </Text>
-          )}
-        </Flex>
-      ))}
+          </Flex>
+        );
+      })}
     </Flex>
   );
 }

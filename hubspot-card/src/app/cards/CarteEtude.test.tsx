@@ -1397,13 +1397,16 @@ describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
     const rendu = await rendreAvec(ceSignable(signature()));
     fenetre(rendu, 'envoyer').trigger('onOpen');
 
+    // Le refus s'affiche dans une alerte rouge, titrée par le rang et le rôle du signataire.
     await rendu.waitFor(() =>
-      fenetre(rendu, 'envoyer').find(
-        Text,
-        avecTexte(
-          'Aucun contact « Signataire » n’est associé à la transaction.',
-        ),
-      ),
+      fenetre(rendu, 'envoyer').find(Alert, { title: '2. Signataire' }),
+    );
+    const alerte = fenetre(rendu, 'envoyer').find(Alert, {
+      title: '2. Signataire',
+    });
+    expect(alerte.props.variant).toBe('danger');
+    expect(alerte.text).toContain(
+      'Aucun contact « Signataire » n’est associé à la transaction.',
     );
     expect(
       fenetre(rendu, 'envoyer').maybeFind(LoadingButton, avecTexte('Envoyer')),
