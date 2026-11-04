@@ -17,9 +17,9 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app.models import AnalysePhasage, EtudeJson
+from app.models import AnalysePhasage, EtudeJson, Parametre
 from app.schemas.extraction_phasage import ExtractionPhasage
-from app.services import audit, incoherences
+from app.services import audit, incoherences, parametres
 from tests.aides import erreur, evenements_audit
 from tests.phasage_exemples import (
     JEANNE,
@@ -160,6 +160,32 @@ def test_pha04_un_prix_du_jeh_corrige_hors_bornes_est_refuse(client, entetes_man
     )
 
     assert reponse.status_code == 422, reponse.text
+
+
+def test_pha04_corriger_un_titre_garde_le_prix_par_defaut_de_l_apercu(
+    client, entetes_manage, prete, db: Session
+):
+    """Le prix du JEH par défaut change dans les Paramètres après l'analyse : corriger un titre,
+    prix vides comme les renvoie la carte, garde le prix montré par l'aperçu — la transaction,
+    vendue à ce prix, ne contredit pas la correction (PHA-04, PHA-06)."""
+    cadrage, integration = _apercu(client, entetes_manage, prete)["phases"]
+    db.add(Parametre(cle=parametres.CLE_PRIX_JEH_DEFAUT, valeur=500))
+    db.commit()
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        prete,
+        phases=[
+            _phase(cadrage, titre="Cadrage", prix_jeh=None),
+            _phase(integration, prix_jeh=None),
+        ],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert [p["prix_jeh"] for p in corps["apercu"]["json_etude"]["phases"]] == [450.0, 450.0]
+    assert corps["prix_jeh_defaut"]["prix_jeh"] == 450.0
 
 
 def test_pha06_l_apercu_corrige_puis_confirme_ecrit_la_correction(

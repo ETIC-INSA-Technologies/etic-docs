@@ -1747,7 +1747,19 @@ def _consigner_correction(
             raison="analyse_non_prete",
             etat=None if ligne is None else ligne.etat,
         )
-    controle = controler(db, ligne, corrigee, lecture, saisie=saisie)
+    # Le prix du JEH par défaut de l'aperçu, comme à l'application : un réglage changé depuis
+    # l'analyse ne doit pas changer le prix des phases qui le reçoivent quand on corrige autre
+    # chose. Le réglage courant ne sert qu'à défaut ; une nouvelle analyse ou une revérification
+    # le reprend.
+    conserve = complement_conserve(ligne)
+    controle = controler(
+        db,
+        ligne,
+        corrigee,
+        lecture,
+        saisie=saisie,
+        prix_jeh=None if conserve is None else conserve.prix_jeh,
+    )
     if controle.ecarts:
         codes = [ecart["ecart"] for ecart in controle.ecarts]
         cites = ", ".join(libelles.libelle(libelles.ECARTS_PHASAGE, code) for code in codes)
