@@ -19,7 +19,9 @@ from sqlalchemy.orm import Session
 from app.api.v1 import carte
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from app.integrations.drive import SOUS_DOSSIER_ETUDES
+from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspondance
 from app.models import AnalysePhasage, Document, EtudeJson
+from app.services import noms_intervenants
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, requetes_sql
 from tests.conftest import (
@@ -347,8 +349,16 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
     charge = reponse.json()
     # JSON écrit par l'admin, jamais synchronisé : la carte affiche « Jamais synchronisée ».
     assert charge["fraicheur"] is None
+    # Contact sans prénom, nom ni type de contact : pas de nom, et « invalide ».
     assert charge["intervenants"] == [
-        {"hubspot_contact_id": "C-7", "nom": None, "nb_jeh": None, "documents": []}
+        {
+            "hubspot_contact_id": "C-7",
+            "nom": None,
+            "validite": "invalide",
+            "validite_libelle": "Invalide",
+            "nb_jeh": None,
+            "documents": [],
+        }
     ]
     assert "Refonte" not in reponse.text
 
@@ -410,7 +420,14 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
     assert charge["intervenants"] == [
-        {"hubspot_contact_id": "C-1", "nom": None, "nb_jeh": None, "documents": []}
+        {
+            "hubspot_contact_id": "C-1",
+            "nom": None,
+            "validite": None,
+            "validite_libelle": None,
+            "nb_jeh": None,
+            "documents": [],
+        }
     ]
     assert set(charge["fraicheur"]) == {"sync_at"}
     assert charge["documents"]["total"] == 1
@@ -485,6 +502,8 @@ def test_met16_un_rm_apparait_sous_son_intervenant(
     assert second == {
         "hubspot_contact_id": "C-8",
         "nom": None,
+        "validite": "invalide",
+        "validite_libelle": "Invalide",
         "nb_jeh": None,
         "documents": [],
     }
@@ -549,10 +568,10 @@ def test_hub03_les_jeh_par_intervenant_viennent_du_phasage(
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["intervenants"] == [
-        {"hubspot_contact_id": "C-7", "nom": None, "nb_jeh": 7, "documents": []},
-        {"hubspot_contact_id": "C-8", "nom": None, "nb_jeh": None, "documents": []},
-    ]
+    assert [
+        (intervenant["hubspot_contact_id"], intervenant["nb_jeh"])
+        for intervenant in reponse.json()["intervenants"]
+    ] == [("C-7", 7), ("C-8", None)]
 
 
 def test_hub03_un_document_dont_l_intervenant_a_quitte_le_json_reste_visible(
@@ -660,13 +679,71 @@ def test_hub03_les_intervenants_sont_nommes_depuis_hubspot(
     ]
     assert lecture_noms is not None
     corps = json.loads(lecture_noms.calls.last.request.content)
-    assert corps["properties"] == ["firstname", "lastname"]
+    assert corps["properties"] == ["firstname", "lastname", "type_de_contact"]
     assert sorted(entree["id"] for entree in corps["inputs"]) == ["C-7", "C-8"]
     assert "noms;" in reponse.headers["Server-Timing"]
     # Ni stocké ni journalisé.
     db.expire_all()
     assert "Martin" not in json.dumps(db.get(EtudeJson, etude.id).payload)
     assert not [r for r in caplog.records if "Martin" in r.getMessage() + str(r.__dict__)]
+
+
+def test_hub03_la_validite_de_chaque_intervenant_suit_son_type_de_contact(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+) -> None:
+    """Valide et alumni pour leurs deux valeurs — celles du portail, via la correspondance —,
+    invalide pour toute autre, vide comprise."""
+    installer_correspondance(
+        CorrespondanceHubSpot(valeurs_type_contact={"intervenant alumni": "Ancien"})
+    )
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(proprietes={"amount": ""})
+    types = {
+        "C-1": "intervenant valide",
+        "C-2": "Ancien",
+        "C-3": "intervenant invalide",
+        "C-4": "partenaire",
+        "C-5": None,
+        # La valeur d'ETIC, remplacée sur ce portail, n'y vaut plus alumni.
+        "C-6": "intervenant alumni",
+    }
+    contacts_hubspot(
+        tuple(
+            (contact, ("Intervenant.e",), {"type_de_contact": valeur})
+            for contact, valeur in types.items()
+        )
+    )
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {"personnes": {"intervenants": [{"hubspot_contact_id": c} for c in types]}},
+    )
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert [
+        (i["hubspot_contact_id"], i["validite"], i["validite_libelle"])
+        for i in reponse.json()["intervenants"]
+    ] == [
+        ("C-1", "valide", "Valide"),
+        ("C-2", "alumni", "Alumni"),
+        ("C-3", "invalide", "Invalide"),
+        ("C-4", "invalide", "Invalide"),
+        ("C-5", "invalide", "Invalide"),
+        ("C-6", "invalide", "Invalide"),
+    ]
 
 
 def test_hub03_hubspot_muet_la_carte_sert_les_intervenants_sans_nom(
@@ -695,8 +772,16 @@ def test_hub03_hubspot_muet_la_carte_sert_les_intervenants_sans_nom(
     )
 
     assert reponse.status_code == 200, reponse.text
+    # Ni nom ni validité devinée : la carte n'affiche rien dans la colonne.
     assert reponse.json()["intervenants"] == [
-        {"hubspot_contact_id": "C-7", "nom": None, "nb_jeh": None, "documents": []}
+        {
+            "hubspot_contact_id": "C-7",
+            "nom": None,
+            "validite": None,
+            "validite_libelle": None,
+            "nb_jeh": None,
+            "documents": [],
+        }
     ]
 
 
@@ -795,7 +880,16 @@ def test_contexte_lit_transaction_et_noms_en_meme_temps(
     db.expire_all()
     attendu = carte._contexte_apres_ecriture(db, principal_read, etude.hubspot_deal_id)
     attendu = attendu.model_copy(
-        update={"intervenants": carte._nommes(attendu.intervenants, {"C-7": "Léa Martin"})}
+        update={
+            "intervenants": carte._identifies(
+                attendu.intervenants,
+                {
+                    "C-7": noms_intervenants.IdentiteIntervenant(
+                        nom="Léa Martin", validite="invalide"
+                    )
+                },
+            )
+        }
     )
     assert charge == attendu.model_dump(mode="json")
 

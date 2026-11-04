@@ -116,6 +116,9 @@ export interface EtudeCarte {
   numero: string;
 }
 
+/** Validite d'un intervenant (`backend/app/core/constants.py::ValiditeIntervenant`). */
+export type ValiditeIntervenant = 'valide' | 'alumni' | 'invalide';
+
 /**
  * Intervenant de la section « Gestion intervenants » (`IntervenantCarteOut`, HUB-03), **deja
  * assemble par le serveur** : la personne, ses JEH et ses documents arrivent ensemble, la carte
@@ -133,6 +136,13 @@ export interface IntervenantCarte {
    * prenom ni nom : la carte designe alors l'intervenant par son identifiant (`nomIntervenant`).
    */
   nom: string | null;
+  /**
+   * Validite tiree du type de contact HubSpot, lu avec le nom : `invalide` pour toute valeur
+   * autre que valide ou alumni. `null` si HubSpot n'a pas repondu a temps : rien ne s'affiche.
+   */
+  validite: ValiditeIntervenant | null;
+  /** Libelle de la validite, redige par le serveur ; `null` avec elle. */
+  validite_libelle: string | null;
   /**
    * JEH de l'intervenant, toutes phases confondues (MET-06). `null` tant qu'aucun phasage n'est
    * analyse, ou pour un intervenant qu'aucune phase ne cite : la carte n'affiche alors rien —

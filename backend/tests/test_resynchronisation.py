@@ -404,10 +404,10 @@ def test_hub04_rafraichir_la_synchro_depuis_la_carte(
     contexte = reponse.json()
     assert contexte["etude"] == {"numero": "0421"}
     assert set(contexte["fraicheur"]) == {"sync_at"}
-    assert contexte["intervenants"] == [
-        {"hubspot_contact_id": "C-2", "nom": "Léa Martin", "nb_jeh": None, "documents": []},
-        {"hubspot_contact_id": "C-3", "nom": None, "nb_jeh": None, "documents": []},
-    ]
+    assert [
+        (intervenant["hubspot_contact_id"], intervenant["nom"], intervenant["documents"])
+        for intervenant in contexte["intervenants"]
+    ] == [("C-2", "Léa Martin", []), ("C-3", None, [])]
     assert contexte["incoherences"] == []
     assert contexte["documents"]["total"] == 0
     assert contexte["permissions"]

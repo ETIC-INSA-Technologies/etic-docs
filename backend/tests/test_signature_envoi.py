@@ -290,8 +290,9 @@ def test_sig02_un_intervenant_non_valide_ne_signe_pas_de_document_de_mission(
     corps = erreur(reponse)
     assert corps["details"]["raison"] == "signataire_manquant"
     assert corps["message"] == (
-        f"Jeanne Temoinintervenante n'est pas « intervenant valide » dans HubSpot{lu} : faites "
-        "valider son dossier d'intervenant, puis renvoyez."
+        f"Jeanne Temoinintervenante n'est pas « intervenant valide » dans HubSpot{lu} : il doit "
+        "l'être pour signer un document de mission. Mettez à jour son type de contact une fois "
+        "son dossier validé, puis renvoyez."
     )
     assert _dossiers(db, document) == []
 

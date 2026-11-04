@@ -48,10 +48,20 @@ TYPES_CONTRAT: Final[Mapping[str, str]] = MappingProxyType(
 )
 
 #: Valeurs de la propriété type de contact que le code compare, sous leur nom canonique
-#: (`core/constants.TYPE_CONTACT_INTERVENANT_VALIDE`).
+#: (`core/constants.TYPES_CONTACT`).
 TYPES_CONTACT: Final[Mapping[str, str]] = MappingProxyType(
     {
         "intervenant valide": "Intervenant valide",
+        "intervenant alumni": "Intervenant alumni",
+    }
+)
+
+#: Validité d'un intervenant (`core/constants.VALIDITES_INTERVENANT`), colonne de la carte.
+VALIDITES_INTERVENANT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "valide": "Valide",
+        "alumni": "Alumni",
+        "invalide": "Invalide",
     }
 )
 

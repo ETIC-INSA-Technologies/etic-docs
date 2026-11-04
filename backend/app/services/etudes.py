@@ -13,9 +13,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from types import MappingProxyType
 from typing import Any, Final
 
 import sqlalchemy as sa
@@ -28,6 +29,13 @@ from app.core.config import get_settings
 from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
+    PROPRIETE_TYPE_CONTACT,
+    TYPE_CONTACT_INTERVENANT_ALUMNI,
+    TYPE_CONTACT_INTERVENANT_VALIDE,
+    VALIDITE_ALUMNI,
+    VALIDITE_INVALIDE,
+    VALIDITE_VALIDE,
+    ValiditeIntervenant,
 )
 from app.core.errors import CODE_NOT_FOUND, AppError, not_found
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
@@ -299,6 +307,22 @@ def nom_contact(proprietes: dict[str, Any] | None) -> str | None:
         return None
     morceaux = (str(proprietes.get(cle) or "").strip() for cle in PROPRIETES_NOM_CONTACT)
     return " ".join(morceau for morceau in morceaux if morceau) or None
+
+
+#: Type de contact canonique → validité ; toute autre valeur, vide comprise, est `invalide`.
+_VALIDITES: Final[Mapping[str | None, ValiditeIntervenant]] = MappingProxyType(
+    {
+        TYPE_CONTACT_INTERVENANT_VALIDE: VALIDITE_VALIDE,
+        TYPE_CONTACT_INTERVENANT_ALUMNI: VALIDITE_ALUMNI,
+    }
+)
+
+
+def validite_intervenant(proprietes: dict[str, Any]) -> ValiditeIntervenant:
+    """Validité d'un intervenant d'après son type de contact, sous sa forme canonique — la
+    correspondance HubSpot a déjà traduit la valeur du portail. Seule règle : la colonne de la
+    carte (HUB-03) et le refus d'envoi en signature (SIG-02) la lisent tous deux."""
+    return _VALIDITES.get(proprietes.get(PROPRIETE_TYPE_CONTACT), VALIDITE_INVALIDE)
 
 
 async def intervenants_connus(

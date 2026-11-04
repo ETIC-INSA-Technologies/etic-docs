@@ -20,6 +20,7 @@ import {
   Link,
   LoadingButton,
   LoadingSpinner,
+  StatusTag,
   StepperInput,
   Table,
   TableBody,
@@ -40,7 +41,7 @@ import { AlerteErreur } from '../../components/erreurs.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
 import { lienFicheContact } from '../../config.ts';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
-import { nomIntervenant, pluriel } from '../../format.ts';
+import { nomIntervenant, pluriel, varianteValidite } from '../../format.ts';
 import type { EtatCanalSlack } from '../../hooks/useCanalSlack.ts';
 import type {
   EtatRetribution,
@@ -220,6 +221,7 @@ export function OngletIntervenants({
         <TableHead>
           <TableRow>
             <TableHeader width="min">Intervenant</TableHeader>
+            <TableHeader width="min">Validité</TableHeader>
             <TableHeader width="min">JEH</TableHeader>
             {reglage ? (
               <TableHeader width={LARGEUR_TAUX}>Taux (%)</TableHeader>
@@ -243,6 +245,17 @@ export function OngletIntervenants({
                   >
                     {nom}
                   </Link>
+                </TableCell>
+                <TableCell width="min">
+                  {/* HubSpot muet : rien plutôt qu'une validité devinée. */}
+                  {intervenant.validite !== null ? (
+                    <StatusTag
+                      variant={varianteValidite(intervenant.validite)}
+                      hollow
+                    >
+                      {intervenant.validite_libelle}
+                    </StatusTag>
+                  ) : null}
                 </TableCell>
                 <TableCell width="min">
                   {/* Pas de JEH connus : un zéro se lirait comme une répartition nulle. */}

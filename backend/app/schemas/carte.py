@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 from pydantic.json_schema import SkipJsonSchema
 
 from app.core import libelles
+from app.core.constants import ValiditeIntervenant
 from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
@@ -123,6 +124,10 @@ class IntervenantCarteOut(BaseModel):
     #: « Prénom Nom » lu dans HubSpot à l'instant. `null` si HubSpot n'a pas répondu à temps,
     #: ou si le contact n'y a ni prénom ni nom : la carte le désigne alors par son identifiant.
     nom: str | None = None
+    #: Validité tirée du type de contact HubSpot, lu avec le nom : `valide`, `alumni`, ou
+    #: `invalide` pour toute autre valeur. `null` si HubSpot n'a pas répondu à temps ou ne
+    #: connaît plus le contact : la carte n'affiche alors rien.
+    validite: ValiditeIntervenant | None = None
     #: JEH de l'intervenant, tous phases confondues (`totaux.jeh_par_intervenant`, MET-06).
     #: `null` tant qu'aucun phasage n'est analysé, ou pour un intervenant qu'aucune phase ne
     #: cite : la carte n'affiche alors **rien**, plutôt qu'un zéro qui se lirait comme une
@@ -131,6 +136,16 @@ class IntervenantCarteOut(BaseModel):
     #: Documents intervenants de cette personne (RM, RMAV — MET-16), les plus récents d'abord.
     #: Vide tant qu'elle n'en a aucun.
     documents: list[DocumentCarteOut]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def validite_libelle(self) -> str | None:
+        """Validité telle qu'elle s'affiche (`core/libelles.py`) ; `null` sans validité lue."""
+        return (
+            None
+            if self.validite is None
+            else libelle(libelles.VALIDITES_INTERVENANT, self.validite)
+        )
 
 
 class LivrableSectionCarteOut(BaseModel):

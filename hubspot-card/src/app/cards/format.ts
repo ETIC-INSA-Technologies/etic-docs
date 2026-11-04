@@ -11,7 +11,7 @@
  * retombe sur la valeur brute plutôt que d'afficher « Invalid Date ».
  */
 
-import type { StatutDocument } from './api/types.ts';
+import type { StatutDocument, ValiditeIntervenant } from './api/types.ts';
 
 function formaterInstant(
   iso: string,
@@ -95,6 +95,20 @@ export function varianteStatut(
       return 'info';
     case 'brouillon':
       return 'default';
+  }
+}
+
+/** Variante visuelle du `StatusTag` d'une validité d'intervenant. */
+export function varianteValidite(
+  validite: ValiditeIntervenant,
+): 'success' | 'default' | 'danger' {
+  switch (validite) {
+    case 'valide':
+      return 'success';
+    case 'alumni':
+      return 'default';
+    case 'invalide':
+      return 'danger';
   }
 }
 

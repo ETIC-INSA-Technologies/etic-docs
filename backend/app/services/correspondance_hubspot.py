@@ -62,6 +62,7 @@ from app.core.constants import (
     OBJET_HUBSPOT_LIGNE,
     OBJET_HUBSPOT_TRANSACTION,
     PROPRIETE_TYPE_CONTACT,
+    TYPES_CONTACT,
     TYPES_CONTRAT,
 )
 from app.core.db import SessionLocal
@@ -204,10 +205,10 @@ def _entrees(
         Entree(
             f"{_PREFIXE}{CATEGORIE_TYPE_CONTACT}.{valeur.replace(' ', '_')}",
             CATEGORIE_TYPE_CONTACT,
-            libelle,
+            libelles.TYPES_CONTACT[valeur],
             valeur,
         )
-        for valeur, libelle in libelles.TYPES_CONTACT.items()
+        for valeur in TYPES_CONTACT
     ]
     associations = [
         Entree(

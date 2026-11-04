@@ -44,6 +44,6 @@ reste explicite plutôt qu'absent.
 | `frais` | §5.4.4, §15.8 — frais de gestion et éco-participation fixés depuis la carte |
 | `acompte` | GEN-18 — montants de l'acompte et du solde d'une PC, CE ou BC (module pur) |
 | `type_client` | GEN-14 — type de client retenu : enregistré, sinon déduit de l'entreprise (pur) |
-| `noms_intervenants` | HUB-03, MET-18 — noms lus dans HubSpot à l'affichage, jamais stockés |
+| `noms_intervenants` | HUB-03, MET-18 — noms et validité lus dans HubSpot, jamais stockés |
 | `liaisons_compte` | AUTH-05 — orchestration du liage |
 """

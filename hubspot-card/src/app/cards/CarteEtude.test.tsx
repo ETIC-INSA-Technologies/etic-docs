@@ -11,6 +11,7 @@ import {
   Modal,
   NumberInput,
   Select,
+  StatusTag,
   StepperInput,
   Tab,
   Tabs,
@@ -125,6 +126,8 @@ const CE: TypeGenerable = {
 const ALICE: IntervenantCarte = {
   hubspot_contact_id: '101',
   nom: 'Alice Martin',
+  validite: 'valide',
+  validite_libelle: 'Valide',
   nb_jeh: 10,
   documents: [],
 };
@@ -953,6 +956,35 @@ describe('réglages en place', () => {
     );
     expect(appelsPour(chargerContexte, rendu)).toBe(1);
   });
+});
+
+it('affiche la validité de chaque intervenant, rien si HubSpot n’a pas répondu', async () => {
+  vi.mocked(chargerContexte).mockResolvedValue(
+    contexteCarte({
+      intervenants: [
+        { ...ALICE, validite: 'invalide', validite_libelle: 'Invalide' },
+        {
+          ...ALICE,
+          hubspot_contact_id: '102',
+          nom: null,
+          validite: null,
+          validite_libelle: null,
+        },
+      ],
+    }),
+  );
+  vi.mocked(lireRetribution).mockResolvedValue(fenetreRetribution(55, false));
+
+  const rendu = await rendreEtude();
+  choisirOnglet(rendu, 'intervenants');
+
+  await rendu.waitFor(() => rendu.find(StatusTag, avecTexte('Invalide')));
+  expect(rendu.find(StatusTag, avecTexte('Invalide')).props.variant).toBe(
+    'danger',
+  );
+  expect(rendu.findAll(StatusTag).map((etiquette) => etiquette.text)).toEqual([
+    'Invalide',
+  ]);
 });
 
 describe('canal Slack des intervenants (HUB-14)', () => {

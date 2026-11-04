@@ -75,6 +75,8 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         (libelles.STATUTS_DOCUMENT, constants.STATUTS_DOCUMENT),
         (libelles.ORIGINES_DOCUMENT, constants.ORIGINES_DOCUMENT),
         (libelles.TYPES_CONTRAT, constants.TYPES_CONTRAT),
+        (libelles.TYPES_CONTACT, constants.TYPES_CONTACT),
+        (libelles.VALIDITES_INTERVENANT, constants.VALIDITES_INTERVENANT),
         (libelles.DESIGNATIONS_CONTRAT, constants.TYPES_CONTRAT),
         (libelles.FAMILLES_DOCUMENT, constants.FAMILLES_DOCUMENT),
         (libelles.ROLES_METIER, constants.ROLES_METIER),
@@ -133,8 +135,9 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # des balises (`ACTIONS_ORIGINE_DONNEE`). Vingt-deux depuis que le contrat en vigueur se
     # désigne sous toute convention (`DESIGNATIONS_CONTRAT`, §15.29). Vingt-cinq avec la
     # signature électronique (Lot 3) : statuts d'un envoi, d'un signataire, rôles des signataires.
-    # Vingt-six avec les valeurs du type de contact (`TYPES_CONTACT`, SIG-02).
-    assert len(tables) == 26
+    # Vingt-six avec les valeurs du type de contact (`TYPES_CONTACT`, SIG-02). Vingt-sept avec la
+    # validité d'un intervenant (`VALIDITES_INTERVENANT`).
+    assert len(tables) == 27
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

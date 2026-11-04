@@ -11,7 +11,7 @@ les migrations sans risque de cycle.
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Literal, get_args
 
 # --- Types de contrat et identifiant d'etude (MET-13, cahier §5.1.1) --------------------
 # Trois types, lus dans la propriete HubSpot obligatoire `type_de_contrat` : convention d'etude
@@ -387,11 +387,25 @@ PROPRIETE_SLACK_INTERVENANT: Final[str] = "slack_intervenant_id"
 #: (decision du 2026-10-20). Pas `civilite`, un texte libre du portail, que rien ne lit.
 PROPRIETE_CIVILITE_CONTACT: Final[str] = "civilite_contact"
 
-#: Propriete **liste de choix** du type d'un contact, et la valeur qui fait d'un intervenant un
-#: intervenant valide : sans elle, ses documents de mission ne partent pas en signature
-#: (SIG-02). Noms canoniques, que la correspondance HubSpot traduit pour un autre portail.
+#: Propriete **liste de choix** du type d'un contact, et les valeurs que le code compare : un
+#: intervenant valide signe ses documents de mission (SIG-02) ; valide ou alumni, il l'est dans
+#: la colonne « Validite » de la carte (HUB-03). Valeurs canoniques, que la correspondance
+#: HubSpot traduit pour un autre portail (`TYPES_CONTACT`, une entree chacune).
 PROPRIETE_TYPE_CONTACT: Final[str] = "type_de_contact"
 TYPE_CONTACT_INTERVENANT_VALIDE: Final[str] = "intervenant valide"
+TYPE_CONTACT_INTERVENANT_ALUMNI: Final[str] = "intervenant alumni"
+TYPES_CONTACT: Final[tuple[str, ...]] = (
+    TYPE_CONTACT_INTERVENANT_VALIDE,
+    TYPE_CONTACT_INTERVENANT_ALUMNI,
+)
+
+#: Validite d'un intervenant, tiree de son type de contact (`services/etudes.validite_intervenant`)
+#: : `valide` et `alumni` pour leurs deux valeurs, `invalide` pour toute autre, vide comprise.
+ValiditeIntervenant = Literal["valide", "alumni", "invalide"]
+VALIDITE_VALIDE: Final[ValiditeIntervenant] = "valide"
+VALIDITE_ALUMNI: Final[ValiditeIntervenant] = "alumni"
+VALIDITE_INVALIDE: Final[ValiditeIntervenant] = "invalide"
+VALIDITES_INTERVENANT: Final[tuple[ValiditeIntervenant, ...]] = get_args(ValiditeIntervenant)
 
 # --- Replis des parametres que lisent les balises et l'echeancier (ADM-04) -------------
 # Declares ici, et non dans `services/parametres.py` qui les reexporte : la resolution des

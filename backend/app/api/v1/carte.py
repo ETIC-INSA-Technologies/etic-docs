@@ -485,17 +485,18 @@ def _contexte_out(
     lecture: _LectureContexte,
     ouvertes: Sequence[Incoherence],
     correction: CorrectionOut | None,
-    noms: Mapping[str, str] | None = None,
+    identites: Mapping[str, noms_intervenants.IdentiteIntervenant] | None = None,
 ) -> CarteContexteOut:
     """Contexte complet de la carte, construit sans lecture : la base est déjà lue
     (`_lire_contexte`, `_correction_out`) et les incohérences ouvertes, connues.
 
-    `noms` : ceux des intervenants, s'ils sont déjà connus (sinon `nom` reste `null`)."""
+    `identites` : nom et validité des intervenants, s'ils sont déjà connus (sinon `nom` et
+    `validite` restent `null`)."""
     etude = lecture.etude
     return CarteContexteOut(
         etude=None if etude is None else EtudeCarteOut.model_validate(etude),
         fraicheur=lecture.fraicheur,
-        intervenants=_nommes(lecture.intervenants, noms or {}),
+        intervenants=_identifies(lecture.intervenants, identites or {}),
         livrables=lecture.livrables,
         lien_admin=etudes.lien_admin(etude.id)
         if etude is not None and principal.a_permission(PERMISSION_MANAGE)
@@ -525,37 +526,47 @@ def _contexte_apres_ecriture(
     return _contexte_out(principal, lecture, ouvertes, correction)
 
 
-async def _nommer(request: Request, contexte: CarteContexteOut) -> CarteContexteOut:
-    """Nomme les intervenants du contexte, lus dans HubSpot à l'instant (HUB-03, MET-18).
+async def _identifier(request: Request, contexte: CarteContexteOut) -> CarteContexteOut:
+    """Nomme les intervenants du contexte et dit leur validité, lus dans HubSpot à l'instant
+    (HUB-03, MET-18).
 
     Appliqué à **chaque** contexte servi, écritures comprises : la carte remplace son contexte
     en bloc, et un contexte sans noms les effacerait de l'écran. Jamais levant — HubSpot
-    indisponible, `nom` reste `null` et la carte affiche l'identifiant.
+    indisponible, `nom` et `validite` restent `null` et la carte affiche l'identifiant.
     """
-    noms = await _lire_noms(request, contexte.intervenants)
-    return contexte.model_copy(update={"intervenants": _nommes(contexte.intervenants, noms)})
+    identites = await _lire_identites(request, contexte.intervenants)
+    return contexte.model_copy(
+        update={"intervenants": _identifies(contexte.intervenants, identites)}
+    )
 
 
-async def _lire_noms(
+async def _lire_identites(
     request: Request, intervenants: Sequence[IntervenantCarteOut]
-) -> dict[str, str]:
-    """Noms de ces intervenants dans HubSpot, sans appel s'il n'y en a aucun."""
+) -> dict[str, noms_intervenants.IdentiteIntervenant]:
+    """Nom et validité de ces intervenants dans HubSpot, sans appel s'il n'y en a aucun."""
     if not intervenants:
         return {}
+    # Mesure nommée « noms » : l'en-tête Server-Timing reste stable.
     with chronometrage.mesurer(request, "noms"):
         return await noms_intervenants.lire(
             intervenant.hubspot_contact_id for intervenant in intervenants
         )
 
 
-def _nommes(
-    intervenants: Sequence[IntervenantCarteOut], noms: Mapping[str, str]
+def _identifies(
+    intervenants: Sequence[IntervenantCarteOut],
+    identites: Mapping[str, noms_intervenants.IdentiteIntervenant],
 ) -> list[IntervenantCarteOut]:
-    """Copies des intervenants porteuses de leur nom ; les originaux ne sont pas modifiés."""
-    return [
-        intervenant.model_copy(update={"nom": noms.get(intervenant.hubspot_contact_id)})
-        for intervenant in intervenants
-    ]
+    """Copies des intervenants porteuses de leur nom et de leur validité ; les originaux ne
+    sont pas modifiés."""
+
+    def copie(intervenant: IntervenantCarteOut) -> IntervenantCarteOut:
+        lu = identites.get(intervenant.hubspot_contact_id)
+        if lu is None:
+            return intervenant.model_copy(update={"nom": None, "validite": None})
+        return intervenant.model_copy(update={"nom": lu.nom, "validite": lu.validite})
+
+    return [copie(intervenant) for intervenant in intervenants]
 
 
 # --- Routes ---------------------------------------------------------------------------------
@@ -598,12 +609,12 @@ async def contexte(
                 db, hubspot_deal_id=hubspot_deal_id, etude=lecture.etude, request=request
             )
 
-    ouvertes, noms = await ensemble(verifier(), _lire_noms(request, lecture.intervenants))
+    ouvertes, identites = await ensemble(verifier(), _lire_identites(request, lecture.intervenants))
     correction = None
     if _correction_proposable(principal, ouvertes):
         with chronometrage.mesurer(request, "correction"):
             correction = await run_in_threadpool(_correction_out, db, lecture, ouvertes)
-    sortie = _contexte_out(principal, lecture, ouvertes, correction, noms)
+    sortie = _contexte_out(principal, lecture, ouvertes, correction, identites)
     chronometrage.publier(request, response, route="contexte")
     return sortie
 
@@ -713,7 +724,7 @@ async def creer_etude(
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
-    sortie = await _nommer(request, sortie)
+    sortie = await _identifier(request, sortie)
     chronometrage.publier(request, response, route="etudes")
     return sortie
 
@@ -741,7 +752,7 @@ async def resynchroniser(
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
-    sortie = await _nommer(request, sortie)
+    sortie = await _identifier(request, sortie)
     chronometrage.publier(request, response, route="resynchroniser")
     return sortie
 
@@ -795,7 +806,7 @@ async def corriger(
             )
     with chronometrage.mesurer(request, "lecture"):
         sortie = await run_in_threadpool(_contexte_apres_ecriture, db, principal, hubspot_deal_id)
-    sortie = await _nommer(request, sortie)
+    sortie = await _identifier(request, sortie)
     chronometrage.publier(request, response, route="corriger")
     return sortie
 
@@ -1202,7 +1213,7 @@ async def generation_document(
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
-    sortie = await _nommer(request, sortie)
+    sortie = await _identifier(request, sortie)
     sortie.avertissements = [
         AvertissementGenerationOut.model_validate(a) for a in generee.avertissements
     ]
@@ -1500,7 +1511,7 @@ async def _contexte_document(
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
-    sortie = await _nommer(request, sortie)
+    sortie = await _identifier(request, sortie)
     chronometrage.publier(request, response, route=route)
     return sortie
 

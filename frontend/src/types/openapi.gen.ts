@@ -4813,6 +4813,13 @@ export interface components {
             nb_jeh: number | null;
             /** Nom */
             nom: string | null;
+            /** Validite */
+            validite: ("valide" | "alumni" | "invalide") | null;
+            /**
+             * Validite Libelle
+             * @description Validité telle qu'elle s'affiche (`core/libelles.py`) ; `null` sans validité lue.
+             */
+            readonly validite_libelle: string | null;
         };
         /**
          * IntervenantConnu

@@ -49,6 +49,7 @@ CLE_BC = "hubspot.type_contrat.bc"
 CLE_SIGNATAIRE = "hubspot.association.signataire"
 CLE_TYPE_CONTACT = "hubspot.propriete_contact.type_de_contact"
 CLE_INTERVENANT_VALIDE = "hubspot.type_contact.intervenant_valide"
+CLE_INTERVENANT_ALUMNI = "hubspot.type_contact.intervenant_alumni"
 
 
 def _proprietes(
@@ -108,7 +109,8 @@ def test_sans_reglage_les_noms_d_etic_sont_en_vigueur(client, entetes_manage) ->
         "association",
     }
     assert entrees[CLE_INTERVENANT_VALIDE]["valeur"] == "intervenant valide"
-    assert len(entrees) == 10 + 7 + 3 + 3 + 1 + 4
+    assert entrees[CLE_INTERVENANT_ALUMNI]["valeur"] == "intervenant alumni"
+    assert len(entrees) == 10 + 7 + 3 + 3 + 2 + 4
     assert reponse.json()["avertissements"] == []
 
 
@@ -248,17 +250,25 @@ def test_les_valeurs_du_type_de_contrat_sont_verifiees_dans_les_options(
     }
 
 
-def test_la_valeur_intervenant_valide_est_verifiee_dans_les_options_du_type_de_contact(
+def test_les_valeurs_du_type_de_contact_sont_verifiees_dans_les_options(
     client, entetes_manage, respx_router: respx.MockRouter
 ) -> None:
-    options = [{"label": libelle, "value": libelle} for libelle in ("Validé", "Non validé")]
+    options = [
+        {"label": libelle, "value": libelle} for libelle in ("Validé", "Non validé", "Ancien")
+    ]
     contacts = _proprietes(
         respx_router, "contacts", "statut_contact", options={"statut_contact": options}
     )
 
     refus = client.put(
         CHEMIN,
-        json={"valeurs": {CLE_TYPE_CONTACT: "statut_contact", CLE_INTERVENANT_VALIDE: "Valide"}},
+        json={
+            "valeurs": {
+                CLE_TYPE_CONTACT: "statut_contact",
+                CLE_INTERVENANT_VALIDE: "Valide",
+                CLE_INTERVENANT_ALUMNI: "Ancien",
+            }
+        },
         headers=entetes_manage,
     )
     assert refus.status_code == 422
@@ -266,12 +276,21 @@ def test_la_valeur_intervenant_valide_est_verifiee_dans_les_options_du_type_de_c
 
     reponse = client.put(
         CHEMIN,
-        json={"valeurs": {CLE_TYPE_CONTACT: "statut_contact", CLE_INTERVENANT_VALIDE: "Validé"}},
+        json={
+            "valeurs": {
+                CLE_TYPE_CONTACT: "statut_contact",
+                CLE_INTERVENANT_VALIDE: "Validé",
+                CLE_INTERVENANT_ALUMNI: "Ancien",
+            }
+        },
         headers=entetes_manage,
     )
     assert reponse.status_code == 200, reponse.text
     assert contacts.call_count == 2
-    assert correspondance_active().valeurs_type_contact == {"intervenant valide": "Validé"}
+    assert correspondance_active().valeurs_type_contact == {
+        "intervenant valide": "Validé",
+        "intervenant alumni": "Ancien",
+    }
     assert correspondance_active().proprietes_contact == {"type_de_contact": "statut_contact"}
 
 

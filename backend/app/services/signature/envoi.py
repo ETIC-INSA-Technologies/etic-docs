@@ -48,7 +48,11 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core import libelles, natures
 from app.core.asynchrone import ensemble
-from app.core.constants import PROPRIETE_TYPE_CONTACT, TYPE_CONTACT_INTERVENANT_VALIDE
+from app.core.constants import (
+    PROPRIETE_TYPE_CONTACT,
+    TYPE_CONTACT_INTERVENANT_VALIDE,
+    VALIDITE_VALIDE,
+)
 from app.core.db import nom_contrainte
 from app.core.errors import AppError, conflict, external_service_unavailable
 from app.core.horloge import en_utc, maintenant
@@ -76,6 +80,7 @@ from app.services import (
     audit,
     contexte_etude,
     documents,
+    etudes,
     parametres,
     resolution_balises,
     roles_hubspot,
@@ -233,7 +238,8 @@ def _intervenant_non_valide(prevu: SignatairePrevu, proprietes: dict[str, Any]) 
         prevu,
         email=None,
         refus=f"{prevu.nom_complet or "L'intervenant"} n'est pas « {attendu} » dans "
-        f"HubSpot{lu} : faites valider son dossier d'intervenant, puis renvoyez.",
+        f"HubSpot{lu} : il doit l'être pour signer un document de mission. Mettez à jour son "
+        "type de contact une fois son dossier validé, puis renvoyez.",
     )
 
 
@@ -263,7 +269,8 @@ async def _contrepartie(document: Document, hubspot: HubSpotClient) -> Signatair
                 refus="L'intervenant de ce document n'est plus dans HubSpot (contact supprimé ou "
                 "fusionné) : régénérez le document pour l'intervenant actuel.",
             )
-        valide = proprietes.get(PROPRIETE_TYPE_CONTACT) == TYPE_CONTACT_INTERVENANT_VALIDE
+        # Un alumni n'est pas valide ici : il ne signe plus de document de mission.
+        valide = etudes.validite_intervenant(proprietes) == VALIDITE_VALIDE
         sans_email = "L'intervenant n'a pas d'adresse e-mail dans HubSpot"
     else:
         bruts = await hubspot.contacts_associes(document.etude.hubspot_deal_id)
