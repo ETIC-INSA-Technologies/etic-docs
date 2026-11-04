@@ -131,7 +131,7 @@ updates:
   # --- Images de la stack ----------------------------------------------------
   # Image PostgreSQL de `docker-compose.yml`.
   # ⚠ La version MAJEURE de PostgreSQL doit rester alignée sur l'instance du
-  #   VPS (voir `.env.example` § 9) : une PR qui change la majeure se refuse.
+  #   VPS (voir `.env.example` § 11) : une PR qui change la majeure se refuse.
   - package-ecosystem: docker-compose
     directory: /
     schedule:
