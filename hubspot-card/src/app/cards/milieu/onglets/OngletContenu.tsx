@@ -64,7 +64,7 @@ export function OngletContenu({ contenu }: { contenu: EtatContenu }) {
       ) : lu !== undefined ? (
         <EtatVide
           image="task"
-          message="Aucune phase, aucun livrable : le phasage n’a pas encore été appliqué."
+          message="Aucune phase, aucun livrable : aucune analyse n’a encore été appliquée."
         />
       ) : null}
     </Flex>

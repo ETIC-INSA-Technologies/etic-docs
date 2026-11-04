@@ -134,7 +134,7 @@ export function ParametresPage() {
           <Card>
             <CardHeader
               titre="Frais par défaut"
-              description="Part du montant total de l'étude, frais compris. S'applique à chaque import du phasage aux frais qui n'ont pas de règle fixée dans la carte et que la transaction HubSpot ne porte pas."
+              description="Part du montant total de l'étude, frais compris. S'applique, à chaque analyse appliquée, aux frais qui n'ont pas de règle fixée dans la carte et que la transaction HubSpot ne porte pas."
             />
             <CardBody className="grid gap-4 sm:grid-cols-2">
               <ReglageNombre
@@ -157,7 +157,7 @@ export function ParametresPage() {
           <Card>
             <CardHeader
               titre="Prix du JEH par défaut"
-              description="Prix d'une phase dont le phasage technique ne donne pas le prix du JEH. L'analyse du phasage dit quelles phases l'ont reçu ; le commercial peut le corriger phase par phase."
+              description="Prix d'une phase dont le document analysé ne donne pas le prix du JEH. L'analyse dit quelles phases l'ont reçu ; le commercial peut le corriger phase par phase."
             />
             <CardBody className="grid gap-4 sm:grid-cols-2">
               <ReglageNombre
@@ -243,8 +243,8 @@ export function ParametresPage() {
 
           <Card>
             <CardHeader
-              titre="Analyse du phasage"
-              description="Clé, modèle et effort de Claude pour lire le phasage technique déposé."
+              titre="Analyse des documents"
+              description="Clé, modèle et effort de Claude pour lire les documents déposés."
             />
             <CardBody className="grid gap-5">
               <ReglageCleApi parametre={parCle.get(CLE_IA_CLE_API)} />
@@ -597,14 +597,14 @@ function ReglageCleApi({ parametre }: { parametre: Parametre | undefined }) {
           <>
             <Badge ton="warn">Aucune clé enregistrée</Badge>
             <span className="text-xs text-muted">
-              Sans clé, l'analyse du phasage ne peut pas être lancée.
+              Sans clé, l'analyse ne peut pas être lancée.
             </span>
           </>
         ) : secretARessaisir(parametre.valeur) ? (
           <>
             <Badge ton="warn">Clé à ressaisir</Badge>
             <span className="text-xs text-muted">
-              Sans clé, l'analyse du phasage ne peut pas être lancée.
+              Sans clé, l'analyse ne peut pas être lancée.
             </span>
           </>
         ) : (

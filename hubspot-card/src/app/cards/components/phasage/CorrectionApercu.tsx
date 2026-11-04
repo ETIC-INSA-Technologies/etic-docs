@@ -78,7 +78,7 @@ export function CorrectionApercu({
         defaut: analyse.prix_jeh_defaut?.prix_jeh ?? null,
         phases: analyse.prix_jeh_defaut?.phases ?? [],
       }}
-      avertissement="Rien n’est écrit au JSON d’étude avant la confirmation."
+      avertissement="Rien n’est appliqué à l’étude avant la confirmation."
       libelleEnregistrer="Corriger l’aperçu"
       enregistrement={actionEnCours === 'correction'}
       occupe={actionEnCours !== null}

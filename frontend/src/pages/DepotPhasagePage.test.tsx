@@ -73,7 +73,7 @@ async function choisirFichier(fichier: File, nature: string | null = "phasage") 
 }
 
 function deposer() {
-  fireEvent.click(screen.getByRole("button", { name: "Déposer et lancer l'analyse" }));
+  fireEvent.click(screen.getByRole("button", { name: "Déposer le document" }));
 }
 
 describe("page de dépôt du phasage", () => {
@@ -81,7 +81,7 @@ describe("page de dépôt du phasage", () => {
     const { appels } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    await screen.findByRole("button", { name: "Déposer et lancer l'analyse" });
+    await screen.findByRole("button", { name: "Déposer le document" });
 
     expect(appels.some((appel) => appel.url.includes("/auth/me"))).toBe(false);
     expect(document.querySelectorAll("a")).toHaveLength(0);
@@ -299,7 +299,7 @@ describe("page de dépôt du phasage", () => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
     const { router } = rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    await screen.findByRole("button", { name: "Déposer et lancer l'analyse" });
+    await screen.findByRole("button", { name: "Déposer le document" });
     await waitFor(() => {
       expect(router.state.location.hash).toBe("");
     });
@@ -362,7 +362,7 @@ describe("nature du document déposé (PHA-08)", () => {
     const nature = screen.getByLabelText<HTMLSelectElement>("Nature du document");
     expect(nature.value).toBe("");
     const bouton = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Déposer et lancer l'analyse",
+      name: "Déposer le document",
     });
     expect(bouton.disabled).toBe(true);
     deposer();

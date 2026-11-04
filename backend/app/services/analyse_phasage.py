@@ -140,14 +140,14 @@ def attend_un_phasage(etude: Etude) -> bool:
 #: celui de l'import (`documents.type_mime_controle`) : un HTML renommé `.pdf` est refusé là.
 EXTENSION_PDF: Final[str] = ".pdf"
 
-MESSAGE_SANS_ANALYSE: Final[str] = "Cette étude n'a aucune analyse de phasage en cours."
+MESSAGE_SANS_ANALYSE: Final[str] = "Cette étude n'a aucune analyse en cours."
 MESSAGE_ANALYSE_OUVERTE: Final[str] = (
-    "Une analyse de phasage est déjà en cours pour cette étude. Terminez-la, abandonnez-la, "
-    "ou reprenez de zéro en déposant un nouveau fichier."
+    "Une analyse est déjà en cours pour cette étude. Terminez-la, abandonnez-la, "
+    "ou reprenez de zéro en déposant un nouveau document."
 )
-MESSAGE_FORMAT: Final[str] = "Le phasage technique doit être un fichier PDF."
+MESSAGE_FORMAT: Final[str] = "Le document à analyser doit être un PDF."
 MESSAGE_TAILLE: Final[str] = (
-    "Ce fichier dépasse la taille maximale analysable "
+    "Ce document dépasse la taille maximale analysable "
     f"({TAILLE_MAX_PDF_OCTETS // (1024 * 1024)} Mo)."
 )
 MESSAGE_TYPE_CONTRAT: Final[str] = (
@@ -160,10 +160,10 @@ MESSAGE_ANALYSE_EN_COURS: Final[str] = (
     "L'analyse est en cours : attendez son résultat avant d'agir dessus."
 )
 MESSAGE_SANS_RESULTAT: Final[str] = (
-    "Cette analyse n'a pas de résultat à reprendre : déposez de nouveau le phasage."
+    "Cette analyse n'a pas de résultat à reprendre : déposez de nouveau le document."
 )
 MESSAGE_DOCUMENT_PERDU: Final[str] = (
-    "Le fichier de cette analyse n'est plus accessible : déposez-le de nouveau."
+    "Le document de cette analyse n'est plus accessible : déposez-le de nouveau."
 )
 
 #: Messages rendus à l'utilisateur pour les défaillances du fournisseur d'IA (NFR-06). La
@@ -182,19 +182,19 @@ MESSAGES_ECHEC_IA: Final[Mapping[str, str]] = {
     ),
     "document_trop_volumineux": MESSAGE_TAILLE,
     "reponse_tronquee": (
-        "Le document est trop long pour être analysé en une fois. Réduisez-le, ou déposez "
-        "le phasage seul."
+        "Le document est trop long pour être analysé en une fois. Réduisez-le aux pages utiles."
     ),
     "refus_fournisseur": (
         "Le service d'analyse a refusé de traiter ce document. Vérifiez qu'il s'agit bien "
-        "d'un phasage technique."
+        "d'un phasage technique, d'une proposition commerciale, d'une convention d'étude ou "
+        "d'un bon de commande."
     ),
     "schema_refuse": (
         "Le service d'analyse refuse le format de fiche demandé : signalez-le à un administrateur."
     ),
     "http_400": (
-        "Le service d'analyse ne parvient pas à lire ce PDF : il est peut-être protégé, "
-        "endommagé ou trop long. Déposez une version lisible du phasage."
+        "Le service d'analyse ne parvient pas à lire ce document : il est peut-être protégé, "
+        "endommagé ou trop long. Déposez-en une version lisible."
     ),
     "reponse_invalide": (
         "Le résultat de l'analyse est inexploitable. Relancez-la ; si cela se reproduit, "
@@ -325,7 +325,7 @@ def resultat_valide(ligne: AnalysePhasage) -> ExtractionPhasage | None:
         return ExtractionPhasage.model_validate(ligne.resultat)
     except ValueError:
         logger.error(
-            "résultat d'analyse de phasage illisible en base",
+            "résultat d'analyse illisible en base",
             extra={"analyse_id": ligne.id, "etude_id": ligne.etude_id},
         )
         return None
@@ -521,8 +521,8 @@ def verifier_fichier(nom_fichier: str | None, contenu: bytes) -> None:
 
 
 MESSAGE_NATURE_NON_ADMISE: Final[str] = (
-    "Un {nature} ne se lit pas sous une étude {type_contrat} : choisissez le phasage, la "
-    "proposition commerciale ou le contrat de l'étude."
+    "« {nature} » ne s'analyse pas sous une étude {type_contrat} : choisissez le phasage "
+    "technique, la proposition commerciale ou le contrat de l'étude."
 )
 
 
@@ -545,7 +545,9 @@ def verifier_nature(etude: Etude, nature: str) -> None:
         return
     raise champ_refuse(
         "nature",
-        MESSAGE_NATURE_NON_ADMISE.format(nature=nature, type_contrat=etude.type_contrat),
+        MESSAGE_NATURE_NON_ADMISE.format(
+            nature=libelles.SOURCES_ANALYSE.get(nature, nature), type_contrat=etude.type_contrat
+        ),
         type_="nature_non_admise",
     )
 
@@ -565,9 +567,7 @@ MESSAGE_EXPORT_TROP_VOLUMINEUX: Final[str] = (
     "Le Drive ne sait pas exporter ce document en PDF : il dépasse 10 Mo. Exportez-le en PDF "
     "vous-même et déposez-le."
 )
-MESSAGE_DOCUMENT_ABSENT_DU_DRIVE: Final[str] = (
-    "Le fichier de ce document n'est plus dans le Drive de l'étude."
-)
+MESSAGE_DOCUMENT_ABSENT_DU_DRIVE: Final[str] = "Ce document n'est plus dans le Drive de l'étude."
 
 #: `details.raison` d'un PDF au-delà de la borne du dépôt (PHA-01), déposé ou lu dans le Drive.
 RAISON_FICHIER_TROP_VOLUMINEUX: Final[str] = "fichier_trop_volumineux"
@@ -768,7 +768,7 @@ def _ouvrir_analyse(
         # analyse ouverte est contrôlée avant le dépôt — mais l'incident doit être retrouvable
         # (NFR-06), comme pour l'import.
         logger.error(
-            "fichier de phasage déposé sur le Drive sans analyse",
+            "document déposé sur le Drive sans analyse",
             extra={"etude_id": etude.id, "drive_file_id": drive_file_id, "service": "drive"},
         )
         raise
@@ -1136,7 +1136,7 @@ async def traiter(analyse_id: int, *, document: bytes | None = None) -> None:
     try:
         etat = await _traiter(analyse_id, document, etapes)
     except Exception:  # filet de la tâche de fond : rien ne doit s'en échapper
-        logger.exception("analyse de phasage interrompue", extra={"analyse_id": analyse_id})
+        logger.exception("analyse interrompue", extra={"analyse_id": analyse_id})
         etat = await run_in_threadpool(
             _echouer, analyse_id, code="interne", message=MESSAGE_ECHEC_IA_GENERIQUE
         )
@@ -1222,7 +1222,7 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
         fiche_etude=preparation.fiche_etude if precedent is None else None,
     )
     logger.info(
-        "appel au fournisseur d'IA pour un phasage",
+        "appel au fournisseur d'IA pour une analyse",
         extra={
             "analyse_id": analyse_id,
             "etude_id": preparation.etude_id,
@@ -1262,7 +1262,7 @@ def _preparer_appel(analyse_id: int) -> _Preparation | None:
         ligne = db.get(AnalysePhasage, analyse_id)
         if ligne is None or ligne.etat != ETAT_ANALYSE_EN_COURS:
             logger.warning(
-                "analyse de phasage introuvable ou plus en cours au moment de la traiter",
+                "analyse introuvable ou plus en cours au moment de la traiter",
                 extra={"analyse_id": analyse_id},
             )
             return None
@@ -1422,7 +1422,7 @@ async def evaluer(
         lecture = await _lire_transaction(prealable.etude, hubspot)
     except (IntegrationError, AppError) as exc:
         logger.warning(
-            "cohérence d'une analyse de phasage non établie : HubSpot illisible",
+            "cohérence d'une analyse non établie : HubSpot illisible",
             extra={"analyse_id": analyse_id, "code": getattr(exc, "code", "inconnu")},
         )
         return await run_in_threadpool(_hubspot_indisponible, db, analyse_id, prealable)
@@ -1691,7 +1691,7 @@ def _echouer(
         if ligne.etat != ETAT_ANALYSE_EN_COURS:
             return None
         logger.warning(
-            "analyse de phasage échouée",
+            "analyse échouée",
             extra={
                 "analyse_id": analyse_id,
                 "etude_id": ligne.etude_id,
@@ -1765,7 +1765,7 @@ def echouer_si_interrompue(db: Session, etude_id: int) -> None:
     if ligne is None or not _perimee(ligne):
         return
     logger.warning(
-        "analyse de phasage restée en cours sans tâche, fermée",
+        "analyse restée en cours sans tâche, fermée",
         extra={"analyse_id": ligne.id, "etude_id": etude_id},
     )
     _poser(
@@ -2482,7 +2482,7 @@ class Application:
 #: Avertissement d'une application dont les montants sont écrits dans HubSpot, mais que la
 #: resynchronisation qui suit n'a pas reportés dans ETIC Docs.
 AVERTISSEMENT_MONTANTS_A_SYNCHRONISER: Final[str] = (
-    "Le phasage est appliqué et ses montants sont écrits dans HubSpot ; ETIC Docs les affichera "
+    "L'analyse est appliquée et ses montants sont écrits dans HubSpot ; ETIC Docs les affichera "
     "à la prochaine synchronisation."
 )
 

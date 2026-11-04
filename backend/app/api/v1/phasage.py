@@ -61,14 +61,16 @@ DESCRIPTION_CONTEXTE = (
     "Contexte commun de l'étude (PHA-01), 4000 caractères au plus : il remplace le contexte "
     "de l'analyse remplacée et accompagne la première analyse. Vide ou blanc, il l'efface."
 )
-DESCRIPTION_FICHIER = "Fichier à analyser, au format PDF : phasage technique, PC, CE ou BC."
+DESCRIPTION_FICHIER = "Document à analyser, au format PDF : phasage technique, PC, CE ou BC."
 DESCRIPTION_NATURE = (
-    "Nature du fichier déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, "
+    "Nature du document déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, "
     "`CE` (étude CE seulement) ou `BC` (étude BC seulement)."
 )
 
 
-@router.post("/depot", summary="Dépose un phasage depuis la page de dépôt (PHA-01, AUTH-09)")
+@router.post(
+    "/depot", summary="Dépose un document à analyser depuis la page de dépôt (PHA-01, AUTH-09)"
+)
 async def deposer_depuis_lien(
     db: SessionDb,
     request: Request,
@@ -166,14 +168,14 @@ async def _principal_du_lien(
     return principal
 
 
-@router.post("", summary="Dépose un phasage depuis l'admin (PHA-01, ADM-06)")
+@router.post("", summary="Dépose un document à analyser depuis l'admin (PHA-01, ADM-06)")
 async def deposer_depuis_admin(
     db: SessionDb,
     principal: Gestion,
     request: Request,
     taches: BackgroundTasks,
     fichier: Annotated[UploadFile, File(description=DESCRIPTION_FICHIER)],
-    etude_id: Annotated[int, Form(ge=1, description="Étude qui reçoit le phasage.")],
+    etude_id: Annotated[int, Form(ge=1, description="Étude qui reçoit le document.")],
     nature: Annotated[SourceAnalyse, Form(description=DESCRIPTION_NATURE)],
     reprise: Annotated[
         bool,
@@ -263,7 +265,7 @@ async def lancer(
             client_drive_partage(),
             file_id=depot.pdf_remplace,
             etude_id=ligne.etude_id,
-            raison="phasage remplacé",
+            raison="document remplacé",
         )
     return ligne
 
@@ -304,7 +306,7 @@ async def lancer_depuis_document(
     return await run_in_threadpool(analyse_out, ligne)
 
 
-@router.get("/{etude_id}", summary="État de l'analyse de phasage d'une étude (PHA-03, ADM-06)")
+@router.get("/{etude_id}", summary="État de l'analyse d'une étude (PHA-03, ADM-06)")
 async def etat(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtatPhasageOut:
     """État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
 

@@ -318,7 +318,7 @@ function pdf(nom = "phasage.pdf") {
 
 /** Choisit le fichier d'un dépôt et sa nature — obligatoire, sans valeur présélectionnée. */
 function choisirDocument(fichier: File, nature: string | null = "phasage") {
-  fireEvent.change(screen.getByLabelText(/Document \(PDF/), { target: { files: [fichier] } });
+  fireEvent.change(screen.getByLabelText("Document"), { target: { files: [fichier] } });
   if (nature !== null) {
     fireEvent.change(screen.getByLabelText("Nature du document"), { target: { value: nature } });
   }
@@ -342,7 +342,7 @@ describe("phasage d'une étude", () => {
 
     choisirDocument(pdf(), null);
     const bouton = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Déposer et lancer l'analyse",
+      name: "Déposer un document",
     });
     expect(bouton.disabled).toBe(true);
     fireEvent.click(bouton);
@@ -436,7 +436,7 @@ describe("phasage d'une étude", () => {
     await screen.findByText(/Aucune analyse n'a encore eu lieu/);
 
     choisirDocument(pdf());
-    fireEvent.click(screen.getByRole("button", { name: "Déposer et lancer l'analyse" }));
+    fireEvent.click(screen.getByRole("button", { name: "Déposer un document" }));
 
     await waitFor(() => {
       expect(actions).toHaveLength(1);
@@ -460,7 +460,7 @@ describe("phasage d'une étude", () => {
     fireEvent.change(screen.getByLabelText("Contexte de l'étude (facultatif)"), {
       target: { value: "  La phase 3 est offerte au client.\n" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Déposer et lancer l'analyse" }));
+    fireEvent.click(screen.getByRole("button", { name: "Déposer un document" }));
 
     await waitFor(() => {
       expect(actions).toHaveLength(1);
@@ -474,7 +474,7 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText(/une convention cadre n'a pas de phases propres/);
-    expect(screen.queryByLabelText(/Document \(PDF/)).toBeNull();
+    expect(screen.queryByLabelText("Document")).toBeNull();
   });
 
   it("interroge l'état tant que l'analyse travaille, et s'arrête ensuite", async () => {
@@ -701,7 +701,7 @@ describe("phasage d'une étude", () => {
     ]);
     rendre();
 
-    await screen.findByText("À régler avant d'appliquer le phasage");
+    await screen.findByText("À régler avant d'appliquer l'analyse");
     expect(screen.getByText("Aucun intervenant sur la transaction")).toBeTruthy();
     expect(screen.getByText(consigneIntervenant)).toBeTruthy();
     // Un seul tableau : celui du total, le seul écart qui compare deux valeurs.
@@ -729,7 +729,7 @@ describe("phasage d'une étude", () => {
 
     await screen.findByText(/HubSpot n'a pas répondu/);
     expect(screen.getByText(/n'a pas pu avoir lieu/)).toBeTruthy();
-    expect(screen.queryByText("À régler avant d'appliquer le phasage")).toBeNull();
+    expect(screen.queryByText("À régler avant d'appliquer l'analyse")).toBeNull();
   });
 
   it("propose les issues de l'attente, et chacune agit distinctement", async () => {
@@ -773,7 +773,7 @@ describe("phasage d'une étude", () => {
 
     // 3 — reprendre de zéro : un nouveau PDF, et l'analyse ouverte est abandonnée.
     choisirDocument(pdf("phasage-corrige.pdf"));
-    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce document" }));
     fireEvent.click(await screen.findByRole("button", { name: "Oui, abandonner" }));
     await waitFor(() => expect(actions).toHaveLength(3));
     const corps = actions[2]?.corps as FormData;
@@ -896,7 +896,7 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText(/Analyse appliquée le/);
-    expect(screen.getByRole("button", { name: "Déposer et lancer une analyse" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Déposer un document" })).toBeTruthy();
     // Une analyse fermée ne s'abandonne plus.
     expect(screen.queryByRole("button", { name: "Abandonner l'analyse" })).toBeNull();
   });
@@ -919,7 +919,7 @@ describe("phasage d'une étude", () => {
     expect(screen.queryByText("Corriger HubSpot, puis revérifier")).toBeNull();
     expect(screen.getByText(/complétez par un contexte/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Relancer avec ce contexte" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Abandonner et repartir de ce document" })).toBeTruthy();
   });
 
   it("prévient qu'une analyse encore en cours abandonnée ne sera pas retenue", async () => {
@@ -1297,7 +1297,7 @@ describe("phasage d'une étude", () => {
     expect(actions[0]?.url).toContain("/phasage/42/abandonner");
   });
 
-  it("confirme en deux temps « Abandonner et repartir de ce PDF » avant d'abandonner", async () => {
+  it("confirme en deux temps « Abandonner et repartir de ce document » avant d'abandonner", async () => {
     const { actions } = simulerPhasage([
       etat({
         analyse: analyse({
@@ -1311,7 +1311,7 @@ describe("phasage d'une étude", () => {
 
     await screen.findByText("Sortir de l'attente");
     choisirDocument(pdf("phasage-corrige.pdf"));
-    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce document" }));
     // Premier temps, une fois le PDF contrôlé : la question, aucun appel.
     expect(
       await screen.findByText(/Abandonner l'analyse ouverte et en lancer une nouvelle/),
@@ -1321,7 +1321,7 @@ describe("phasage d'une étude", () => {
     // « Revenir » rend le bouton, toujours sans appel.
     fireEvent.click(screen.getByRole("button", { name: "Revenir" }));
     expect(actions).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce document" }));
 
     fireEvent.click(await screen.findByRole("button", { name: "Oui, abandonner" }));
     await waitFor(() => expect(actions).toHaveLength(1));

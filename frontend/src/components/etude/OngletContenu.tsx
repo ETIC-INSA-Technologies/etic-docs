@@ -95,7 +95,7 @@ function Fraicheur({ json }: { json: EtudeJson }) {
           </Badge>
         </Donnee>
         {phasageApplique && (
-          <Donnee libelle="Phasage appliqué" indice={phasage?.fichier ?? undefined}>
+          <Donnee libelle="Analyse appliquée" indice={phasage?.fichier ?? undefined}>
             {formaterDateHeure(phasage?.applique_le)}
           </Donnee>
         )}

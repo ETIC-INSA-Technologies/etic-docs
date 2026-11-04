@@ -136,13 +136,13 @@ function ReprendreDeZero({ etudeId, contexte }: { etudeId: string; contexte: str
   return (
     <Issue
       titre="Reprendre de zéro avec un autre document"
-      description="Le phasage lui-même était à corriger : l'analyse en cours est abandonnée, et une nouvelle commence sur le document déposé."
+      description="Le document lui-même était à corriger : l'analyse en cours est abandonnée, et une nouvelle commence sur le document déposé."
     >
       <FormulaireDepot
         etudeId={etudeId}
         contexte={contexte}
         reprise
-        libelleBouton="Abandonner et repartir de ce PDF"
+        libelleBouton="Abandonner et repartir de ce document"
       />
     </Issue>
   );

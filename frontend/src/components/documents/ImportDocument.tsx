@@ -129,7 +129,7 @@ export function FormulaireImport({
     if (etude === null) return "Choisissez d'abord l'étude.";
     if (json.isError) return "Les livrables de l'étude n'ont pas pu être lus.";
     if (json.isSuccess && livrablesPossibles.length === 0) {
-      return "Cette étude n'a encore aucun livrable : ils viennent du phasage technique.";
+      return "Cette étude n'a encore aucun livrable : ils viennent de l'analyse d'un document.";
     }
     return undefined;
   }

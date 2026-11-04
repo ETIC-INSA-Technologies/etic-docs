@@ -248,7 +248,7 @@ describe("contenu d'une étude", () => {
     expect(screen.queryByText("CONTACT-1")).toBeNull();
     // Le taux de rétribution RESTE un pourcentage (§5.4.1), avec les JEH calculés.
     expect(screen.getByText(/55 %\s*de rétribution/)).toBeDefined();
-    expect(screen.getByText("Phasage appliqué")).toBeDefined();
+    expect(screen.getByText("Analyse appliquée")).toBeDefined();
     expect(screen.getByText("phasage-0421.pdf")).toBeDefined();
   });
 
@@ -259,7 +259,7 @@ describe("contenu d'une étude", () => {
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
     expect(await screen.findByText("Phases")).toBeDefined();
-    expect(screen.queryByText("Phasage appliqué")).toBeNull();
+    expect(screen.queryByText("Analyse appliquée")).toBeNull();
     // Aucune provenance affichée (ADM-05, interface sobre).
     expect(screen.queryByText("Provenance")).toBeNull();
     expect(screen.queryByText(/% de rétribution/)).toBeNull();

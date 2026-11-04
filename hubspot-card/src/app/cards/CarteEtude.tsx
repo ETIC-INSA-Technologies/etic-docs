@@ -71,7 +71,7 @@ export function CarteEtude({
       actions.openIframeModal(
         {
           uri: url,
-          title: 'Déposer le phasage technique',
+          title: 'Déposer un document à analyser',
           width: 720,
           height: 640,
         },

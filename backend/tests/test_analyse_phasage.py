@@ -410,7 +410,7 @@ def test_un_echec_de_la_corbeille_ne_defait_pas_le_depot(
     assert _analyse(db, etude).id == reponse.json()["id"]
     assert not drive_simule._fichier(premier_pdf).get("trashed")
     (erreur,) = [e for e in caplog.records if e.levelno == logging.ERROR]
-    assert (erreur.drive_file_id, erreur.raison) == (premier_pdf, "phasage remplacé")
+    assert (erreur.drive_file_id, erreur.raison) == (premier_pdf, "document remplacé")
 
 
 def test_pha03_une_analyse_restee_en_cours_au_demarrage_passe_a_echouee_et_est_relancable(
@@ -1970,7 +1970,7 @@ def test_pha03_un_pdf_illisible_par_le_fournisseur_ne_dit_pas_de_relancer(
 
     ligne = _analyse(db, etude)
     assert ligne.etat == "echouee"
-    assert "ne parvient pas à lire ce PDF" in ligne.erreur["message"]
+    assert "ne parvient pas à lire ce document" in ligne.erreur["message"]
     assert "Relancez" not in ligne.erreur["message"]
 
 

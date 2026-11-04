@@ -159,17 +159,17 @@ function FraisEtude({
       {servis && frais.apercu ? (
         <Flex direction="column" gap="small">
           <Text variant="microcopy" testId="regles-frais">
-            Ces règles s’appliquent automatiquement à chaque import du phasage :
+            Ces règles s’appliquent automatiquement à chaque analyse appliquée :
             ETIC Docs écrit alors dans HubSpot le montant total sans frais, les
             frais et le montant total. « Enregistrer » les y écrit tout de
             suite.
           </Text>
           <Text testId="montant-sans-frais">
             {servis.prix_sans_frais === null
-              ? 'Montant total sans frais inconnu : importez le phasage, ou saisissez les frais en euros.'
+              ? 'Montant total sans frais inconnu : appliquez l’analyse d’un document, ou saisissez les frais en euros.'
               : `Montant total sans frais : ${formaterMontant(servis.prix_sans_frais)} (${
                   servis.source_prix_sans_frais === 'phasage'
-                    ? 'tiré du phasage'
+                    ? 'tiré de l’analyse'
                     : 'saisi dans HubSpot'
                 })`}
           </Text>

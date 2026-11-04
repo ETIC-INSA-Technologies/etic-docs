@@ -379,7 +379,7 @@ def test_gen04_une_liste_vide_est_une_donnee_manquante_pas_un_blanc() -> None:
         "phases", FORMAT_BALISE_LISTE, contexte=contexte(payload=_payload(phases=[]))
     )
     assert manquante.origine == ORIGINE_DONNEE_PHASAGE
-    assert "phasage" in manquante.message
+    assert "analyse" in manquante.message
 
 
 # --------------------------------------------------------------------------------------
@@ -605,7 +605,7 @@ def test_gen04_une_etude_sans_phase_n_imprime_pas_un_prix_total_a_zero() -> None
     ):
         manquante = manque(source, format_, contexte=sans_phase)
         assert manquante.origine == ORIGINE_DONNEE_PHASAGE
-        assert "phasage" in manquante.message
+        assert "analyse" in manquante.message
 
 
 def test_gen04_un_prix_de_jeh_a_zero_est_une_donnee_manquante() -> None:

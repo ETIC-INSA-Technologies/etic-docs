@@ -33,7 +33,7 @@ def test_sans_reglage_les_textes_par_defaut_sont_en_vigueur(client, entetes_mana
     systeme = entrees[CLE]
     assert systeme["valeur"] == systeme["defaut"] == prompt.PROMPT_SYSTEME
     assert systeme["modifie"] is False
-    assert systeme["groupe"] == "Analyse du phasage"
+    assert systeme["groupe"] == "Analyse d'un document"
 
 
 def test_seul_le_prompt_systeme_se_regle(client, entetes_manage) -> None:

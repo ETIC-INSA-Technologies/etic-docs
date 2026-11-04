@@ -86,7 +86,7 @@ def _textes(
 #: Le registre, dans l'ordre d'affichage.
 PROMPTS: Final[tuple[PromptIA, ...]] = _textes(
     ANALYSE_PHASAGE,
-    "Analyse du phasage",
+    "Analyse d'un document",
     prompt.CONSIGNES_PHASAGE,
     {
         "systeme": (

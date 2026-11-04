@@ -104,7 +104,7 @@ RAISON_PLANIFICATION_ABSENTE: Final[str] = (
     "Le document n'indique ni les semaines ni les dates de cette phase."
 )
 RAISON_NUMERO_EN_DOUBLE: Final[str] = (
-    "Une autre phase porte déjà ce numéro : renumérotez-la avant d'appliquer le phasage."
+    "Une autre phase porte déjà ce numéro : renumérotez-la avant d'appliquer l'analyse."
 )
 
 

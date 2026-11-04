@@ -69,7 +69,7 @@ JETONS: Final = JetonUsageUnique(
     prefixe_raison="jeton_depot",
     message=MESSAGE_JETON_INVALIDE,
     erreur=unauthenticated,
-    libelle="jeton de dépôt de phasage",
+    libelle="jeton de dépôt de document",
 )
 
 

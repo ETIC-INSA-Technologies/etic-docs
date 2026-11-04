@@ -1233,8 +1233,8 @@ def _date_champ(libelle_champ: str, origine: str, extraire: Callable[[_Vue], Any
 #: n'est pas connue (`services/acompte.py::total_ht`).
 _ACOMPTE_SANS_TOTAL: Final[_Absence] = _Absence(
     ORIGINE_DONNEE_HUBSPOT,
-    "Le montant total de l'étude n'est pas connu : importez le phasage technique depuis "
-    "l'onglet « Phasage » de la carte — ETIC Docs écrit alors les montants dans HubSpot —, ou "
+    "Le montant total de l'étude n'est pas connu : appliquez l'analyse d'un document depuis "
+    "l'onglet « Analyse » de la carte — ETIC Docs écrit alors les montants dans HubSpot —, ou "
     "fixez les frais dans son onglet « Trésorerie », puis relancez la génération.",
 )
 
@@ -1243,8 +1243,8 @@ _ACOMPTE_SANS_TOTAL: Final[_Absence] = _Absence(
 #: HubSpot.
 _MONTANT_ABSENT: Final[_Absence] = _Absence(
     ORIGINE_DONNEE_HUBSPOT,
-    "Ce montant n'est pas encore dans la transaction : importez le phasage technique depuis "
-    "l'onglet « Phasage » de la carte, qui écrit les montants dans HubSpot, puis relancez la "
+    "Ce montant n'est pas encore dans la transaction : appliquez l'analyse d'un document depuis "
+    "l'onglet « Analyse » de la carte, qui écrit les montants dans HubSpot, puis relancez la "
     "génération.",
 )
 
@@ -1252,7 +1252,7 @@ _MONTANT_ABSENT: Final[_Absence] = _Absence(
 _FRAIS_ABSENT: Final[_Absence] = _Absence(
     ORIGINE_DONNEE_HUBSPOT,
     "Ce frais n'est pas renseigné dans la transaction : fixez-le dans l'onglet « Trésorerie » "
-    "de la carte, ou importez le phasage technique — ETIC Docs l'écrit alors dans HubSpot —, "
+    "de la carte, ou appliquez l'analyse d'un document — ETIC Docs l'écrit alors dans HubSpot —, "
     "puis relancez la génération.",
 )
 
@@ -2353,9 +2353,9 @@ def _retribution_decimale(lue: _PhaseLue) -> Decimal | _Absence | None:
     if prix is None:
         return _Absence(
             ORIGINE_DONNEE_PHASAGE,
-            f"Le prix du JEH de la phase {lue.phase.numero} n'est pas renseigné : il vient du "
-            "phasage technique — appliquez une analyse qui le renseigne, ou corrigez-le dans le "
-            "JSON d'étude.",
+            f"Le prix du JEH de la phase {lue.phase.numero} n'est pas renseigné : il vient de "
+            "l'analyse d'un document — appliquez une analyse qui le renseigne, ou corrigez-le "
+            "dans le JSON d'étude.",
         )
     # Au centime, la moitié vers le haut (`typographie.au_centime`) : le montant s'imprime au
     # même centime en chiffres et en lettres.

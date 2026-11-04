@@ -879,7 +879,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * État de l'analyse de phasage d'une transaction (HUB-07)
+         * État de l'analyse d'une transaction (HUB-07)
          * @description État courant de l'analyse, ses manques, ses écarts et — si elle est `prete` — l'aperçu.
          *
          *     **Lecture** : `eticdocs.read` suffit, et un `read` voit donc l'état sans disposer d'aucune
@@ -1029,7 +1029,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Lien de dépôt du phasage (AUTH-09, HUB-07)
+         * Lien de dépôt d'un document à analyser (AUTH-09, HUB-07)
          * @description Émet un lien de dépôt **à usage unique et de courte durée** pour cette étude (AUTH-09).
          *
          *     `eticdocs.write` requis : un `read` reçoit `403` et n'obtient donc aucun lien. L'identité
@@ -2252,7 +2252,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Dépose un phasage depuis l'admin (PHA-01, ADM-06)
+         * Dépose un document à analyser depuis l'admin (PHA-01, ADM-06)
          * @description Même dépôt que depuis la page, pour un `eticdocs.manage` qui agit depuis l'admin.
          *
          *     `reprise` est la « reprise de zéro » de PHA-05 : sans elle, un dépôt sur une étude qui a
@@ -2282,7 +2282,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Dépose un phasage depuis la page de dépôt (PHA-01, AUTH-09)
+         * Dépose un document à analyser depuis la page de dépôt (PHA-01, AUTH-09)
          * @description Dépose le PDF du phasage et lance son analyse, au nom du membre du lien (AUTH-09).
          *
          *     Le jeton est **réclamé d'abord** : il fixe l'étude et le membre, et il est consommé avant
@@ -2356,7 +2356,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * État de l'analyse de phasage d'une étude (PHA-03, ADM-06)
+         * État de l'analyse d'une étude (PHA-03, ADM-06)
          * @description État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
          *
          *     `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. Aucune lecture
@@ -3339,17 +3339,17 @@ export interface components {
             contexte?: string | null;
             /**
              * Etude Id
-             * @description Étude qui reçoit le phasage.
+             * @description Étude qui reçoit le document.
              */
             etude_id: number;
             /**
              * Fichier
-             * @description Fichier à analyser, au format PDF : phasage technique, PC, CE ou BC.
+             * @description Document à analyser, au format PDF : phasage technique, PC, CE ou BC.
              */
             fichier: string;
             /**
              * Nature
-             * @description Nature du fichier déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, `CE` (étude CE seulement) ou `BC` (étude BC seulement).
+             * @description Nature du document déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, `CE` (étude CE seulement) ou `BC` (étude BC seulement).
              * @enum {string}
              */
             nature: "phasage" | "PC" | "CE" | "BC";
@@ -3369,7 +3369,7 @@ export interface components {
             contexte?: string | null;
             /**
              * Fichier
-             * @description Fichier à analyser, au format PDF : phasage technique, PC, CE ou BC.
+             * @description Document à analyser, au format PDF : phasage technique, PC, CE ou BC.
              */
             fichier: string;
             /**
@@ -3379,7 +3379,7 @@ export interface components {
             jeton: string;
             /**
              * Nature
-             * @description Nature du fichier déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, `CE` (étude CE seulement) ou `BC` (étude BC seulement).
+             * @description Nature du document déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, `CE` (étude CE seulement) ou `BC` (étude BC seulement).
              * @enum {string}
              */
             nature: "phasage" | "PC" | "CE" | "BC";

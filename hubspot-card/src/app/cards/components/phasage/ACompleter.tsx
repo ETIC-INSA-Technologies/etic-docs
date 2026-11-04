@@ -183,7 +183,7 @@ export function ACompleter({
               phases: analyse.prix_jeh_defaut?.phases ?? [],
             }}
             cible={{ type: cible.type, rang: cible.rang }}
-            avertissement="Rien n’est appliqué avant la confirmation."
+            avertissement="Rien n’est appliqué à l’étude avant la confirmation."
             libelleEnregistrer="Enregistrer"
             enregistrement={actionEnCours === 'correction'}
             occupe={occupe}

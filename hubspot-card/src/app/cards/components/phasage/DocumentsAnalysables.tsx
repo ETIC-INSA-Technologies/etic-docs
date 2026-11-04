@@ -73,7 +73,7 @@ export function DocumentsAnalysables({
               actionEnCours={actionEnCours}
               action="document"
               libelle="Analyser"
-              avertissement="L’analyse ouverte sera abandonnée : son résultat ne pourra plus être appliqué."
+              avertissement="Cette analyse sera abandonnée : son résultat ne pourra plus être appliqué."
               libelleConfirmation="Confirmer et analyser"
               confirmer={analyseOuverte}
               refermerApres

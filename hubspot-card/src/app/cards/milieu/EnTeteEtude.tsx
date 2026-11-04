@@ -31,7 +31,7 @@ function motifActionsMasquees(drapeaux: DrapeauxEcriture): string | null {
   // la génération (MET-10).
   const ouvertes = [
     'la synchro',
-    drapeaux.phasageOuvert ? 'le phasage' : null,
+    drapeaux.phasageOuvert ? 'l’analyse' : null,
     drapeaux.generationOuverte ? 'la fenêtre de génération' : null,
   ].filter((action): action is string => action !== null);
   const derniere = ouvertes.pop();

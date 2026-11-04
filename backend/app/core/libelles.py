@@ -157,7 +157,7 @@ PROVENANCES_BALISE: Final[Mapping[str, str]] = MappingProxyType(
 ORIGINES_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "hubspot": "HubSpot",
-        "phasage": "Phasage technique",
+        "phasage": "Analyse d'un document",
         "retribution": "Rétribution des intervenants",
         "annuaire": "Annuaire ETIC",
         "configuration": "Configuration du type de document",
@@ -174,8 +174,8 @@ ACTIONS_ORIGINE_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "hubspot": "Renseignez cette donnée dans HubSpot, puis rafraîchissez la synchronisation.",
         "phasage": (
-            "Cette donnée vient du phasage technique : déposez-le, ou appliquez une analyse "
-            "qui la renseigne."
+            "Cette donnée vient de l'analyse d'un document : déposez-en un, ou appliquez une "
+            "analyse qui la renseigne."
         ),
         # Le taux se règle en place, dans l'onglet « Intervenants » de la carte d'étude (GEN-08) :
         # la phrase est lue aussi dans l'admin, qui n'en a pas — elle nomme donc la carte, et
@@ -471,19 +471,19 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "parametre.modification": "Modification de paramètre",
         "etude.creation": "Création d'étude",
         "etude.alignement_hubspot": "Alignement de l'étude sur HubSpot",
-        "transaction.alignement_montants": "Montants du phasage reportés dans HubSpot",
+        "transaction.alignement_montants": "Montants de l'analyse reportés dans HubSpot",
         "etude.rattachement": "Rattachement à une transaction",
         "etude.suppression": "Suppression d'étude",
         "incoherence.detection": "Incohérence détectée",
         "incoherence.levee": "Incohérence levée",
-        "phasage.depot": "Dépôt d'un phasage technique",
-        "phasage.analyse": "Analyse du phasage",
-        "phasage.contexte": "Contexte complémentaire de phasage",
+        "phasage.depot": "Dépôt d'un document à analyser",
+        "phasage.analyse": "Analyse d'un document",
+        "phasage.contexte": "Contexte complémentaire d'analyse",
         "phasage.reverification": "Revérification d'une analyse",
         "phasage.repartition": "Répartition des JEH d'une analyse",
         "phasage.correction": "Correction d'une analyse avant application",
         "phasage.application": "Application d'une analyse",
-        "phasage.montants": "Montants du phasage écrits dans HubSpot",
+        "phasage.montants": "Montants de l'analyse écrits dans HubSpot",
         "phasage.abandon": "Abandon d'une analyse",
         "document.signature_envoi": "Envoi en signature électronique",
         "document.signature_annulation": "Annulation d'un envoi en signature",

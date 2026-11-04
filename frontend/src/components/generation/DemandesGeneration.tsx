@@ -253,7 +253,7 @@ function DemandeLivrable({
       libelle="Livrable"
       indice={
         demande.options.length === 0
-          ? "Aucun livrable n'est encore connu pour cette étude : appliquez son phasage technique."
+          ? "Aucun livrable n'est encore connu pour cette étude : appliquez l'analyse d'un document."
           : undefined
       }
     >

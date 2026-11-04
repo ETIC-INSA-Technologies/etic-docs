@@ -131,7 +131,7 @@ function DetailAnalyse({
         {analyse.etat === ETAT_ANALYSE_EN_COURS ? (
           <Flex direction="column" gap="extra-small">
             <LoadingSpinner
-              label="Analyse du phasage en cours…"
+              label="Analyse du document en cours…"
               size="extra-small"
               showLabel
             />
@@ -184,7 +184,7 @@ function DetailAnalyse({
               nomsIntervenants={nomsIntervenants}
             />
           ) : (
-            <Text>L’aperçu n’a pas pu être préparé.</Text>
+            <Text>Le résultat de l’analyse n’a pas pu être préparé.</Text>
           )
         ) : null}
 
@@ -345,7 +345,7 @@ export function OngletPhasage({ phasage }: { phasage: EtatPhasageCarte }) {
               disabled={phasage.actionEnCours !== null}
               onClick={phasage.ouvrirDepot}
             >
-              {analyse ? 'Déposer un nouveau phasage' : 'Déposer le phasage'}
+              {analyse ? 'Déposer un nouveau document' : 'Déposer un document'}
             </LoadingButton>
           ) : null}
         </Flex>
@@ -359,7 +359,7 @@ export function OngletPhasage({ phasage }: { phasage: EtatPhasageCarte }) {
 
       {phasage.chargement ? (
         <LoadingSpinner
-          label="Lecture du phasage…"
+          label="Lecture de l’analyse…"
           size="extra-small"
           showLabel
         />

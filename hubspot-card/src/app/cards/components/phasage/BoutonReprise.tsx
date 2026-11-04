@@ -35,9 +35,9 @@ export function BoutonReprise({
   actionEnCours,
   onReprendre,
   action = 'reprise',
-  libelle = 'Reprendre de zéro avec un nouveau PDF',
+  libelle = 'Reprendre de zéro avec un nouveau document',
   avertissement = 'Cette analyse sera abandonnée : son résultat ne pourra plus être appliqué.',
-  libelleConfirmation = 'Confirmer et préparer le dépôt',
+  libelleConfirmation = 'Confirmer et déposer un nouveau document',
   confirmer = true,
   refermerApres = false,
 }: ProprietesBoutonReprise) {

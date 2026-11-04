@@ -232,7 +232,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         interrompues = await run_in_threadpool(analyse_phasage.echouer_les_analyses_interrompues)
         if interrompues:
             logger.warning(
-                "analyses de phasage interrompues par un redemarrage",
+                "analyses interrompues par un redemarrage",
                 extra={"nombre": interrompues},
             )
         # Noms propres au portail HubSpot (`hubspot.*`) : relus en base et mis en vigueur avant

@@ -160,11 +160,11 @@ function FormulaireDepot({
   }
 
   return (
-    // Sans titre : celui de la fenêtre HubSpot, « Déposer le phasage technique », suffit.
+    // Sans titre : celui de la fenêtre HubSpot, « Déposer un document à analyser », suffit.
     <section className="space-y-4">
       <p className="max-w-prose text-sm text-ink">
-        Le document est rangé dans le dossier de l'étude et analysé pour en extraire les phases,
-        les livrables et la répartition des JEH.
+        Le document est rangé dans le dossier de l'étude et analysé pour en extraire ce qu'il dit
+        de l'étude : phases, livrables, montants, selon sa nature.
       </p>
       {/* Seules les natures que l'étude admet : une nature refusée consommerait le lien. */}
       <ChampNature
@@ -205,7 +205,7 @@ function FormulaireDepot({
           occupe={depot.isPending}
           onClick={() => void envoyer()}
         >
-          Déposer et lancer l'analyse
+          Déposer le document
         </Button>
       </div>
     </section>

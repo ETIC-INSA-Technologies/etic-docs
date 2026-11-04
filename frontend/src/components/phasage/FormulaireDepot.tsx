@@ -67,7 +67,8 @@ export function FormulaireDepot({
     <div className="space-y-2">
       <ChampNature valeur={pdf.nature} onChange={pdf.setNature} desactive={fige} />
       <ChampFichier
-        libelle={`Document (PDF, ${TAILLE_MAX_PHASAGE_LIBELLE} au plus)`}
+        libelle="Document"
+        indice={`Un fichier PDF, de ${TAILLE_MAX_PHASAGE_LIBELLE} au plus.`}
         accept={ACCEPT_PHASAGE}
         desactive={fige}
         onChoisir={choisir}
@@ -94,7 +95,7 @@ export function FormulaireDepot({
           onConfirmer={() => deposer(aConfirmer)}
           onRevenir={() => setAConfirmer(null)}
         >
-          Abandonner l'analyse ouverte et en lancer une nouvelle sur ce PDF ? Rien ne sera écrit
+          Abandonner l'analyse ouverte et en lancer une nouvelle sur ce document ? Rien ne sera écrit
           dans le JSON d'étude.
         </ConfirmationEnLigne>
       ) : (

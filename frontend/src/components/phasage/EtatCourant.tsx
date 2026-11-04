@@ -95,7 +95,7 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
               <p className="max-w-prose text-sm text-ink">{analyse.erreur.message}</p>
             </div>
           ) : null}
-          <p className="max-w-prose text-sm text-muted">Un nouveau dépôt relance une analyse.</p>
+          <p className="max-w-prose text-sm text-muted">Déposer un nouveau document relance une analyse.</p>
         </div>
       );
   }
@@ -122,7 +122,7 @@ function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
   return (
     <div>
       <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
-        À régler avant d'appliquer le phasage
+        À régler avant d'appliquer l'analyse
       </h3>
       <ul className="space-y-3">
         {ecarts.map((ecart, index) => (
@@ -142,4 +142,4 @@ function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
   );
 }
 
-const ENTETES_ECART = ["Transaction HubSpot", "Phasage déposé"] as const;
+const ENTETES_ECART = ["Transaction HubSpot", "Document déposé"] as const;

@@ -40,7 +40,7 @@ export function ModaleLivrable({
   function indice(): string | undefined {
     if (json.isError) return "Les livrables de l'étude n'ont pas pu être lus.";
     if (json.isSuccess && possibles.length === 0) {
-      return "L'étude n'a aucun autre livrable : ils viennent du phasage technique.";
+      return "L'étude n'a aucun autre livrable : ils viennent de l'analyse d'un document.";
     }
     return actuel ? `Aujourd'hui : ${libelleLivrableDesigne(actuel)}.` : undefined;
   }

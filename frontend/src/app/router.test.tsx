@@ -137,7 +137,7 @@ describe("arborescence de routes", () => {
 
     // Ni redirection vers le SSO, ni navigation : le jeton du lien suffit.
     expect(
-      await screen.findByRole("button", { name: "Déposer et lancer l'analyse" }),
+      await screen.findByRole("button", { name: "Déposer le document" }),
     ).toBeDefined();
     expect(screen.queryByTestId("bouton-sso")).toBeNull();
     expect(screen.queryByRole("navigation")).toBeNull();

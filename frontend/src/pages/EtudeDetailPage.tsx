@@ -119,7 +119,7 @@ export function EtudeDetailPage() {
               // ADM-06 — dépôt et suivi du phasage, les mêmes actions que la carte.
               // Monté même masqué : l'interrogation de l'état d'une analyse en
               // cours continue pendant qu'on lit le JSON de l'onglet voisin.
-              { libelle: "Phasage technique", contenu: <PhasageEtude etudeId={id} /> },
+              { libelle: "Analyse", contenu: <PhasageEtude etudeId={id} /> },
               // ADM-06 — documents de l'étude avec leurs avenants, génération, export PDF.
               // Ce que la génération demande (intervenant, livrable) vient de son aperçu.
               // Les documents ne sont lus qu'à l'affichage de l'onglet.

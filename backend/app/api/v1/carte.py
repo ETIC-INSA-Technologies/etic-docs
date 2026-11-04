@@ -837,7 +837,7 @@ async def contenu(
 # --- Phasage technique (HUB-07, §5.6) -------------------------------------------------------
 
 
-@router.get("/phasage", summary="État de l'analyse de phasage d'une transaction (HUB-07)")
+@router.get("/phasage", summary="État de l'analyse d'une transaction (HUB-07)")
 async def phasage(
     db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
 ) -> EtatPhasageCarteOut:
@@ -859,7 +859,9 @@ async def phasage(
     return sortie
 
 
-@router.post("/phasage/lien-depot", summary="Lien de dépôt du phasage (AUTH-09, HUB-07)")
+@router.post(
+    "/phasage/lien-depot", summary="Lien de dépôt d'un document à analyser (AUTH-09, HUB-07)"
+)
 async def lien_depot(
     db: SessionDb, principal: CarteAction, donnees: TransactionHubSpotIn
 ) -> LienDepotOut:

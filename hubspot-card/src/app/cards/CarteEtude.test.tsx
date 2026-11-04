@@ -623,7 +623,7 @@ describe('carte d’étude', () => {
       rendu.find(
         Text,
         avecTexte(
-          'Aucune phase, aucun livrable : le phasage n’a pas encore été appliqué.',
+          'Aucune phase, aucun livrable : aucune analyse n’a encore été appliquée.',
         ),
       ),
     );
@@ -707,7 +707,7 @@ describe('carte d’étude', () => {
     // La fenêtre s'ouvre, mais la génération est refusée : le motif ne la dit pas ouverte.
     expect(rendu.findByTestId(Text, 'motif-actions').text).toBe(
       'Modifications suspendues tant que l’incohérence n’est pas levée, sauf la synchro, ' +
-        'le phasage et la fenêtre de génération, où la génération reste refusée.',
+        'l’analyse et la fenêtre de génération, où la génération reste refusée.',
     );
   });
 
@@ -898,14 +898,14 @@ describe('réglages en place', () => {
     ).toBe('Soit 182,93 €');
     // §15.39 — les règles s'appliquent d'elles-mêmes à chaque import du phasage.
     expect(rendu.findByTestId(Text, 'regles-frais').text).toContain(
-      'automatiquement à chaque import du phasage',
+      'automatiquement à chaque analyse appliquée',
     );
     // Séparateurs : espace fine insécable (U+202F) des milliers, insécable (U+00A0) devant €,
     // comme `formaterMontant`.
     const espaces = (texte: string | null | undefined) =>
       texte?.replace(/[\u202f\u00a0]/g, ' ');
     expect(espaces(rendu.findByTestId(Text, 'montant-sans-frais').text)).toBe(
-      'Montant total sans frais : 1 000 € (tiré du phasage)',
+      'Montant total sans frais : 1 000 € (tiré de l’analyse)',
     );
     // Les frais et le montant total que l'enregistrement écrira, et le montant actuel.
     expect(espaces(rendu.findByTestId(Text, 'montants-frais').text)).toBe(

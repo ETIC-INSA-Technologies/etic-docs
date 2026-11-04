@@ -49,7 +49,7 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
   }
 
   return (
-    <Section titre="À régler avant d’appliquer le phasage">
+    <Section titre="À régler avant d’appliquer l’analyse">
       {/* Titre, valeurs et consigne rédigés par le serveur : aucune table de libellés ici. Un
           écart par bloc, intitulé en gras, les blocs espacés entre eux plus que leurs lignes. */}
       <Flex direction="column" gap="medium">
@@ -62,7 +62,7 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
             <TableauEcart
               lignes={ecart.comparaison}
               colonneDonnee={false}
-              entetes={['Transaction HubSpot', 'Phasage déposé']}
+              entetes={['Transaction HubSpot', 'Document déposé']}
             />
             <Text>{ecart.consigne}</Text>
           </Flex>

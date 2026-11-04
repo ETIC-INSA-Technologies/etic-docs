@@ -473,7 +473,7 @@ def test_auth09_un_jeton_illisible_journalise_sa_forme_jamais_sa_valeur(
     assert reponse.status_code == 401
     assert erreur(reponse)["details"]["raison"] == "jeton_depot_illisible"
     (ligne,) = [r for r in caplog.records if r.name == jeton_usage_unique.__name__]
-    assert ligne.getMessage() == "jeton de dépôt de phasage refusé"
+    assert ligne.getMessage() == "jeton de dépôt de document refusé"
     assert ligne.raison == "illisible"
     assert ligne.service == "hubspot"
     assert ligne.longueur == len(presente)

@@ -74,8 +74,8 @@ def regles_saisies(
     if len(fixes) < len(regles) and prix_sans_frais(modele) is None:
         raise champ_refuse(
             "frais_gestion",
-            "Le montant total sans frais n'est pas encore connu : importez le phasage dans "
-            "l'onglet Phasage, ou saisissez les frais en euros.",
+            "Le montant total sans frais n'est pas encore connu : appliquez l'analyse d'un "
+            "document dans l'onglet Analyse, ou saisissez les frais en euros.",
             type_="prix_inconnu",
         )
     return regles, fixes

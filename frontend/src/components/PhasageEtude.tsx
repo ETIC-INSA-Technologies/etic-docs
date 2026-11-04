@@ -83,7 +83,7 @@ export function PhasageEtude({ etudeId }: { etudeId: string }) {
 function SansPhasage() {
   return (
     <Card>
-      <CardHeader titre="Analyse du phasage technique" />
+      <CardHeader titre="Analyse" />
       <CardBody>
         <p className="max-w-prose text-sm text-ink">
           Cette étude n'attend pas de phasage technique : une convention cadre n'a pas de
@@ -108,7 +108,7 @@ function PremiereAnalyse({
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader titre="Analyse du phasage technique" />
+        <CardHeader titre="Analyse" />
         <CardBody>
           <p className="mb-4 max-w-prose text-sm text-muted">
             Aucune analyse n'a encore eu lieu pour cette étude.
@@ -116,7 +116,7 @@ function PremiereAnalyse({
           <FormulaireDepot
             etudeId={etudeId}
             contexte={null}
-            libelleBouton="Déposer et lancer l'analyse"
+            libelleBouton="Déposer un document"
           />
         </CardBody>
       </Card>
@@ -158,7 +158,7 @@ function SuiviAnalyse({
     <div className="space-y-4">
       <Card>
         <CardHeader
-          titre="Analyse du phasage technique"
+          titre="Analyse"
           description={
             <>
               {analyse.source_libelle} :{" "}
@@ -250,12 +250,12 @@ function SuiviAnalyse({
 
       {fermee && depotPossible && (
         <Card>
-          <CardHeader titre="Nouvelle analyse" />
+          <CardHeader titre="Déposer un nouveau document" />
           <CardBody>
             <FormulaireDepot
               etudeId={etudeId}
               contexte={analyse.contexte}
-              libelleBouton="Déposer et lancer une analyse"
+              libelleBouton="Déposer un document"
             />
           </CardBody>
         </Card>
