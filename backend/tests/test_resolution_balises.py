@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from app.core import libelles
 from app.core.constants import (
     FORMAT_BALISE_DATE,
     FORMAT_BALISE_LISTE,
@@ -380,6 +381,26 @@ def test_gen04_une_liste_vide_est_une_donnee_manquante_pas_un_blanc() -> None:
     )
     assert manquante.origine == ORIGINE_DONNEE_PHASAGE
     assert "analyse" in manquante.message
+
+
+def test_gen04_une_liste_corrigeable_dit_qu_elle_se_corrige_sans_analyse() -> None:
+    """Phases, livrables et éléments client se corrigent aussi dans la fenêtre de génération et
+    l'onglet « Contenu » ; la synthèse, une étude sans phase et le prix d'une phase, non."""
+    phasage = libelles.ACTIONS_ORIGINE_DONNEE["phasage"]
+    sans_listes = contexte(payload=_payload(phases=[], livrables=[]))
+
+    assert manque("phases[7].titre", FORMAT_BALISE_TEXTE).message == (
+        libelles.ACTION_LISTE_CORRIGEABLE
+    )
+    assert manque("livrables", FORMAT_BALISE_LISTE, contexte=sans_listes).message == (
+        libelles.ACTION_LISTE_CORRIGEABLE
+    )
+    assert manque("phases", FORMAT_BALISE_LISTE, contexte=sans_listes).message == phasage
+    assert manque("phases[7].prix_jeh", FORMAT_BALISE_MONTANT).message == phasage
+    synthese = manque(
+        "synthese.limites", FORMAT_BALISE_TEXTE, contexte=contexte(payload=_payload(synthese={}))
+    )
+    assert synthese.message == libelles.ACTIONS_ORIGINE_DONNEE["phasage"]
 
 
 # --------------------------------------------------------------------------------------
@@ -1268,6 +1289,36 @@ def test_civilite_des_intervenants_de_l_etude_element_par_element() -> None:
     ):
         manquante = manque(source, format_, contexte=sans)
         assert "« Civilité contact »" in manquante.message, source
+
+
+def test_un_intervenant_de_l_etude_sans_jeh_dit_pourquoi_sans_le_nommer() -> None:
+    """Un intervenant rattaché à aucune phase : refus (un contrat n'imprime pas « 0 JEH »), avec
+    sa raison plutôt que la phrase générique de l'analyse, et sans son nom (NFR-05)."""
+    sans_phase = "C-INT-2"
+    personnes = {
+        "intervenants": [
+            {"hubspot_contact_id": INTERVENANT, "taux_retribution": 0.55},
+            {"hubspot_contact_id": sans_phase, "taux_retribution": 0.55},
+        ],
+        "clients": [{"hubspot_contact_id": "C-1"}],
+    }
+    contacts = [
+        ContactHubSpot(
+            hubspot_contact_id=sans_phase,
+            role_metier="intervenant",
+            proprietes={"firstname": "Bérénice", "lastname": "Temoinvald"},
+        )
+    ]
+    vue = contexte(payload=_payload(personnes=personnes), contacts=contacts)
+    assert valeur("intervenants[1].nb_jeh", FORMAT_BALISE_TEXTE, contexte=vue) == "10"
+    for source, format_ in (
+        ("intervenants[2].nb_jeh", FORMAT_BALISE_TEXTE),
+        ("intervenants[].nb_jeh", FORMAT_BALISE_LISTE),
+    ):
+        manquante = manque(source, format_, contexte=vue)
+        assert manquante.origine == ORIGINE_DONNEE_PHASAGE, source
+        assert "n'a de JEH sur aucune phase" in manquante.message, source
+        assert "Temoinvald" not in manquante.message, source
 
 
 def test_chaque_personne_a_ses_deux_balises_de_civilite() -> None:

@@ -6,8 +6,8 @@ HTTP du client du SDK (`FournisseurIAClaude(transport=…)`), pour que **tout le
 soit réellement exercé — construction du client (délais, rejeux, middleware), schéma dérivé du
 modèle Pydantic, corps de la requête, flux de réponse, traduction des erreurs, validation.
 
-Les réponses simulées sont des **flux SSE**, comme ceux de l'API : l'appel est streamé (M2 de
-l'audit du Lot 2), et la réponse commence par le bloc `thinking` de la réflexion adaptative.
+Les réponses simulées sont des **flux SSE**, comme ceux de l'API : l'appel est streamé, et la
+réponse commence par le bloc `thinking` de la réflexion adaptative.
 
 C'est cette même simulation qui fait de la revue d'INT-09 (« revue du contenu des requêtes au
 fournisseur ») un test exécutable : le corps réellement émis est relu ici.
@@ -701,9 +701,9 @@ async def test_nfr07_un_delai_depasse_sort_en_timeout_sans_etre_rejoue(
 ) -> None:
     """NFR-07 : un délai dépassé est nommé, et **jamais rejoué** — même quand le SDK rejouerait.
 
-    La demande a pu être traitée, donc facturée : la rejouer referait payer la même analyse
-    (M2 de l'audit du Lot 2). Le réglage de production (`max_retries`) est conservé : seule la
-    panne serveur se rejoue, le délai non.
+    La demande a pu être traitée, donc facturée : la rejouer referait payer la même analyse.
+    Le réglage de production (`max_retries`) est conservé : seule la panne serveur se rejoue,
+    le délai non.
     """
     fournisseur = _fournisseur(claude_simule, max_retries=2)
     claude_simule.expirer()

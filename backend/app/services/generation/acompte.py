@@ -42,7 +42,7 @@ async def _exiger_acompte(_etude: Etude, type_document: TypeDocument) -> None:
     if not type_document.demande_acompte:
         raise champ_refuse(
             "type_document_id",
-            f"Le type « {type_document.code} » ne demande pas d'acompte.",
+            f"Le type « {type_document.code_affiche} » ne demande pas d'acompte.",
             type_=TYPE_ACOMPTE_NON_ATTENDU,
         )
 

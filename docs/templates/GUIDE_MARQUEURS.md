@@ -165,8 +165,9 @@ Un **bloc conditionnel** est gardé ou retiré selon une condition, choisie dans
   template interroge cette balise, pré-rempli à « entreprise » si une entreprise est associée à
   la transaction, à « particulier » sinon.
 - Les cas binaires s'écrivent par une donnée « Oui / Non » :
-  `{{#if acompte.actif is Oui}}` (paragraphes de l'acompte d'une CE ; dans une PC Slides, le
-  groupe de la ligne « Acompte » des modalités de paiement, §3.5),
+  `{{#if acompte.actif is Oui}}` (paragraphes de l'acompte d'une CE ; dans une PC Slides, la
+  diapositive des modalités de paiement avec acompte, conditionnée par `{{#if acompte.actif is Oui}}`
+  dans ses notes, et sa jumelle sous `is Non`, §3.5),
   `{{#if etude.avenant_signe is Oui}}` et `{{#if etude.rectificatif_signe is Oui}}` (citer
   le contrat modifié, §1.6),
   `{{#if avenant.a_un_precedent is Oui}}` (« annule et remplace l'avenant

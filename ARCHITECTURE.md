@@ -294,9 +294,10 @@ minute, IP lue dans `scope["client"]` (déjà réécrit par `uvicorn --proxy-hea
 **avant** toute authentification, et son `429` porte `X-Request-ID` et les en-têtes CORS. Plafonds :
 `REGLES_DEBIT`. Les choix qui ne se lisent pas dans le code :
 
-- **L'IP est contrôlée d'abord**, et une requête refusée par son plafond d'IP n'est pas décomptée
-  dans le global — sinon une seule source sature le global et rend `429` à tout le monde. Écart
-  volontaire avec ETIC Members, **à y reporter**.
+- **Décompte tout ou rien**, comme ETIC Members : une requête n'est décomptée que si elle passe
+  tous ses plafonds. Refusée par son plafond d'IP, elle ne compte pas au global — sinon une seule
+  source sature le global et rend `429` à tout le monde ; refusée par le global, elle n'use pas
+  le quota de son IP.
 - **Carte** (`/api/v1/carte/*`, un seul compteur pour toutes ses routes) : le middleware n'applique
   que le plafond par IP ; le global ne compte que les requêtes à signature valide, décomptées dans
   `get_principal_carte` juste après la vérification (`DebitDepasseError`, même réponse). La carte
@@ -795,7 +796,7 @@ Un routeur par feature, avec son `prefix`/`tags`. Corps et réponses exacts : l'
 | `POST /api/v1/generation/acompte` | `manage` | GEN-18, §5.7 — écrit le bloc `acompte` du JSON (PC, CE, BC), précédé de MET-10 ; rend l'**aperçu recalculé** de la même cible. `422 pourcentage_hors_plage`, `pourcentage_au_centieme`, `acompte_non_attendu` ; type et document d'origine contrôlés avant MET-10 |
 | `POST /api/v1/generation/type-client` | `manage` | GEN-14, §5.7 — écrit le champ `type_client` du JSON, précédé de MET-10 ; rend l'aperçu recalculé. `422 type_client_non_attendu` avant MET-10 |
 | `POST /api/v1/generation/synthese-cc` | `manage` | GEN-20, §5.7 — écrit `synthese.description` et `synthese.objectifs` (un par ligne) d'une CC, précédé de MET-10 ; rend l'aperçu recalculé. `422 synthese_cc_non_attendue` avant MET-10 |
-| `POST /api/v1/generation/correction` | `manage` | GEN-17, GEN-16, MET-20, §5.7 — écrit phases, livrables ou éléments client du JSON, recalculés (MET-06), précédé de MET-10 ; rend l'aperçu recalculé et les incohérences créées : la correction est enregistrée, et un phasage incohérent rend l'aperçu non générable jusqu'à concordance. Seule exception : à plusieurs intervenants, une répartition qui en omet un est refusée avant d'écrire (`409 correction_incoherente`), et l'aperçu relancé ajoute l'intervenant à l'éditeur. `422` sur `confirmation`, `liste_non_corrigee`, document d'origine, `nombre_de_phases`, `json_schema_invalid` |
+| `POST /api/v1/generation/correction` | `manage` | GEN-17, GEN-16, MET-20, §5.7 — écrit phases, livrables ou éléments client du JSON, recalculés (MET-06), précédé de MET-10 ; rend l'aperçu recalculé et les incohérences créées : la correction est enregistrée, et un phasage incohérent rend l'aperçu non générable jusqu'à concordance. Seule exception : à plusieurs intervenants, une répartition qui en omet un est refusée avant d'écrire (`409 correction_incoherente`), et l'aperçu relancé ajoute l'intervenant à l'éditeur. `422` sur `confirmation`, `liste_non_corrigee` (liste que l'aperçu ne demande pas : hors de la nature du type, ou sur une étude sans phase — refusée avant HubSpot), document d'origine, `nombre_de_phases`, `json_schema_invalid` |
 | `POST /api/v1/generation` | `manage` | GEN-03 à GEN-07, ADM-06 — `confirmation: true` exigé pour régénérer un document `envoye` ou `signe`, sinon `422 confirmation_requise` ; rend le document et ses `avertissements` (GEN-12) ; `409 signature_en_cours` avant la copie si un document de la même cible a un dossier de signature ouvert |
 | `POST /api/v1/carte/generation/simulation` · `…/acompte` · `…/type-client` · `…/synthese-cc` · `…/correction` · `POST /api/v1/carte/generation` · `POST /api/v1/carte/documents/pdf` · `POST /api/v1/carte/documents/suppression` | signature HubSpot + `write` | HUB-08 à HUB-10, HUB-13 (DATA-04), GEN-03 à GEN-07, GEN-17, GEN-18 — mêmes services que l'admin ; la génération et l'export rendent le contexte complet, les fenêtres l'aperçu |
 | `POST /api/v1/carte/retribution/lecture` · `POST /api/v1/carte/retribution` | signature HubSpot + `write` | GEN-08 — un taux par intervenant ; un taux hors de la plage usuelle est **accepté** et signalé `inhabituel`, jamais refusé. Seule voie d'écriture du taux, avec sa route d'admin, hors de l'édition libre du JSON (MET-17) |

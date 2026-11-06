@@ -498,6 +498,41 @@ async def test_un_refus_de_coherence_abandonne_la_lecture_des_contacts(
     assert capture.value.code == "study_number_mismatch"
 
 
+async def test_une_ecriture_que_la_session_ne_voit_pas_n_est_pas_ecrasee(
+    make_etude, db: Session
+) -> None:
+    """Le JSON est relu en base avant d'être réécrit, pas repris de la session.
+
+    Une édition validée pendant la lecture de HubSpot n'apparaît pas dans la ligne déjà chargée :
+    la resynchronisation qui repartait de celle-ci l'écrasait. Le verrou qui ferme la fenêtre
+    (`FOR UPDATE`) ne se voit que sous PostgreSQL ; la relecture, elle, se voit ici.
+    """
+    from sqlalchemy import update
+
+    from app.models import EtudeJson
+
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    hubspot = _HubSpotSynchronise()
+    ligne = (
+        await etudes_json.resynchroniser(
+            db, etude_id=etude.id, principal=_PRINCIPAL, hubspot=hubspot
+        )
+    ).ligne
+    edite = {**ligne.payload, "synthese": {"description": "Écrite par une autre requête"}}
+    db.execute(
+        update(EtudeJson)
+        .where(EtudeJson.id == ligne.id)
+        .values(payload=edite)
+        .execution_options(synchronize_session=False)
+    )
+
+    resynchronisation = await etudes_json.resynchroniser(
+        db, etude_id=etude.id, principal=_PRINCIPAL, hubspot=_HubSpotSynchronise()
+    )
+
+    assert resynchronisation.modele.synthese.description == "Écrite par une autre requête"
+
+
 # --- Fraîcheur et édition (MET-08) ----------------------------------------------------------
 
 

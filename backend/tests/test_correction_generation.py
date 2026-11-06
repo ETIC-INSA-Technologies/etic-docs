@@ -281,6 +281,27 @@ def test_gen17_sans_phasage_une_pc_n_a_rien_a_corriger(client, entetes_manage, m
     assert [d["sorte"] for d in apercu["demandes"]] == ["acompte"]
 
 
+def test_gen17_une_liste_que_l_apercu_ne_demande_pas_est_refusee_avant_hubspot(
+    client, entetes_manage, make_etude, type_pc, respx_router, db: Session
+):
+    """La PC corrige les livrables, mais pas sur une étude sans phase : l'aperçu ne les demande
+    pas, la correction les refuse — sans lire HubSpot ni rien écrire."""
+    nue = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
+    lectures_avant = lectures_transaction(respx_router, "DEAL-0422")
+
+    reponse = _corriger(
+        client, entetes_manage, nue, type_pc, livrables=[{"nom": "Maquettes", "phase": 1}]
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    motif = corps["details"]["errors"][0]
+    assert (motif["loc"], motif["type"]) == (["body", "livrables"], "liste_non_corrigee")
+    assert "aucune phase" in corps["message"]
+    assert lectures_transaction(respx_router, "DEAL-0422") == lectures_avant
+    assert evenements_audit(db, action=audit.ACTION_JSON_CORRECTION) == []
+
+
 # --- CA de GEN-17 ---------------------------------------------------------------------------
 
 
@@ -373,9 +394,10 @@ def test_gen17_la_correction_ne_resynchronise_qu_une_fois(
 ):
     """L'aperçu recalculé reprend la ligne écrite et le client HubSpot de la resynchronisation,
     et ne rejoue que le contrôle d'incohérence : une lecture de la transaction, une des contacts
-    associés, quatre lectures du JSON d'étude — la resynchronisation, la ligne que la correction
-    écrit et sa relecture sous verrou, puis la resynchronisation qui suit l'écriture de la ligne
-    de la phase dans HubSpot (§15.41), sur la transaction déjà lue."""
+    associés, quatre lectures du JSON d'étude — le contrôle des listes envoyées, avant HubSpot, la
+    resynchronisation, la ligne que la correction écrit, relue sous verrou, puis la
+    resynchronisation qui suit l'écriture de la ligne de la phase dans HubSpot (§15.41), sur la
+    transaction déjà lue."""
     phase = PHASE_SERVIE
     transaction_avant = lectures_transaction(respx_router, DEAL)
     contacts_avant = lectures_associations_contacts(respx_router, DEAL)

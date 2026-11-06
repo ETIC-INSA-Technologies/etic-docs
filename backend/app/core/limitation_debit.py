@@ -5,14 +5,15 @@ Reprise du `RateLimitMiddleware` d'ETIC Members (`backend/app/main.py`) : même 
 enveloppe `429 rate_limited` avec `Retry-After` et `details.retry_after_seconds`. Un modèle
 divergent entre les deux dépôts serait un bug, pas un choix.
 
-**Écart d'ordre de décompte, à reporter dans ETIC Members** (audit sécurité du 2026-10-21, M1) :
-une requête refusée par son plafond d'IP n'est **plus** décomptée dans le global. L'ancien ordre
-(le global d'abord, même pour une IP bloquée) laissait une seule IP saturer le global et rendre
-`429` à tout le monde. Il faut désormais `par_chemin / par_ip` sources distinctes pour bloquer
-un chemin. Et pour la carte, le global ne compte que les requêtes à signature HubSpot valide
-(`RegleDebit.global_apres_verification`) : il se décompte dans `get_principal_carte`, pas ici ;
-de même pour le rappel de signature, dont seul un jeton connu compte au global — un jeton
-inconnu tombe sous un plafond par IP serré (`decompter_echec`), décompté par la route.
+**Décompte tout ou rien** (même règle que `RateLimitMiddleware._admit` d'ETIC Members) : une
+requête n'est décomptée que si elle passe tous ses plafonds. Refusée par son plafond d'IP, elle
+ne compte pas au global, sans quoi une seule IP saturerait le global et ferait répondre `429` à
+tout le monde ; refusée par le global, elle n'use pas le quota de son IP. Il faut donc
+`par_chemin / par_ip` sources distinctes pour bloquer un chemin. Et pour la carte, le global ne
+compte que les requêtes à signature HubSpot valide (`RegleDebit.global_apres_verification`) : il
+se décompte dans `get_principal_carte`, pas ici ; de même pour le rappel de signature, dont seul
+un jeton connu compte au global — un jeton inconnu tombe sous un plafond par IP serré
+(`decompter_echec`), décompté par la route.
 
 **Hypothèse explicite : un seul processus** (`ARCHITECTURE.md` §12). Les compteurs vivent en
 mémoire ; avec `--workers N`, chaque processus a les siens et chaque plafond est multiplié par N.
@@ -186,22 +187,23 @@ def _verifier(chemin: str, ip: str) -> float | None:
         _appels.clear()
         _appels.update(globaux)
 
-    # L'IP d'abord : une requête qu'elle refuse n'est pas décomptée dans le global — sinon une
-    # seule source saturait le global et rendait `429` à toutes les autres (audit M1).
-    attente_ip = _consommer((ip, cle), regle.par_ip, regle.fenetre_secondes, maintenant)
-    if regle.global_apres_verification:
-        return attente_ip
-    attente_globale = _consommer(
-        (_GLOBAL, cle),
-        regle.par_chemin,
-        regle.fenetre_secondes,
-        maintenant,
-        enregistrer=attente_ip is None,
-    )
-    # Le plus long des deux délais est rendu.
-    if attente_globale is None and attente_ip is None:
-        return None
-    return max(attente_globale or 0.0, attente_ip or 0.0)
+    # Tout ou rien : les plafonds sont lus sans rien enregistrer, et la requête n'est décomptée
+    # (dans tous à la fois) que si elle les passe tous. Refusée par son IP, elle n'use pas le
+    # global — sinon une seule source ferait répondre `429` à toutes les autres — ; refusée par
+    # le global, elle n'use pas son IP. Le plus long des délais est rendu.
+    plafonds = [((ip, cle), regle.par_ip)]
+    if not regle.global_apres_verification:
+        plafonds.append(((_GLOBAL, cle), regle.par_chemin))
+    attentes = [
+        _consommer(compteur, plafond, regle.fenetre_secondes, maintenant, enregistrer=False)
+        for compteur, plafond in plafonds
+    ]
+    refus = [attente for attente in attentes if attente is not None]
+    if refus:
+        return max(refus)
+    for compteur, _plafond in plafonds:
+        _appels[compteur].append(maintenant)
+    return None
 
 
 def decompter_global(chemin: str) -> None:

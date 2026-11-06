@@ -204,6 +204,14 @@ ACTIONS_ORIGINE_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Phrase d'action d'une donnée manquante des phases, des livrables ou des éléments à fournir par
+#: le client : ces listes, et elles seules parmi les données de l'analyse, se corrigent aussi
+#: sans nouvelle analyse.
+ACTION_LISTE_CORRIGEABLE: Final[str] = (
+    f"{ACTIONS_ORIGINE_DONNEE['phasage']} Elle se corrige aussi dans la fenêtre de génération "
+    "ou dans l'onglet « Contenu » de la carte d'étude."
+)
+
 #: Consignes de la fenêtre de synthèse d'une convention cadre (GEN-20), reprises du template de
 #: la CC : l'admin et la carte les affichent telles quelles.
 CONSIGNES_SYNTHESE_CC: Final[tuple[str, ...]] = (

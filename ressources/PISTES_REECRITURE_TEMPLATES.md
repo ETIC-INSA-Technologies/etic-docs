@@ -91,7 +91,7 @@ Reprend des clauses existantes de la CE ; ne crée aucune promesse nouvelle.
 >   confidentialité peut être signé dès les premiers échanges.
 > - Propriété : les résultats de l'étude vous appartiennent dès son paiement complet.
 > - Garantie : toute non-conformité au cahier des charges est corrigée sans frais pendant
->   ⟦1 / 3⟧ mois.
+>   {{hubspot.transaction.garantie}} mois.
 > - Qualité : chaque étude suit le plan qualité d'ETIC INSA Technologies, audité chaque année par
 >   la CNJE.
 
@@ -112,7 +112,7 @@ Si une mention de relecture doit rester, tournée vers le client :
 
 ### 3.2 Contexte d'un BC
 
-> Dans le cadre de la convention-cadre ⟦référence de la CC⟧, conclue avec ETIC INSA Technologies
+> Dans le cadre de la convention-cadre {{etude.reference_cc}}, conclue avec ETIC INSA Technologies
 > pour ⟦objet de la convention-cadre⟧, la société {{entreprise.nom}} commande, par le présent bon
 > de commande, l'étude "{{etude.titre}}".
 
@@ -154,6 +154,9 @@ procès-verbaux) ».
 
 Ne garder que ce qu'ETIC peut effectivement mobiliser.
 
+Note : balise à déclarer sur la PC avant d'appliquer — `hubspot.transaction.garantie` n'est déclarée
+que pour CE, BC, BC RE, PVF et RM.
+
 ### 3.6 « Recette et garantie » (PC, CE, BC, BC RE)
 
 > **Recette et garantie**
@@ -169,7 +172,11 @@ Ne garder que ce qu'ETIC peut effectivement mobiliser.
 > - Tout besoin nouveau fait l'objet d'une nouvelle prestation, avec son propre cahier des
 >   charges.
 
-Le point de départ de la garantie est à aligner sur la décision juridique correspondante.
+Le point de départ de la garantie est à aligner sur la décision juridique correspondante
+(`ressources/POINTS_JURIDIQUES.md`).
+
+Pour la PC : balise à déclarer sur la PC avant d'appliquer (`hubspot.transaction.garantie` n'est
+déclarée que pour CE, BC, BC RE, PVF et RM).
 
 ### 3.7 Notes du budget (PC, CE, BC, BC RE)
 
@@ -210,3 +217,79 @@ Pour une rupture (CE RU, BC RU), la dernière phrase devient :
 > **ARTICLE 1 : OBJET DE L'AVENANT**
 > Par le présent avenant, les parties mettent fin d'un commun accord au récapitulatif de mission
 > {{intervenant.reference_rm}} à compter de sa signature, en raison de ⟦motif⟧.
+
+## 5. Questions ouvertes
+
+Questions de contenu sur les templates Drive, sans réponse à ce jour. « PC », « CE », « BC » :
+templates Slides ; les autres noms sont ceux des templates Docs.
+
+- **Garantie de la PC** : elle écrit « 1 mois pour un rapport, 3 mois pour tout autre livrable ».
+  La remplacer par `{{hubspot.transaction.garantie}}` comme la CE (§2.3, §3.6) ?
+- **Gabarits facultatifs de la PC** (« Votre intervenant », « Démarche RSE », « Nos références »,
+  « Suivi d'étude ») : les garder dans le template sans condition ? Ajouter « Votre intervenant »
+  à la CE et au BC (§2.1 ne couvre que la PC) ?
+- **Titre de contexte** : « Contexte : {{entreprise.nom}} » au lieu de « Contexte de … » ?
+- **Style des Slides** : photos des contacts (deux photos du président empilées dans la PC) ; noms
+  tels que saisis dans HubSpot plutôt qu'en « Prénom NOM » ; `{{entreprise.nom}}` surligné en
+  couverture de la PC ; diapositive `{{#repeat intervenants}}` à la place de l'ancien pointeur
+  « Intervenant ».
+- **Exemples d'alinéas de RM AV et CE AV** : les garder remplis, avec le premier avenant pris
+  comme cas général (sans « annule et remplace l'avenant précédent ») ?
+- **Annexe « Modalités de paiement » de CE AV et BC AV** : réduite à un échéancier surligné ;
+  reprendre le texte acompte / solde de la CE ? Garder la ligne « Avenant {{document.reference}} à
+  … » sous le cartouche ?
+- **Ville de l'intervenant** : lue dans la propriété standard `city` du contact
+  (`hubspot.intervenant.city`), alors que son adresse et son code postal viennent des propriétés
+  ETIC `adresse` et `code_postal`. Existe-t-il une propriété ETIC de ville ? Pour un client
+  particulier, identité, civilité et adresse sont prises sur le contact signataire : est-ce le bon
+  contact, avec les bonnes propriétés ?
+- **NDA** : « Représenté » sans « (e) » ; sous-titre de bande réduit à « ENTRE LA JUNIOR-ENTREPRISE
+  ET LE CLIENT » (sans le nom du client, resté au cartouche) : rétablir les variantes avec le nom ?
+  « Ce document comporte 4 pages » : le « 4 » est en dur.
+- **Garantie du PVF et du RM sous un BC** : faut-il la durée de la CC (surlignée) ou
+  `hubspot.transaction.garantie` de la transaction du BC ? Le RM (BC) imprime aujourd'hui 1 ou
+  3 mois selon le type de livrable.
+- **« Chargé d'affaires »** : rendu par `contacts.chef_projet` (désigné par `charge_de_qualite`)
+  dans BC RU, CE AV et CE RU : convient-il ?
+- **Civilité du signataire** : en toutes lettres (« Monsieur ») dans l'identification des parties,
+  abrégée (« M. ») pour le président et dans les phrases : harmoniser ? Textes « Particulier »
+  proposés par l'agent (« Et le client / Résidant au », « Ci-après dénommé(e) « le client »
+  », « acceptés par celui-ci ») : à relire.
+- **Ordre des parties** : la Junior-Entreprise d'abord partout, CE RU et BC RU compris ?
+- **PVFR** : phrase fusionnée (« Par la signature… le Client valide la bonne réalisation de la
+  phase … et le livrable L… », une phrase, sans variantes Entreprise / Particulier) à relire.
+- **Numéro dans le RM** : `{{document.reference}}` (contient `RM2`) remplace `{NUMINTER}` ; le
+  guide (§1.7) propose `{{intervenant.numero}}` ou `{{intervenant.reference_rm}}` : lequel garder ?
+- **RM RU (BC)** : ajouter la phrase « rétribution subordonnée au paiement effectif » de la version
+  CE ?
+- **Ruptures** : annexes « champs / démarche / planning » sans objet gardées ; titre de bande sur
+  deux lignes (« AVENANT DE RUPTURE / DU BON DE COMMANDE »).
+- **CC AV** : article 6 réécrit (« signés » / « renvoyés signés ») non aligné sur la CC ; titre
+  « Contexte de l'étude » à garder pour une convention-cadre ?
+
+Les questions de droit (garantie et PV, pénalités, données personnelles, cession des droits,
+juridiction, rupture de BC, variante de rupture « à l'initiative de la Junior » retirée de CE RU et
+BC RU) sont dans `ressources/POINTS_JURIDIQUES.md`.
+
+## 6. Gestes manuels en attente
+
+Ce que l'API Google Docs ou Slides ne permet pas de poser et qui reste à faire à la main dans les
+templates du dossier Drive `ETIC Docs APP/Templates`, s'il ne l'est pas déjà :
+
+- **PC (Slides), diapositives 16 et 17** : poser le texte alternatif `option` sur les groupes
+  `pc27_option` et `pc16_option` (l'API refuse le texte alternatif d'un groupe).
+- **Photos de « Vos contacts »** : remplacer la photo de démonstration (deux photos du président
+  empilées dans la PC).
+- **Styles nommés des templates Docs** : sur un paragraphe de corps, Format › Styles de paragraphe
+  › Texte normal › « Mettre à jour Texte normal pour qu'il corresponde » ; de même pour Titre 1 sur
+  un titre d'article.
+- **« / N » au pied des Docs** : « Page n » est posé ; ajouter « / » puis Insertion › Numéros de
+  page › Nombre de pages (le RM, le RM AV (BC), le RM RU et le CC AV ont déjà leur champ).
+- **CE RU** : la bande « ANNEXES » a été perdue ; elle est remplacée par un titre « ANNEXES » centré.
+  La recopier depuis le BC RU, qui est identique.
+- **CE AV et BC AV** : liseré blanc d'environ 8 pt au-dessus de la vague « ANNEXES » (Options de
+  l'image › Position, décalage −9 à −19 pt) ; bande d'en-tête du RM AV (BC) plus courte que les
+  autres.
+- **Copies brutes à archiver** dans le dossier : « PVF - Procès verbal de fin d'étude », « RM -
+  Récapitulatif de mission », « PC - Proposition commerciale », « CE - Convention d'étude »
+  (vérifier d'abord qu'aucun type n'y est rattaché).

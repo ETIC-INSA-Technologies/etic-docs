@@ -15,8 +15,9 @@ Séquence de `enregistrer` — la confirmation, puis celle des autres fenêtres
 
 1. la confirmation — l'avertissement bref « le JSON d'étude sera modifié » a été lu — sinon
    `422`, avant toute lecture ;
-2. le type : générable pour l'étude, et sa nature fait corriger les listes envoyées — sinon
-   `422` sur la liste refusée —, puis le document d'origine d'un avenant (le BC d'un BC
+2. le type : générable pour l'étude, et les listes envoyées sont de celles que l'aperçu
+   demande — celles de sa nature, aucune sur une étude sans phase si elle corrige les phases —,
+   sinon `422` sur la liste refusée ; puis le document d'origine d'un avenant (le BC d'un BC
    rectificatif). Rien n'est encore lu dans HubSpot ;
 3. la **resynchronisation** (MET-10), au nom de la correction : elle tolère un phasage
    incohérent seul, puisque c'est elle qui le répare (`ACTION_CORRECTION`) ;
@@ -88,6 +89,9 @@ from app.services.generation.sorties import apercu_out
 #: `details.errors[0].type` d'une liste que la nature du type ne fait pas corriger.
 TYPE_LISTE_NON_CORRIGEE: Final[str] = "liste_non_corrigee"
 
+#: Refus d'une correction sur une étude sans phase : la correction ne crée pas de phase.
+MESSAGE_SANS_PHASE: Final[str] = "Cette étude n'a aucune phase : il n'y a rien à corriger."
+
 
 @dataclass(frozen=True, slots=True)
 class Enregistrement:
@@ -98,29 +102,38 @@ class Enregistrement:
 
 
 def _exiger_listes(
+    db: Session,
+    etude: Etude,
     type_document: TypeDocument,
     *,
     phases: Sequence[PhaseCorrigeeIn] | None,
     livrables: Sequence[LivrableCorrigeIn] | None,
     elements_client: Sequence[ElementClientCorrigeIn] | None,
 ) -> None:
-    """La nature du type fait corriger chaque liste envoyée, et une liste au moins est
-    envoyée — sinon `422` sur la liste refusée."""
+    """Chaque liste envoyée est une de celles que l'aperçu demande (`demandes.listes_demandees`,
+    sur le JSON en base, comme l'onglet « Contenu »), et une liste au moins est envoyée — sinon
+    `422` sur la liste refusée. Synchrone : lit la base, seulement si la nature corrige les
+    phases."""
     corrigees = natures.listes_corrigees(type_document.nature)
+    a_des_phases = natures.LISTE_PHASES not in corrigees or _a_des_phases_en_base(db, etude)
+    demandees = demandes.listes_demandees(type_document, a_des_phases=a_des_phases)
     envoyees = (
         (natures.LISTE_PHASES, phases),
         (natures.LISTE_LIVRABLES, livrables),
         (natures.LISTE_ELEMENTS_CLIENT, elements_client),
     )
     for liste, valeur in envoyees:
-        if valeur is not None and liste not in corrigees:
-            libelle = libelles.libelle(libelles.CHAMPS_PHASAGE, liste)
-            raise champ_refuse(
-                liste,
-                f"La génération d'un document « {type_document.code} » ne corrige pas les "
-                f"{libelle}.",
-                type_=TYPE_LISTE_NON_CORRIGEE,
+        if valeur is None or liste in demandees:
+            continue
+        if liste in corrigees:
+            # La nature la corrige, mais l'étude n'a pas de phase : la fenêtre n'en crée pas.
+            message = MESSAGE_SANS_PHASE
+        else:
+            message = (
+                f"La génération d'un document « {type_document.code_affiche} » ne corrige pas "
+                f"les {libelles.libelle(libelles.CHAMPS_PHASAGE, liste)}."
             )
+        raise champ_refuse(liste, message, type_=TYPE_LISTE_NON_CORRIGEE)
     _exiger_une_liste(phases, livrables, elements_client)
 
 
@@ -258,10 +271,16 @@ def _contenu_corrigeable(etude: Etude, modele: EtudeJsonV6) -> bool:
     return analyse_phasage.attend_un_phasage(etude) and bool(modele.phases)
 
 
+def _a_des_phases_en_base(db: Session, etude: Etude) -> bool:
+    """Vrai si le JSON d'étude en base a des phases ; faux sans JSON. Lu sur le payload brut :
+    le modèle se valide à l'écriture."""
+    ligne = etudes_json.chercher(db, etude.id)
+    return ligne is not None and bool((ligne.payload or {}).get("phases"))
+
+
 def _corrigeable_en_base(db: Session, etude: Etude) -> bool:
     """`_contenu_corrigeable` sur le JSON d'étude en base ; faux sans JSON."""
-    ligne = etudes_json.chercher(db, etude.id)
-    return ligne is not None and _contenu_corrigeable(etude, etudes_json.modele_valide(ligne))
+    return analyse_phasage.attend_un_phasage(etude) and _a_des_phases_en_base(db, etude)
 
 
 def corrections_contenu(etude: Etude, modele: EtudeJsonV6) -> CorrectionsContenuOut | None:
@@ -303,11 +322,7 @@ async def enregistrer_contenu(
     _exiger_une_liste(corrections.phases, corrections.livrables, corrections.elements_client)
     # Sur le JSON en base, avant HubSpot : les phases ne viennent pas de la resynchronisation.
     if not await run_in_threadpool(_corrigeable_en_base, db, etude):
-        raise champ_refuse(
-            "phases",
-            "Cette étude n'a aucune phase : il n'y a rien à corriger.",
-            type_=TYPE_LISTE_NON_CORRIGEE,
-        )
+        raise champ_refuse("phases", MESSAGE_SANS_PHASE, type_=TYPE_LISTE_NON_CORRIGEE)
     hubspot = HubSpotClient()
     await synchronisation_action.resynchroniser_avant(
         db,
@@ -355,18 +370,24 @@ async def enregistrer(
     client.
 
     Refus, tous avant l'écriture, dans cet ordre : `422` sur `confirmation` ; `404` étude ou
-    type ; `400` type archivé ; `409` type sans template ; `422` sur une liste que la nature du
-    type ne corrige pas ; ceux du document d'origine (`avenants.verifier_parent`) ; `502` /
-    `409` de MET-10 ; `422` sur `phases` si leur nombre a changé (`nombre_de_phases`) ; `409
+    type ; `400` type archivé ; `409` type sans template ; `422` sur une liste que l'aperçu ne
+    demande pas (`_exiger_listes`) ; ceux du document d'origine (`avenants.verifier_parent`) ;
+    `502` / `409` de MET-10 ; `422` sur `phases` si leur nombre a changé (`nombre_de_phases`) ; `409
     correction_incoherente` si, à plusieurs intervenants, la répartition en omet un de la
     transaction relue ; `json_schema_invalid` (422) pour un livrable
     à l'identifiant inconnu ou une valeur que le JSON refuse.
     """
     _exiger_confirmation(confirmation)
 
-    async def exiger_listes(_etude: Etude, type_document: TypeDocument) -> None:
-        _exiger_listes(
-            type_document, phases=phases, livrables=livrables, elements_client=elements_client
+    async def exiger_listes(etude: Etude, type_document: TypeDocument) -> None:
+        await run_in_threadpool(
+            _exiger_listes,
+            db,
+            etude,
+            type_document,
+            phases=phases,
+            livrables=livrables,
+            elements_client=elements_client,
         )
 
     ecrites: list[etudes_json.Correction] = []

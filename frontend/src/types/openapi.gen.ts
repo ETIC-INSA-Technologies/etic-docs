@@ -2042,8 +2042,9 @@ export interface paths {
          *     pas. Une correction qui rétablit la concordance le lève.
          *
          *     Refus, tous avant l'écriture, dans cet ordre : `422` sur `confirmation` ; `404`, `400`,
-         *     `409` du type comme à la génération ; `422` sur une liste que la nature du type ne corrige
-         *     pas (`liste_non_corrigee`) ; ceux du document d'origine d'un avenant
+         *     `409` du type comme à la génération ; `422` sur une liste que l'aperçu ne demande pas
+         *     (`liste_non_corrigee` : hors de la nature du type, ou étude sans phase) ; ceux du document
+         *     d'origine d'un avenant
          *     (`document_parent_id`, le BC d'un BC rectificatif) comme à la génération — type et document
          *     d'origine sont contrôlés avant HubSpot ; `502` / `409
          *     etude_incoherente` (MET-10 — un phasage incohérent seul n'en est pas : c'est la correction
@@ -2322,10 +2323,10 @@ export interface paths {
          *     indisponible) : c'est la contrepartie de l'usage unique tenu par la base. L'utilisateur en
          *     redemande un depuis la carte.
          *
-         *     **Les droits du membre sont relus au dépôt** (audit sécurité du 2026-10-21, m1) : le lien
-         *     a été émis pour un `write`, mais un droit retiré, ou un compte passé `disabled` ou
-         *     `alumni`, dans ETIC Members entre l'émission et le dépôt doit refuser le dépôt — comme la
-         *     carte le refuse au plus tard 30 s après le retrait (cache des droits). La relecture suit
+         *     **Les droits du membre sont relus au dépôt** : le lien a été émis pour un `write`, mais un
+         *     droit retiré, ou un compte passé `disabled` ou `alumni`, dans ETIC Members entre l'émission
+         *     et le dépôt doit refuser le dépôt — comme la carte le refuse au plus tard 30 s après le
+         *     retrait (cache des droits). La relecture suit
          *     la consommation : un lien refusé pour droit retiré ne reste pas utilisable, et un refus
          *     pour panne d'ETIC Members (`502`) se règle en redemandant un lien.
          *

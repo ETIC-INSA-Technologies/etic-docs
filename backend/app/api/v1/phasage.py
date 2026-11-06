@@ -90,10 +90,10 @@ async def deposer_depuis_lien(
     indisponible) : c'est la contrepartie de l'usage unique tenu par la base. L'utilisateur en
     redemande un depuis la carte.
 
-    **Les droits du membre sont relus au dépôt** (audit sécurité du 2026-10-21, m1) : le lien
-    a été émis pour un `write`, mais un droit retiré, ou un compte passé `disabled` ou
-    `alumni`, dans ETIC Members entre l'émission et le dépôt doit refuser le dépôt — comme la
-    carte le refuse au plus tard 30 s après le retrait (cache des droits). La relecture suit
+    **Les droits du membre sont relus au dépôt** : le lien a été émis pour un `write`, mais un
+    droit retiré, ou un compte passé `disabled` ou `alumni`, dans ETIC Members entre l'émission
+    et le dépôt doit refuser le dépôt — comme la carte le refuse au plus tard 30 s après le
+    retrait (cache des droits). La relecture suit
     la consommation : un lien refusé pour droit retiré ne reste pas utilisable, et un refus
     pour panne d'ETIC Members (`502`) se règle en redemandant un lien.
 

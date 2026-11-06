@@ -121,9 +121,17 @@ SEUIL_FRAICHEUR_SECONDES: Final[float] = 24 * 3600.0
 # --- Lecture ----------------------------------------------------------------------------
 
 
-def chercher(db: Session, etude_id: int) -> EtudeJson | None:
-    """Ligne `etudes_json` d'une étude, ou `None` — ne lève pas."""
-    return db.execute(select(EtudeJson).where(EtudeJson.etude_id == etude_id)).scalar_one_or_none()
+def chercher(db: Session, etude_id: int, *, verrou: bool = False) -> EtudeJson | None:
+    """Ligne `etudes_json` d'une étude, ou `None` — ne lève pas.
+
+    `verrou` : relue en base (pas depuis la session) et verrouillée (`FOR UPDATE` sur
+    PostgreSQL) jusqu'à la fin de la transaction, pour un appelant qui réécrit le payload à
+    partir de celui qu'il lit.
+    """
+    requete = select(EtudeJson).where(EtudeJson.etude_id == etude_id)
+    if verrou:
+        requete = requete.with_for_update().execution_options(populate_existing=True)
+    return db.execute(requete).scalar_one_or_none()
 
 
 def obtenir(db: Session, etude_id: int) -> EtudeJson:
@@ -1070,9 +1078,13 @@ def _ecrire_resynchronisation(
     """
     proprietes = etudes.proprietes_transaction(objet)
     referentiel = lire_referentiel(db, etude.id)
+    # Le payload est réécrit à partir de celui-ci : relu sous verrou, sans quoi une édition
+    # validée pendant la lecture de HubSpot serait écrasée. Verrouillé avant que l'étude ne
+    # change : l'édition et la correction ne verrouillent que le JSON, et la génération ne
+    # verrouille l'étude (numérotation) qu'après sa resynchronisation — même ordre partout.
+    ligne_actuelle = chercher(db, etude.id, verrou=True)
     # Sans écart, le nom se dérive : seul le libellé peut avoir changé, et HubSpot en fait foi.
     etude.titre = etudes.identifiant_transaction(objet).titre
-    ligne_actuelle = chercher(db, etude.id)
     payload = dict(ligne_actuelle.payload) if ligne_actuelle is not None else {}
     payload.update(coherence_json.blocs_hubspot(proprietes, contacts, payload=payload))
     payload["lignes"] = lignes_hubspot.reflet(lignes)
@@ -1398,11 +1410,9 @@ def _ecrire_correction(
     request: Any,
 ) -> Correction:
     """Écriture d'une correction : payload, incohérences créées ou levées, audit. Synchrone."""
-    ligne = chercher(db, etude.id)
-    if ligne is not None:
-        # Une autre voie a pu écrire depuis la resynchronisation : la correction s'applique à
-        # la ligne actuelle, relue sous verrou jusqu'à la fin de la transaction.
-        db.refresh(ligne, with_for_update=True)
+    # Une autre voie a pu écrire depuis la resynchronisation : la correction s'applique à la
+    # ligne actuelle, relue sous verrou jusqu'à la fin de la transaction.
+    ligne = chercher(db, etude.id, verrou=True)
     precedent = None if ligne is None else ligne.payload
     charge = payload_avec_correction(
         ligne, phases=phases, livrables=livrables, elements_client=elements_client

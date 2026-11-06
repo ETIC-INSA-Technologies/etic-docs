@@ -32,6 +32,14 @@ parce qu'ils peuvent changer sans nous prévenir.
   backoff exponentiel avec jitter, respect de `Retry-After`. On retente sur **timeout, erreur
   réseau, 429 et 5xx** ; **jamais** sur un 4xx métier — retenter un 403 ne le transforme pas en 200,
   cela ne fait qu'aggraver un éventuel rate limit.
+- **Budget d'un appel interactif** : un appel qui bloque une requête de l'admin ou de la carte
+  (HubSpot, annuaire, LiveConsent, Slack) a un budget de **8 s**
+  (`BUDGET_APPEL_INTERACTIF_SECONDES`) : aucune tentative n'est lancée si l'attente qui la précède
+  dépasse le budget, et chaque tentative a pour délai le plus court d'`EXTERNAL_TIMEOUT_SECONDS`
+  et du budget restant (1 s au moins). Ce délai borne chaque attente du transport (connexion,
+  envoi, lecture), pas leur somme : un serveur très lent peut encore déborder un peu, jamais d'un
+  délai externe entier. Un délai imposé par l'appel (transfert d'un PDF) n'est pas réduit.
+  Au-delà, un `502` lisible plutôt qu'une requête que la carte abandonne à 15 s.
 - **Dégradation lisible** (NFR-06) : toute défaillance externe devient une `IntegrationError`
   portant le nom du service, traduite au bord en `AppError("external_service_unavailable", 502)`.
   L'admin et la carte affichent un état dégradé explicite ; **aucune écriture partielle** n'est
@@ -305,8 +313,8 @@ seule.**
   — comparer les noms internes ne reconnaîtrait aucun contact. La base stocke des clés de rôle
   métier, jamais de libellé ; la traduction se fait dans un module unique (`DATABASE.md` §2).
 - **Transport** : pool HTTP partagé, jeton d'app privée porté par chaque appel et jamais par le
-  pool. Chaque appel est borné par le budget de rejeu de 8 s des appels interactifs : ces lectures
-  bloquent une requête de la carte, qui abandonne à 15 s.
+  pool. Chaque appel, délai de chaque tentative compris, est borné par le budget de 8 s des
+  appels interactifs (§0) : ces lectures bloquent une requête de la carte, qui abandonne à 15 s.
 - **Rate limits** : HubSpot renvoie `429` avec `Retry-After` ; la politique commune (§0) s'applique.
   Les seuils dépendent de l'abonnement et ne sont **pas recopiés ici** pour ne pas vieillir dans le
   document — se reporter à la documentation HubSpot en vigueur.
@@ -608,7 +616,7 @@ X-Application-Code / X-Application-Secret — et rien d'autre
 
 Un seul module parle à l'annuaire (`integrations/annuaire.py`, `ARCHITECTURE.md` §6), avec le
 pool HTTP partagé d'`integrations/base.py` (le SSO a le sien, §2.2), les deux en-têtes
-d'application portés par chaque appel, et le budget de rejeu de 8 s — le rapprochement de compte
+d'application portés par chaque appel, et le budget de 8 s (§0) — le rapprochement de compte
 bloque une requête de la carte. Il porte aussi la seule écriture, l'inscription de `hubspot_id`
 au liage (`PATCH /me`, ci-dessous), appelée avec le jeton du membre que lui passe
 `AuthEtic.au_nom_du_membre`.
@@ -1025,7 +1033,8 @@ secret_key}` → `{authorization_token, expires_at}` (ISO 8601). Chaque appel po
 | `telecharger_certificat` (hors interface neutre) | `GET /request/certificates`, mêmes en-têtes, `language=fr` → certificat de preuve, extrait de même | oui |
 
 Délai des appels qui transportent un PDF (création, archives) : 30 s ; les autres gardent
-`EXTERNAL_TIMEOUT_SECONDS`. Tous sont bornés par le budget de rejeu des appels interactifs.
+`EXTERNAL_TIMEOUT_SECONDS`. Tous sont bornés par le budget des appels interactifs (§0), qui ne
+réduit pas le délai de 30 s d'un transport de PDF.
 
 ### 4.4 Correspondance des statuts
 

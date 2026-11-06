@@ -28,11 +28,35 @@ BC_AV, BC_RE, BC_RU = _type("BCAV"), _type("BCRE"), _type("BCRU")
 CE_AV, CE_RU = _type("CEAV"), _type("CERU")
 
 
+def _document(statut: str) -> SimpleNamespace:
+    return SimpleNamespace(statut=statut, origine=ORIGINE_DOCUMENT_GENERE)
+
+
 def _signe() -> SimpleNamespace:
-    return SimpleNamespace(
-        statut=statuts_document.STATUT_SIGNE,
-        origine=ORIGINE_DOCUMENT_GENERE,
-        nom_fichier="39851 - BC - Bon de commande",
+    return _document(statuts_document.STATUT_SIGNE)
+
+
+def test_gen06_le_remplacement_d_un_brouillon_ne_redit_pas_le_document() -> None:
+    """Le brouillon remplacé est montré à côté du message, titre et fichier compris."""
+    regeneration = preparation._regeneration(  # type: ignore[arg-type]
+        _document(statuts_document.STATUT_BROUILLON)
+    )
+
+    assert regeneration is not None
+    assert not regeneration.confirmation_requise
+    assert regeneration.message == "Le brouillon existant sera mis à la corbeille du Drive."
+
+
+def test_gen06_la_confirmation_ne_redit_pas_le_nom_du_fichier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(avenants, "types_possibles", lambda _document: [])
+
+    regeneration = preparation._regeneration(_signe())  # type: ignore[arg-type]
+
+    assert regeneration is not None
+    assert regeneration.message == (
+        "Ce document a déjà été signé. Il sera conservé, et un nouveau document sera créé."
     )
 
 

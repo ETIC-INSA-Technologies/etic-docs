@@ -246,6 +246,16 @@ def intervenants_a_repartir(modele: EtudeJsonV6) -> tuple[str, ...]:
     return tuple(connus)
 
 
+def listes_demandees(type_document: TypeDocument, *, a_des_phases: bool) -> tuple[str, ...]:
+    """Les listes que la génération du type fait corriger (`corrections`) — et les seules que
+    sa correction accepte : celles de sa nature, aucune si elle corrige les phases d'une étude
+    qui n'en a pas."""
+    listes = natures.listes_corrigees(type_document.nature)
+    if natures.LISTE_PHASES in listes and not a_des_phases:
+        return ()
+    return listes
+
+
 def corrections(type_document: TypeDocument, *, modele: EtudeJsonV6) -> tuple[Demande, ...]:
     """Les listes que la génération du type fait corriger, d'après sa **nature** (GEN-17) —
     pré-remplies du JSON d'étude. Rien pour un type libre.
@@ -255,11 +265,8 @@ def corrections(type_document: TypeDocument, *, modele: EtudeJsonV6) -> tuple[De
     ne crée pas de phase. Les livrables d'un PVF, eux, se demandent toujours : la mission a pu
     en ajouter.
     """
-    listes = natures.listes_corrigees(type_document.nature)
-    if natures.LISTE_PHASES in listes and not modele.phases:
-        return ()
     demandes: list[Demande] = []
-    for liste in listes:
+    for liste in listes_demandees(type_document, a_des_phases=bool(modele.phases)):
         if liste == natures.LISTE_PHASES:
             demandes.append(
                 DemandePhases(

@@ -759,7 +759,7 @@ def refuser_livrable_deja_documente(
 def _message_livrable_documente(livrable: ContexteLivrable, type_document: TypeDocument) -> str:
     return (
         f"Le livrable L{livrable.numero} « {livrable.livrable.nom} » a déjà son document "
-        f"« {type_document.code} » : choisissez un autre livrable."
+        f"« {type_document.code_affiche} » : choisissez un autre livrable."
     )
 
 
@@ -1032,7 +1032,7 @@ def verifier_intervenant(
             return None
         raise champ_refuse(
             "hubspot_contact_id",
-            f"Un document de type « {type_document.code} » ne désigne pas d'intervenant.",
+            f"Un document de type « {type_document.code_affiche} » ne désigne pas d'intervenant.",
             type_="intervenant_non_attendu",
             type_code=type_document.code,
             famille=type_document.famille,
@@ -1042,7 +1042,7 @@ def verifier_intervenant(
     if fourni is None:
         raise champ_refuse(
             "hubspot_contact_id",
-            f"Un document de type « {type_document.code} » doit désigner un intervenant "
+            f"Un document de type « {type_document.code_affiche} » doit désigner un intervenant "
             "de l'étude.",
             type_="intervenant_obligatoire",
             type_code=type_document.code,
@@ -1131,7 +1131,7 @@ def verifier_livrable(
             return None
         raise champ_refuse(
             "livrable_id",
-            f"Un document de type « {type_document.code} » ne désigne pas de livrable.",
+            f"Un document de type « {type_document.code_affiche} » ne désigne pas de livrable.",
             type_="livrable_non_attendu",
             type_code=type_document.code,
             cible=type_document.cible,
@@ -1139,7 +1139,8 @@ def verifier_livrable(
     if fourni is None:
         raise champ_refuse(
             "livrable_id",
-            f"Un document de type « {type_document.code} » doit désigner un livrable de l'étude.",
+            f"Un document de type « {type_document.code_affiche} » doit désigner un livrable de "
+            "l'étude.",
             type_="livrable_obligatoire",
             type_code=type_document.code,
         )

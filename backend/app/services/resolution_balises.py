@@ -112,7 +112,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Final, Protocol
 
-from app.core import libelles, references
+from app.core import libelles, natures, references
 from app.core.constants import (
     DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
     DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
@@ -1712,7 +1712,7 @@ CHAMPS: Final[dict[str, _Champ]] = {
     "intervenant.nb_jeh": _Champ(
         "Intervenant — nombre de JEH",
         ORIGINE_DONNEE_PHASAGE,
-        _intervenant(lambda personne: personne.nb_jeh or None),
+        _intervenant(lambda personne: personne.nb_jeh or _INTERVENANT_SANS_JEH),
     ),
     "intervenant.taux_retribution": _Champ(
         "Intervenant — taux de rétribution",
@@ -2099,6 +2099,17 @@ def _nom_complet_intervenant(personne: _IntervenantEtude) -> str | None:
     return sans_vide(proprietes.get("firstname"), proprietes.get("lastname"))
 
 
+#: Un intervenant de l'étude sans JEH sur aucune phase : un contrat n'imprime pas « 0 JEH », la
+#: génération est refusée, mais pour cette raison-là plutôt qu'avec la phrase générique de
+#: l'analyse — sans nommer la personne (NFR-05) : le message peut être journalisé.
+_INTERVENANT_SANS_JEH: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_PHASAGE,
+    "Un intervenant de l'étude n'a de JEH sur aucune phase : rattachez-le à une phase (sans "
+    "phase, déposez d'abord le document qui les décrit) ou retirez-le des intervenants, puis "
+    "relancez la génération.",
+)
+
+
 def _champs_intervenant_etude() -> dict[str, _Champ]:
     """Champs d'un intervenant de l'étude : les noms de ceux de l'intervenant désigné
     (`intervenant.prenom`…), là où les deux se recouvrent."""
@@ -2116,7 +2127,7 @@ def _champs_intervenant_etude() -> dict[str, _Champ]:
     champs["nb_jeh"] = _Champ(
         "Intervenant de l'étude — nombre de JEH",
         ORIGINE_DONNEE_PHASAGE,
-        lambda personne: personne.nb_jeh or None,
+        lambda personne: personne.nb_jeh or _INTERVENANT_SANS_JEH,
     )
     # Pas de taux de rétribution : la liste se lit sur tout type, une PC ou une CE comprises,
     # et un document client n'affiche jamais la part du JEH qui revient à l'intervenant
@@ -2881,19 +2892,23 @@ _PROVENANCE_PAR_RACINE: Final[dict[str, str]] = {
 }
 
 
+def _racine(chemin: str) -> str:
+    """Racine d'un chemin de source : ce qui précède son premier `.` ou `[`."""
+    return re.split(r"[.\[]", chemin.strip(), maxsplit=1)[0]
+
+
 def provenance(source: str) -> str | None:
     """Provenance d'une source — catalogue ou propriété du portail —, `None` si elle n'en a pas."""
     designee = propriete_designee(source)
     if designee is not None:
         return designee.provenance
-    racine = re.split(r"[.\[]", source.strip(), maxsplit=1)[0]
-    return _PROVENANCE_PAR_RACINE.get(racine)
+    return _PROVENANCE_PAR_RACINE.get(_racine(source))
 
 
 def _verifier_les_provenances() -> None:
     """Garde-fou d'import : chaque racine du catalogue a une provenance, aucune ne commence par
     le préfixe des propriétés du portail."""
-    racines = {re.split(r"[.\[]", chemin, maxsplit=1)[0] for chemin in [*CHAMPS, *COLLECTIONS]}
+    racines = {_racine(chemin) for chemin in [*CHAMPS, *COLLECTIONS]}
     sans = sorted(racines - set(_PROVENANCE_PAR_RACINE))
     if sans or any(chemin.startswith(PREFIXE_HUBSPOT) for chemin in [*CHAMPS, *COLLECTIONS]):
         raise RuntimeError(  # pragma: no cover - garde-fou d'import
@@ -3212,6 +3227,38 @@ def formats_admis(source: str) -> tuple[str, ...]:
 # --------------------------------------------------------------------------------------
 
 
+#: Listes de l'analyse qui se corrigent aussi sans nouvelle analyse.
+_LISTES_CORRIGEABLES: Final = frozenset(
+    {natures.LISTE_PHASES, natures.LISTE_LIVRABLES, natures.LISTE_ELEMENTS_CLIENT}
+)
+
+
+#: Champs d'une phase que la correction ignore : son prix.
+_PRIX_DE_PHASE: Final = frozenset({"prix_jeh", "prix_phase", "prix_jeh_budget"})
+
+
+def _se_corrige_sans_analyse(source: str) -> bool:
+    """Vrai pour ce que la correction modifie dans les listes — le livrable désigné d'un PVFR
+    (MET-20) compris —, sauf la liste des phases entière (la correction ne crée pas de phase)
+    et le prix d'une phase (elle l'ignore)."""
+    chemin = source.strip()
+    if chemin == natures.LISTE_PHASES or chemin.rsplit(".", 1)[-1] in _PRIX_DE_PHASE:
+        return False
+    return _racine(chemin) in _LISTES_CORRIGEABLES or source_livrable(chemin)
+
+
+def _action(origine: str, source: str | None) -> str:
+    """Où corriger une donnée manquante : la phrase de sa provenance, sauf pour ce qui se
+    corrige aussi sans nouvelle analyse (`_se_corrige_sans_analyse`)."""
+    if (
+        origine == ORIGINE_DONNEE_PHASAGE
+        and source is not None
+        and _se_corrige_sans_analyse(source)
+    ):
+        return libelles.ACTION_LISTE_CORRIGEABLE
+    return libelles.ACTIONS_ORIGINE_DONNEE[origine]
+
+
 def _manquante(
     cle: str, source: str | None, libelle_donnee: str, origine: str, message: str | None = None
 ) -> DonneeManquante:
@@ -3220,7 +3267,7 @@ def _manquante(
         source=source,
         libelle=libelle_donnee,
         origine=origine,
-        message=message or libelles.ACTIONS_ORIGINE_DONNEE[origine],
+        message=message or _action(origine, source),
     )
 
 

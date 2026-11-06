@@ -77,11 +77,15 @@ SERVICE_SLACK: Final[str] = "slack"
 EN_TETE_CODE_APPLICATION: Final = "X-Application-Code"
 EN_TETE_SECRET_APPLICATION: Final = "X-Application-Secret"
 
-#: Durée totale accordée aux nouvelles tentatives d'un appel qui **bloque une requête
+#: Budget d'un appel, tentatives et attentes comprises, qui **bloque une requête
 #: utilisateur** (introspection, droits, annuaire, lectures HubSpot de la carte). Au-delà, un
 #: `502` lisible vaut mieux qu'une requête que le navigateur — ou la carte, qui abandonne au bout
 #: de 15 s — abandonnera de lui-même (`appeler_json`, paramètre `budget_secondes`).
 BUDGET_APPEL_INTERACTIF_SECONDES: Final = 8.0
+
+#: Délai plancher d'une tentative lancée en fin de budget : plus court, elle échouerait à coup
+#: sûr sans rien apprendre.
+_DELAI_TENTATIVE_MIN: Final = 1.0
 
 #: Nombre maximal d'entrées d'un `CacheCourt`. Une entrée expirée n'est retirée que relue ou
 #: chassée : sans plafond, les jetons d'utilisateurs partis s'accumuleraient pour la vie du
@@ -597,12 +601,16 @@ async def appeler_json(
     masquant la vraie cause et en gaspillant une seconde chance. Un tel appel échoue une fois,
     proprement, et c'est l'utilisateur qui relance le flux.
 
-    `budget_secondes` borne la durée **totale** des nouvelles tentatives, attentes comprises :
-    aucune tentative n'est lancée si l'attente qui la précède dépasserait le budget. C'est ce
-    qu'il faut à un appel qui bloque une requête utilisateur (introspection, droits) : sans
-    budget, un `429` porteur de `Retry-After: 60` immobilisait la requête une minute par
-    tentative, bien au-delà du délai après lequel le navigateur abandonne. Mieux vaut un `502`
-    lisible tout de suite.
+    `budget_secondes` borne l'appel, tentatives et attentes comprises : aucune tentative n'est
+    lancée si l'attente qui la précède dépasserait le budget, et, sauf `timeout` imposé par
+    l'appelant (un transfert de fichier), chaque tentative a pour délai le plus court du délai
+    externe et du budget restant. httpx applique ce délai à chaque attente du transport
+    (connexion, envoi, lecture), pas à leur somme : un serveur très lent déborde un peu, jamais
+    d'un délai externe entier. C'est ce qu'il faut à un appel qui bloque
+    une requête utilisateur (introspection, droits, lectures HubSpot) : sans budget, un `429`
+    porteur de `Retry-After: 60` immobilisait la requête une minute par tentative, et une
+    tentative lancée en fin de budget durait encore tout le délai externe, bien au-delà du délai
+    après lequel le navigateur ou la carte abandonne. Mieux vaut un `502` lisible tout de suite.
     """
     correlation_id = get_correlation_id()
     if correlation_id:
@@ -615,6 +623,14 @@ async def appeler_json(
     arret = stop_after_attempt(tentatives)
     if budget_secondes is not None:
         arret = arret | stop_before_delay(budget_secondes)
+    debut = time.monotonic()
+
+    def _delai_de_la_tentative() -> dict[str, Any]:
+        if budget_secondes is None or "timeout" in kw:
+            return kw
+        restant = budget_secondes - (time.monotonic() - debut)
+        return {**kw, "timeout": min(timeout_externe(), max(restant, _DELAI_TENTATIVE_MIN))}
+
     try:
         async for tentative in AsyncRetrying(
             stop=arret,
@@ -633,7 +649,12 @@ async def appeler_json(
         ):
             with tentative:
                 return await _appel_unique(
-                    client, methode, chemin, service=service, signaler_refus=signaler_refus, **kw
+                    client,
+                    methode,
+                    chemin,
+                    service=service,
+                    signaler_refus=signaler_refus,
+                    **_delai_de_la_tentative(),
                 )
     except _ErreurReessayable as exc:
         _journaliser(

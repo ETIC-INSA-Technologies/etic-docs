@@ -72,8 +72,8 @@ async def enregistrer(
         if not synthese_cc_demandee(etude.type_contrat, formes, balises):
             raise champ_refuse(
                 "type_document_id",
-                f"Le type « {type_document.code} » ne demande pas la synthèse d'une convention "
-                "cadre.",
+                f"Le type « {type_document.code_affiche} » ne demande pas la synthèse d'une "
+                "convention cadre.",
                 type_=TYPE_SYNTHESE_CC_NON_ATTENDUE,
             )
 

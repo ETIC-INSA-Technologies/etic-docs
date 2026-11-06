@@ -275,7 +275,7 @@ def verifier_type(db: Session, type_document_id: int, type_contrat: str) -> Type
         )
     if not types_document.est_generable(famille=type_document.famille):
         raise conflict(
-            f"Le type « {type_document.code} » ne se génère pas : importez le document "
+            f"Le type « {type_document.code_affiche} » ne se génère pas : importez le document "
             "déposé sur le Drive.",
             raison=RAISON_TYPE_NON_GENERABLE,
             type_document_id=type_document_id,
@@ -402,10 +402,9 @@ def _regeneration(document: Document | None) -> Regeneration | None:
             document=document,
             issue="remplacement",
             avenant=None,
-            message=(
-                f"Un brouillon de ce type existe déjà ({document.nom_fichier}) : il sera "
-                "remplacé, et son fichier mis à la corbeille du Drive."
-            ),
+            # Le brouillon remplacé est montré à côté, titre et fichier compris : le message ne
+            # les redit pas, mais se lit seul.
+            message="Le brouillon existant sera mis à la corbeille du Drive.",
         )
 
     # Suggestion tirée des liens du référentiel (§15.14) : les avenants et le rectificatif
@@ -422,9 +421,8 @@ def _regeneration(document: Document | None) -> Regeneration | None:
         avenant=suggerables[0] if suggerables else None,
         message=(
             "Ce document a déjà été "
-            f"{libelles.libelle(libelles.STATUTS_DOCUMENT, document.statut).lower()} "
-            f"({document.nom_fichier}). Il sera conservé, et un nouveau document sera créé."
-            + _suggestion(suggerables)
+            f"{libelles.libelle(libelles.STATUTS_DOCUMENT, document.statut).lower()}. "
+            "Il sera conservé, et un nouveau document sera créé." + _suggestion(suggerables)
         ),
     )
 

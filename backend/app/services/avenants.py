@@ -310,7 +310,7 @@ def verifier_parent(
             return None, hubspot_contact_id
         raise champ_refuse(
             "document_parent_id",
-            f"Un document de type « {type_document.code} » n'est pas un avenant : il ne se "
+            f"Un document de type « {type_document.code_affiche} » n'est pas un avenant : il ne se "
             "rattache à aucun document d'origine.",
             type_=RAISON_PARENT_NON_ATTENDU,
             type_code=type_document.code,
@@ -318,8 +318,8 @@ def verifier_parent(
     if document_parent_id is None:
         raise champ_refuse(
             "document_parent_id",
-            f"Un avenant de type « {type_document.code} » se rattache au document signé qu'il "
-            "complète : choisissez-le.",
+            f"Un avenant de type « {type_document.code_affiche} » se rattache au document signé "
+            "qu'il complète : choisissez-le.",
             type_=RAISON_PARENT_OBLIGATOIRE,
             type_code=type_document.code,
             types_parents=[parent.code for parent in type_document.types_parents],
@@ -341,8 +341,8 @@ def verifier_parent(
     if parent.type_document_id not in {lie.id for lie in type_document.types_parents}:
         raise champ_refuse(
             "document_parent_id",
-            f"Un avenant de type « {type_document.code} » ne complète pas un document de type "
-            f"« {parent.type_document.code} ».",
+            f"Un avenant de type « {type_document.code_affiche} » ne complète pas un document de "
+            f"type « {parent.type_document.code_affiche} ».",
             type_=RAISON_PARENT_TYPE_NON_LIE,
             document_parent_id=document_parent_id,
             type_code=type_document.code,

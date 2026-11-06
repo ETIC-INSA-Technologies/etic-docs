@@ -189,6 +189,70 @@ async def test_nfr07_retry_after_respecte(route, regler_rejeu) -> None:
     assert route.call_count == 2
 
 
+def _delais_lus(route: respx.Route) -> list[float]:
+    """Délai de lecture porté par chaque tentative interceptée."""
+    return [appel.request.extensions["timeout"]["read"] for appel in route.calls]
+
+
+async def test_nfr07_le_budget_borne_chaque_tentative(
+    route, regler_rejeu, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Une tentative lente n'excède pas le budget : la suivante n'a que ce qu'il en reste.
+
+    Sans cela, une tentative lancée sous budget durait encore tout `EXTERNAL_TIMEOUT_SECONDS`,
+    bien après l'abandon du navigateur ou de la carte.
+    """
+    monkeypatch.setenv("EXTERNAL_TIMEOUT_SECONDS", "30")
+    regler_rejeu(1)
+    lenteur = 0.3
+    delais: list[float] = []
+
+    def _repondre(requete: httpx.Request) -> httpx.Response:
+        delais.append(requete.extensions["timeout"]["read"])
+        if len(delais) == 1:
+            time.sleep(lenteur)
+            raise httpx.ReadTimeout("délai dépassé", request=requete)
+        return httpx.Response(200, json={"ok": True})
+
+    route.mock(side_effect=_repondre)
+
+    async with client_http(BASE_HUBSPOT) as http:
+        reponse = await appeler_json(http, "GET", CHEMIN, service=SERVICE, budget_secondes=2.0)
+
+    assert reponse == {"ok": True}
+    premier, second = delais
+    assert premier == pytest.approx(2.0, abs=0.1)
+    assert second <= 2.0 - lenteur
+
+
+async def test_nfr07_un_timeout_impose_par_l_appelant_echappe_au_budget(
+    route, regler_rejeu
+) -> None:
+    """Un transfert de fichier garde le délai qu'il impose, budget ou non."""
+    regler_rejeu(0)
+    route.mock(return_value=httpx.Response(200, json={"ok": True}))
+
+    async with client_http(BASE_HUBSPOT) as http:
+        await appeler_json(http, "GET", CHEMIN, service=SERVICE, budget_secondes=2.0, timeout=30.0)
+
+    assert _delais_lus(route) == [30.0]
+
+
+async def test_nfr07_une_lecture_hubspot_n_attend_pas_plus_que_le_budget(
+    respx_router: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La carte abandonne à 15 s : une lecture HubSpot ne vaut jamais plus que son budget."""
+    monkeypatch.setenv("EXTERNAL_TIMEOUT_SECONDS", "30")
+    get_settings.cache_clear()
+    route = respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/DEAL-1"
+    ).mock(return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}}))
+
+    await HubSpotClient().transaction("DEAL-1")
+
+    assert _delais_lus(route)[0] == pytest.approx(base.BUDGET_APPEL_INTERACTIF_SECONDES, abs=0.1)
+
+
 @pytest.mark.parametrize(
     ("statut", "code"),
     [

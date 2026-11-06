@@ -596,9 +596,6 @@ function DemandeConfirmation({
                 {`Générer plutôt un ${avenant.libelle.toLocaleLowerCase('fr-FR')} (${avenant.code_affiche})`}
               </Button>
             </Flex>
-            <Text variant="microcopy">
-              L’avenant s’ajoute au document existant sans le remplacer.
-            </Text>
           </Flex>
         ) : null}
         <Checkbox

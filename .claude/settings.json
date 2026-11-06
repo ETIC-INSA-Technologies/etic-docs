@@ -20,5 +20,9 @@
   "enabledPlugins": {
     "methode@claude-outils": true
   },
-  "deniedMcpServers": [{ "serverName": "claude.ai Canva" }, { "serverName": "claude.ai Webflow" }]
+  "deniedMcpServers": [
+    { "serverName": "claude.ai Canva" },
+    { "serverName": "claude.ai Webflow" },
+    { "serverName": "claude.ai TickTick" }
+  ]
 }

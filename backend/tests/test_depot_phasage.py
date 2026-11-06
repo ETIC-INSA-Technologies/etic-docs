@@ -340,7 +340,7 @@ def test_auth09_un_droit_retire_apres_l_emission_refuse_le_depot(
     db: Session,
     droits_carte,
 ):
-    """Audit sécurité m1 : les droits sont relus au dépôt, pas seulement à l'émission du lien.
+    """Les droits sont relus au dépôt, pas seulement à l'émission du lien.
 
     Rien n'est déposé ni analysé, et le lien est brûlé : redemandé depuis la carte, il sera
     refusé dès l'émission.

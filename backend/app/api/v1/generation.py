@@ -72,8 +72,9 @@ async def corriger_avant_generation(
     pas. Une correction qui rétablit la concordance le lève.
 
     Refus, tous avant l'écriture, dans cet ordre : `422` sur `confirmation` ; `404`, `400`,
-    `409` du type comme à la génération ; `422` sur une liste que la nature du type ne corrige
-    pas (`liste_non_corrigee`) ; ceux du document d'origine d'un avenant
+    `409` du type comme à la génération ; `422` sur une liste que l'aperçu ne demande pas
+    (`liste_non_corrigee` : hors de la nature du type, ou étude sans phase) ; ceux du document
+    d'origine d'un avenant
     (`document_parent_id`, le BC d'un BC rectificatif) comme à la génération — type et document
     d'origine sont contrôlés avant HubSpot ; `502` / `409
     etude_incoherente` (MET-10 — un phasage incohérent seul n'en est pas : c'est la correction

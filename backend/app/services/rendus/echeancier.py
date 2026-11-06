@@ -64,7 +64,7 @@ def phase_finale(phases: Sequence[_PhaseNumerotee]) -> int | None:
 
     Seule définition du livrable final : l'échéancier en tire la durée de chaque recette, la
     résolution des balises celle de `livrable.duree_recette` et la pièce de validation de
-    `livrable.piece_validation` (`PV/…/F`).
+    `livrable.piece_validation` (`…/PVF`).
     """
     return next((phase.numero for phase in reversed(phases) if not phase.optionnelle), None)
 

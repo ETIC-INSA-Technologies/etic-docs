@@ -179,7 +179,7 @@ export function EditeurCorrectionJson({
         {...editeur}
         intervenants={intervenants}
         repartitionStricte={false}
-        avertissement="Enregistrer modifie le JSON d’étude."
+        avertissement="La correction est enregistrée sur l’étude."
         libelleEnregistrer="Enregistrer la correction"
         onAnnuler={onFermer}
         onEnregistrer={(corps) => {

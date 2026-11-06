@@ -303,7 +303,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(DebitDepasseError)
     async def _handler_debit(_: Request, exc: DebitDepasseError) -> JSONResponse:
-        """Global de la carte depasse apres signature : meme 429 que le middleware (audit M1)."""
+        """Global de la carte depasse apres signature : meme 429 que le middleware."""
         return reponse_debit_depasse(exc.chemin, exc.attente)
 
     @app.exception_handler(IntegrationError)

@@ -89,7 +89,7 @@ def test_plafond_par_ip_puis_plafond_global(monkeypatch: pytest.MonkeyPatch) -> 
 
     assert limitation_debit._verifier("/test", "10.0.0.1") is None
     assert limitation_debit._verifier("/test", "10.0.0.1") is None
-    # Même IP : bloquée, et ce refus n'est pas décompté dans le global (audit M1)…
+    # Même IP : bloquée, et ce refus n'est pas décompté dans le global…
     assert limitation_debit._verifier("/test", "10.0.0.1") is not None
     assert limitation_debit._verifier("/test", "10.0.0.1") is not None
     # …une autre IP passe donc encore, jusqu'au plafond global.
@@ -99,6 +99,25 @@ def test_plafond_par_ip_puis_plafond_global(monkeypatch: pytest.MonkeyPatch) -> 
     # Fenêtre glissante : une minute plus tard, tout repart.
     horloge[0] += 61
     assert limitation_debit._verifier("/test", "10.0.0.1") is None
+
+
+def test_un_refus_du_global_n_use_pas_le_quota_de_l_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tout ou rien, comme ETIC Members : une IP qui insiste pendant que le global est plein
+    retrouve son quota entier quand il se libère."""
+    monkeypatch.setitem(REGLES_DEBIT, "/test", RegleDebit(par_ip=2, par_chemin=2))
+    horloge = [1000.0]
+    monkeypatch.setattr(limitation_debit.time, "monotonic", lambda: horloge[0])
+
+    assert limitation_debit._verifier("/test", "10.0.0.1") is None
+    assert limitation_debit._verifier("/test", "10.0.0.2") is None  # global plein
+    horloge[0] += 30
+    assert limitation_debit._verifier("/test", "10.0.0.3") is not None
+    assert limitation_debit._verifier("/test", "10.0.0.3") is not None
+
+    # Les deux premiers appels sortent de la fenêtre : 10.0.0.3 n'a rien usé de son quota.
+    horloge[0] += 31
+    assert limitation_debit._verifier("/test", "10.0.0.3") is None
+    assert limitation_debit._verifier("/test", "10.0.0.3") is None
 
 
 def test_une_ip_au_dela_de_son_plafond_de_connexion_ne_bloque_pas_les_autres(
@@ -122,7 +141,7 @@ def test_une_ip_au_dela_de_son_plafond_de_connexion_ne_bloque_pas_les_autres(
         assert autre.get(chemin, follow_redirects=False).status_code == 302
 
 
-# --- Carte : le global ne compte que les requêtes signées (audit M1) ------------------------
+# --- Carte : le global ne compte que les requêtes signées ------------------------------------
 
 
 @pytest.fixture

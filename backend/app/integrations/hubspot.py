@@ -559,10 +559,10 @@ class HubSpotClient:
     le jeton voyage avec chaque appel (`_entetes`), jamais dans le client partagé. Une instance
     ne détient donc rien à libérer : le pool est fermé au `lifespan` (`fermer_clients_partages`).
 
-    Chaque appel est borné par un **budget de rejeu** (`BUDGET_APPEL_INTERACTIF_SECONDES`, comme
-    ETIC Members) : ces lectures bloquent une requête de la carte, qui abandonne au bout de 15 s.
-    Sans budget, timeout et rejeux pouvaient dépasser 30 s, et le backend écrivait après que
-    l'utilisateur avait vu une erreur.
+    Chaque appel est borné par un **budget** (`BUDGET_APPEL_INTERACTIF_SECONDES`, comme ETIC
+    Members) : ces lectures bloquent une requête de la carte, qui abandonne au bout de 15 s.
+    Chaque tentative a pour délai le budget restant (`appeler_json`) : sans budget, délais et
+    rejeux dépasseraient 30 s, et le backend écrirait après que l'utilisateur a vu une erreur.
 
     **Une instance par action, qui garde ses lectures** : une transaction (`transaction`) et les
     associations d'une transaction (`_associations`) ne sont lues qu'une fois par instance. Une
@@ -612,10 +612,11 @@ class HubSpotClient:
         budget_secondes: float | None = BUDGET_APPEL_INTERACTIF_SECONDES,
         **kw: Any,
     ) -> Any:
-        """Appel HubSpot authentifié, borné par le budget de rejeu.
+        """Appel HubSpot authentifié, borné par le budget.
 
-        Le budget se surcharge par appel ; `None` ne borne plus les rejeux que par
-        `EXTERNAL_MAX_RETRIES`, pour un traitement de fond qu'aucun utilisateur n'attend.
+        Le budget se surcharge par appel ; `None` ne borne plus l'appel que par
+        `EXTERNAL_TIMEOUT_SECONDS` à chaque tentative et `EXTERNAL_MAX_RETRIES`, pour un
+        traitement de fond qu'aucun utilisateur n'attend.
         """
         return await appeler_json(
             self._client,

@@ -69,7 +69,7 @@ async def enregistrer(
         if not type_client_demande(rendus, balises):
             raise champ_refuse(
                 "type_document_id",
-                f"Le type « {type_document.code} » ne demande pas le type de client.",
+                f"Le type « {type_document.code_affiche} » ne demande pas le type de client.",
                 type_=TYPE_TYPE_CLIENT_NON_ATTENDU,
             )
 

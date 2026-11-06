@@ -1567,6 +1567,14 @@ def test_met04_un_type_de_reference_ne_se_supprime_pas(
     assert evenements_audit(db) == []
 
 
+def test_un_message_nomme_le_type_par_son_code_affiche(client, entetes_manage, types_reference):
+    """§15.29 : le membre lit « BC RE », jamais le code compact « BCRE »."""
+    reponse = client.delete(f"{RACINE}/{types_reference['BCRE'].id}", headers=entetes_manage)
+
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["message"].startswith("« BC RE » est un type de référence")
+
+
 def test_met04_un_type_de_reference_s_archive(client, entetes_manage, types_reference):
     reponse = client.patch(
         f"{RACINE}/{types_reference['NDA'].id}", headers=entetes_manage, json={"archive": True}

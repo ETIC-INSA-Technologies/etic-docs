@@ -281,7 +281,7 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
     with mesurer(request, "signature"):
         await verifier_requete_carte(request)
         # Le plafond global de la carte ne compte que les requêtes signées : un anonyme ne peut
-        # plus le saturer (`core/limitation_debit.py`, audit M1). Le plafond par IP est passé.
+        # pas le saturer (`core/limitation_debit.py`). Le plafond par IP est déjà passé.
         limitation_debit.decompter_global(request.scope.get("path", ""))
         identite = extraire_identite_hubspot(request)
 

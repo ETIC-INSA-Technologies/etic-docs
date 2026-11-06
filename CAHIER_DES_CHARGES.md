@@ -259,9 +259,7 @@ Les rôles des contacts d'une étude sont portés par les **libellés d'associat
 
 Précision : l'**accord de confidentialité (NDA)** est un document **entre ETIC et le client**, par lequel ETIC et tous ses membres s'engagent à respecter la confidentialité ; ce n'est pas un document intervenant.
 
-- **MET-04** — Les types de documents forment un **référentiel configurable** (§8.3), organisé en **familles** : `commercial`, `contractuel`, `intervenant`, `tresorerie`, `autre`. Le référentiel est **entièrement administré** : aucun type n'est créé d'office, et aucun traitement n'attend l'existence d'un type particulier — le type de contrat d'une étude (CE, CC, BC, §5.1.1) n'est pas un type de document (décision §15.13). *CA : une base neuve démarre sans type de document ; un type créé dans l'admin y est visible dans sa famille.*
-
-  **Amendement** (§15.13 révisée, §15.19 ; préalable à la génération composée §5.7) : la base démarre avec des **types de référence**, un par **nature** de document d'étude du cadre légal des Junior-Entreprises, avec leurs liens d'avenant de départ (§5.3). Il y a seize natures (§15.27). Les codes des documents qui en modifient un autre suivent une seule règle, `<origine><sorte>` sur quatre lettres, sans tiret, la sorte étant **AV** (avenant), **RE** (rectificatif) ou **RU** (rupture), et chaque libellé de départ est un nom entier (§15.29) :
+- **MET-04** — Les types de documents forment un **référentiel configurable** (§8.3), organisé en **familles** : `commercial`, `contractuel`, `intervenant`, `tresorerie`, `autre`. Le référentiel est **administré dans l'admin**, et le type de contrat d'une étude (CE, CC, BC, §5.1.1) n'est pas un type de document (décision §15.13). La base démarre avec des **types de référence** (amendement, §15.13 révisée, §15.19 ; préalable à la génération composée §5.7), un par **nature** de document d'étude du cadre légal des Junior-Entreprises, avec leurs liens d'avenant de départ (§5.3) ; l'admin y ajoute des **types libres**. Il y a seize natures (§15.27). Les codes des documents qui en modifient un autre suivent une seule règle, `<origine><sorte>` sur quatre lettres, sans tiret, la sorte étant **AV** (avenant), **RE** (rectificatif) ou **RU** (rupture), et chaque libellé de départ est un nom entier (§15.29) :
 
   | Nature | Libellé par défaut | Famille | Cible | Avenant de |
   |---|---|---|---|---|
@@ -270,19 +268,19 @@ Précision : l'**accord de confidentialité (NDA)** est un document **entre ETIC
   | CE | Convention d'étude | contractuel | — | — (reçoit des avenants) |
   | CC | Convention cadre | contractuel | — | — (reçoit des avenants) |
   | BC | Bon de commande | contractuel | — | — (reçoit des avenants) |
-  | CEAV (AVCE) | Avenant à la convention d'étude | contractuel | — | CE |
-  | CCAV (AVCC) | Avenant à la convention-cadre | contractuel | — | CC |
-  | BCAV (AVBC) | Avenant au bon de commande | contractuel | — | BC |
-  | CERU (CER) | Avenant de rupture de la convention d'étude | contractuel | — | CE |
-  | BCRE (BC-RECT) | Bon de commande rectificatif | contractuel | — | BC |
-  | BCRU (BC-RUPT) | Avenant de rupture du bon de commande | contractuel | — | BC |
+  | CEAV | Avenant à la convention d'étude | contractuel | — | CE |
+  | CCAV | Avenant à la convention-cadre | contractuel | — | CC |
+  | BCAV | Avenant au bon de commande | contractuel | — | BC |
+  | CERU | Avenant de rupture de la convention d'étude | contractuel | — | CE |
+  | BCRE | Bon de commande rectificatif | contractuel | — | BC |
+  | BCRU | Avenant de rupture du bon de commande | contractuel | — | BC |
   | PVFR | Procès-verbal de fin de recette | contractuel | livrable | — |
   | PVF | Procès-verbal de fin d'étude | contractuel | — | — |
   | RM | Récapitulatif de mission | intervenant | intervenant | — (reçoit des avenants) |
-  | RMAV (ARM) | Avenant au récapitulatif de mission | intervenant | intervenant | RM |
-  | RMRU (RMR) | Avenant de rupture du récapitulatif de mission | intervenant | intervenant | RM |
+  | RMAV | Avenant au récapitulatif de mission | intervenant | intervenant | RM |
+  | RMRU | Avenant de rupture du récapitulatif de mission | intervenant | intervenant | RM |
 
-  Entre parenthèses, l'ancien code (§15.29) ; une migration a renommé les types existants, et leur libellé s'il était encore celui de départ.
+  *CA : une base neuve démarre avec les seize types de référence, chacun dans sa famille ; un type créé dans l'admin y est visible dans sa famille.*
 
   Chaque avenant a sa nature propre, parce que chaque document d'origine a son propre template d'avenant. Une rupture est un avenant de son document d'origine. Un BC se modifie de deux façons (§15.27) : l'**avenant au bon de commande** (BCAV) ne modifie que certains articles, le **bon de commande rectificatif** (BCRE) réécrit tout le BC et le remplace — il porte donc les exigences du BC : acompte, correction des phases, des livrables et des éléments à fournir. Les avenants CEAV et BCAV, eux, ne demandent ni acompte ni correction. Chaque nature d'avenant se numérote à part parmi ceux de son document d'origine : BC AV1, BC AV2… d'un côté, BC RE1… de l'autre. La rupture n'a pas de numéro : il n'y en a qu'une par document d'origine (§15.29).
   - **Nature** : elle fixe le code, la **famille** et la **cible** du type. La cible est ce que le document désigne en plus de l'étude : rien, un intervenant (RM, RMAV ; MET-16) ou un livrable (PVFR ; MET-20). Ce code, cette famille et cette cible ne se modifient pas. Un type de référence s'archive, mais ne se supprime pas. Un type de référence manquant est recréé au démarrage.
@@ -567,7 +565,7 @@ Les rendus restent ouverts à tout type qui les emploie. Ce qui ne relève pas d
   - chaque **élément à fournir par le client** est rattaché à **au moins une phase** : celles pendant lesquelles il est nécessaire à l'avancement de l'étude (§15.23). Sa **date de livraison**, calculée à la résolution et jamais stockée, est le premier jour de la première de ces phases, dans l'ordre des phases : sa date de début. Avant la signature, quand cette date n'est pas connue, sa **semaine de livraison** est la semaine de début de cette phase.
 
   La cohérence avec HubSpot (PHA-04) ne porte que sur les phases facturées, ni offertes ni optionnelles. Une phase que le phasage ne dit ni offerte ni optionnelle est une phase facturée ordinaire : ce n'est pas un manque. Un livrable sans phase de rattachement, ou un élément à fournir par le client qui n'en a aucune, n'est pas non plus un manque, mais une **incohérence**, de même qu'un rattachement à une phase que l'étude n'a pas. Elle est signalée comme les autres (MET-17) : dans la fenêtre de correction et dans le JSON ; l'aperçu de l'analyse montre le rattachement absent. **Bloquante** (§15.23, « tous les contrôles internes sont bloquants ») : comme une incohérence de phasage, elle refuse **toute** génération, et non le seul document qui emploie le rattachement ; elle laisse ouvertes la fenêtre de correction, qui la répare, l'acompte et l'aperçu, qui annonce la génération impossible avec le motif (MET-10). Une étude sans phase n'a rien à quoi rattacher : rien n'y est signalé. *CA : un phasage qui marque une phase « offerte » et une autre « en option » donne, dans l'aperçu, une phase offerte comptée dans les JEH mais pas dans le prix, et une phase optionnelle hors des totaux ; un livrable sans phase, ou un élément client sans phase, est signalé comme incohérence, et la génération de tout document de l'étude est refusée en le nommant ; rattaché dans la fenêtre de correction, l'incohérence est levée et la génération possible ; corrigée dans la fenêtre, une phase change de style dans le document généré ; un élément client rattaché aux phases 2 et 3 a pour date de livraison la date de début de la phase 2, et pour semaine de livraison sa semaine de début.*
-- **GEN-17** — **Fenêtre de correction à la génération**. La fenêtre de génération propose de corriger les listes que fixe la nature du document (tableau ci-dessous). Elle est pré-remplie depuis le JSON :
+- **GEN-17** — **Fenêtre de correction à la génération**. La fenêtre de génération propose de corriger les listes que fixe la nature du document (tableau ci-dessous), et n'enregistre que celles qu'elle propose. Elle est pré-remplie depuis le JSON :
   - **phases** : titre, description, offerte, optionnelle, JEH, semaines, et la **répartition des JEH entre les intervenants** (l'éditeur des phases intègre la saisie de PHA-05, dans la fenêtre comme dans l'aperçu de l'analyse ; une répartition qui ne tombe plus juste est enregistrée par la fenêtre puis refuse la génération, et elle est refusée sur une analyse ; elle cite chaque intervenant, 0 JEH compris, et un intervenant à 0 JEH ne s'écrit pas dans le JSON d'une répartition juste, comme en PHA-06). Un nombre de JEH vidé ou à 0 (GEN-16) est refusé sans rien enregistrer, y compris sur une phase que le JSON portait déjà à 0 : la fenêtre en saisit les JEH, et la correction est écrite dans HubSpot (MET-19). Une phase se corrige à sa place : la fenêtre n'en ajoute ni n'en retire, et une étude sans phase n'a rien à corriger. L'aperçu d'une analyse, lui, en ajoute et en retire (PHA-06) ;
   - **livrables** : nom, format, fonctionnalités, utilisation, ressources, phase de rattachement. On peut aussi en ajouter, en retirer et les réordonner : les livrables d'un PVF peuvent avoir changé au fil de la mission ;
   - **éléments à fournir par le client** : nom, format, fonctionnalités, utilisation, ressources, et les phases pendant lesquelles chacun est nécessaire. On peut en ajouter, en retirer et les réordonner.
@@ -953,7 +951,7 @@ Le Lot 2 est accepté quand : (1) chaque exigence nouvelle ou amendée au Lot 2 
     - la **phrase de recette** manque pour une phase sans livrable, est au singulier pour un livrable et au pluriel pour plusieurs, en guillemets droits (§15.28) ;
     - la CE, pré-remplie de l'acompte choisi à la PC, générée avec un acompte modifié et un livrable renommé dans la fenêtre de correction, porte l'acompte et le solde en chiffres et en lettres (le solde rémunérant les JEH facturés), les deux durées de recette et les contacts ETIC. Le JSON est mis à jour ;
     - un livrable sans phase refuse toute génération, réparable dans la fenêtre de correction (§15.23) ;
-    - le PVF porte les livrables, le PVFR un seul (`3732/PVFR2`) ; le RM porte le numéro d'intervenant (rang de son premier RM) ;
+    - le PVF porte les livrables, le PVFR un seul (`3732/PVFR2`) ; le RM porte le numéro d'intervenant (rang de son premier RM) et le tableau des phases de l'intervenant, hors phase optionnelle, la phase offerte comprise : ses JEH et sa rétribution brute par phase, et leurs totaux, égaux à la somme des lignes (GEN-07) ;
     - un avenant (`3732/CE/AV1`, fichier `3732 - CE AV1 - …`), puis, sur l'étude d'un BC, un BC rectificatif (`3985/BC1/RE1`, cité à la place du BC) et un avenant ajouté ; une seule rupture, sans numéro (`3732/CE/RU`), la seconde étant refusée (§15.27, §15.29) ;
     - la civilité suit la personne et son absence refuse la génération (§15.21) ; un template en ancienne syntaxe est refusé avec la forme anglaise à écrire (§15.30) ;
     - chaque document se retouche dans Slides ou Docs (GEN-09 à GEN-19).
@@ -1063,15 +1061,14 @@ sans date ni historique (`git log` les tient), et garde son numéro. Aucune ques
 | CE | Convention d'étude — document contractuel, destinataire « Signataire » |
 | CC | Convention cadre — document contractuel, destinataire « Signataire » |
 | BC | Bon de commande — document contractuel, destinataire « Signataire » |
-| AV | Avenant à une convention d'étude ou à un bon de commande — document contractuel, destinataire « Signataire » ; ancien code, remplacé par CEAV, CCAV et BCAV (MET-04 amendée) |
-| CEAV, CCAV, BCAV | Avenant à la convention d'étude, à la convention-cadre, au bon de commande (anciennement AVCE, AVCC, AVBC, §15.29) — un template par document d'origine ; référence `3732/CE/AV1` |
-| BCRE | Bon de commande rectificatif (anciennement BC-RECT) — réécrit tout le bon de commande et le remplace ; avenant du BC, qui en porte les exigences (acompte, corrections) ; référence `3985/BC1/RE1` (§15.27, §15.29) |
-| CERU, BCRU, RMRU | Ruptures : avenant de rupture de la CE, du BC, du RM (anciennement CER, BC-RUPT, RMR) — avenants de leur document d'origine, une seule par document, sans numéro ; référence `3732/CE/RU` (§15.29) |
+| CEAV, CCAV, BCAV | Avenant à la convention d'étude, à la convention-cadre, au bon de commande (§15.29) — un template par document d'origine ; référence `3732/CE/AV1` |
+| BCRE | Bon de commande rectificatif — réécrit tout le bon de commande et le remplace ; avenant du BC, qui en porte les exigences (acompte, corrections) ; référence `3985/BC1/RE1` (§15.27, §15.29) |
+| CERU, BCRU, RMRU | Ruptures : avenant de rupture de la CE, du BC, du RM — avenants de leur document d'origine, une seule par document, sans numéro ; référence `3732/CE/RU` (§15.29) |
 | Référence | Chemin imprimé qui désigne un document, `<étude>/<document>/<modification>` : `3732/RM2/AV1`, `3985/BC1/PVF` (§15.29) |
 | Code affiché | Code d'un type tel qu'un membre le lit, l'origine séparée de la sorte par une espace : `CE AV` pour CEAV ; un code libre s'affiche tel quel (§15.29) |
 | Numéro d'intervenant | Rang du premier RM de l'intervenant dans l'étude, figé ensuite ; cité par la référence de ses RM (`RM2`) (§15.29) |
 | RM | Récapitulatif de mission — document intervenant : phases, JEH et rétribution d'un intervenant |
-| RMAV | Avenant au récapitulatif de mission (anciennement ARM) — document intervenant |
+| RMAV | Avenant au récapitulatif de mission — document intervenant |
 | FA / FI / FS | Factures d'acompte / intermédiaire / de solde — destinataire « payeur » ; générées par Pennylane, seulement référencées par ETIC Docs |
 | Document intervenant | Document rattaché à une étude et à l'un de ses intervenants (MET-16) |
 | Phasage technique | Document rédigé par l'intervenant, qui n'est pas un document d'étude (§15.11), décrivant les phases (JEH, semaines), les livrables, les objectifs et les limites ; source du contenu technique du JSON (§5.6) |

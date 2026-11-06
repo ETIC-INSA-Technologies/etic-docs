@@ -540,22 +540,22 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
     change_de_famille = famille != type_document.famille
     if change_de_famille and type_document.reference:
         raise conflict(
-            f"« {type_document.code} » est un type de référence : sa famille est celle de sa "
-            "nature et ne change pas.",
+            f"« {type_document.code_affiche} » est un type de référence : sa famille est celle "
+            "de sa nature et ne change pas.",
             raison=RAISON_FAMILLE_TYPE_REFERENCE,
             type_document_id=type_document_id,
             code=type_document.code,
         )
 
     _refuser_template_non_generable(
-        code=type_document.code,
+        code=type_document.code_affiche,
         famille=famille,
         file_id=champs.get("template_drive_file_id", type_document.template_drive_file_id),
     )
     propres = {**type_document.templates_contrat, **(champs.get("templates_contrat") or {})}
     for type_contrat, propre in sorted(propres.items()):
         _refuser_template_non_generable(
-            code=type_document.code,
+            code=type_document.code_affiche,
             famille=famille,
             file_id=propre,
             champ=_champ_contrat(type_contrat),
@@ -737,8 +737,8 @@ def supprimer(
     type_document = obtenir(db, type_document_id)
     if type_document.reference:
         raise conflict(
-            f"« {type_document.code} » est un type de référence : il ne peut pas être supprimé. "
-            "Archivez-le pour qu'il ne soit plus proposé.",
+            f"« {type_document.code_affiche} » est un type de référence : il ne peut pas être "
+            "supprimé. Archivez-le pour qu'il ne soit plus proposé.",
             raison=RAISON_TYPE_REFERENCE,
             type_document_id=type_document_id,
             code=type_document.code,
@@ -983,7 +983,8 @@ def _sous_contrat(type_contrat: str | None) -> str:
 def _template_absent(type_document: TypeDocument, type_contrat: str | None) -> AppError:
     """`409 template_absent` : aucun template ne s'applique à une étude de `type_contrat`."""
     return conflict(
-        f"Le type « {type_document.code} » n'a pas de template{_sous_contrat(type_contrat)} :"
+        f"Le type « {type_document.code_affiche} » n'a pas de "
+        f"template{_sous_contrat(type_contrat)} :"
         " associez-en un dans la configuration des types de documents.",
         raison=RAISON_TEMPLATE_ABSENT,
         type_document_id=type_document.id,
@@ -1021,9 +1022,9 @@ async def template_remplissable(
     fichier = await (drive or client_drive_partage()).fichier(retenu.file_id)
     if fichier is None or fichier.corbeille:
         raise conflict(
-            f"Le template du type « {type_document.code} »{_sous_contrat(retenu.type_contrat)} "
-            "n'est plus dans le Drive partagé : réassociez-en un dans la configuration des types "
-            "de documents.",
+            f"Le template du type « {type_document.code_affiche} »"
+            f"{_sous_contrat(retenu.type_contrat)} n'est plus dans le Drive partagé : "
+            "réassociez-en un dans la configuration des types de documents.",
             raison=RAISON_TEMPLATE_INTROUVABLE,
             type_document_id=type_document.id,
             code=type_document.code,
@@ -1031,8 +1032,9 @@ async def template_remplissable(
         )
     if not est_template_supporte(fichier.mime_type or ""):
         raise conflict(
-            f"Le template du type « {type_document.code} »{_sous_contrat(retenu.type_contrat)} "
-            "n'est ni un Google Docs ni un Google Slides : seuls ces deux formats se remplissent.",
+            f"Le template du type « {type_document.code_affiche} »"
+            f"{_sous_contrat(retenu.type_contrat)} n'est ni un Google Docs ni un Google Slides : "
+            "seuls ces deux formats se remplissent.",
             raison=RAISON_TEMPLATE_NON_REMPLISSABLE,
             type_document_id=type_document.id,
             code=type_document.code,
@@ -1191,7 +1193,7 @@ def _examiner_lecture(fichier: FichierDrive, cible: str, lu: LectureEntiere) -> 
 def refus_template_mal_forme(type_document: TypeDocument, constats: Sequence[Constat]) -> AppError:
     """`409 template_mal_forme` : les marqueurs du template ne se lisent pas (GEN-09)."""
     return conflict(
-        f"Le template du type « {type_document.code} » porte des marqueurs mal formés : "
+        f"Le template du type « {type_document.code_affiche} » porte des marqueurs mal formés : "
         f"{constats[0].message} Corrigez le template, puis relancez la génération.",
         raison=RAISON_TEMPLATE_MAL_FORME,
         type_document_id=type_document.id,

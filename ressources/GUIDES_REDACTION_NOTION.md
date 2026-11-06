@@ -49,7 +49,7 @@ relevée sur les fiches : `<callout>`, `<details>`, couleurs, tabulations pour l
   dans « Suivi d'étude ».
 - Pas de facture intermédiaire dans la PC : « 2 factures » (acompte, solde) ou « 1 facture » (solde).
 - Phrase de recette seulement après une phase qui a un livrable, au texte du template
-  (`docs/templates/GUIDE_MARQUEURS.md`, l. 214) ; phase offerte : « OFFERT » au lieu de « N JEH ».
+  (`docs/templates/GUIDE_MARQUEURS.md`, §1.3, conditions par élément) ; phase offerte : « OFFERT » au lieu de « N JEH ».
 - Retirés des guides : numéros d'études d'origine (3973, 3645…), renvois aux balises et à l'audit.
 
 ---

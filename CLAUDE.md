@@ -24,7 +24,6 @@ section utile, jamais le fichier entier.
 | Auth, SSO, droits ETIC Members | `docs/etic-members/AUTHENTICATION.md` §0 d'abord, puis le dépôt frère |
 | Carte HubSpot : contrat, diagnostic, scopes | `hubspot-card/README.md` |
 | Déploiement, variables, sauvegardes | `EXPLOITATION.md` (§1 déploiement, §3 sauvegarde, §4 hors dépôt) ; `.env.example` |
-| Audits passés (synthèse, rapports) | `.git/audit/<date>-<sujet>/SYNTHESE.md` (non versionné) |
 
 **Écrire dans un document** (tous, décisions du cahier §15 comprises) : l'état présent, une
 seule fois. Ni date ni historique (git les tient), ni inventaire de symboles ou paraphrase du code
