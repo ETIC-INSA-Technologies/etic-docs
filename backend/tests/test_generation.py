@@ -19,6 +19,7 @@ la génération : un échec silencieux y laisserait une convention à trous dans
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -1500,6 +1501,18 @@ def test_gen06_regenerer_un_brouillon_le_remplace_et_met_l_ancien_a_la_corbeille
     assert evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)[-1].details["choix"] == (
         "remplacement"
     )
+
+
+def test_gen06_regenerer_un_brouillon_en_change_l_auteur(
+    client, entetes, principal_manage, etude, type_ce, drive_simule, docs_slides_simule
+):
+    """L'auteur d'un document est celui de son fichier actuel ; le précédent reste au journal."""
+    premier = _generer(client, entetes(principal_manage), etude, type_ce).json()
+    autre = replace(principal_manage, membre_id="membre-second")
+
+    second = _generer(client, entetes(autre), etude, type_ce).json()
+
+    assert (premier["cree_par"], second["cree_par"]) == ("membre-gestionnaire", "membre-second")
 
 
 def test_gen06_regenerer_oublie_le_pdf_du_brouillon_remplace(

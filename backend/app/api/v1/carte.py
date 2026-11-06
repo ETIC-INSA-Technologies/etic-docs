@@ -122,6 +122,7 @@ from app.services import (
     incoherences,
     nommage,
     noms_intervenants,
+    noms_membres,
     redaction_incoherences,
     retribution,
     suppression_document,
@@ -630,20 +631,30 @@ async def contexte(
     return sortie
 
 
-def _resume_out(db: Session, hubspot_deal_id: str) -> ResumeCarteOut:
-    """Aperçu des documents : l'étude, ses documents hors trésorerie, plus récents d'abord, et
-    le PDF de son phasage technique (§15.40).
+def _documents_resume(db: Session, hubspot_deal_id: str) -> tuple[Etude | None, list[Document]]:
+    """L'étude de la transaction et ses documents hors trésorerie, plus récents d'abord.
 
     La trésorerie est exclue dans la requête (`documents.plus_recents`) : la borne ne compte que
-    ce qui s'affiche. Ni total ni types d'avenant, que l'aperçu n'affiche pas. Le JSON d'étude
-    n'est lu que si un document désigne un livrable, pour son numéro.
+    ce qui s'affiche.
     """
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
     if etude is None:
-        return ResumeCarteOut(etude=None, documents=[])
+        return None, []
     lignes = documents.plus_recents(
         db, etude_id=etude.id, sauf_famille=FAMILLE_TRESORERIE, limit=LIMITE_DOCUMENTS_CARTE
     )
+    return etude, list(lignes)
+
+
+def _resume_out(
+    db: Session, etude: Etude, lignes: Sequence[Document], auteurs: Mapping[str, str]
+) -> ResumeCarteOut:
+    """Aperçu des documents : l'étude, ses documents (`_documents_resume`) avec le nom de leur
+    auteur, et le PDF de son phasage technique (§15.40).
+
+    Ni total ni types d'avenant, que l'aperçu n'affiche pas. Le JSON d'étude n'est lu que si un
+    document désigne un livrable, pour son numéro.
+    """
     livrables = (
         documents.livrables_des_etudes(db, [etude.id])
         if any(ligne.livrable_id for ligne in lignes)
@@ -661,6 +672,7 @@ def _resume_out(db: Session, hubspot_deal_id: str) -> ResumeCarteOut:
             lien_pdf=documents.lien_pdf(ligne),
             document_parent_id=ligne.document_parent_id,
             rang_avenant=rang,
+            cree_par_nom=auteurs.get(ligne.cree_par or ""),
         )
 
     pdf_phasage = analyse_phasage.pdf_de_l_etude(db, etude.id)
@@ -675,7 +687,8 @@ def _resume_out(db: Session, hubspot_deal_id: str) -> ResumeCarteOut:
 async def resume(
     db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
 ) -> ResumeCarteOut:
-    """Carte de la barre latérale : l'étude et ses documents, **lus en base seule**.
+    """Carte de la barre latérale : l'étude et ses documents, lus en base, et le nom de leurs
+    auteurs, lu dans l'annuaire ETIC Members (jamais levant, `services/noms_membres.py`).
 
     Aucun appel à HubSpot : ni vérification de cohérence — la carte d'étude la fait à la même
     ouverture de fiche —, ni noms d'intervenants (MET-18), que cette carte n'affiche pas. Une
@@ -683,7 +696,14 @@ async def resume(
     """
     _exiger(principal, PERMISSION_READ)
     with chronometrage.mesurer(request, "lecture"):
-        sortie = await run_in_threadpool(_resume_out, db, hubspot_deal_id)
+        etude, lignes = await run_in_threadpool(_documents_resume, db, hubspot_deal_id)
+    if etude is None:
+        chronometrage.publier(request, response, route="resume")
+        return ResumeCarteOut(etude=None, documents=[])
+    with chronometrage.mesurer(request, "auteurs"):
+        auteurs = await noms_membres.lire(ligne.cree_par for ligne in lignes)
+    with chronometrage.mesurer(request, "sortie"):
+        sortie = await run_in_threadpool(_resume_out, db, etude, lignes, auteurs)
     chronometrage.publier(request, response, route="resume")
     return sortie
 

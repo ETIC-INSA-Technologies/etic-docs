@@ -150,6 +150,14 @@ class DocumentGestionOut(AvenantsOut):
     #: (GEN-06) — un fichier déposé par un membre ne part jamais à la corbeille.
     origine: OrigineDocument
 
+    #: Membre ETIC Members (`membre_id`) qui a importé ou généré le fichier actuel ; `null` pour
+    #: un document antérieur dont le journal d'audit ne nommait pas l'auteur.
+    cree_par: str | None = None
+    #: Son nom tel qu'ETIC Members l'affiche (`display_name`), jamais stocké (NFR-05) : lu dans
+    #: l'annuaire pour la liste, pris dans le cache seulement pour la réponse d'une écriture.
+    #: `null` sans auteur, ou si l'annuaire ne l'a pas dit.
+    cree_par_nom: str | None = None
+
     #: Identifiant Drive du PDF exporté (GEN-05) ; `null` tant qu'aucun export n'a été demandé.
     pdf_drive_file_id: str | None = None
 

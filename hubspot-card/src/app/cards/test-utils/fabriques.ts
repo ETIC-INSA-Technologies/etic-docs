@@ -115,6 +115,7 @@ export function documentResume(
     lien_pdf,
     document_parent_id,
     rang_avenant,
+    cree_par_nom: null,
     ...surcharges,
   };
 }

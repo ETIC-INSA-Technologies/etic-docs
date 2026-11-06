@@ -66,6 +66,7 @@ from app.integrations.signature.liveconsent import vider_cache_jeton_liveconsent
 from app.main import create_app
 from app.models import Base, Document, Etude, EvenementAudit, LiaisonCompte, TypeDocument
 from app.services import analyse_phasage, parametres, statuts_document
+from app.services.noms_membres import vider_cache_noms
 from app.services.types_document import vider_cache_templates
 from seeds.seed import semer_types_reference
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
@@ -96,6 +97,7 @@ def _purger_etats_globaux() -> None:
     for auth in AUTHENTIFICATIONS:
         auth.client.vider_caches()
     vider_cache_officiers()
+    vider_cache_noms()
     vider_cache_definitions()
     vider_cache_proprietaires()
     vider_cache_templates()
@@ -237,6 +239,30 @@ def respx_router() -> Iterator[respx.MockRouter]:
     """
     with respx.mock(assert_all_called=False) as routeur:
         yield routeur
+
+
+#: Un membre de l'annuaire par son identifiant (`DIRECTORY_API.md` §3.3) : le nom de l'auteur
+#: d'un document (`services/noms_membres.py`).
+MOTIF_MEMBRE_ANNUAIRE = r"^/api/ext/v1/directory/members/(?P<membre_id>[^/]+)$"
+
+
+@pytest.fixture(autouse=True)
+def noms_annuaire(respx_router: respx.MockRouter) -> dict[str, str | int]:
+    """`GET /directory/members/{id}`, déclaré pour **chaque** test : toute liste de documents
+    nomme ses auteurs. Le test renseigne le dictionnaire — `membre_id` → `display_name`, ou un
+    statut HTTP à répondre ; un membre absent répond `404`, comme un membre inconnu."""
+    noms: dict[str, str | int] = {}
+
+    def _repondre(request: httpx.Request, membre_id: str) -> httpx.Response:
+        nom = noms.get(membre_id, 404)
+        if isinstance(nom, int):
+            return httpx.Response(nom)
+        return httpx.Response(200, json={"display_name": nom})
+
+    respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path__regex=MOTIF_MEMBRE_ANNUAIRE
+    ).mock(side_effect=_repondre)
+    return noms
 
 
 # --------------------------------------------------------------------------------------
@@ -1331,6 +1357,7 @@ def make_document(
         nom_fichier: str | None = None,
         drive_file_id: str | None = None,
         hubspot_contact_id: str | None = None,
+        cree_par: str | None = None,
     ) -> Document:
         # Pas de `setdefault(…, make_etude())` : l'argument serait évalué à chaque appel et
         # créerait une étude et un type orphelins par document.
@@ -1351,6 +1378,7 @@ def make_document(
             statut=statut,
             signe_le=statuts_document.signe_le(statut),
             hubspot_contact_id=hubspot_contact_id,
+            cree_par=cree_par,
         )
         db.add(document)
         db.commit()

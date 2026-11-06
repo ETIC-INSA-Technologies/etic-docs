@@ -36,6 +36,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from typing import Any, Final
+from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -283,6 +285,31 @@ class AnnuaireClient:
             limit=int(brut.get("limit") or limit),
             offset=int(brut.get("offset") or offset),
         )
+
+    async def nom_membre(self, membre_id: str) -> str | None:
+        """`display_name` d'un membre par son identifiant (§3.3 du contrat), ou `None` s'il est
+        inconnu (`404`) ou si l'identifiant n'est pas un UUID — l'annuaire répondrait `422`, que
+        `_get` journalise comme un défaut de configuration : il n'est pas appelé.
+
+        Servi quel que soit son statut : un ancien membre reste nommé. Ce chemin n'est pas
+        plafonné par le limiteur de débit d'ETIC Members. Seul `display_name` est demandé : le
+        libellé prêt à afficher, jamais vide (§2 du contrat).
+        """
+        try:
+            UUID(membre_id)
+        except ValueError:
+            return None
+        chemin = f"/members/{quote(membre_id, safe='')}"
+        try:
+            brut = await self._get(chemin, {"fields": "display_name"})
+        except IntegrationError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        nom = brut.get("display_name")
+        if not isinstance(nom, str) or not nom.strip():
+            raise _hors_contrat("/members/{id}", "`display_name` absent ou vide")
+        return nom
 
     # ------------------------------------------------------------------ rapprochement AUTH-04
     #

@@ -24,7 +24,7 @@ from app.schemas.document import (
     TriDocuments,
 )
 from app.schemas.signature import ApercuSignatureOut
-from app.services import documents, generation, suppression_document
+from app.services import documents, generation, noms_membres, suppression_document
 from app.services.signature import envoi as envoi_signature
 from app.services.signature.sortie import apercu_signature_out
 
@@ -32,7 +32,7 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 
 
 @router.get("", summary="Explorateur de documents (ADM-01)")
-def lister_documents(
+async def lister_documents(
     db: SessionDb,
     principal: Gestion,
     etude_id: Annotated[
@@ -72,8 +72,12 @@ def lister_documents(
     `intervenant` porte sur l'identifiant de contact que désigne un document intervenant
     (MET-16) : seuls les documents d'un type qui a l'intervenant pour cible en portent un, les
     autres sont donc écartés dès que ce filtre est posé.
+
+    Chaque document porte le nom de son auteur, lu dans l'annuaire ETIC Members entre la lecture
+    de la page et sa sortie (`noms_membres`, jamais levant).
     """
-    lignes, total = documents.lister(
+    lignes, total = await run_in_threadpool(
+        documents.lister,
         db,
         etude_id=etude_id,
         etude_numero=etude_numero,
@@ -86,8 +90,9 @@ def lister_documents(
         limit=limit,
         offset=offset,
     )
+    auteurs = await noms_membres.lire(ligne.cree_par for ligne in lignes)
     return Paginated[DocumentGestionOut](
-        items=documents.documents_gestion_out(db, lignes),
+        items=await run_in_threadpool(documents.documents_gestion_out, db, lignes, auteurs=auteurs),
         total=total,
         limit=limit,
         offset=offset,

@@ -1130,7 +1130,8 @@ export interface paths {
         };
         /**
          * Aperçu des documents de l'étude d'une transaction (§7.1)
-         * @description Carte de la barre latérale : l'étude et ses documents, **lus en base seule**.
+         * @description Carte de la barre latérale : l'étude et ses documents, lus en base, et le nom de leurs
+         *     auteurs, lu dans l'annuaire ETIC Members (jamais levant, `services/noms_membres.py`).
          *
          *     Aucun appel à HubSpot : ni vérification de cohérence — la carte d'étude la fait à la même
          *     ouverture de fiche —, ni noms d'intervenants (MET-18), que cette carte n'affiche pas. Une
@@ -1299,6 +1300,9 @@ export interface paths {
          *     `intervenant` porte sur l'identifiant de contact que désigne un document intervenant
          *     (MET-16) : seuls les documents d'un type qui a l'intervenant pour cible en portent un, les
          *     autres sont donc écartés dès que ce filtre est posé.
+         *
+         *     Chaque document porte le nom de son auteur, lu dans l'annuaire ETIC Members entre la lecture
+         *     de la page et sa sortie (`noms_membres`, jamais levant).
          */
         get: operations["lister_documents_api_v1_documents_get"];
         put?: never;
@@ -4253,6 +4257,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Cree Par */
+            cree_par: string | null;
+            /** Cree Par Nom */
+            cree_par_nom: string | null;
             /** Document Parent Id */
             document_parent_id: number | null;
             /** Drive File Id */
@@ -4334,6 +4342,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Cree Par */
+            cree_par?: string | null;
+            /** Cree Par Nom */
+            cree_par_nom?: string | null;
             /** Document Parent Id */
             document_parent_id?: number | null;
             /** Drive File Id */
@@ -4413,6 +4425,8 @@ export interface components {
          *     types d'avenant.
          */
         DocumentResumeOut: {
+            /** Cree Par Nom */
+            cree_par_nom: string | null;
             /** Designation */
             designation: string;
             /** Document Parent Id */
@@ -6657,9 +6671,10 @@ export interface components {
          * ResumeCarteOut
          * @description Aperçu des documents de l'étude, carte de la barre latérale (§7.1, §15.31).
          *
-         *     **Lu en base seule** : ni vérification de cohérence, ni noms d'intervenants (MET-18) — cette
+         *     **Sans HubSpot** : ni vérification de cohérence, ni noms d'intervenants (MET-18) — cette
          *     carte ne montre ni incohérence ni intervenant, et ne double pas les appels HubSpot de la carte
-         *     d'étude ouverte au même instant.
+         *     d'étude ouverte au même instant. Seuls les noms des auteurs sont lus hors de la base, dans
+         *     l'annuaire ETIC Members (`services/noms_membres.py`).
          */
         ResumeCarteOut: {
             /** Documents */

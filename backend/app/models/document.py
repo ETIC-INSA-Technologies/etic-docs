@@ -60,6 +60,8 @@ class Document(TimestampMixin, Base):
         sa.CheckConstraint(
             "numero_intervenant IS NULL OR numero_intervenant >= 1", name="numero_intervenant"
         ),
+        # « Auteur inconnu » n'a qu'une forme, `NULL`.
+        sa.CheckConstraint("cree_par IS NULL OR cree_par <> ''", name="cree_par"),
         # Au plus un brouillon **généré** par étude, type et cible (GEN-06) : la régénération
         # le remplace, et la base tranche entre deux premières générations simultanées. Les
         # `coalesce` rendent « aucune cible » comparable (deux `NULL` ne se valent pas dans un
@@ -178,6 +180,14 @@ class Document(TimestampMixin, Base):
     #: RM, généré ou importé (`services/nommage.py::attribuer`), jamais changé ensuite : une
     #: régénération garde la ligne (GEN-06). Nul pour tout autre document.
     numero_intervenant: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+
+    #: Membre ETIC Members qui a fait entrer le **fichier actuel** : son import (ADM-02) ou sa
+    #: génération (GEN-03). Une régénération qui garde la ligne (GEN-06) le remplace par son
+    #: propre auteur ; le précédent reste dans le journal d'audit. Le `membre_id` seul, jamais
+    #: un nom (NFR-05) : le nom est lu dans l'annuaire au moment de l'afficher
+    #: (`services/noms_membres.py`). Nul pour un document antérieur dont le journal d'audit ne
+    #: nommait pas l'auteur (migration `0049`).
+    cree_par: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
     etude: Mapped[Etude] = relationship("Etude", back_populates="documents")
     type_document: Mapped[TypeDocument] = relationship("TypeDocument", back_populates="documents")

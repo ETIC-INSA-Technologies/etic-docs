@@ -357,6 +357,10 @@ class DocumentResumeOut(BaseModel):
     #: Rang de l'avenant parmi ceux de son type au même document d'origine (§15.27) ; `null`
     #: hors avenant, pour une rupture, ou sans parent.
     rang_avenant: int | None = None
+    #: Nom (`display_name`) du membre qui a importé ou généré le fichier, lu dans l'annuaire au
+    #: moment de servir l'aperçu, jamais stocké (NFR-05) ; `null` sans auteur connu, ou si
+    #: l'annuaire ne l'a pas dit : la carte n'affiche rien.
+    cree_par_nom: str | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -411,9 +415,10 @@ class CanalSlackCarteOut(BaseModel):
 class ResumeCarteOut(BaseModel):
     """Aperçu des documents de l'étude, carte de la barre latérale (§7.1, §15.31).
 
-    **Lu en base seule** : ni vérification de cohérence, ni noms d'intervenants (MET-18) — cette
+    **Sans HubSpot** : ni vérification de cohérence, ni noms d'intervenants (MET-18) — cette
     carte ne montre ni incohérence ni intervenant, et ne double pas les appels HubSpot de la carte
-    d'étude ouverte au même instant.
+    d'étude ouverte au même instant. Seuls les noms des auteurs sont lus hors de la base, dans
+    l'annuaire ETIC Members (`services/noms_membres.py`).
     """
 
     model_config = SORTIE_COMPLETE

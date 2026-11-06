@@ -28,3 +28,13 @@ export const COLONNE_STATUT: Colonne<Document> = {
   libelle: "Statut",
   rendu: (document) => <Badge ton={tonStatut(document.statut)}>{document.statut_libelle}</Badge>,
 };
+
+/** Le membre qui a importé ou généré le fichier, nommé par ETIC Members. Un tiret quand aucun
+ *  auteur n'est connu, ou que l'annuaire n'a pas répondu. Jamais triable (`never`) : elle entre
+ *  telle quelle dans une liste triable. */
+export const COLONNE_AUTEUR: Colonne<Document, never> = {
+  cle: "auteur",
+  libelle: "Ajouté par",
+  rendu: (document) => document.cree_par_nom ?? "—",
+  classe: "whitespace-nowrap text-muted",
+};

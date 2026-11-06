@@ -2,8 +2,8 @@
  * Liste des documents de l'aperçu de la barre latérale (§7.1) : une table étroite à deux colonnes.
  *
  * Chaque entrée affiche sa **désignation** servie (`RM2`, `CE AV1`…), qui ouvre le fichier sur le
- * Drive, le lien de son PDF s'il est exporté, et son **statut**. Les avenants (§15.14) s'affichent
- * sous leur document d'origine (`avenants.ts`).
+ * Drive, le lien de son PDF s'il est exporté, le membre qui l'a ajouté quand son nom est connu, et
+ * son **statut**. Les avenants (§15.14) s'affichent sous leur document d'origine (`avenants.ts`).
  *
  * **Aucune action** : l'aperçu ne tire pas la génération. Les cellules (statut, lien Drive, PDF)
  * sont celles des tableaux de la carte d'étude (`CellulesDocument.tsx`, `LienPdf.tsx`).
@@ -47,6 +47,9 @@ function IdentiteDocument({ ligne }: { ligne: LigneDocument }) {
       <Flex direction="row" gap="small" align="center" wrap="wrap">
         <LienPdf document={document} />
       </Flex>
+      {document.cree_par_nom ? (
+        <Text variant="microcopy">{`Ajouté par ${document.cree_par_nom}`}</Text>
+      ) : null}
     </Flex>
   );
 }

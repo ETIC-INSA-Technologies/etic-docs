@@ -36,6 +36,7 @@ from app.services import (
     avenants,
     documents,
     nommage,
+    noms_membres,
     resolution_balises,
     statuts_document,
     types_document,
@@ -518,6 +519,8 @@ def _referencer(
         document.drive_file_id = fichier.id
         document.nom_fichier = fichier.nom or preparation.nom_fichier
         document.pdf_drive_file_id = None
+        # Le fichier est désormais le sien ; l'auteur précédent reste dans le journal d'audit.
+        document.cree_par = principal.membre_id
         choix = "remplacement"
     else:
         if preparation.parent is not None and preparation.rang_avenant is not None:
@@ -534,9 +537,12 @@ def _referencer(
             livrable_id=preparation.livrable_id,
             origine=ORIGINE_DOCUMENT_GENERE,
             document_parent_id=None if preparation.parent is None else preparation.parent.id,
+            cree_par=principal.membre_id,
         )
         db.add(document)
         choix = "nouveau" if preparation.regeneration is not None else "creation"
+    # Le nom de l'auteur est celui de sa session : la réponse le porte sans appel à l'annuaire.
+    noms_membres.retenir(principal.membre_id, principal.nom_affichage)
 
     try:
         db.flush()

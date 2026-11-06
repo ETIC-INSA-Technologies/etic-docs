@@ -6,7 +6,11 @@ import { Card } from "../components/Card";
 import { ChampRecherche } from "../components/ChampRecherche";
 import { EnTetesColonnes } from "../components/Colonnes";
 import { CelluleIntervenant } from "../components/documents/CelluleIntervenant";
-import { COLONNE_STATUT, COLONNE_TYPE } from "../components/documents/colonnesDocument";
+import {
+  COLONNE_AUTEUR,
+  COLONNE_STATUT,
+  COLONNE_TYPE,
+} from "../components/documents/colonnesDocument";
 import { FormulaireImport } from "../components/documents/ImportDocument";
 import { LigneDocument } from "../components/documents/LigneDocument";
 import { ModaleLivrable } from "../components/documents/ModaleLivrable";
@@ -76,6 +80,7 @@ const COLONNES: Colonne<Document, TriDocuments>[] = [
     rendu: (document) => formaterDateHeure(document.created_at),
     classe: "whitespace-nowrap text-muted",
   },
+  COLONNE_AUTEUR,
   {
     cle: "updated_at",
     libelle: "Modifié le",
@@ -106,10 +111,10 @@ const COLONNES: Colonne<Document, TriDocuments>[] = [
   },
 ];
 
-// Par défaut : où est le document (étude), ce qu'il est (type), où il en est (statut) et
-// depuis quand (référencé le). La date de modification et l'identifiant Drive sont à la
-// demande.
-const VISIBLES_PAR_DEFAUT = ["etude", "type", "statut", "created_at"];
+// Par défaut : où est le document (étude), ce qu'il est (type), où il en est (statut),
+// depuis quand (référencé le) et par qui (ajouté par). La date de modification et
+// l'identifiant Drive sont à la demande.
+const VISIBLES_PAR_DEFAUT = ["etude", "type", "statut", "created_at", "auteur"];
 
 /** Types proposés au FILTRE : les non archivés d'abord, puis les archivés — signalés comme
  *  tels —, chacun par code. */

@@ -361,6 +361,12 @@ export interface DocumentResume {
   lien_pdf: string | null;
   document_parent_id: number | null;
   rang_avenant: number | null;
+  /**
+   * Nom du membre qui a importe ou genere le fichier, lu dans l'annuaire ETIC Members au moment
+   * de servir l'apercu ; `null` sans auteur connu ou si l'annuaire n'a pas repondu : la carte
+   * n'affiche alors rien.
+   */
+  cree_par_nom: string | null;
 }
 
 /** Un avertissement d'une generation aboutie : `message` s'affiche tel quel. */

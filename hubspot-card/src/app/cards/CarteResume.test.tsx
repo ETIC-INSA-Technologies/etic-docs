@@ -200,4 +200,29 @@ describe('carte de la barre latérale : aperçu des documents', () => {
     expect(rendu.maybeFind(LoadingButton)).toBeNull();
     attendreSeulementLeResume(rendu);
   });
+
+  it("dit qui a ajouté un document, rien quand son nom n'est pas connu", async () => {
+    vi.mocked(chargerResume).mockResolvedValue(
+      resumeCarte({
+        documents: [
+          documentResume({
+            id: 2,
+            designation: 'RM2',
+            cree_par_nom: 'Ada Lovelace',
+          }),
+          documentResume({ id: 1, cree_par_nom: null }),
+        ],
+      }),
+    );
+
+    const rendu = rendre();
+    await rendu.waitFor(() => rendu.find(Link, avecTexte('RM2')));
+
+    expect(
+      rendu
+        .findAll(Text)
+        .map((texte) => texte.text)
+        .filter((texte) => texte?.startsWith('Ajouté par')),
+    ).toEqual(['Ajouté par Ada Lovelace']);
+  });
 });

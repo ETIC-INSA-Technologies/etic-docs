@@ -101,6 +101,7 @@ DOMAINES_PAR_LOGGER: Final[dict[str, str]] = {
     "etic_auth": "authentification",
     "app.services.liaisons_compte": "authentification",
     "app.integrations.annuaire": "authentification",
+    "app.services.noms_membres": "authentification",
     "app.core.errors": "api",
     "app.core.limitation_debit": "api",
     "app.core.chronometrage": "api",

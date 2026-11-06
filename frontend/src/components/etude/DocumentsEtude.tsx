@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useDocumentsEtude } from "../../hooks/useDocuments";
 import { ordonnerAvecAvenants, type AvenantDemande } from "../../lib/avenants";
 import { Card, CardHeader } from "../Card";
-import { COLONNE_STATUT, COLONNE_TYPE } from "../documents/colonnesDocument";
+import { COLONNE_AUTEUR, COLONNE_STATUT, COLONNE_TYPE } from "../documents/colonnesDocument";
 import { LigneDocument } from "../documents/LigneDocument";
 import { MenuAvenant } from "../documents/MenuAvenant";
 import { ModaleLivrable } from "../documents/ModaleLivrable";
@@ -13,7 +13,7 @@ import { EtatRequete } from "../EtatRequete";
 import { Table, Th } from "../Table";
 import type { Document } from "../../types/api";
 
-const COLONNES = [COLONNE_TYPE, COLONNE_STATUT];
+const COLONNES = [COLONNE_TYPE, COLONNE_STATUT, COLONNE_AUTEUR];
 
 /**
  * Documents de l'étude, chacun suivi de ses avenants. Un document signé auquel un avenant

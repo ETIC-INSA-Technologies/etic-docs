@@ -58,6 +58,7 @@ from app.services import (
     etudes,
     etudes_json,
     nommage,
+    noms_membres,
     statuts_document,
     synchronisation_action,
     types_document,
@@ -191,12 +192,18 @@ def livrable_designe_out(
     return LivrableDesigneOut(id=livrable_id, numero=numero, nom=nom)
 
 
-def documents_gestion_out(db: Session, lignes: Sequence[Document]) -> list[DocumentGestionOut]:
+def documents_gestion_out(
+    db: Session, lignes: Sequence[Document], *, auteurs: Mapping[str, str]
+) -> list[DocumentGestionOut]:
     """Une page de documents telle que la sert l'admin : les livrables désignés sont lus en une
-    fois (`livrables_des_etudes`)."""
+    fois (`livrables_des_etudes`), les noms des auteurs déjà lus dans l'annuaire
+    (`noms_membres.lire`)."""
     livrables = livrables_des_etudes(db, (ligne.etude_id for ligne in lignes if ligne.livrable_id))
     dossiers = sortie_signature.derniers_dossiers(db, (ligne.id for ligne in lignes))
-    return [document_gestion_out(ligne, livrables=livrables, dossiers=dossiers) for ligne in lignes]
+    return [
+        document_gestion_out(ligne, livrables=livrables, dossiers=dossiers, auteurs=auteurs)
+        for ligne in lignes
+    ]
 
 
 def document_gestion_out(
@@ -204,6 +211,7 @@ def document_gestion_out(
     *,
     livrables: LivrablesLus | None = None,
     dossiers: Mapping[int, DossierSignature] | None = None,
+    auteurs: Mapping[str, str] | None = None,
 ) -> DocumentGestionOut:
     """Un document tel que le sert l'admin — une seule validation par ligne.
 
@@ -217,7 +225,11 @@ def document_gestion_out(
     celui d'un document de livrable est lu dans le JSON de son étude, par la session qui porte
     le document. De même `dossiers`, le dernier dossier de signature de chaque document de la
     page (SIG-09) : pendant un envoi, aucune transition manuelle n'est proposée (SIG-10).
+    `auteurs` : les noms lus pour une page ; à défaut — réponse d'une écriture —, ceux que le
+    cache connaît, sans appel à l'annuaire (`noms_membres.connus`).
     """
+    if auteurs is None:
+        auteurs = noms_membres.connus([document.cree_par])
     session = object_session(document)
     if livrables is None and document.livrable_id is not None:
         livrables = {} if session is None else livrables_des_etudes(session, [document.etude_id])
@@ -236,6 +248,8 @@ def document_gestion_out(
         hubspot_contact_id=document.hubspot_contact_id,
         livrable=livrable_designe_out(document.etude_id, document.livrable_id, livrables or {}),
         origine=document.origine,  # type: ignore[arg-type]
+        cree_par=document.cree_par,
+        cree_par_nom=auteurs.get(document.cree_par or ""),
         created_at=document.created_at,
         updated_at=document.updated_at,
         lien_drive=lien_drive(document.drive_file_id),
@@ -1261,7 +1275,10 @@ def _referencer(
         livrable_id=livrable_id,
         origine=ORIGINE_DOCUMENT_IMPORTE,
         document_parent_id=document_parent_id,
+        cree_par=principal.membre_id,
     )
+    # Le nom de l'auteur est celui de sa session : la réponse le porte sans appel à l'annuaire.
+    noms_membres.retenir(principal.membre_id, principal.nom_affichage)
     try:
         # Avant `add` : la relecture des avenants ne doit pas compter celui-ci (autoflush).
         if document_parent_id is not None and statut != statuts_document.STATUT_BROUILLON:

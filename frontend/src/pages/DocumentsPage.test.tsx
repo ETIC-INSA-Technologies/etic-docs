@@ -39,6 +39,9 @@ function document(id: number, surcharge: Partial<Document> = {}): Document {
     // Origine d'un document de l'explorateur : importé par un membre par défaut. Seul un
     // document `genere` s'exporte en PDF (GEN-05).
     origine: "importe",
+    // Un auteur nommé par défaut : la colonne « Ajouté par » ne montre de tiret qu'à la demande.
+    cree_par: "m-auteur",
+    cree_par_nom: "Membre Auteur",
     lien_pdf: null,
     pdf_drive_file_id: null,
     ...surcharge,
@@ -107,6 +110,32 @@ function pageDocuments(url: string) {
 }
 
 describe("explorateur de documents", () => {
+  it("nomme le membre qui a ajouté chaque document, un tiret sans nom connu", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        () =>
+          reponseJson({
+            items: [
+              document(1, { cree_par: "m-1", cree_par_nom: "Ada Lovelace" }),
+              document(2, { cree_par: "m-2", cree_par_nom: null }),
+            ],
+            total: 2,
+            limit: 25,
+            offset: 0,
+          }),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const premiere = (await screen.findByText("document-1.pdf")).closest("tr")!;
+    expect(within(premiere).getByText("Ada Lovelace")).toBeDefined();
+    const seconde = screen.getByText("document-2.pdf").closest("tr")!;
+    expect(within(seconde).getByText("—")).toBeDefined();
+    expect(screen.getByRole("columnheader", { name: "Ajouté par" })).toBeDefined();
+  });
+
   it("garde l'offset quand on change de page (ADM-01)", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
