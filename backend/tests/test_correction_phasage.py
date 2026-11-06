@@ -248,17 +248,31 @@ def test_pha06_l_apercu_corrige_puis_confirme_ecrit_la_correction(
 def test_pha06_les_elements_client_se_corrigent_avec_leurs_phases(
     client, entetes_manage, prete, db: Session
 ):
-    """GEN-16, 2026-10-20 : l'aperçu corrige les éléments client et leurs phases. Un élément
-    sans phase n'est pas un écart d'analyse — elle reste prête — mais, appliqué, une
-    incohérence de phasage du JSON."""
+    """GEN-16 : l'aperçu corrige les éléments client et leurs phases. Un élément rattaché à
+    aucune phase est un manque bloquant (PHA-10) : la correction qui en ajoute un à une
+    analyse prête est refusée, sans rien écrire ; rattaché, il s'applique sans incohérence."""
     (charte,) = _apercu(client, entetes_manage, prete)["elements_client"]
     assert charte["phases"] == [1]
+    hebergement = {"nom": "Accès à l'hébergement"}
+
+    refus = _corriger(
+        client,
+        entetes_manage,
+        prete,
+        elements_client=[{**charte, "phases": [1, 2]}, hebergement],
+    )
+
+    assert refus.status_code == 422, refus.text
+    assert refus.json()["error"]["message"] == (
+        "Rattachez l'élément « Accès à l'hébergement » à au moins une phase."
+    )
+    assert _apercu(client, entetes_manage, prete)["elements_client"] == [charte]
 
     reponse = _corriger(
         client,
         entetes_manage,
         prete,
-        elements_client=[{**charte, "phases": [1, 2]}, {"nom": "Accès à l'hébergement"}],
+        elements_client=[{**charte, "phases": [1, 2]}, {**hebergement, "phases": [2]}],
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -267,7 +281,7 @@ def test_pha06_les_elements_client_se_corrigent_avec_leurs_phases(
     corrige = corps["apercu"]["json_etude"]["elements_client"]
     assert [(e["nom"], e["phases"]) for e in corrige] == [
         ("Chartre graphique", [1, 2]),
-        ("Accès à l'hébergement", []),
+        ("Accès à l'hébergement", [2]),
     ]
     (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_CORRECTION)
     assert entree.details["listes"] == ["elements_client"]
@@ -276,12 +290,104 @@ def test_pha06_les_elements_client_se_corrigent_avec_leurs_phases(
 
     assert applique.status_code == 200, applique.text
     elements = _json_etude(db, prete)["elements_client"]
-    assert [e["phases"] for e in elements] == [[1, 2], []]
-    (ouverte,) = incoherences.ouvertes_pour_transaction(db, prete.hubspot_deal_id)
-    assert (ouverte.nature, ouverte.details["controles"]) == (
-        "phasage_incoherent",
-        ["element_client_sans_phase"],
+    assert [e["phases"] for e in elements] == [[1, 2], [2]]
+    assert incoherences.ouvertes_pour_transaction(db, prete.hubspot_deal_id) == []
+
+
+def test_pha10_rattacher_un_element_ne_permet_pas_d_en_detacher_un_autre(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice
+):
+    """Les éléments se reconnaissent à leur nom : en rattacher un et détacher l'autre ajoute un
+    bloquant, refusé en le nommant, même si leur nombre ne change pas."""
+    fiche = extraction_complete()
+    charte = fiche["elements_client"][0]
+    fiche["elements_client"] = [
+        {**charte, "nom": "A", "phases": []},
+        {**charte, "nom": "B", "phases": [1]},
+    ]
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
+    _deposer(client, entetes_manage, etude)
+
+    refus = _corriger(
+        client,
+        entetes_manage,
+        etude,
+        elements_client=[
+            {**charte, "nom": "A", "phases": [1]},
+            {**charte, "nom": "B", "phases": []},
+        ],
     )
+
+    assert refus.status_code == 422, refus.text
+    assert refus.json()["error"]["message"] == "Rattachez l'élément « B » à au moins une phase."
+
+
+def test_pha10_donner_ses_premieres_phases_n_oblige_pas_a_tout_rattacher(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice
+):
+    """Un résultat sans phase n'avait rien à quoi rattacher : la correction qui lui en donne
+    s'enregistre, ses éléments restent à rattacher un à un."""
+    fiche = extraction_complete()
+    fiche["phases"] = []
+    fiche["livrables"][0]["phase"] = None
+    fiche["elements_client"][0]["phases"] = []
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
+    _deposer(client, entetes_manage, etude)
+    resultat = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"][
+        "resultat"
+    ]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        etude,
+        phases=[
+            {"origine": None, "titre": "Cadrage", "nb_jeh": 8, "semaine_debut": 1, "semaine_fin": 2}
+        ],
+        livrables=resultat["livrables"],
+        elements_client=resultat["elements_client"],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["etat"] == "incomplete"
+    assert [manque["champ"] for manque in corps["manques"]] == [
+        "livrables[0].phase",
+        "elements_client[0].phases",
+    ]
+
+
+def test_pha10_un_element_client_que_le_document_ne_rattache_pas_se_complete_avant_d_appliquer(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """GEN-16, PHA-10 : une CE qui liste ses prérequis pour toute l'étude laisse leurs phases
+    vides. L'analyse est incomplète — elle ne s'applique pas, l'incohérence n'a pas lieu —, sa
+    ligne « À compléter » ouvre l'élément, et l'élément rattaché la rend prête."""
+    fiche = extraction_complete()
+    fiche["elements_client"][0]["phases"] = []
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
+    _deposer(client, entetes_manage, etude)
+
+    analyse = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+    assert analyse["etat"] == "incomplete"
+    (manque,) = analyse["manques"]
+    assert (manque["champ"], manque["bloquant"], manque["cible"]) == (
+        "elements_client[0].phases",
+        True,
+        {"type": "element_client", "rang": 0},
+    )
+    applique = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+    assert applique.status_code == 409, applique.text
+
+    (element,) = analyse["resultat"]["elements_client"]
+    reponse = _corriger(client, entetes_manage, etude, elements_client=[{**element, "phases": [1]}])
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etat"] == "prete"
+    assert reponse.json()["manques"] == []
 
 
 def test_pha06_une_phase_s_ajoute_a_l_apercu_et_s_applique(

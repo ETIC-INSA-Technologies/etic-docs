@@ -20,7 +20,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ReactNode } from 'react';
 
+import type { ElementARattacher } from '../api/types.ts';
 import type { ContexteAvecEtude } from '../components/AiguillageCarte.tsx';
+import type { OuvrirRattachement } from '../components/BandeauIncoherences.tsx';
 import { AlerteErreur } from '../components/erreurs.tsx';
 import {
   FournisseurEtude,
@@ -36,7 +38,11 @@ import type { EtatPhasageCarte } from '../hooks/usePhasage.ts';
 import { useRetribution } from '../hooks/useRetribution.ts';
 import { EnTeteEtude } from './EnTeteEtude.tsx';
 import { FournisseurFenetreGeneration } from './generation/FenetreUnique.tsx';
-import { OngletContenu } from './onglets/OngletContenu.tsx';
+import {
+  demandeRattachement,
+  OngletContenu,
+  type DemandeRattachement,
+} from './onglets/OngletContenu.tsx';
 import { OngletDocuments } from './onglets/OngletDocuments.tsx';
 import { OngletIntervenants } from './onglets/OngletIntervenants.tsx';
 import { OngletPhasage } from './onglets/OngletPhasage.tsx';
@@ -103,8 +109,11 @@ interface ProprietesEtudeMilieu {
   phasage: EtatPhasageCarte;
   /** L'onglet Phasage est affiché : l'état du phasage se lit, puis reste suivi (`usePhasage`). */
   onPhasageAffiche: () => void;
-  /** Bandeau des incohérences et sa correction, partagé avec l'état sans étude. */
-  bandeau: ReactNode;
+  /**
+   * Bandeau des incohérences et sa correction, partagé avec l'état sans étude ; rendu avec ce
+   * qui ouvre le rattachement aux phases, ou `null` quand il n'est pas offert.
+   */
+  bandeau: (onRattacher: OuvrirRattachement | null) => ReactNode;
   hubspotDealId: string;
   portalId: number;
 }
@@ -296,6 +305,27 @@ export function EtudeMilieu({
     choisirOnglet('intervenants');
   }, [choisirOnglet]);
 
+  // « Rattacher aux phases » (bandeau, GEN-16) : l'onglet Contenu ouvre sa correction sur les
+  // éléments en cause. Offert avec la correction du contenu : une étude à phases, le phasage
+  // ouvert. Le contenu est relu, même sous l'onglet déjà affiché : l'éditeur s'ouvre sur cette
+  // lecture, et la demande tombe quand il se referme.
+  const [rattachement, setRattachement] = useState<DemandeRattachement | null>(
+    null,
+  );
+  const { corrections: correctionsLues, relire: relireContenu } = contenu;
+  const rattacher = useCallback(
+    (elements: ElementARattacher[]) => {
+      setRattachement(demandeRattachement(elements, correctionsLues));
+      relireContenu();
+      choisirOnglet('contenu');
+    },
+    [choisirOnglet, correctionsLues, relireContenu],
+  );
+  const oublierRattachement = useCallback(() => {
+    setRattachement(null);
+  }, []);
+  const rattachementOffert = contexte.phasage_attendu && phasageOuvert;
+
   return (
     <FournisseurEtude valeur={valeur}>
       <FournisseurFenetreGeneration
@@ -310,7 +340,7 @@ export function EtudeMilieu({
             onResynchroniser={carte.lancerResynchronisation}
           />
 
-          {bandeau}
+          {bandeau(rattachementOffert ? rattacher : null)}
 
           {carte.erreurResynchronisation ? (
             <AlerteErreur erreur={carte.erreurResynchronisation} />
@@ -355,7 +385,11 @@ export function EtudeMilieu({
             </Tab>
             {contexte.phasage_attendu ? (
               <Tab tabId="contenu" title="Contenu">
-                <OngletContenu contenu={contenu} />
+                <OngletContenu
+                  contenu={contenu}
+                  rattachement={rattachement}
+                  onRattachementTraite={oublierRattachement}
+                />
               </Tab>
             ) : null}
             {contexte.phasage_attendu ? (

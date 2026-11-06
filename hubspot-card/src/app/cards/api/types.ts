@@ -202,6 +202,17 @@ export interface Incoherence {
    * repare, et son apercu dit pourquoi la generation est refusee, GEN-17).
    */
   actions_fermees: ActionMet10[];
+  /**
+   * Livrables et elements client rattaches a aucune phase (GEN-16) : le bandeau propose
+   * « Rattacher aux phases », qui ouvre leur correction dans l'onglet Contenu. Vide sinon.
+   */
+  a_rattacher: ElementARattacher[];
+}
+
+/** Un element a rattacher (`ElementARattacherOut`) : sa liste, et son rang a partir de 0. */
+export interface ElementARattacher {
+  type: 'livrable' | 'element_client';
+  rang: number;
 }
 
 /**

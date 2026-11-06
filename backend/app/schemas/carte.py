@@ -20,7 +20,7 @@ Règle structurante : **une transaction sans étude n'est pas une erreur** (HUB-
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 from pydantic.json_schema import SkipJsonSchema
@@ -201,6 +201,14 @@ class CarteDocumentsOut(BaseModel):
     tronque: bool
 
 
+class ElementARattacherOut(BaseModel):
+    """Un livrable ou un élément client à rattacher à une phase : sa liste, et son rang dans
+    cette liste, à partir de 0 — ce que l'éditeur de la correction ouvre seul."""
+
+    type: Literal["livrable", "element_client"]
+    rang: int
+
+
 class IncoherenceCarteOut(BaseModel):
     """Incohérence ouverte entre l'étude et sa transaction (§5.1.1), telle que le bandeau de la
     carte l'affiche : un titre (la nature), l'écart côte à côte et la conduite à tenir."""
@@ -214,6 +222,10 @@ class IncoherenceCarteOut(BaseModel):
     #: à rattacher, qui se signale sans retirer aucun bouton ; un phasage incohérent n'y met ni
     #: le phasage ni les fenêtres de la génération (aperçu, correction, acompte).
     actions_fermees: list[ActionMet10]
+    #: Livrables et éléments client rattachés à aucune phase (GEN-16) : le bandeau propose
+    #: « Rattacher aux phases », qui ouvre leur correction dans l'onglet Contenu. Vide pour
+    #: toute autre incohérence.
+    a_rattacher: list[ElementARattacherOut]
 
 
 class CorrectionOut(BaseModel):

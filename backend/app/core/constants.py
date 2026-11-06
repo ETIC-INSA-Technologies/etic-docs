@@ -106,6 +106,9 @@ CONTROLE_REPARTITION_JEH_PHASE: Final[str] = "repartition_jeh_phase"
 CONTROLE_PRIX_TOTAL: Final[str] = "prix_total"
 CONTROLE_LIVRABLE_SANS_PHASE: Final[str] = "livrable_sans_phase"
 CONTROLE_ELEMENT_CLIENT_SANS_PHASE: Final[str] = "element_client_sans_phase"
+CONTROLES_RATTACHEMENT: Final[frozenset[str]] = frozenset(
+    {CONTROLE_LIVRABLE_SANS_PHASE, CONTROLE_ELEMENT_CLIENT_SANS_PHASE}
+)
 # `lignes_phases` (§15.41) : une phase vendue sans ligne de transaction, ou une ligne de phase
 # reliee a aucune phase (heritee de l'ancien outil, en double, illisible). Repare par
 # l'alignement des montants, qui ecrit les lignes.

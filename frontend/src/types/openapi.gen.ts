@@ -4534,6 +4534,20 @@ export interface components {
             ecart_libelle: string;
         };
         /**
+         * ElementARattacherOut
+         * @description Un livrable ou un élément client à rattacher à une phase : sa liste, et son rang dans
+         *     cette liste, à partir de 0 — ce que l'éditeur de la correction ouvre seul.
+         */
+        ElementARattacherOut: {
+            /** Rang */
+            rang: number;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "livrable" | "element_client";
+        };
+        /**
          * ElementClient
          * @description Élément à fournir **par le client** — prérequis, mêmes champs texte qu'un livrable.
          *
@@ -5349,6 +5363,8 @@ export interface components {
          *     carte l'affiche : un titre (la nature), l'écart côte à côte et la conduite à tenir.
          */
         IncoherenceCarteOut: {
+            /** A Rattacher */
+            a_rattacher: components["schemas"]["ElementARattacherOut"][];
             /** Actions Fermees */
             actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation" | "synthese_cc_generation" | "canal_slack")[];
             /** Comparaison */
@@ -5398,7 +5414,7 @@ export interface components {
             nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher" | "montant_incoherent";
             /**
              * Nature Libelle
-             * @description Nature telle qu'elle s'affiche (`core/libelles.py`).
+             * @description Nature telle qu'elle s'affiche (`libelles.libelle_incoherence`).
              */
             readonly nature_libelle: string;
             /**
@@ -5433,7 +5449,7 @@ export interface components {
             nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher" | "montant_incoherent";
             /**
              * Nature Libelle
-             * @description Nature telle qu'elle s'affiche (`core/libelles.py`).
+             * @description Nature telle qu'elle s'affiche (`libelles.libelle_incoherence`).
              */
             readonly nature_libelle: string;
         };

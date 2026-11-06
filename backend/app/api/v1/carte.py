@@ -69,6 +69,7 @@ from app.schemas.carte import (
     DocumentCarteOut,
     DocumentResumeOut,
     DossierDriveCarteOut,
+    ElementARattacherOut,
     EtatPhasageCarteOut,
     EtudeCarteOut,
     FraicheurCarteOut,
@@ -121,6 +122,7 @@ from app.services import (
     incoherences,
     nommage,
     noms_intervenants,
+    redaction_incoherences,
     retribution,
     suppression_document,
     synchronisation_action,
@@ -405,12 +407,17 @@ def _sans_document() -> CarteDocumentsOut:
 
 def _incoherence_out(incoherence: Incoherence) -> IncoherenceCarteOut:
     texte = incoherences.redaction(incoherence)
+    details = incoherence.details or {}
     return IncoherenceCarteOut(
         id=incoherence.id,
-        nature_libelle=libelles.libelle(libelles.NATURES_INCOHERENCE, incoherence.nature),
+        nature_libelle=libelles.libelle_incoherence(incoherence.nature, details),
         comparaison=texte.comparaison,
         message=texte.message,
         actions_fermees=synchronisation_action.actions_fermees(incoherence.nature),  # type: ignore[arg-type]
+        a_rattacher=[
+            ElementARattacherOut(type=type_, rang=rang)  # type: ignore[arg-type]
+            for type_, rang in redaction_incoherences.a_rattacher(incoherence.nature, details)
+        ],
     )
 
 

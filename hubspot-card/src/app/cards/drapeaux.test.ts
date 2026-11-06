@@ -19,6 +19,7 @@ function avecIncoherence(actions_fermees: ActionMet10[]) {
         comparaison: [],
         message: '',
         actions_fermees,
+        a_rattacher: [],
       },
     ],
   });

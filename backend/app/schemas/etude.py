@@ -222,8 +222,8 @@ class IncoherencePrevue(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def nature_libelle(self) -> str:
-        """Nature telle qu'elle s'affiche (`core/libelles.py`)."""
-        return libelle(libelles.NATURES_INCOHERENCE, self.nature)
+        """Nature telle qu'elle s'affiche (`libelles.libelle_incoherence`)."""
+        return libelles.libelle_incoherence(self.nature, self.details)
 
 
 class SimulationEditionJsonOut(BaseModel):

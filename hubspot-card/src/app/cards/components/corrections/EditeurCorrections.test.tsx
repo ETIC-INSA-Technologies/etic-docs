@@ -9,6 +9,7 @@ import {
   LoadingButton,
   MultiSelect,
   NumberInput,
+  Select,
 } from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -117,6 +118,59 @@ describe('blocs repliables de l’éditeur de corrections', () => {
     const rendu = rendre({ defaut: 450, phases: [1] }, onEnregistrer);
     rendu.find(LoadingButton).trigger('onClick');
     expect(onEnregistrer.mock.calls[0][0].phases[0].prix_jeh).toBeNull();
+  });
+
+  it('signale et ouvre un livrable rattaché à aucune phase (GEN-16)', () => {
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <EditeurCorrections
+        phases={[{ ...PHASE, prix_jeh: 450 }]}
+        livrables={[{ ...LIVRABLE, phase: null }]}
+        optionsPhases={[]}
+        intervenants={['101']}
+        nomsIntervenants={new Map()}
+        repartitionStricte
+        avertissement="Rien n’est écrit."
+        libelleEnregistrer="Corriger l’aperçu"
+        enregistrement={false}
+        occupe={false}
+        onEnregistrer={vi.fn()}
+        onAnnuler={vi.fn()}
+      />,
+    );
+
+    expect(titres(rendu).at(-1)).toEqual({
+      titre: 'L1 · Application · Code source · à corriger',
+      ouvert: true,
+    });
+    const menu = rendu.find(Select, { label: 'Phase' });
+    expect(menu.props.error).toBe(true);
+    expect(menu.props.validationMessage).toBe(
+      'Rattachez-le à la phase qui le produit.',
+    );
+  });
+
+  it('rattache un élément à toutes les phases d’un clic', async () => {
+    const rendu = rendre();
+    rendu
+      .find(Button, (noeud) => noeud.text === 'Ajouter un élément')
+      .trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.find(Button, (noeud) => noeud.text === 'Toutes les phases'),
+    );
+    rendu
+      .find(Button, (noeud) => noeud.text === 'Toutes les phases')
+      .trigger('onClick');
+
+    await rendu.waitFor(() =>
+      expect(titres(rendu).at(-1)?.titre).toBe(
+        'Élément 1 · sans nom · phase 1 · à corriger',
+      ),
+    );
+    expect(
+      rendu.find(Button, (noeud) => noeud.text === 'Toutes les phases').props
+        .disabled,
+    ).toBe(true);
   });
 
   it('ouvre l’élément ajouté', async () => {

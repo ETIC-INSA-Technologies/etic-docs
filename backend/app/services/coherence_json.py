@@ -662,9 +662,10 @@ def controles_rattachement_en_echec(payload: Mapping[str, Any]) -> dict[str, Any
     Ils rejoignent l'incohérence `phasage_incoherent` du JSON (`constats`), **bloquante** comme
     elle : la génération est refusée, la fenêtre de correction et l'aperçu restent ouverts
     (`synchronisation_action.ACTIONS_TOLERANTES`). Sans HubSpot, et hors des écarts d'une
-    analyse (`controles_phasage_en_echec`, PHA-04) : une analyse dont un livrable n'a pas de
-    phase reste prête, son aperçu montre le rattachement absent, et on le corrige avant ou
-    après l'application.
+    analyse (`controles_phasage_en_echec`, PHA-04) : dans une analyse, la même règle est un
+    manque bloquant (`phasage_resultat.manques_bloquants`, PHA-10), qui retient l'application
+    tant que le rattachement manque ; ici, elle garde l'écriture du JSON — édition, correction —
+    qui en perdrait un.
 
     **Sans phase, aucun contrôle**, comme pour les contrôles du phasage : il n'y a rien à quoi
     rattacher, et le signaler sur une étude qui attend son phasage ne dirait rien d'utile.

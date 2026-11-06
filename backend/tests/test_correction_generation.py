@@ -871,7 +871,7 @@ def test_gen16_un_livrable_sans_phase_refuse_toute_generation_puis_la_fenetre_le
     assert "Le livrable L2 « Site » n'est rattaché à aucune phase de l'étude." in _texte(
         discordance
     )
-    assert "fenêtre de génération" in discordance["message"]
+    assert "« Rattacher aux phases »" in discordance["message"]
     refus = _generer(client, entetes_manage, etude, type_pvf)
     assert refus.status_code == 409, refus.text
     assert erreur(refus)["details"]["raison"] == "etude_incoherente"
@@ -1531,12 +1531,13 @@ def test_gen16_ca_un_livrable_sans_phase_se_rattache_depuis_l_onglet_contenu(
     requete_carte, liaison_carte, entetes_write, client, entetes_manage, etude, db: Session
 ):
     """L'incohérence de rattachement se répare sans analyse ni génération : la consigne
-    renvoie à l'onglet, la correction lève l'incohérence et rend le contenu relu."""
+    renvoie au bouton de la carte, qui ouvre l'onglet ; la correction lève l'incohérence et
+    rend le contenu relu."""
     _ecrire_json(
         client, entetes_manage, etude, livrables=[LIVRABLES[0], {"nom": "Site", "phase": None}]
     )
     (ouverte,) = incoherences.ouvertes_pour_transaction(db, DEAL)
-    assert "onglet « Contenu »" in incoherences.redaction(ouverte).message
+    assert "« Rattacher aux phases »" in incoherences.redaction(ouverte).message
     maquettes, site = _lire_contenu(requete_carte, entetes_write)["corrections"]["livrables"]
 
     reponse = _corriger_contenu(

@@ -36,7 +36,10 @@ import type {
 import { pluriel } from '../../format.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
-import { EditeurCorrections } from '../corrections/EditeurCorrections.tsx';
+import {
+  EditeurCorrections,
+  type CibleEditeur,
+} from '../corrections/EditeurCorrections.tsx';
 import { AnnonceCorrection } from './IncoherencesOuvertes.tsx';
 
 interface ProprietesCorrection {
@@ -149,6 +152,8 @@ interface ProprietesEditeurCorrectionJson {
   onFermer: () => void;
   /** Enregistre ; vrai si la correction l'est — l'éditeur se referme alors. */
   onCorriger: (corps: CorrectionsEnvoyees) => Promise<boolean>;
+  /** Ce que l'éditeur montre seul (« Rattacher aux phases ») ; absent : tout. */
+  cible?: CibleEditeur | undefined;
 }
 
 /**

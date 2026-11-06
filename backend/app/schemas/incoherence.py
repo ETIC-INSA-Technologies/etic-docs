@@ -8,7 +8,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, computed_field
 
 from app.core import libelles
-from app.core.libelles import libelle
 
 NatureIncoherence = Literal[
     "identifiant_en_double",
@@ -77,8 +76,8 @@ class IncoherenceOut(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def nature_libelle(self) -> str:
-        """Nature telle qu'elle s'affiche (`core/libelles.py`)."""
-        return libelle(libelles.NATURES_INCOHERENCE, self.nature)
+        """Nature telle qu'elle s'affiche (`libelles.libelle_incoherence`)."""
+        return libelles.libelle_incoherence(self.nature, self.details)
 
 
 class VerificationTransactionsOut(BaseModel):

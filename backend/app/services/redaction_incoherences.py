@@ -35,6 +35,7 @@ from app.core.constants import (
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
+    CONTROLES_RATTACHEMENT,
     ECART_AUCUN_INTERVENANT,
     ECART_REPARTITION_A_SAISIR,
     ETAT_ANALYSE_EN_ATTENTE,
@@ -341,7 +342,7 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
             "associez à la transaction les contacts cités dans les phases, avec le libellé "
             f"« {_libelle_intervenant()} »"
         )
-    rattachement = [controle for controle in controles if controle in _CONTROLES_RATTACHEMENT]
+    rattachement = [controle for controle in controles if controle in CONTROLES_RATTACHEMENT]
     consignes: list[str] = []
     if actions:
         consignes.append(_phrase(" et ".join(actions) + ", ou reprenez le phasage de l'étude"))
@@ -352,7 +353,8 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
         # Épisode consigné sans ses contrôles : rien ne dit où est l'écart.
         consignes.append("Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude.")
     if rattachement:
-        consignes.append(_CONSIGNE_RATTACHEMENT)
+        un_seul = len(_elements_a_rattacher(details)) == 1
+        consignes.append(_CONSIGNE_RATTACHEMENT_UN if un_seul else _CONSIGNE_RATTACHEMENT_PLUSIEURS)
     return Redaction(comparaison, " ".join([*constats, *_sans_valeurs(sans_valeurs), *consignes]))
 
 
@@ -381,15 +383,41 @@ def _lignes_phases(paire: Mapping[str, Any]) -> list[str]:
     return phrases
 
 
-#: Contrôles internes du rattachement à une phase (GEN-16) : la fenêtre de génération les
-#: répare, HubSpot n'y est pour rien.
-_CONTROLES_RATTACHEMENT: Final[frozenset[str]] = frozenset(
-    {CONTROLE_LIVRABLE_SANS_PHASE, CONTROLE_ELEMENT_CLIENT_SANS_PHASE}
+#: Contrôles internes du rattachement à une phase (GEN-16, `CONTROLES_RATTACHEMENT`), la liste
+#: qu'ils nomment et le type d'élément qu'elle porte : la correction du contenu les répare,
+#: HubSpot n'y est pour rien.
+_RATTACHEMENTS: Final[tuple[tuple[str, str, str], ...]] = (
+    (CONTROLE_LIVRABLE_SANS_PHASE, "livrables", "livrable"),
+    (CONTROLE_ELEMENT_CLIENT_SANS_PHASE, "elements_client", "element_client"),
 )
-_CONSIGNE_RATTACHEMENT: Final[str] = (
-    "Rattachez-les à leurs phases depuis l'onglet « Contenu » de la carte (« Corriger »), la "
-    "fenêtre de génération, ou le JSON d'étude dans l'admin."
+#: Où les corriger, le message valant partout où il s'affiche : le bouton du bandeau de la
+#: carte, la correction de la fenêtre de génération, l'admin.
+_OU_RATTACHER: Final[str] = (
+    "« Rattacher aux phases » sur la carte, « Corriger » dans la fenêtre de génération, ou l'admin."
 )
+_CONSIGNE_RATTACHEMENT_UN: Final[str] = f"Rattachez-le à une phase : {_OU_RATTACHER}"
+_CONSIGNE_RATTACHEMENT_PLUSIEURS: Final[str] = f"Rattachez-les à leurs phases : {_OU_RATTACHER}"
+
+
+def a_rattacher(nature: str, details: Mapping[str, Any]) -> list[tuple[str, int]]:
+    """Les livrables et les éléments client qu'un phasage incohérent dit rattachés à aucune
+    phase (GEN-16), en `(type, rang)` — `livrable` ou `element_client`, rang à partir de 0 :
+    ce que « Rattacher aux phases » ouvre dans la correction du contenu. Vide pour toute autre
+    incohérence, ou un épisode consigné sans ses valeurs."""
+    if nature != INCOHERENCE_PHASAGE_INCOHERENT:
+        return []
+    return _elements_a_rattacher(details)
+
+
+def _elements_a_rattacher(details: Mapping[str, Any]) -> list[tuple[str, int]]:
+    controles = _cles(details, "controles")
+    return [
+        (type_, element["position"] - 1)
+        for controle, liste, type_ in _RATTACHEMENTS
+        if controle in controles
+        for element in (_valeurs(details, controle) or {}).get(liste) or []
+        if isinstance(element, Mapping) and isinstance(element.get("position"), int)
+    ]
 
 
 #: Composantes du montant (`coherence_json.COMPOSANTES_MONTANT`), avec l'article que la phrase

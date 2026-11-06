@@ -18,10 +18,14 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Final
+from typing import Any, Final
 
 from app.core import natures
-from app.core.constants import SOURCE_ANALYSE_PHASAGE
+from app.core.constants import (
+    CONTROLES_RATTACHEMENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
+    SOURCE_ANALYSE_PHASAGE,
+)
 
 #: Statuts de document (DATA-03), dans l'ordre du cycle de vie.
 STATUTS_DOCUMENT: Final[Mapping[str, str]] = MappingProxyType(
@@ -602,3 +606,22 @@ def libelle(table: Mapping[str, str], valeur: str) -> str:
     vocabulaire reste dans l'historique) : la montrer telle quelle vaut mieux que la masquer.
     """
     return table.get(valeur, valeur)
+
+
+#: Titre d'un phasage incohérent dont seuls les rattachements à une phase sont en échec
+#: (GEN-16) : les phases, leurs JEH et leurs prix sont justes, il manque un rattachement.
+TITRE_RATTACHEMENT_INCOMPLET: Final[str] = "Rattachement aux phases incomplet"
+
+
+def libelle_incoherence(nature: str, details: Mapping[str, Any]) -> str:
+    """Titre d'une incohérence : le libellé de sa nature, sauf pour un phasage incohérent
+    dont tous les contrôles en échec sont des rattachements (`TITRE_RATTACHEMENT_INCOMPLET`)."""
+    controles = details.get("controles")
+    if (
+        nature == INCOHERENCE_PHASAGE_INCOHERENT
+        and isinstance(controles, list)
+        and controles
+        and set(controles) <= CONTROLES_RATTACHEMENT
+    ):
+        return TITRE_RATTACHEMENT_INCOMPLET
+    return libelle(NATURES_INCOHERENCE, nature)

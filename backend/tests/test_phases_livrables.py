@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
+from app.core import libelles
 from app.core.errors import AppError
 from app.models import EtudeJson
 from app.schemas.carte import apercu_carte_out
@@ -365,7 +366,8 @@ def test_gen16_sans_phase_ou_tout_rattache_rien_n_est_controle() -> None:
 
 def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None:
     """Une incohérence de phasage (bloquante), sans comparaison : les éléments en cause en
-    phrase, puis où les rattacher — jamais HubSpot."""
+    phrase, puis le bouton de la carte qui les rattache — jamais HubSpot. Son titre dit le
+    rattachement, et elle sert à la carte ce que ce bouton ouvre."""
     controles = coherence_json.controles_rattachement_en_echec(
         {
             "phases": [_phase(1, 2)],
@@ -373,24 +375,49 @@ def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None
             "elements_client": [{"nom": "Charte"}],
         }
     )
+    details = {"controles": list(controles), "valeurs": controles}
 
-    redaction = redaction_incoherences.rediger(
-        "phasage_incoherent", {"controles": list(controles), "valeurs": controles}
-    )
+    redaction = redaction_incoherences.rediger("phasage_incoherent", details)
 
     assert redaction.comparaison == []
     assert redaction.message == (
         "Le livrable L1 « A » n'est rattaché à aucune phase de l'étude. L'élément à fournir par "
         "le client « Charte » n'est rattaché à aucune phase de l'étude. Rattachez-les à leurs "
-        "phases depuis l'onglet « Contenu » de la carte (« Corriger »), la fenêtre de "
-        "génération, ou le JSON d'étude dans l'admin."
+        "phases : « Rattacher aux phases » sur la carte, « Corriger » dans la fenêtre de "
+        "génération, ou l'admin."
     )
     assert "HubSpot" not in redaction.message
+    assert libelles.libelle_incoherence("phasage_incoherent", details) == (
+        "Rattachement aux phases incomplet"
+    )
+    assert redaction_incoherences.a_rattacher("phasage_incoherent", details) == [
+        ("livrable", 0),
+        ("element_client", 0),
+    ]
+
+
+def test_gen16_un_seul_element_a_rattacher_se_dit_au_singulier() -> None:
+    """Un seul élément : la consigne le dit au singulier. Avec un autre contrôle en échec, le
+    titre reste celui du phasage incohérent."""
+    controles = coherence_json.controles_rattachement_en_echec(
+        {"phases": [_phase(1, 2)], "elements_client": [{"nom": "Charte", "phases": [4]}]}
+    )
+    details = {"controles": list(controles), "valeurs": controles}
+
+    redaction = redaction_incoherences.rediger("phasage_incoherent", details)
+
+    assert redaction.message.endswith(
+        "Rattachez-le à une phase : « Rattacher aux phases » sur la carte, « Corriger » dans la "
+        "fenêtre de génération, ou l'admin."
+    )
+    avec_jeh = {**details, "controles": [*details["controles"], "total_jeh"]}
+    assert libelles.libelle_incoherence("phasage_incoherent", avec_jeh) == "Phasage incohérent"
+    assert redaction_incoherences.a_rattacher("montant_incoherent", details) == []
 
 
 def test_gen16_le_rattachement_n_est_pas_un_ecart_d_analyse() -> None:
-    """PHA-04 ne le compte pas : une analyse dont un livrable n'a pas de phase reste prête, et
-    se corrige avant ou après l'application."""
+    """PHA-04 ne le compte pas parmi les écarts avec HubSpot : c'est un manque bloquant de
+    l'analyse (PHA-10, `test_phasage_resultat.py`), pas un écart."""
     charge = _modele(phases=[_phase(1, 2)], livrables=[{"nom": "A"}]).model_dump(mode="json")
 
     assert coherence_json.controles_phasage_en_echec(charge, {}, []) == {}
@@ -492,6 +519,11 @@ async def test_gen16_signale_a_l_edition_refuse_la_generation_et_se_leve_au_ratt
     (signale,) = carte.json()["incoherences"]
     assert "generation_document" in signale["actions_fermees"]
     assert "correction_generation" not in signale["actions_fermees"]
+    assert signale["nature_libelle"] == "Rattachement aux phases incomplet"
+    assert signale["a_rattacher"] == [
+        {"type": "livrable", "rang": 0},
+        {"type": "element_client", "rang": 0},
+    ]
 
     with pytest.raises(AppError) as capture:
         await synchronisation_action.resynchroniser_avant(

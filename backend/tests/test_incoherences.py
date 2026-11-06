@@ -66,8 +66,10 @@ def test_renommage_signale_sur_la_carte_sans_renumeroter(
         "comparaison",
         "message",
         "actions_fermees",
+        "a_rattacher",
     }
     assert incoherence["actions_fermees"] == list(synchronisation_action.ACTIONS)
+    assert incoherence["a_rattacher"] == []
     assert incoherence["nature_libelle"] == "Transaction renommée"
     assert incoherence["comparaison"] == [
         {"libelle": "Identifiant", "etic_docs": "0421", "hubspot": "0999"}

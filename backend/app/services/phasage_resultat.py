@@ -28,7 +28,8 @@ ce que l'écran des incohérences signalerait aussitôt.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
@@ -36,7 +37,12 @@ from typing import Any, Final, Protocol
 from pydantic import TypeAdapter, ValidationError
 
 from app.core import libelles
-from app.core.constants import ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAISIR
+from app.core.constants import (
+    CONTROLE_ELEMENT_CLIENT_SANS_PHASE,
+    CONTROLE_LIVRABLE_SANS_PHASE,
+    ECART_AUCUN_INTERVENANT,
+    ECART_REPARTITION_A_SAISIR,
+)
 from app.core.errors import champ_refuse
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.corrections import PhaseCorrigeeIn
@@ -54,7 +60,7 @@ from app.schemas.extraction_phasage import (
     PhaseExtraite,
 )
 from app.services import coherence_json
-from app.services.redaction_incoherences import phrase_repartition
+from app.services.redaction_incoherences import livrable_cite, phrase_repartition
 
 #: Raisons ajoutées à la liste des manques par le backend quand le document ne donne pas de
 #: quoi construire une phase du JSON d'étude. Le schéma d'extraction accepte `None` — il décrit
@@ -73,6 +79,14 @@ RAISON_AUCUNE_PHASE: Final[str] = "Le document ne décrit aucune phase."
 RAISON_PHASE_A_ZERO: Final[str] = (
     "Une phase n'est jamais à 0 : donnez ses JEH et son prix, et marquez-la offerte si elle "
     "est gratuite."
+)
+#: Un livrable ou un élément à fournir par le client **rattaché à aucune phase** de l'étude
+#: (GEN-16) : appliqué, il ouvrirait une incohérence qui refuse toute génération. Le document
+#: le dit rarement par phase — une CE liste souvent ses prérequis pour toute l'étude — : c'est
+#: à l'utilisateur de choisir, avant l'application. `{nom}` : le nom de l'élément, cité.
+RAISON_LIVRABLE_SANS_PHASE: Final[str] = "{nom} : choisissez la phase qui le produit."
+RAISON_ELEMENT_CLIENT_SANS_PHASE: Final[str] = (
+    "{nom} : choisissez les phases pendant lesquelles le client doit le fournir."
 )
 
 #: Valeur d'un écart `repartition_a_saisir` : la répartition manque, celle qui a été saisie ne
@@ -155,10 +169,10 @@ def lire_repartition(brut: Any) -> Repartition | None:
 #
 # **Le backend classe les manques, pas l'IA** (§15.44). Les **bloquants** — ce sans quoi le
 # JSON d'étude ne se calcule pas : aucune phase, une phase sans nombre de JEH, une phase
-# à 0, une phase située ni en semaines ni en dates, deux phases du même numéro —
-# sont **calculés sur le résultat**, jamais lus dans la liste du fournisseur : une correction
-# qui comble un trou le fait disparaître sans que personne n'ait à retirer une ligne. Ils
-# retiennent l'analyse `incomplete`. Tous les
+# à 0, une phase située ni en semaines ni en dates, deux phases du même numéro, un livrable
+# ou un élément client rattaché à aucune phase — sont **calculés sur le résultat**, jamais
+# lus dans la liste du fournisseur : une correction qui comble un trou le fait disparaître
+# sans que personne n'ait à retirer une ligne. Ils retiennent l'analyse `incomplete`. Tous les
 # autres manques — ceux que le document déclare et qui restent vides — sont **facultatifs** :
 # ils n'empêchent pas l'application, et une génération qui en a besoin le signale (GEN-04).
 
@@ -213,8 +227,12 @@ def manques_bloquants(extraction: ExtractionPhasage) -> list[Manque]:
     - **Une phase située ni en semaines ni en dates** (PHA-02).
     - **Deux phases du même numéro** : le JSON, qui y rattache les livrables (GEN-16), les
       refuserait à l'écriture.
+    - **Un livrable ou un élément client rattaché à aucune phase** de l'étude (GEN-16) :
+      appliqué, il ouvrirait une incohérence qui refuse toute génération (§15.23). Même règle
+      que le contrôle du JSON (`coherence_json.controles_rattachement_en_echec`).
 
-    Un manque du fournisseur au même chemin prête sa raison ; sinon, celle du backend.
+    Un manque du fournisseur au même chemin prête sa raison ; sinon, celle du backend — et
+    toujours celle du backend pour un rattachement, qui nomme l'élément.
     """
     raisons = {manque.champ: manque.raison for manque in extraction.manques}
     bloquants: list[Manque] = []
@@ -242,15 +260,41 @@ def manques_bloquants(extraction: ExtractionPhasage) -> list[Manque]:
         if phase.numero in numeros:
             ajouter(f"{chemin}.numero", RAISON_NUMERO_EN_DOUBLE)
         numeros.add(phase.numero)
+    non_rattaches = _non_rattaches(extraction)
+    for rattachement in _RATTACHEMENTS:
+        for element in non_rattaches[rattachement.liste]:
+            ajouter(
+                f"{rattachement.liste}[{element['position'] - 1}].{rattachement.champ}",
+                rattachement.regle.raison.format(nom=rattachement.citer(element)),
+                preter=False,
+            )
     return bloquants
+
+
+def _non_rattaches(extraction: ExtractionPhasage) -> dict[str, list[dict[str, Any]]]:
+    """Par liste de `_RATTACHEMENTS`, ses éléments rattachés à aucune phase du résultat — sans
+    phase, ou à une phase qu'il n'a pas —, en `{"position": n, "nom": …}` (position à partir
+    de 1). La règle est celle du JSON d'étude (`coherence_json.controles_rattachement_en_echec`),
+    et comme elle, un résultat sans phase n'a rien à quoi rattacher."""
+    echecs = coherence_json.controles_rattachement_en_echec(
+        extraction.model_dump(include={"phases", *(r.liste for r in _RATTACHEMENTS)})
+    )
+    return {r.liste: echecs.get(r.controle, {}).get(r.liste, []) for r in _RATTACHEMENTS}
 
 
 def _bloquant_par_nature(decoupe: _Segments) -> bool:
     """Vrai si ce chemin désigne ce que les bloquants calculés couvrent : la liste des phases,
-    ou le nombre de JEH, le prix du JEH, la planification ou le numéro d'une phase."""
-    if not decoupe or decoupe[0][0] != "phases":
+    le nombre de JEH, le prix du JEH, la planification ou le numéro d'une phase, ou le
+    rattachement d'un livrable ou d'un élément client."""
+    if not decoupe:
         return False
-    return decoupe[0][1] is None or (len(decoupe) > 1 and decoupe[1][0] in _CHAMPS_BLOQUANTS)
+    liste, rang = decoupe[0]
+    rattachement = next((r for r in _RATTACHEMENTS if r.liste == liste), None)
+    if rattachement is not None:
+        return rang is not None and len(decoupe) > 1 and decoupe[1][0] == rattachement.champ
+    if liste != "phases":
+        return False
+    return rang is None or (len(decoupe) > 1 and decoupe[1][0] in _CHAMPS_BLOQUANTS)
 
 
 def _reste_vide(extraction: ExtractionPhasage, decoupe: _Segments) -> bool:
@@ -624,6 +668,8 @@ MESSAGE_PHASE_A_ZERO: Final[str] = (
     "La phase {numero} ne peut pas être à 0 : donnez ses JEH et son prix, et marquez-la offerte "
     "si elle est gratuite."
 )
+MESSAGE_LIVRABLE_SANS_PHASE: Final[str] = "Rattachez le livrable {nom} à la phase qui le produit."
+MESSAGE_ELEMENT_CLIENT_SANS_PHASE: Final[str] = "Rattachez l'élément {nom} à au moins une phase."
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,6 +684,41 @@ class _Regle:
 _SANS_JEH: Final = _Regle(RAISON_JEH_PHASE_ABSENT, MESSAGE_PHASE_SANS_JEH)
 _A_ZERO: Final = _Regle(RAISON_PHASE_A_ZERO, MESSAGE_PHASE_A_ZERO)
 _NON_SITUEE: Final = _Regle(RAISON_PLANIFICATION_ABSENTE, MESSAGE_PHASE_NON_SITUEE)
+
+
+def _element_cite(element: Mapping[str, Any]) -> str:
+    """`« Charte »` : un élément client, qui n'a pas de numéro, par son nom."""
+    return f"« {element.get('nom') or 'sans nom'} »"
+
+
+@dataclass(frozen=True, slots=True)
+class _Rattachement:
+    """Le rattachement à une phase d'une liste du résultat (GEN-16) : le champ qui le porte, le
+    contrôle du JSON qui le juge, sa règle — `{nom}` : l'élément, tel que `citer` le nomme."""
+
+    liste: str
+    champ: str
+    controle: str
+    regle: _Regle
+    citer: Callable[[Mapping[str, Any]], str]
+
+
+_RATTACHEMENTS: Final[tuple[_Rattachement, ...]] = (
+    _Rattachement(
+        "livrables",
+        "phase",
+        CONTROLE_LIVRABLE_SANS_PHASE,
+        _Regle(RAISON_LIVRABLE_SANS_PHASE, MESSAGE_LIVRABLE_SANS_PHASE),
+        livrable_cite,
+    ),
+    _Rattachement(
+        "elements_client",
+        "phases",
+        CONTROLE_ELEMENT_CLIENT_SANS_PHASE,
+        _Regle(RAISON_ELEMENT_CLIENT_SANS_PHASE, MESSAGE_ELEMENT_CLIENT_SANS_PHASE),
+        _element_cite,
+    ),
+)
 
 
 #: Un bloquant constaté : le champ de la phase qui le porte, et sa règle.
@@ -798,8 +879,10 @@ def extraction_corrigee(
 
     Une correction ne peut pas **ajouter** de manque bloquant (PHA-06, PHA-10) — une phase
     ajoutée sans semaines, une phase située qui ne l'est plus, une phase chiffrée qui ne l'est
-    plus : refusée en `422` sur `phases` (`_refuser_nouveaux_bloquants`). Elle peut en laisser :
-    une analyse incomplète se comble un élément à la fois.
+    plus : refusée en `422` sur `phases` (`_refuser_nouveaux_bloquants`) ; un livrable ou un
+    élément client qui ne l'était pas rattaché à aucune phase : refusée sur sa liste
+    (`_refuser_nouveaux_non_rattaches`). Elle peut en laisser : une analyse incomplète se comble
+    un élément à la fois.
     """
     actuelles = extraction.model_dump()
     origines: list[int | None] = list(range(len(extraction.phases)))
@@ -843,6 +926,7 @@ def extraction_corrigee(
         ) from exc
     if phases is not None:
         _refuser_nouveaux_bloquants(extraction, corrigee, origines)
+    _refuser_nouveaux_non_rattaches(extraction, corrigee)
     return corrigee
 
 
@@ -909,3 +993,28 @@ def _refuser_nouveaux_bloquants(
                 raise champ_refuse(
                     "phases", regle.message.format(numero=phase.numero), type_="value_error"
                 )
+
+
+def _refuser_nouveaux_non_rattaches(avant: ExtractionPhasage, corrigee: ExtractionPhasage) -> None:
+    """Refuse en `422` une correction qui laisse rattaché à aucune phase un livrable, ou un
+    élément client, qui ne l'était pas (PHA-10) : comme un bloquant de phase ajouté, elle
+    ferait d'une analyse prête une analyse incomplète. Ceux qui l'étaient déjà restent admis ;
+    un résultat qui n'avait aucune phase n'avait rien à quoi rattacher, et la correction qui
+    lui en donne n'oblige pas à tout rattacher d'un coup.
+
+    Ni livrable ni élément n'a d'identifiant dans un résultat : ils se reconnaissent à leur
+    nom, et le refus nomme le premier qui n'était pas déjà sans phase."""
+    if not avant.phases:
+        return
+    deja, apres = _non_rattaches(avant), _non_rattaches(corrigee)
+    for rattachement in _RATTACHEMENTS:
+        restants = Counter(element["nom"] for element in deja[rattachement.liste])
+        for element in apres[rattachement.liste]:
+            if restants[element["nom"]] > 0:
+                restants[element["nom"]] -= 1
+                continue
+            raise champ_refuse(
+                rattachement.liste,
+                rattachement.regle.message.format(nom=rattachement.citer(element)),
+                type_="value_error",
+            )

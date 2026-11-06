@@ -323,9 +323,9 @@ class LivrableExtrait(_ElementExtrait):
     """Livrable fourni au client — mêmes champs que le JSON d'étude (§5.4.1).
 
     `phase` (GEN-16) a une valeur par défaut, comme l'offerte d'une phase : un résultat
-    conservé avant son ajout reste lisible. Un livrable sans phase n'est pas un manque mais une
-    incohérence du JSON, bloquante après application
-    (`coherence_json.controles_rattachement_en_echec`).
+    conservé avant son ajout reste lisible. Un livrable sans phase n'est pas un manque déclaré
+    par le fournisseur mais un manque bloquant calculé (`phasage_resultat.manques_bloquants`) :
+    l'analyse ne s'applique pas tant qu'il n'est pas rattaché.
     """
 
     phase: int | None = Field(
@@ -348,8 +348,8 @@ class ElementClientExtrait(_ElementExtrait):
 
     `phases` (GEN-16, 2026-10-20) a une valeur par défaut, comme la phase d'un livrable : un
     résultat conservé avant son ajout reste lisible (`resultat_valide`). Vide, ce n'est pas un
-    manque mais une incohérence du JSON, bloquante après application
-    (`coherence_json.controles_rattachement_en_echec`).
+    manque déclaré par le fournisseur mais un manque bloquant calculé
+    (`phasage_resultat.manques_bloquants`), comme la phase d'un livrable.
     """
 
     phases: list[Annotated[int, Field(ge=1)]] = Field(

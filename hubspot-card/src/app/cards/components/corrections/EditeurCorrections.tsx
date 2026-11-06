@@ -49,6 +49,7 @@ import {
   deplacer,
   entierOuNul,
   erreursLivrable,
+  nonRattache,
   erreursPhase,
   montantOuNul,
   nouveauLivrable,
@@ -99,7 +100,7 @@ interface ProprietesEditeur {
   onAnnuler: () => void;
   /** Un seul élément à compléter (PHA-10) : son type et son rang, à partir de 0 ; `rang` nul :
    *  la liste entière de ce type. Les autres éléments partent inchangés. */
-  cible?: CibleEditeur;
+  cible?: CibleEditeur | undefined;
 }
 
 /** L'élément qu'une ligne « Compléter » ouvre : le type de liste et le rang dans cette liste. */
@@ -669,6 +670,11 @@ function LivrableEdite({
 }) {
   const nom = `livrable-${livrable.cle}`;
   const erreurs = erreursLivrable(livrable);
+  // Rattaché à aucune phase de l'étude (GEN-16) : signalé, et ouvert d'emblée.
+  const sansPhase = nonRattache(
+    livrable.phase === null ? [] : [livrable.phase],
+    phases.map((phase) => phase.numero),
+  );
   const resume = resumer(
     `L${numero}`,
     livrable.nom.trim() || 'sans nom',
@@ -678,7 +684,7 @@ function LivrableEdite({
   return (
     <BlocRepliable
       resume={resume}
-      aCorriger={erreurs.length > 0}
+      aCorriger={erreurs.length > 0 || sansPhase}
       ouvert={ouvert}
     >
       <Input
@@ -707,6 +713,10 @@ function LivrableEdite({
           name={`${nom}-phase`}
           value={livrable.phase ?? 0}
           readOnly={occupe}
+          error={sansPhase}
+          validationMessage={
+            sansPhase ? 'Rattachez-le à la phase qui le produit.' : undefined
+          }
           options={[
             { label: 'Aucune', value: 0 },
             ...phases.map((phase) => ({
@@ -812,6 +822,8 @@ function ElementClientEdite({
   const nom = `element-${element.cle}`;
   const erreurs = erreursLivrable(element);
   const ordre = phases.map((phase) => phase.numero);
+  // Rattaché à aucune phase de l'étude (GEN-16) : signalé, et ouvert d'emblée.
+  const sansPhase = nonRattache(element.phases, ordre);
   const resume = resumer(
     `Élément ${numero}`,
     element.nom.trim() || 'sans nom',
@@ -823,7 +835,7 @@ function ElementClientEdite({
   return (
     <BlocRepliable
       resume={resume}
-      aCorriger={erreurs.length > 0 || element.phases.length === 0}
+      aCorriger={erreurs.length > 0 || sansPhase}
       ouvert={ouvert}
     >
       <Input
@@ -856,16 +868,32 @@ function ElementClientEdite({
           value: String(phase.numero),
         }))}
         value={element.phases.map(String)}
-        error={element.phases.length === 0}
+        error={sansPhase}
         validationMessage={
-          element.phases.length === 0
-            ? 'Rattachez-le à au moins une phase.'
-            : undefined
+          sansPhase ? 'Rattachez-le à au moins une phase.' : undefined
         }
         onChange={(valeurs) => {
           onModifier({ phases: phasesCochees(valeurs.map(String), ordre) });
         }}
       />
+      {/* Un prérequis client vaut souvent pour toute l'étude : un clic plutôt qu'un par phase. */}
+      <Flex direction="row">
+        <Button
+          variant="transparent"
+          size="xs"
+          testId={`${nom}-toutes-phases`}
+          disabled={
+            occupe ||
+            ordre.length === 0 ||
+            ordre.every((numero) => element.phases.includes(numero))
+          }
+          onClick={() => {
+            onModifier({ phases: [...ordre] });
+          }}
+        >
+          Toutes les phases
+        </Button>
+      </Flex>
       <TextArea
         label="Fonctionnalités"
         name={`${nom}-fonctionnalites`}

@@ -22,7 +22,10 @@ import { hubspot } from '@hubspot/ui-extensions';
 import { useCallback, useMemo, useState } from 'react';
 
 import { AiguillageCarte } from './components/AiguillageCarte.tsx';
-import { BandeauIncoherences } from './components/BandeauIncoherences.tsx';
+import {
+  BandeauIncoherences,
+  type OuvrirRattachement,
+} from './components/BandeauIncoherences.tsx';
 import { AlerteErreur } from './components/erreurs.tsx';
 import type { EmplacementOnglet, ProprietesExtension } from './extension.ts';
 import { useContexteCarte } from './hooks/useContexteCarte.ts';
@@ -98,8 +101,9 @@ export function CarteEtude({
   });
 
   // §5.1.1, MET-15 — incohérences ouvertes et correction proposée, au-dessus de tout : la
-  // correction est offerte même écritures suspendues, c'est elle qui les débloque.
-  const bandeau = (
+  // correction est offerte même écritures suspendues, c'est elle qui les débloque. Le
+  // rattachement aux phases s'ouvre dans l'onglet Contenu : seule une étude en offre un.
+  const bandeau = (onRattacher: OuvrirRattachement | null) => (
     <BandeauIncoherences
       incoherences={carte.incoherences}
       verificationMontants={carte.contexte?.verification_montants ?? null}
@@ -107,6 +111,7 @@ export function CarteEtude({
       correctionEnCours={carte.correctionEnCours}
       erreurCorrection={carte.erreurCorrection}
       onCorriger={carte.lancerCorrection}
+      onRattacher={onRattacher}
     />
   );
 
@@ -121,7 +126,7 @@ export function CarteEtude({
           erreurCreation={carte.erreurCreation}
           onCreer={carte.lancerCreation}
         >
-          {bandeau}
+          {bandeau(null)}
           {carte.erreurRafraichissement ? (
             <AlerteErreur erreur={carte.erreurRafraichissement} />
           ) : null}

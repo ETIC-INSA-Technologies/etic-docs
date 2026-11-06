@@ -426,6 +426,21 @@ export function erreursLivrable(
   return livrable.nom.trim() === '' ? ['Le nom est obligatoire.'] : [];
 }
 
+/**
+ * Vrai pour un livrable ou un élément client rattaché à aucune des phases `numeros` (GEN-16) :
+ * il n'en cite aucune, ou une que l'étude n'a pas — la règle du serveur
+ * (`coherence_json.controles_rattachement_en_echec`). Sans phase, rien n'est à rattacher.
+ */
+export function nonRattache(
+  citees: readonly number[],
+  numeros: readonly number[],
+): boolean {
+  return (
+    numeros.length > 0 &&
+    (citees.length === 0 || citees.some((numero) => !numeros.includes(numero)))
+  );
+}
+
 function texteOuNul(valeur: string): string | null {
   const nettoye = valeur.trim();
   return nettoye === '' ? null : nettoye;

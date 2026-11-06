@@ -14,22 +14,36 @@
  * Le bloc porte aussi l'échec de la dernière correction, affiché sous le bouton qui l'a
  * déclenchée — dans l'état vide comme sur une étude existante.
  *
+ * Une incohérence qui nomme des livrables ou des éléments client rattachés à aucune phase
+ * (`a_rattacher`, GEN-16) porte « Rattacher aux phases » quand le parent sait ouvrir leur
+ * correction (`onRattacher`) : l'onglet Contenu, sur ces seuls éléments.
+ *
  * Sous les incohérences, l'avertissement « vérification des montants impossible » (§15.37) : ce
  * que HubSpot ne renseigne pas pour qu'un contrôle des montants compare. Ce n'est pas une
  * incohérence — il ne ferme rien, et disparaît dès que les valeurs sont dans HubSpot.
  */
 
-import { Alert, Flex, LoadingButton, Text } from '@hubspot/ui-extensions';
+import {
+  Alert,
+  Button,
+  Flex,
+  LoadingButton,
+  Text,
+} from '@hubspot/ui-extensions';
 
 import { TableauEcart } from './TableauEcart.tsx';
 
 import type { ErreurApi } from '../api/client.ts';
 import type {
   CorrectionCarte,
+  ElementARattacher,
   Incoherence,
   VerificationMontants,
 } from '../api/types.ts';
 import { AlerteErreur } from './erreurs.tsx';
+
+/** Ouvre la correction des éléments à rattacher (« Rattacher aux phases »). */
+export type OuvrirRattachement = (elements: ElementARattacher[]) => void;
 
 interface ProprietesBandeauIncoherences {
   incoherences: Incoherence[];
@@ -44,6 +58,8 @@ interface ProprietesBandeauIncoherences {
   /** Échec de la dernière correction, avec la conduite à tenir. */
   erreurCorrection: ErreurApi | null;
   onCorriger: () => void;
+  /** Ouvre la correction des éléments à rattacher ; `null` : elle n'est pas offerte ici. */
+  onRattacher: OuvrirRattachement | null;
 }
 
 export function BandeauIncoherences({
@@ -53,6 +69,7 @@ export function BandeauIncoherences({
   correctionEnCours,
   erreurCorrection,
   onCorriger,
+  onRattacher,
 }: ProprietesBandeauIncoherences) {
   if (incoherences.length === 0 && !erreurCorrection && !verificationMontants) {
     return null;
@@ -68,6 +85,20 @@ export function BandeauIncoherences({
           <Flex direction="column" gap="extra-small">
             <TableauEcart lignes={incoherence.comparaison} />
             <Text>{incoherence.message}</Text>
+            {onRattacher && incoherence.a_rattacher.length > 0 ? (
+              <Flex direction="row">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  testId="rattacher-aux-phases"
+                  onClick={() => {
+                    onRattacher(incoherence.a_rattacher);
+                  }}
+                >
+                  Rattacher aux phases
+                </Button>
+              </Flex>
+            ) : null}
           </Flex>
         </Alert>
       ))}

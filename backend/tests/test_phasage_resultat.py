@@ -424,6 +424,38 @@ def test_pha02_ce_que_l_analyse_complete_n_est_pas_un_manque_du_document():
     assert champs == ["livrables[0].format"]
 
 
+def test_pha10_un_livrable_ou_un_element_client_sans_phase_est_un_manque_bloquant():
+    """GEN-16, §15.23 : appliqué, un rattachement absent refuserait toute génération. C'est
+    donc un bloquant, nommé par l'élément, qui ouvre cet élément seul ; un rattachement à une
+    phase que le résultat n'a pas en est un aussi. Le manque que le fournisseur déclarerait au
+    même chemin n'est pas servi une seconde fois en facultatif."""
+    fiche = extraction_complete()
+    fiche["livrables"][0]["phase"] = None
+    fiche["elements_client"][0]["phases"] = [3]
+    fiche["manques"] = [{"champ": "livrables[0].phase", "raison": "Non précisé."}]
+
+    classes = phasage_resultat.manques_classes(_extraction(fiche))
+
+    assert [(c.manque.champ, c.manque.raison, c.bloquant, c.cible, c.rang) for c in classes] == [
+        (
+            "livrables[0].phase",
+            "L1 « Site vitrine » : choisissez la phase qui le produit.",
+            True,
+            "livrable",
+            0,
+        ),
+        (
+            "elements_client[0].phases",
+            "« Chartre graphique » : choisissez les phases pendant lesquelles le client doit le "
+            "fournir.",
+            True,
+            "element_client",
+            0,
+        ),
+    ]
+    assert phasage_resultat.manques_bloquants(_extraction(fiche))
+
+
 # --- Blocs de provenance phasage ------------------------------------------------------------
 
 

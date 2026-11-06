@@ -50,6 +50,7 @@ import {
   ETAT_ANALYSE_EN_COURS,
   ETAT_ANALYSE_INCOMPLETE,
   type ActionMet10,
+  type ElementARattacher,
   type AnalysePhasage,
   type ApercuGeneration,
   type ApercuSignature,
@@ -254,13 +255,17 @@ const ANALYSE_EN_COURS: AnalysePhasage = {
   apercu: null,
 };
 
-function incoherence(actions_fermees: ActionMet10[]) {
+function incoherence(
+  actions_fermees: ActionMet10[],
+  a_rattacher: ElementARattacher[] = [],
+) {
   return {
     id: 1,
     nature_libelle: 'Transaction renommée',
     comparaison: [],
     message: 'Corrigez le nom de la transaction dans HubSpot.',
     actions_fermees,
+    a_rattacher,
   };
 }
 
@@ -705,6 +710,113 @@ describe('carte d’étude', () => {
     await vi.waitFor(() =>
       expect(appelsPour(chargerContexte, rendu)).toBe(lecturesContexte + 1),
     );
+  });
+
+  it('« Rattacher aux phases » ouvre l’élément en cause dans l’onglet Contenu (GEN-16)', async () => {
+    const tableSage = {
+      nom: 'Table Sage',
+      format: null,
+      fonctionnalites: null,
+      utilisation: null,
+      ressources: null,
+      phases: [],
+    };
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          {
+            ...incoherence(
+              ['generation_document'],
+              [{ type: 'element_client', rang: 0 }],
+            ),
+            nature_libelle: 'Rattachement aux phases incomplet',
+          },
+        ],
+      }),
+    );
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: { ...CORRECTIONS, elements_client: [tableSage] },
+    });
+    vi.mocked(corrigerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+      incoherences_creees: [],
+    });
+
+    const rendu = await rendreEtude();
+    rendu.findByTestId(Button, 'rattacher-aux-phases').trigger('onClick');
+
+    await rendu.waitFor(() =>
+      rendu.find(LoadingButton, avecTexte('Enregistrer la correction')),
+    );
+    expect(rendu.find(Tabs).props.selected).toBe('contenu');
+    // L'élément seul, ouvert : ni les phases ni les livrables.
+    expect(rendu.findAll(Accordion).map((bloc) => bloc.props.title)).toEqual([
+      'Élément 1 · Table Sage · à corriger',
+    ]);
+    rendu.find(Button, avecTexte('Toutes les phases')).trigger('onClick');
+    rendu
+      .find(LoadingButton, avecTexte('Enregistrer la correction'))
+      .trigger('onClick');
+
+    await vi.waitFor(() => expect(corrigerContenu).toHaveBeenCalled());
+    expect(
+      vi.mocked(corrigerContenu).mock.calls[0]?.[1].elements_client,
+    ).toEqual([expect.objectContaining({ nom: 'Table Sage', phases: [1] })]);
+  });
+
+  it('sous l’onglet Contenu déjà lu, « Rattacher aux phases » ouvre l’éditeur sur la relecture', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          incoherence(['generation_document'], [{ type: 'livrable', rang: 0 }]),
+        ],
+      }),
+    );
+    // Chaque lecture rend un nouvel objet, comme le réseau : la première date d'avant l'édition.
+    vi.mocked(chargerContenu)
+      .mockResolvedValueOnce({ contenu: CONTENU, corrections: CORRECTIONS })
+      .mockResolvedValue({
+        contenu: CONTENU,
+        corrections: {
+          ...CORRECTIONS,
+          livrables: [
+            { ...CORRECTIONS.livrables[0]!, nom: 'Relu', phase: null },
+          ],
+        },
+      });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-contenu'));
+    rendu.findByTestId(Button, 'rattacher-aux-phases').trigger('onClick');
+
+    await rendu.waitFor(() =>
+      expect(rendu.findAll(Accordion).map((bloc) => bloc.props.title)).toEqual([
+        'L1 · Relu · à corriger',
+      ]),
+    );
+    expect(appelsPour(chargerContenu, rendu)).toBe(2);
+  });
+
+  it('ne propose pas de rattacher aux phases sans droit d’écriture', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        permissions: [],
+        incoherences: [
+          incoherence(
+            ['generation_document'],
+            [{ type: 'element_client', rang: 0 }],
+          ),
+        ],
+      }),
+    );
+
+    const rendu = await rendreEtude();
+
+    rendu.find(Alert, { title: 'Transaction renommée' });
+    expect(rendu.maybeFindByTestId(Button, 'rattacher-aux-phases')).toBeNull();
   });
 
   it('garde l’éditeur ouvert sur un refus, et l’efface à l’annulation', async () => {
