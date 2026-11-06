@@ -1,10 +1,12 @@
 /**
- * Journal d'audit — NFR-04, lecture seule. Lignes compactes qui se déplient d'un
- * clic ; tri par en-tête ; filtres combinables portés par l'URL.
+ * Journal — NFR-04, lecture seule. Le détail d'un événement s'ouvre dans un tiroir ; tri par
+ * en-tête ; filtres du contrat combinables, portés par l'URL ; l'action se choisit par son
+ * libellé.
  */
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AuditPage } from "./AuditPage";
+import { chercher } from "../test/controles";
 import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 
 const EVENEMENTS = {
@@ -19,7 +21,7 @@ const EVENEMENTS = {
       action_libelle: "Changement de statut",
       cible_type: "document",
       cible_id: "42",
-      details: { avant: "brouillon", apres: "envoye" },
+      details: { type_code: "CE", etude_numero: "2519", avant: "brouillon", apres: "envoye" },
       correlation_id: "corr-11",
     },
     {
@@ -30,7 +32,7 @@ const EVENEMENTS = {
       acteur_id: null,
       action: "incoherence.levee",
       action_libelle: "Incohérence levée",
-      cible_type: "incoherence",
+      cible_type: "liaison_compte",
       cible_id: "7",
       details: null,
       correlation_id: null,
@@ -41,86 +43,98 @@ const EVENEMENTS = {
   offset: 0,
 };
 
-describe("journal d'audit", () => {
-  it("déplie le détail d'un événement au clic sur sa ligne, une seule ligne à la fois", async () => {
-    simulerApi(MEMBRE_MANAGE, [["/api/v1/audit", () => reponseJson(EVENEMENTS)]]);
+function simuler() {
+  return simulerApi(MEMBRE_MANAGE, [["/api/v1/audit", () => reponseJson(EVENEMENTS)]]);
+}
+
+describe("journal", () => {
+  it("ouvre le détail d'un événement dans un tiroir, sans aucune action d'écriture", async () => {
+    simuler();
+    const { router } = rendrePage(<AuditPage />, "/audit");
+
+    const ligne = (await screen.findByText("Changement de statut")).closest("tr")!;
+    expect(screen.queryByText(/"apres": "envoye"/)).toBeNull();
+
+    fireEvent.click(ligne);
+    await waitFor(() => expect(router.state.location.search).toBe("?evenement=11"));
+    const tiroir = within(await screen.findByRole("dialog"));
+    // Pas de code d'action ; identifiants et contexte sont repliés (dépannage, filtres).
+    expect(tiroir.queryByText("document.statut")).toBeNull();
+    expect(tiroir.queryByText("m-1")).toBeNull();
+    expect(tiroir.queryByText(/"apres": "envoye"/)).toBeNull();
+    fireEvent.click(tiroir.getByRole("button", { name: "Détails techniques" }));
+    expect(tiroir.getByText(/"apres": "envoye"/)).toBeDefined();
+    expect(tiroir.getByText("m-1")).toBeDefined();
+    expect(tiroir.getByText("42")).toBeDefined();
+    expect(tiroir.getByText("corr-11")).toBeDefined();
+    // Lecture seule (NFR-04) : ni modifier ni supprimer.
+    expect(
+      screen.queryAllByRole("button").filter((b) => /supprimer|modifier/i.test(b.textContent ?? "")),
+    ).toEqual([]);
+  });
+
+  it("sans contexte enregistré, les détails techniques ne gardent que l'identifiant de la cible", async () => {
+    simuler();
+    rendrePage(<AuditPage />, "/audit?evenement=12");
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    expect(await tiroir.findByText("Liaison de compte")).toBeDefined();
+    fireEvent.click(tiroir.getByRole("button", { name: "Détails techniques" }));
+    expect(tiroir.getByText("7")).toBeDefined();
+    expect(tiroir.queryByText(/Identifiant de l'acteur/)).toBeNull();
+    expect(tiroir.queryByText(/Corrélation/)).toBeNull();
+  });
+
+  it("nomme la cible par ce qu'on en connaît et la lie à son écran quand l'admin sait l'ouvrir", async () => {
+    simuler();
     rendrePage(<AuditPage />, "/audit");
 
-    const ligne = (await screen.findByText("Changement de statut")).closest("tr");
-    expect(ligne).not.toBeNull();
-    // Aucun bouton « Détails » : la ligne elle-même est l'affordance.
-    expect(screen.queryByRole("button", { name: /détails/i })).toBeNull();
-    expect(screen.queryByText(/"apres": "envoye"/)).toBeNull();
-
-    fireEvent.click(ligne!);
-    expect(screen.getByText(/"apres": "envoye"/)).toBeDefined();
-    expect(ligne!.getAttribute("aria-expanded")).toBe("true");
-    // Chevron de la ligne ouverte en accent foncé : l'orange seul tombe sous
-    // les 3:1 exigés d'une icône porteuse d'état.
-    const chevron = ligne!.querySelector("svg");
-    expect(chevron?.getAttribute("class")?.split(/\s+/)).toContain("text-accent-fort");
-    expect(chevron?.getAttribute("class")?.split(/\s+/)).not.toContain("text-accent");
-
-    // Déplier une autre ligne referme la première.
-    fireEvent.click(screen.getByText("Incohérence levée").closest("tr")!);
-    expect(screen.queryByText(/"apres": "envoye"/)).toBeNull();
-    expect(screen.getByText("Aucun détail enregistré avec cet événement.")).toBeDefined();
-
-    // Un second clic replie.
-    fireEvent.click(screen.getByText("Incohérence levée").closest("tr")!);
-    expect(screen.queryByText("Aucun détail enregistré avec cet événement.")).toBeNull();
+    const document = await screen.findByRole("link", { name: "Document CE · 2519" });
+    expect(document.getAttribute("href")).toBe("/documents?document=42");
+    // L'identifiant en base ne s'affiche pas, celui de l'acteur non plus.
+    expect(screen.queryByText("42")).toBeNull();
+    expect(screen.queryByText("m-1")).toBeNull();
+    // Une liaison de compte n'a pas d'écran : nommée, sans lien.
+    expect(screen.getByText("Liaison de compte")).toBeDefined();
+    expect(screen.queryByRole("link", { name: /Liaison de compte/ })).toBeNull();
   });
 
   it("trie par en-tête de colonne et le dit au serveur", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [["/api/v1/audit", () => reponseJson(EVENEMENTS)]]);
+    const simulation = simuler();
     rendrePage(<AuditPage />, "/audit");
 
     await screen.findByText("Changement de statut");
-    // Tri par défaut : horodatage décroissant.
+    // Tri par défaut : date décroissante.
     expect(
       simulation.appels.some((a) => a.url.includes("tri=horodatage") && a.url.includes("sens=desc")),
     ).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: /^Action/ }));
-
     await waitFor(() =>
       expect(
         simulation.appels.some((a) => a.url.includes("tri=action") && a.url.includes("sens=asc")),
       ).toBe(true),
     );
-    expect(screen.getByRole("columnheader", { name: /^Action/ }).getAttribute("aria-sort")).toBe(
-      "ascending",
-    );
 
     // Second clic sur la même colonne : sens inversé.
     fireEvent.click(screen.getByRole("button", { name: /^Action/ }));
     await waitFor(() =>
-      expect(simulation.appels.some((a) => a.url.includes("tri=action") && a.url.includes("sens=desc"))).toBe(
-        true,
-      ),
+      expect(
+        simulation.appels.some((a) => a.url.includes("tri=action") && a.url.includes("sens=desc")),
+      ).toBe(true),
     );
   });
 
-  it("masque et réaffiche une colonne depuis le sélecteur de colonnes", async () => {
-    simulerApi(MEMBRE_MANAGE, [["/api/v1/audit", () => reponseJson(EVENEMENTS)]]);
-    rendrePage(<AuditPage />, "/audit");
+  it("choisit l'action par son libellé et envoie son code exact", async () => {
+    const simulation = simuler();
+    const { router } = rendrePage(<AuditPage />, "/audit?offset=50");
 
     await screen.findByText("Changement de statut");
-    expect(screen.getByRole("columnheader", { name: /^Cible/ })).toBeDefined();
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Cible" }));
-    expect(screen.queryByRole("columnheader", { name: /^Cible/ })).toBeNull();
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Cible" }));
-    expect(screen.getByRole("columnheader", { name: /^Cible/ })).toBeDefined();
-  });
-
-  it("n'envoie un filtre qu'après la pause de frappe, puis ramène en première page", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [["/api/v1/audit", () => reponseJson(EVENEMENTS)]]);
-    rendrePage(<AuditPage />, "/audit?offset=50");
-
-    await screen.findByText("Changement de statut");
-    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "json.edition" } });
+    await chercher(
+      screen.getByRole("combobox", { name: "Action" }),
+      "édition du json",
+      "Édition du JSON d'étude",
+    );
 
     await waitFor(() =>
       expect(
@@ -129,5 +143,118 @@ describe("journal d'audit", () => {
         ),
       ).toBe(true),
     );
+    expect(router.state.location.search).toBe("?action=json.edition");
+  });
+
+  it("n'envoie un filtre replié qu'après la pause de frappe, puis ramène en première page", async () => {
+    const simulation = simuler();
+    rendrePage(<AuditPage />, "/audit?offset=50");
+
+    await screen.findByText("Changement de statut");
+    fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+    const champ = await screen.findByLabelText("Identifiant de l'acteur");
+    fireEvent.change(champ, { target: { value: "m" } });
+    fireEvent.change(champ, { target: { value: "m-1" } });
+
+    await waitFor(() =>
+      expect(
+        simulation.appels.some(
+          (a) => a.url.includes("acteur_id=m-1") && !a.url.includes("offset=50"),
+        ),
+      ).toBe(true),
+    );
+    expect(simulation.appels.filter((a) => a.url.includes("acteur_id=")).length).toBe(1);
+  });
+
+  it("ne lie pas la cible d'une suppression, qui n'existe plus", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/audit",
+        () =>
+          reponseJson({
+            ...EVENEMENTS,
+            items: [
+              {
+                ...EVENEMENTS.items[0],
+                action: "document.suppression",
+                action_libelle: "Suppression d'un document",
+              },
+            ],
+          }),
+      ],
+    ]);
+    rendrePage(<AuditPage />, "/audit");
+
+    await screen.findByText("Suppression d'un document");
+    expect(screen.getByText("Document CE · 2519")).toBeDefined();
+    expect(screen.queryByRole("link", { name: /Document/ })).toBeNull();
+  });
+
+  it("garde un filtre tapé quand « Filtres » se referme avant la pause de frappe", async () => {
+    const simulation = simuler();
+    const { router } = rendrePage(<AuditPage />, "/audit");
+
+    await screen.findByText("Changement de statut");
+    fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+    fireEvent.change(await screen.findByLabelText("Corrélation"), {
+      target: { value: "corr-11" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("Corrélation"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByLabelText("Corrélation")).toBeNull());
+
+    await waitFor(() => expect(router.state.location.search).toBe("?correlation_id=corr-11"));
+    await waitFor(() =>
+      expect(simulation.appels.some((a) => a.url.includes("correlation_id=corr-11"))).toBe(true),
+    );
+  });
+
+  it("garde tous les filtres tapés quand « Filtres » se referme avant la pause de frappe", async () => {
+    simuler();
+    const { router } = rendrePage(<AuditPage />, "/audit");
+
+    await screen.findByText("Changement de statut");
+    fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+    fireEvent.change(await screen.findByLabelText("Corrélation"), {
+      target: { value: "corr-11" },
+    });
+    fireEvent.change(screen.getByLabelText("Identifiant de l'acteur"), {
+      target: { value: "m-1" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("Corrélation"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByLabelText("Corrélation")).toBeNull());
+
+    // Les deux saisies recopiées à la fermeture, dans le même geste : aucune n'efface l'autre.
+    await waitFor(() => {
+      const params = new URLSearchParams(router.state.location.search);
+      expect(params.get("correlation_id")).toBe("corr-11");
+      expect(params.get("acteur_id")).toBe("m-1");
+    });
+  });
+
+  it.each([
+    ["absent de la page", "999"],
+    ["illisible", "abc"],
+  ])("ouvre le tiroir d'un événement %s sur « introuvable », que « Fermer » retire de l'URL", async (_cas, id) => {
+    simuler();
+    const { router } = rendrePage(<AuditPage />, `/audit?action=document.statut&evenement=${id}`);
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    expect(await tiroir.findByText("Événement introuvable")).toBeDefined();
+    fireEvent.click(tiroir.getByRole("button", { name: "Fermer" }));
+
+    // Le paramètre du tiroir part ; les filtres restent.
+    await waitFor(() => expect(router.state.location.search).toBe("?action=document.statut"));
+  });
+
+  it("distingue le journal filtré vide du journal vide", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/audit", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
+    ]);
+    rendrePage(<AuditPage />, "/audit?cible_type=balise");
+
+    expect(await screen.findByText("Aucun événement pour ces filtres")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Filtres (1)" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser les filtres" }));
+    expect(await screen.findByText("Aucun événement")).toBeDefined();
   });
 });

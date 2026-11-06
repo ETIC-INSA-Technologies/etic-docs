@@ -1,16 +1,14 @@
-import type {
-  ChangementsPhasage,
-  DifferencesBloc,
-  ProprieteMiseAJour,
-} from "../../types/api";
-import { Card, CardBody, CardHeader } from "../Card";
+import { Alert, AlertDescription, SectionCard, compte } from "@etic-insa/ui";
+import { CircleAlertIcon } from "lucide-react";
+import type { ChangementsPhasage, DifferencesBloc, ProprieteMiseAJour } from "../../types/api";
+import { BlocTitre } from "../BlocTitre";
 
 /**
- * PHA-09 — ce que l'application de l'analyse changera, dans l'ordre de l'aperçu : « Ce qui
+ * PHA-09 — ce que l'application de l'analyse changera, dans l'ordre du résultat : « Ce qui
  * change » dans le JSON d'étude (ajouts, modifications, retraits, ancienne valeur → nouvelle),
- * « Mis à jour dans HubSpot » (une ligne par propriété de la transaction, marquée d'un « ! »
- * jaune), puis l'avertissement sur le montant, qui n'empêche rien. Valeurs et libellés sont
- * rédigés par le serveur : rien n'est reformaté ici.
+ * « Mis à jour dans HubSpot » (une ligne par propriété de la transaction, marquée), puis
+ * l'avertissement sur le montant, qui n'empêche rien. Valeurs et libellés sont rédigés par le
+ * serveur : rien n'est reformaté ici.
  */
 export function ChangementsAnalyse({ changements }: { changements: ChangementsPhasage }) {
   const blocs = changements.differences.filter(
@@ -19,36 +17,35 @@ export function ChangementsAnalyse({ changements }: { changements: ChangementsPh
   const inchanges = changements.differences.filter((bloc) => bloc.inchanges > 0);
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader titre="Ce qui change" />
-        <CardBody className="space-y-4">
+    <div className="flex flex-col gap-4">
+      <SectionCard titre="Ce qui change">
+        <div className="flex flex-col gap-4">
           {blocs.length === 0 && (
-            <p className="text-sm text-muted">Aucun changement dans le JSON d'étude.</p>
+            <p className="text-sm text-muted-foreground">Aucun changement dans le JSON d'étude.</p>
           )}
           {blocs.map((bloc) => (
             <Bloc key={bloc.bloc} bloc={bloc} />
           ))}
           {inchanges.length > 0 && (
-            <ul className="space-y-1 border-t border-line pt-3 text-sm text-muted">
+            <ul className="flex flex-col gap-1 border-t pt-3 text-sm text-muted-foreground">
               {inchanges.map((bloc) => (
                 <li key={bloc.bloc}>
-                  {bloc.libelle} : {bloc.inchanges === 1 ? "1 inchangé" : `${bloc.inchanges} inchangés`}
+                  {bloc.libelle} : {compte(bloc.inchanges, "inchangé")}
                 </li>
               ))}
             </ul>
           )}
-        </CardBody>
-      </Card>
+        </div>
+      </SectionCard>
 
       {changements.proprietes_hubspot.length > 0 && (
         <MisAJourHubSpot proprietes={changements.proprietes_hubspot} />
       )}
 
       {changements.avertissement_montant && (
-        <div role="status" className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2">
-          <p className="max-w-prose text-sm text-ink">{changements.avertissement_montant}</p>
-        </div>
+        <Alert variant="warning" role="status">
+          <AlertDescription>{changements.avertissement_montant}</AlertDescription>
+        </Alert>
       )}
     </div>
   );
@@ -56,11 +53,8 @@ export function ChangementsAnalyse({ changements }: { changements: ChangementsPh
 
 function Bloc({ bloc }: { bloc: DifferencesBloc }) {
   return (
-    <section>
-      <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
-        {bloc.libelle}
-      </h3>
-      <ul className="space-y-2">
+    <BlocTitre titre={bloc.libelle}>
+      <ul className="flex flex-col gap-2">
         {bloc.ajoutes.map((element) => (
           <Element key={`ajout-${element.libelle}`} nature="Ajout" element={element} />
         ))}
@@ -71,7 +65,7 @@ function Bloc({ bloc }: { bloc: DifferencesBloc }) {
           <Element key={`retrait-${element.libelle}`} nature="Retrait" element={element} />
         ))}
       </ul>
-    </section>
+    </BlocTitre>
   );
 }
 
@@ -83,16 +77,16 @@ function Element({
   element: DifferencesBloc["ajoutes"][number];
 }) {
   return (
-    <li className="rounded-md border border-line px-3 py-2">
-      <p className="text-sm text-ink">
-        <span className="mr-2 text-xs font-medium text-muted">{nature}</span>
+    <li className="rounded-lg border px-3 py-2">
+      <p className="text-sm">
+        <span className="mr-2 text-xs font-medium text-muted-foreground">{nature}</span>
         <span className="font-medium">{element.libelle}</span>
       </p>
       {element.champs.length > 0 && (
-        <ul className="mt-1 space-y-0.5 text-sm">
+        <ul className="mt-1 flex flex-col gap-0.5 text-sm">
           {element.champs.map((champ) => (
-            <li key={champ.champ} className="text-muted">
-              <span className="text-ink">{champ.libelle}</span> :{" "}
+            <li key={champ.champ} className="text-muted-foreground">
+              <span className="text-foreground">{champ.libelle}</span> :{" "}
               {/* Ajouté ou retiré, l'élément porte ses valeurs seules (`avant` nul). */}
               {nature === "Modification" && (
                 <>
@@ -100,7 +94,7 @@ function Element({
                   {" → "}
                 </>
               )}
-              <span className="text-ink">{champ.apres ?? "vide"}</span>
+              <span className="text-foreground">{champ.apres ?? "vide"}</span>
             </li>
           ))}
         </ul>
@@ -110,33 +104,30 @@ function Element({
 }
 
 /** Les propriétés de la transaction que l'application met à jour, montants puis dates :
- *  chacune marquée d'un « ! » jaune, sa valeur actuelle (reflet de la dernière synchronisation)
- *  puis la nouvelle. */
+ *  chacune marquée, sa valeur actuelle (reflet de la dernière synchronisation) puis la
+ *  nouvelle. */
 function MisAJourHubSpot({ proprietes }: { proprietes: ProprieteMiseAJour[] }) {
   return (
-    <Card>
-      <CardHeader titre="Mis à jour dans HubSpot" />
-      <ul className="divide-y divide-line">
+    <SectionCard titre="Mis à jour dans HubSpot">
+      <ul className="flex flex-col divide-y">
         {proprietes.map((propriete) => (
-          <li key={propriete.propriete} className="flex items-start gap-3 px-4 py-2 text-sm">
-            <span
-              aria-hidden="true"
-              className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-warn/15 text-xs font-bold text-warn"
-            >
-              !
-            </span>
+          <li
+            key={propriete.propriete}
+            className="flex items-start gap-3 py-2 text-sm first:pt-0 last:pb-0"
+          >
+            <CircleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
             <span className="min-w-0">
-              <span className="font-medium text-ink">{propriete.libelle}</span>
-              <span className="text-muted">
-                {" : "}
+              <span className="font-medium">{propriete.libelle}</span>
+              <span className="text-muted-foreground">
+                {"\xa0: "}
                 {propriete.actuelle ?? "vide"}
                 {" → "}
               </span>
-              <span className="text-ink">{propriete.nouvelle}</span>
+              <span>{propriete.nouvelle}</span>
             </span>
           </li>
         ))}
       </ul>
-    </Card>
+    </SectionCard>
   );
 }

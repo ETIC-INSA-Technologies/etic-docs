@@ -1,10 +1,11 @@
 """Études et JSON d'étude (ADM-05, MET-06/07/12, GEN-01), et les actions de la carte sur une
-étude (ADM-06) : frais, taux de rétribution, correction d'incohérence, dossier Drive.
+étude (ADM-06) : frais, taux de rétribution, correction d'incohérence, correction du contenu
+(GEN-17), dossier Drive.
 
 Routeur mince : chemin, permission, schémas, appel de service. Toute la règle vit dans
 `services/etudes.py`, `services/etudes_json.py`, `services/export_json.py`,
-`services/contexte_etude.py`, `services/frais.py`, `services/retribution.py` et
-`services/alignement_hubspot.py`.
+`services/contexte_etude.py`, `services/frais.py`, `services/retribution.py`,
+`services/alignement_hubspot.py` et `services/generation/correction.py`.
 
 Les routes qui attendent HubSpot restent `async` : leurs services passent leurs accès base par
 `run_in_threadpool`, et la réponse — horodatages posés par la base, seuil de fraîcheur lu dans
@@ -26,6 +27,9 @@ from app.schemas.carte import DossierDriveCarteOut
 from app.schemas.common import Paginated, SensTri
 from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import (
+    ContenuCorrigeableOut,
+    CorrectionContenuIn,
+    CorrectionContenuOut,
     CorrectionEtudeOut,
     EtudeJsonEditionIn,
     EtudeJsonIn,
@@ -54,6 +58,7 @@ from app.services import (
     retribution,
     suppression_etude,
 )
+from app.services.generation import correction as correction_generation
 
 router = APIRouter(prefix="/etudes", tags=["etudes"])
 
@@ -314,7 +319,6 @@ async def contexte(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> Cont
 #
 # Mêmes services, mêmes refus et même audit que les routes de la carte (`api/v1/carte.py`) :
 # seules la garde (`manage`) et la désignation de l'étude (le chemin) changent.
-# TODO(Lot 2 — ADM-06, §8.6) : aucun écran de l'admin n'appelle encore ces routes.
 
 
 @router.get("/{etude_id}/dossier-drive", summary="Lien du dossier Drive de l'étude (INT-03)")
@@ -340,6 +344,65 @@ def lister_corrections(
         CorrectionEtudeOut(hubspot_deal_id=hubspot_deal_id, libelle=correction.libelle)
         for hubspot_deal_id, correction in proposees.items()
     ]
+
+
+@router.get(
+    "/{etude_id}/contenu/correction",
+    summary="Phases, livrables et éléments client à corriger (GEN-17)",
+)
+def lire_correction_contenu(
+    db: SessionDb, principal: Gestion, etude_id: IdEtude
+) -> ContenuCorrigeableOut:
+    """Ce que « Corriger le contenu » pré-remplit : les trois listes du JSON d'étude en vigueur
+    et les intervenants entre qui répartir les JEH, comme `GET /carte/contenu` ; `null` sans
+    JSON d'étude ou sans phase à corriger. Lecture en base seule."""
+    etude = etudes.obtenir(db, etude_id)
+    ligne = etudes_json.chercher(db, etude.id)
+    if ligne is None:
+        return ContenuCorrigeableOut()
+    return ContenuCorrigeableOut(
+        corrections=correction_generation.corrections_contenu(
+            etude, etudes_json.modele_valide(ligne)
+        )
+    )
+
+
+@router.post(
+    "/{etude_id}/contenu/correction",
+    summary="Corrige les phases, les livrables et les éléments client en vigueur (GEN-17)",
+)
+async def corriger_contenu(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    etude_id: IdEtude,
+    donnees: CorrectionContenuIn,
+) -> CorrectionContenuOut:
+    """La correction de la fenêtre de génération, sans document à générer, comme
+    `POST /carte/contenu/correction` : les listes corrigées sont écrites dans le JSON d'étude —
+    et, pour les phases, lignes et montants dans HubSpot (MET-19) —, journalisées
+    (`json.correction`), puis relues avec les incohérences créées, annoncées (MET-17).
+
+    Refus : `422` sur `confirmation`, `liste_non_corrigee` (aucune liste, ou étude sans phase),
+    `nombre_de_phases`, `json_schema_invalid` ; `409 correction_incoherente` (répartition qui
+    omet un intervenant, rien d'écrit) ; `502` / `409` de MET-10, un phasage incohérent seul
+    excepté ; `502` si HubSpot refuse l'écriture.
+    """
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
+    correction = await correction_generation.enregistrer_contenu(
+        db,
+        etude=etude,
+        corrections=donnees,
+        confirmation=donnees.confirmation,
+        principal=principal,
+        request=request,
+    )
+    return CorrectionContenuOut(
+        corrections=correction_generation.corrections_contenu(etude, correction.modele),
+        incoherences_creees=[
+            incoherences.annonce(constat) for constat in correction.constats_crees
+        ],
+    )
 
 
 @router.post("/{etude_id}/corriger", summary="Applique une correction d'incohérence (§5.1.1)")

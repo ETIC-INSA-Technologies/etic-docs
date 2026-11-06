@@ -1,5 +1,63 @@
 /** Dérivations d'affichage d'une étude, communes à plusieurs écrans. */
 
+/** Les onglets de la fiche d'une étude, chacun à son adresse (R4). */
+const ONGLETS_ETUDE = ["apercu", "documents", "phasage", "json"] as const;
+export type OngletEtude = (typeof ONGLETS_ETUDE)[number];
+
+export function estOngletEtude(valeur: string): valeur is OngletEtude {
+  return (ONGLETS_ETUDE as readonly string[]).includes(valeur);
+}
+
+/** Adresse d'un onglet de la fiche : `/etudes/:id` pour l'aperçu, cible du lien de la carte
+ *  HubSpot (HUB-05) ; `/etudes/:id/documents`, `/phasage`, `/json` pour les autres. */
+export function adresseOnglet(etudeId: string | number, onglet: OngletEtude): string {
+  return onglet === "apercu" ? `/etudes/${etudeId}` : `/etudes/${etudeId}/${onglet}`;
+}
+
+/** Vrai pour une adresse de la fiche de l'étude (un de ses onglets) : y passer ne quitte pas
+ *  la fiche, dont les onglets restent montés. */
+export function dansLaFicheEtude(pathname: string, etudeId: string | number): boolean {
+  const [racine, id, onglet, ...reste] = pathname.split("/").filter(Boolean);
+  return (
+    racine === "etudes" &&
+    id === String(etudeId) &&
+    reste.length === 0 &&
+    (onglet === undefined || (onglet !== "apercu" && estOngletEtude(onglet)))
+  );
+}
+
+/** Paramètre d'URL de l'onglet Documents qui désigne un document (ouvert sur son détail). */
+export const PARAM_DOCUMENT = "document";
+
+/** Paramètres d'URL de la génération : le type choisi, et pour un avenant son document
+ *  d'origine. */
+export const PARAM_TYPE = "type";
+export const PARAM_AVENANT_DE = "avenant-de";
+
+/** Adresse de la génération d'un document de l'étude ; avec `avenant`, celle de l'avenant
+ *  `type` du document `de` (« Faire un avenant »), vérifié dès l'ouverture. */
+export function adresseNouveauDocument(
+  etudeId: string | number,
+  avenant?: { de: number; type: number },
+): string {
+  const base = `/etudes/${etudeId}/documents/nouveau`;
+  if (!avenant) return base;
+  const parametres = new URLSearchParams({
+    [PARAM_AVENANT_DE]: String(avenant.de),
+    [PARAM_TYPE]: String(avenant.type),
+  });
+  return `${base}?${parametres}`;
+}
+
+/** Marque une navigation qui suit la suppression de l'étude : rien à retenir, la fiche n'existe
+ *  plus (la garde de saisie du JSON la laisse passer). */
+export const ETAT_ETUDE_SUPPRIMEE = { etudeSupprimee: true } as const;
+
+/** Adresse d'un document dans l'onglet Documents de son étude : le retour de la génération. */
+export function adresseDocument(etudeId: string | number, documentId: number): string {
+  return `${adresseOnglet(etudeId, "documents")}?${PARAM_DOCUMENT}=${documentId}`;
+}
+
 /**
  * Identifiant de la convention cadre d'un bon de commande : ses quatre premiers
  * chiffres (`41171` → `4117`, cahier §5.1.1).

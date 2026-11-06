@@ -6,7 +6,6 @@
  * constante recopiée dans chaque écran : une divergence enverrait un document dans le
  * mauvais dossier, ou proposerait de générer un type sans template.
  */
-import type { ActionMenu } from "../components/MenuActions";
 import { grouperPar, type Groupe } from "./grouper";
 import { TYPES_CONTRAT } from "./libelles";
 import type { FamilleDocument, TemplateDrive, TypeContrat, TypeDocument } from "../types/api";
@@ -166,30 +165,6 @@ export function etatTemplate(
   const proposes = new Set(templates.map((template) => template.drive_file_id));
   if (fichiers.some((fichier) => !proposes.has(fichier))) return "introuvable";
   return propre !== null ? "valide" : "par_contrat";
-}
-
-/* -- Actions sur un type -------------------------------------------------- */
-
-/**
- * Archiver (ou désarchiver) et supprimer un type, telles que la liste et la page du type les
- * proposent dans leur menu. Un type de référence s'archive, mais ne se supprime pas.
- */
-export function actionsType(
-  type: TypeDocument,
-  {
-    archivageEnCours,
-    basculerArchive,
-    supprimer,
-  }: { archivageEnCours: boolean; basculerArchive: () => void; supprimer: () => void },
-): ActionMenu[] {
-  return [
-    {
-      libelle: type.archive ? "Désarchiver" : "Archiver",
-      disabled: archivageEnCours,
-      onChoisir: basculerArchive,
-    },
-    ...(type.reference ? [] : [{ libelle: "Supprimer", danger: true, onChoisir: supprimer }]),
-  ];
 }
 
 /* -- Place d'un type parmi les avenants ----------------------------------- */

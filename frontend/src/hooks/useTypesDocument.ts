@@ -1,4 +1,5 @@
 import {
+  type UseQueryResult,
   queryOptions,
   useMutation,
   useQueries,
@@ -26,7 +27,6 @@ import type {
   Balise,
   BalisesTemplate,
   DossierTemplates,
-  ParamsTypesDocument,
   TemplateDrive,
   TypeContrat,
   TypeDocument,
@@ -34,26 +34,33 @@ import type {
   TypeDocumentMaj,
 } from "../types/api";
 
-/** Liste NON paginée au contrat : le hook rend un tableau, pas `{ items }`. */
-export function useTypesDocument(params: ParamsTypesDocument = {}) {
+const nonArchives = (types: TypeDocument[]) => types.filter((type) => !type.archive);
+
+/**
+ * Liste NON paginée au contrat : le hook rend un tableau, pas `{ items }`. Une seule lecture du
+ * référentiel complet, partagée par tous les écrans ; `nonArchives` n'en garde que les types
+ * proposables à la saisie (import, génération).
+ */
+export function useTypesDocument({ nonArchives: filtrer = false } = {}) {
   return useQuery<TypeDocument[], ErreurApi>({
-    queryKey: clesTypesDocument.liste(params),
-    queryFn: ({ signal }) => listerTypesDocument(params, signal),
+    queryKey: clesTypesDocument.liste({}),
+    queryFn: ({ signal }) => listerTypesDocument({}, signal),
+    select: filtrer ? nonArchives : undefined,
   });
 }
 
 /**
- * Fraîcheur d'une lecture de template : l'onglet Balises les lit à son ouverture, et la
+ * Fraîcheur d'une lecture de template : la fiche du type les lit à son ouverture, et la
  * comparaison ouverte juste après reprend cette lecture ; rouverte plus tard, elle relit le
  * Drive, où le template a pu changer.
  */
 const FRAICHEUR_TEMPLATE_MS = 30_000;
 
 /**
- * Balises écrites dans le template d'un type : un appel Google, fait à l'ouverture de l'onglet
- * Balises et de l'écran de comparaison. Pas de reprise : 409 (pas de template) et 502 (Google)
- * se disent tels quels. Aucune écriture ne l'invalide — le texte du template ne change pas avec
- * le type. `typeContrat` : le template retenu pour une étude sous ce contrat (le sien, sinon
+ * Balises écrites dans le template d'un type : un appel Google, fait à l'ouverture de la fiche
+ * du type et de la comparaison avec un template. Pas de reprise : 409 (pas de template) et 502
+ * (Google) se disent tels quels. Aucune écriture ne l'invalide — le texte du template ne change
+ * pas avec le type. `typeContrat` : le template retenu pour une étude sous ce contrat (le sien, sinon
  * celui du type) ; absent, celui du type. Options partagées par les deux hooks : mêmes clés,
  * même lecture.
  */
@@ -76,6 +83,8 @@ export interface LecturesTemplates {
   ecrites: Set<string> | undefined;
   /** Une lecture est en cours — la première, ou une relecture demandée. */
   enLecture: boolean;
+  /** Une lecture au moins a échoué. */
+  echec: boolean;
   /** Instant de la dernière lecture achevée (ms), `null` avant la première. */
   luA: number | null;
   /** Relit chaque template, même lu à l'instant. */
@@ -84,24 +93,32 @@ export interface LecturesTemplates {
 
 /**
  * Les templates du type (le sien, ceux de ses contrats), lus un appel Google par fichier, sous
- * les mêmes clés que `useBalisesTemplate` — une seule lecture pour l'onglet et la comparaison.
+ * les mêmes clés que `useBalisesTemplate` — une seule lecture pour la fiche et la comparaison.
  * `ecrites` reste `undefined` sans template, ou tant qu'une lecture est en cours ou en erreur
  * (un template disparu compris) : l'écran n'invente alors rien.
  */
 export function useLecturesTemplates(type: TypeDocument): LecturesTemplates {
-  const templates = templatesAComparer(type);
-  const lectures = useQueries({
-    queries: templates.map((template) =>
+  return useQueries({
+    queries: templatesAComparer(type).map((template) =>
       optionsBalisesTemplate(type.id, template.duType ? null : template.contrats[0]),
     ),
+    combine: combinerLectures,
   });
-  const connues = templates.length > 0 && lectures.every((lecture) => lecture.data !== undefined);
+}
+
+/** Hors du composant : `combine` ne repasse qu'au changement d'une lecture, et `ecrites` comme
+ *  `relire` gardent leur identité d'un rendu à l'autre. */
+function combinerLectures(
+  lectures: UseQueryResult<BalisesTemplate, ErreurApi>[],
+): LecturesTemplates {
+  const connues = lectures.length > 0 && lectures.every((lecture) => lecture.data !== undefined);
   const instants = lectures.map((lecture) => lecture.dataUpdatedAt).filter((t) => t > 0);
   return {
     ecrites: connues
       ? new Set(lectures.flatMap((lecture) => lecture.data?.cles ?? []).map((cle) => cle.cle))
       : undefined,
     enLecture: lectures.some((lecture) => lecture.isFetching),
+    echec: lectures.some((lecture) => lecture.isError),
     luA: instants.length > 0 ? Math.max(...instants) : null,
     relire: () => lectures.forEach((lecture) => void lecture.refetch()),
   };
@@ -154,12 +171,33 @@ export function useCreerTypeDocument() {
   });
 }
 
-/** Modification partielle, archivage compris (`archive: true`). */
+/** Inscrit aussitôt le type renvoyé par le serveur dans les listes en cache : un formulaire qui
+ *  se compare au type se sait enregistré sans attendre la relecture de la liste. */
+function useInscrireType() {
+  const queryClient = useQueryClient();
+  return (modifie: TypeDocument) =>
+    queryClient.setQueriesData<TypeDocument[]>({ queryKey: clesTypesDocument.tout() }, (types) =>
+      Array.isArray(types)
+        ? types.map((type) => (type.id === modifie.id ? modifie : type))
+        : types,
+    );
+}
+
+/** Modification partielle, archivage compris (`archive: true`). Un template changé fait relire
+ *  ceux du type : leur lecture en cache est celle de l'ancien fichier. */
 export function useModifierTypeDocument() {
+  const queryClient = useQueryClient();
   const invalider = useInvalidationReferentiel();
+  const inscrire = useInscrireType();
   return useMutation<TypeDocument, ErreurApi, { id: number; corps: TypeDocumentMaj }>({
     mutationFn: ({ id, corps }) => modifierTypeDocument(id, corps),
-    onSuccess: invalider,
+    onSuccess: (type, { id, corps }) => {
+      inscrire(type);
+      invalider();
+      if ("template_drive_file_id" in corps || "templates_contrat" in corps) {
+        void queryClient.invalidateQueries({ queryKey: clesTypesDocument.balisesTemplates(id) });
+      }
+    },
   });
 }
 
@@ -176,9 +214,11 @@ export function useSupprimerTypeDocument() {
 export function useConfigurerAvenants() {
   const queryClient = useQueryClient();
   const invalider = useInvalidationReferentiel();
+  const inscrire = useInscrireType();
   return useMutation<TypeDocument, ErreurApi, { id: number; corps: AvenantsTypeEcriture }>({
     mutationFn: ({ id, corps }) => configurerAvenants(id, corps),
-    onSuccess: () => {
+    onSuccess: (type) => {
+      inscrire(type);
       invalider();
       invaliderDocuments(queryClient);
     },

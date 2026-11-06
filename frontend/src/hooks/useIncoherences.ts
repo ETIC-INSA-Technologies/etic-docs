@@ -1,17 +1,21 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listerIncoherences, verifierTransactions } from "../api/incoherences";
 import type { ErreurApi } from "@etic-insa/auth";
 import { invaliderCles } from "../lib/queryClient";
 import type { ParamsIncoherences, VerificationTransactions } from "../types/api";
-import { useListePaginee } from "./useListePaginee";
+import { optionsListePaginee } from "./useListePaginee";
 
 export const clesIncoherences = {
   tout: () => ["incoherences"] as const,
   liste: () => ["incoherences", "liste"] as const,
 };
 
+export function optionsIncoherences(filtres: ParamsIncoherences) {
+  return optionsListePaginee(clesIncoherences.liste(), filtres, listerIncoherences);
+}
+
 export function useIncoherences(filtres: ParamsIncoherences) {
-  return useListePaginee(clesIncoherences.liste(), filtres, listerIncoherences);
+  return useQuery(optionsIncoherences(filtres));
 }
 
 /** §5.1.1 — études dont la transaction a disparu de HubSpot : la liste change. */

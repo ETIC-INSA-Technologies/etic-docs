@@ -1,10 +1,14 @@
 /**
- * Page d'un type de document — ADM-03, décision §15.15 : ses informations, ses balises
- * (choisies dans le référentiel, comparées au template), sa place parmi les avenants.
+ * Page d'un type de document — ADM-03, décision §15.15 : son état (template, comparaison avec
+ * ses balises), ses propriétés, son template et sa place parmi les avenants (un seul
+ * enregistrement), ses balises (choisies dans le référentiel, ouvertes dans un tiroir).
  */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { LienProvider } from "@etic-insa/ui";
 import { describe, expect, it } from "vitest";
 import { TypeDocumentPage } from "./TypeDocumentPage";
+import { LienRouteur } from "../app/LienRouteur";
+import { choisir, inactif, optionsDe, valeurAffichee } from "../test/controles";
 import {
   MEMBRE_MANAGE,
   rendrePage,
@@ -82,9 +86,43 @@ const SOURCES: SourcesBalises = {
     { cle: "client", libelle: "Client", hubspot: true },
     { cle: "intervenant", libelle: "Intervenant", hubspot: true },
   ],
-  sources: [],
+  sources: [
+    {
+      chemin: "etude.numero",
+      libelle: "Numéro de l'étude",
+      provenance: "etude",
+      origine: "json",
+      origine_libelle: "JSON d'étude",
+      format_defaut: "texte",
+      formats_admis: ["texte"],
+      liste: false,
+      intervenant: false,
+      indexable: false,
+      formats_admis_element: [],
+      format_defaut_element: null,
+    },
+    {
+      chemin: "dates.debut",
+      libelle: "Date de début",
+      provenance: "etude",
+      origine: "json",
+      origine_libelle: "JSON d'étude",
+      format_defaut: "date",
+      formats_admis: ["date", "texte"],
+      liste: false,
+      intervenant: false,
+      indexable: false,
+      formats_admis_element: [],
+      format_defaut_element: null,
+    },
+  ],
   formats_propriete: ["texte", "montant", "date"],
 };
+
+/** Les noms des templates du Drive, tels que les listes les montrent. */
+const NOM_CE = "Convention d'étude 2026";
+const NOM_BC = "Bon de commande 2026";
+const LIBELLE_VIDE_TOUS = "Aucun — type non proposé à la génération";
 
 const TEMPLATES: TemplateDrive[] = [
   {
@@ -112,6 +150,7 @@ function routes({
   referentiel = [NUMERO, CLIENT, ADRESSE_INTERVENANT, RANG],
   template = { cles: [], constats: [], constats_signature: [] },
   avenants = () => reponseJson(CE),
+  suppression = () => reponseJson(null),
   ecritures,
 }: {
   types?: TypeDocument[];
@@ -119,6 +158,7 @@ function routes({
   referentiel?: Balise[];
   template?: BalisesTemplate;
   avenants?: () => Response;
+  suppression?: () => Response;
   ecritures?: Ecriture[];
 } = {}): [string, (url: string, init?: RequestInit) => Response][] {
   function noter(url: string, init?: RequestInit) {
@@ -152,12 +192,29 @@ function routes({
     ["/types-document/templates", () => reponseJson(TEMPLATES)],
     ["/balises/sources", () => reponseJson(SOURCES)],
     ["/balises/proprietes-hubspot", () => reponseJson([])],
-    ["/api/v1/balises", () => reponseJson(referentiel)],
+    [
+      "/api/v1/balises",
+      (url, init) => {
+        if (!init?.method || init.method === "GET") return reponseJson(referentiel);
+        noter(url, init);
+        const corps = JSON.parse(String(init.body)) as Partial<Balise>;
+        const enregistree = balise({ id: 99, cle: "nouvelle", ...corps });
+        referentiel = [...referentiel, enregistree];
+        return reponseJson(enregistree, 201);
+      },
+    ],
     [
       "/types-document",
       (url, init) => {
+        if (init?.method === "DELETE") {
+          noter(url, init);
+          return suppression();
+        }
         if (init?.method && init.method !== "GET") {
           noter(url, init);
+          // Comme le serveur : le type modifié, que la liste sert ensuite.
+          const corps = JSON.parse(String(init.body)) as Partial<TypeDocument>;
+          types = types.map((type) => (url.endsWith(`/${type.id}`) ? { ...type, ...corps } : type));
           return reponseJson(types[0]);
         }
         return reponseJson(types);
@@ -166,26 +223,69 @@ function routes({
   ];
 }
 
-function rendre(id = 1) {
-  return rendrePage(<TypeDocumentPage />, `/types-document/${id}`, "types-document/:id");
+function rendre(chemin: string | number = 1) {
+  return rendrePage(
+    <LienProvider lien={LienRouteur}>
+      <TypeDocumentPage />
+    </LienProvider>,
+    typeof chemin === "number" ? `/types-document/${chemin}` : chemin,
+    "types-document/:id",
+  );
+}
+
+/** Ouvre « Plus d'actions » de l'en-tête et rend le menu. */
+async function plusDActions() {
+  fireEvent.click(await screen.findByRole("button", { name: "Plus d'actions" }));
+  return within(await screen.findByRole("menu"));
+}
+
+/** Ouvre le menu « … » d'une balise de la liste. */
+async function menuBalise(cle: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Actions pour {{${cle}}}` }));
+  return within(await screen.findByRole("menu"));
+}
+
+/** Cherche une donnée dans le tiroir d'une balise et la choisit. La liste de Base UI ne
+ *  s'ouvre que sur une frappe (`inputType`) : un simple `change` passe pour un remplissage
+ *  automatique. Elle est rendue hors du tiroir (portail). */
+async function choisirDonnee(tiroir: ReturnType<typeof within>, texte: string, option: string) {
+  fireEvent.input(tiroir.getByRole("combobox", { name: /^Donnée/ }), {
+    target: { value: texte },
+    inputType: "insertText",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+/** La ligne de l'état du type qui porte ce titre. */
+async function ligneEtat(titre: string | RegExp) {
+  return within((await screen.findByText(titre)).closest("li")!);
 }
 
 describe("page d'un type de document", () => {
-  it("présente le type et ses trois onglets", async () => {
+  it("présente le type : son état, puis ses sections", async () => {
     simulerApi(MEMBRE_MANAGE, routes());
     rendre();
 
     expect(await screen.findByRole("heading", { name: "Convention d'étude" })).toBeDefined();
-    expect(screen.getByRole("tab", { name: "Informations" })).toBeDefined();
-    expect(screen.getByRole("tab", { name: "Balises (1)" })).toBeDefined();
-    expect(screen.getByRole("tab", { name: "Avenants" })).toBeDefined();
+    for (const section of ["État du type", "Propriétés", "Template", "Avenants", "Balises (1)"]) {
+      expect(screen.getByRole("heading", { name: section })).toBeDefined();
+    }
+    expect(await screen.findByText("Template associé")).toBeDefined();
+    // Rien de modifié : pas de barre d'enregistrement entre les sections.
+    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
+    // Un seul enregistrement, pour les propriétés, le template, les avenants et les balises.
+    fireEvent.change(screen.getByLabelText(/^Libellé/), { target: { value: "Convention" } });
+    expect(screen.getAllByRole("button", { name: "Enregistrer" })).toHaveLength(1);
   });
 
-  it("dit qu'un type inconnu est introuvable", async () => {
+  it("dit qu'un type inconnu est introuvable, avec un lien de retour", async () => {
     simulerApi(MEMBRE_MANAGE, routes());
     rendre(42);
 
     expect(await screen.findByText("Type introuvable")).toBeDefined();
+    expect(
+      screen.getByRole("link", { name: "Retour aux types de documents" }).getAttribute("href"),
+    ).toBe("/types-document");
   });
 
   it("n'envoie que les informations modifiées, code figé", async () => {
@@ -193,9 +293,11 @@ describe("page d'un type de document", () => {
     simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
     rendre();
 
-    const code = await screen.findByLabelText<HTMLInputElement>("Code");
-    expect(code.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Libellé"), {
+    // Le code, figé, ne se dit qu'une fois : dans l'en-tête, pas dans un champ inactif.
+    await screen.findByRole("heading", { name: "Convention d'étude" });
+    expect(screen.queryByLabelText("Code")).toBeNull();
+    expect(screen.getAllByText("CE", { exact: true })).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText(/^Libellé/), {
       target: { value: "Convention d'étude simplifiée" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
@@ -207,9 +309,42 @@ describe("page d'un type de document", () => {
       corps: { libelle: "Convention d'étude simplifiée" },
     });
     expect(Object.keys(ecritures[0].corps)).toEqual(["libelle"]);
+    expect(await screen.findByText("Enregistré")).toBeDefined();
   });
 
-  it("présente un type de référence : badge, famille figée, pas de suppression", async () => {
+  it("dit d'un badge, sur la ligne de son libellé, un avenant archivé, qui reste cochable", async () => {
+    simulerApi(MEMBRE_MANAGE, routes({ types: [CE, { ...AV, archive: true }, RM] }));
+    rendre();
+
+    const avenants = within(
+      await screen.findByRole("group", { name: "Avenants qui le complètent" }),
+    );
+    const case_ = avenants.getByRole("checkbox", { name: /Avenant/ });
+    expect(case_.getAttribute("aria-disabled")).not.toBe("true");
+    expect(avenants.getByText("Archivé").parentElement?.textContent).toContain("Avenant");
+  });
+
+  it("enregistre propriétés et avenants d'un seul geste", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
+    rendre();
+
+    fireEvent.change(await screen.findByLabelText(/^Libellé/), { target: { value: "Convention" } });
+    const avenants = within(screen.getByRole("group", { name: "Avenants qui le complètent" }));
+    fireEvent.click(avenants.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(2));
+    expect(ecritures.map((ecriture) => ecriture.methode)).toEqual(["PATCH", "PUT"]);
+    expect(ecritures[0].corps).toEqual({ libelle: "Convention" });
+    expect(ecritures[1].corps).toEqual({
+      accepte_avenants: true,
+      types_avenant_ids: [2],
+      types_parents_ids: [],
+    });
+  });
+
+  it("présente un type de référence : badge, famille figée, suppression verrouillée", async () => {
     simulerApi(
       MEMBRE_MANAGE,
       routes({ types: [{ ...CE, nature: "CE", reference: true }, AV, RM] }),
@@ -217,71 +352,131 @@ describe("page d'un type de document", () => {
     rendre();
 
     expect(await screen.findByText("Référence")).toBeDefined();
-    expect(screen.getByLabelText<HTMLSelectElement>("Famille").disabled).toBe(true);
-    expect(screen.getByLabelText<HTMLSelectElement>("Destinataire par défaut").disabled).toBe(
-      false,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Actions sur le type CE" }));
-    expect(await screen.findByRole("menuitem", { name: "Archiver" })).toBeDefined();
-    expect(screen.queryByRole("menuitem", { name: "Supprimer" })).toBeNull();
+    expect(inactif(screen.getByLabelText("Famille"))).toBe(true);
+    expect(inactif(screen.getByLabelText("Destinataire par défaut"))).toBe(false);
+    const menu = await plusDActions();
+    expect(menu.getByRole("menuitem", { name: "Archiver" })).toBeDefined();
+    const supprimer = menu.getByRole("menuitem", { name: /Supprimer le type/ });
+    expect(supprimer.getAttribute("aria-disabled")).toBe("true");
+    expect(supprimer.textContent).toMatch(/ne se supprime pas/);
   });
 
-  it("montre un seul template pour tous les contrats tant que la case n'est pas cochée", async () => {
+  it("archive le type depuis « Plus d'actions », sans confirmation", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
+    rendre();
+
+    const menu = await plusDActions();
+    fireEvent.click(menu.getByRole("menuitem", { name: "Archiver" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toMatchObject({ methode: "PATCH", corps: { archive: true } });
+  });
+
+  it("supprime le type après confirmation, puis revient à la liste", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
+    const { router } = rendre();
+
+    const menu = await plusDActions();
+    fireEvent.click(menu.getByRole("menuitem", { name: "Supprimer le type" }));
+    const confirmation = within(await screen.findByRole("alertdialog"));
+    expect(confirmation.getByText(/CE — Convention d'étude sera supprimé définitivement/)).toBeDefined();
+    fireEvent.click(confirmation.getByRole("button", { name: "Supprimer" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/types-document"));
+    expect(ecritures[0]).toMatchObject({ methode: "DELETE" });
+  });
+
+  it("garde la confirmation ouverte sur le refus d'un type encore utilisé", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({ suppression: () => reponseErreur("type_utilise", 409) }),
+    );
+    const { router } = rendre();
+
+    const menu = await plusDActions();
+    fireEvent.click(menu.getByRole("menuitem", { name: "Supprimer le type" }));
+    const confirmation = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(confirmation.getByRole("button", { name: "Supprimer" }));
+
+    expect(await confirmation.findByText(/Refus : type_utilise/)).toBeDefined();
+    // Le message seul : le dialogue de la bibliothèque n'écrit pas le code devant.
+    expect(confirmation.getByRole("alert").textContent).toBe("Refus : type_utilise.");
+    expect(router.state.location.pathname).toBe("/types-document/1");
+  });
+
+  it("retient la navigation qui perdrait une saisie", async () => {
+    simulerApi(MEMBRE_MANAGE, routes());
+    const { router } = rendre();
+
+    fireEvent.change(await screen.findByLabelText(/^Libellé/), { target: { value: "Autre" } });
+    await act(() => router.navigate("/types-document"));
+
+    const dialogue = within(await screen.findByRole("alertdialog"));
+    expect(dialogue.getByText(/Les modifications du type ne sont pas enregistrées/)).toBeDefined();
+    fireEvent.click(dialogue.getByRole("button", { name: "Rester sur la page" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/types-document/1");
+    expect(screen.getByLabelText<HTMLInputElement>(/^Libellé/).value).toBe("Autre");
+  });
+});
+
+describe("template", () => {
+  it("montre un seul template pour tous les contrats tant que le choix n'est pas « par contrat »", async () => {
     simulerApi(MEMBRE_MANAGE, routes());
     rendre();
 
-    const champ = await screen.findByLabelText<HTMLSelectElement>(
-      "Template pour tous les contrats",
-    );
-    await waitFor(() => expect(champ.value).toBe("DRIVE-DOC-CE"));
+    const champ = await screen.findByLabelText("Template pour tous les contrats");
+    await waitFor(() => expect(valeurAffichee(champ)).toBe(NOM_CE));
     expect(
-      screen.getByLabelText<HTMLInputElement>("Le template dépend du type de contrat").checked,
-    ).toBe(false);
+      screen.getByRole("radio", { name: "Un template pour tous les contrats" }).getAttribute(
+        "aria-checked",
+      ),
+    ).toBe("true");
     expect(screen.queryByLabelText("Bon de commande (BC)")).toBeNull();
   });
 
   it("ouvre le template choisi dans le Drive", async () => {
     // Le nom du lien dit quel sélecteur il suit : il y en a un par contrat.
-    const OUVRIR = "Ouvrir le template, Template pour tous les contrats";
+    const OUVRIR = /^Ouvrir le template ?, Template pour tous les contrats \(nouvel onglet\)$/;
     simulerApi(MEMBRE_MANAGE, routes());
     rendre();
 
     const ouvrir = await screen.findByRole("link", { name: OUVRIR });
     expect(ouvrir.getAttribute("href")).toBe("https://drive.google.com/open?id=DRIVE-DOC-CE");
+    expect(ouvrir.getAttribute("target")).toBe("_blank");
     // Le dossier des templates s'ouvre depuis la liste des types, pas d'ici.
-    expect(screen.queryByRole("link", { name: "Dossier des templates" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Dossier des templates/ })).toBeNull();
 
     // Le lien suit le choix, avant même l'enregistrement.
-    const champ = screen.getByLabelText<HTMLSelectElement>("Template pour tous les contrats");
-    fireEvent.change(champ, { target: { value: "DRIVE-DOC-BC" } });
-    expect(
-      screen.getByRole("link", { name: OUVRIR }).getAttribute("href"),
-    ).toBe("https://drive.google.com/open?id=DRIVE-DOC-BC");
-    fireEvent.change(champ, { target: { value: "" } });
+    const champ = screen.getByLabelText("Template pour tous les contrats");
+    await choisir(champ, NOM_BC);
+    expect(screen.getByRole("link", { name: OUVRIR }).getAttribute("href")).toBe(
+      "https://drive.google.com/open?id=DRIVE-DOC-BC",
+    );
+    await choisir(champ, LIBELLE_VIDE_TOUS);
     expect(screen.queryByRole("link", { name: OUVRIR })).toBeNull();
   });
 
-  it("cocher la case reprend le template dans chaque contrat, sans rien modifier", async () => {
+  it("passer « par contrat » reprend le template dans chaque contrat, sans rien modifier", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
     rendre();
 
     await screen.findByLabelText("Template pour tous les contrats");
-    fireEvent.click(screen.getByLabelText("Le template dépend du type de contrat"));
+    fireEvent.click(screen.getByRole("radio", { name: "Un template par type de contrat" }));
 
     expect(screen.queryByLabelText("Template pour tous les contrats")).toBeNull();
-    const bc = screen.getByLabelText<HTMLSelectElement>("Bon de commande (BC)");
-    expect(bc.value).toBe("DRIVE-DOC-CE");
-    expect(screen.getByLabelText<HTMLSelectElement>("Convention cadre (CC)").value).toBe(
-      "DRIVE-DOC-CE",
-    );
+    const bc = screen.getByLabelText("Bon de commande (BC)");
+    await waitFor(() => expect(valeurAffichee(bc)).toBe(NOM_CE));
+    expect(valeurAffichee(screen.getByLabelText("Convention cadre (CC)"))).toBe(NOM_CE);
     // Chaque contrat retient le même template qu'avant : rien à enregistrer.
-    const enregistrer = screen.getByRole<HTMLButtonElement>("button", { name: "Enregistrer" });
-    expect(enregistrer.disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
 
-    await within(bc).findByRole("option", { name: "Bon de commande 2026" });
-    fireEvent.change(bc, { target: { value: "DRIVE-DOC-BC" } });
-    fireEvent.click(enregistrer);
+    await choisir(bc, NOM_BC);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     // Par contrat, le type n'a plus de template pour tous : chaque contrat porte le sien.
@@ -299,14 +494,12 @@ describe("page d'un type de document", () => {
     );
     rendre();
 
-    const ce = await screen.findByLabelText<HTMLSelectElement>("Convention d'étude (CE)");
+    const ce = await screen.findByLabelText("Convention d'étude (CE)");
     // Le contrat sans template propre affiche celui qu'il retient : celui du type.
-    await waitFor(() => expect(ce.value).toBe("DRIVE-DOC-CE"));
-    expect(screen.getByLabelText<HTMLSelectElement>("Bon de commande (BC)").value).toBe(
-      "DRIVE-DOC-BC",
-    );
+    await waitFor(() => expect(valeurAffichee(ce)).toBe(NOM_CE));
+    expect(valeurAffichee(screen.getByLabelText("Bon de commande (BC)"))).toBe(NOM_BC);
 
-    fireEvent.change(screen.getByLabelText("Libellé"), { target: { value: "Convention" } });
+    fireEvent.change(screen.getByLabelText(/^Libellé/), { target: { value: "Convention" } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
@@ -314,7 +507,7 @@ describe("page d'un type de document", () => {
     expect(ecritures[0].corps).toEqual({ libelle: "Convention" });
   });
 
-  it("recocher après avoir choisi un template pour tous le reprend dans chaque contrat", async () => {
+  it("revenir « par contrat » après un template pour tous le reprend dans chaque contrat", async () => {
     simulerApi(
       MEMBRE_MANAGE,
       routes({ types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM] }),
@@ -322,29 +515,77 @@ describe("page d'un type de document", () => {
     rendre();
 
     await screen.findByLabelText("Bon de commande (BC)");
-    const caseContrat = screen.getByLabelText("Le template dépend du type de contrat");
-    fireEvent.click(caseContrat);
-    const champ = screen.getByLabelText<HTMLSelectElement>("Template pour tous les contrats");
-    await within(champ).findByRole("option", { name: "Bon de commande 2026" });
-    fireEvent.change(champ, { target: { value: "DRIVE-DOC-BC" } });
-    fireEvent.click(caseContrat);
+    fireEvent.click(screen.getByRole("radio", { name: "Un template pour tous les contrats" }));
+    const champ = screen.getByLabelText("Template pour tous les contrats");
+    await choisir(champ, NOM_BC);
+    fireEvent.click(screen.getByRole("radio", { name: "Un template par type de contrat" }));
 
-    expect(screen.getByLabelText<HTMLSelectElement>("Convention d'étude (CE)").value).toBe(
-      "DRIVE-DOC-BC",
-    );
+    expect(valeurAffichee(screen.getByLabelText("Convention d'étude (CE)"))).toBe(NOM_BC);
   });
 
-  it("ne laisse pas basculer quand la liste des templates est injoignable", async () => {
+  it("ne laisse pas changer de choix quand la liste des templates est injoignable", async () => {
     simulerApi(MEMBRE_MANAGE, [
       ["/types-document/templates", () => reponseJson({ detail: "drive" }, 502)],
       ...routes(),
     ]);
     rendre();
 
-    await screen.findByRole("button", { name: "Réessayer" });
-    expect(
-      screen.getByLabelText<HTMLInputElement>("Le template dépend du type de contrat").disabled,
-    ).toBe(true);
+    // L'état du type ne prétend rien : la liste du Drive manque.
+    await screen.findByText("Templates non vérifiés : la liste du Drive est indisponible.");
+    const radio = screen.getByRole("radio", { name: "Un template par type de contrat" });
+    expect(radio.getAttribute("aria-disabled") ?? String(radio.hasAttribute("disabled"))).toBe(
+      "true",
+    );
+    // Le choix du template, figé, garde le template associé à l'écran.
+    const champ = screen.getByLabelText("Template pour tous les contrats");
+    expect(inactif(champ)).toBe(true);
+    expect(valeurAffichee(champ)).toBe("Template associé…");
+  });
+
+  it("dit une seule fois un Drive muet, sans code technique ni bandeau imbriqué", async () => {
+    const drive = () =>
+      reponseJson(
+        {
+          error: {
+            code: "external_service_unavailable",
+            message: "Le Drive ne répond pas.",
+            details: { service: "drive" },
+          },
+        },
+        502,
+      );
+    const appels = simulerApi(MEMBRE_MANAGE, [
+      ["/balises-template", drive],
+      ["/types-document/templates/dossier", drive],
+      ["/types-document/templates", drive],
+      ...routes(),
+    ]);
+    rendre();
+
+    await screen.findByText("Templates non vérifiés : la liste du Drive est indisponible.");
+    // La lecture du template, muette pour la même raison, ne le redit pas.
+    await waitFor(() =>
+      expect(appels.appels.some((appel) => appel.url.includes("/balises-template"))).toBe(true),
+    );
+    // Un seul message : le constat. « Service indisponible » le redirait.
+    expect(screen.queryByText("Le Drive ne répond pas.")).toBeNull();
+    expect(screen.queryByText(/Template non lu/)).toBeNull();
+    expect(screen.queryByText(/external_service_unavailable/)).toBeNull();
+    // Aucun bandeau, et la section Template se tait.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/liste des templates est indisponible/)).toBeNull();
+
+    // Un seul geste en tête de l'état : « Réessayer », qui relit la liste et le template ;
+    // « Vérifier le template » ne s'y empile pas.
+    expect(screen.getAllByRole("button", { name: "Réessayer" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Vérifier le template" })).toBeNull();
+    const avant = appels.appels.length;
+    fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
+    await waitFor(() => {
+      const relus = appels.appels.slice(avant).map((appel) => appel.url);
+      expect(relus.some((url) => url.endsWith("/types-document/templates"))).toBe(true);
+      expect(relus.some((url) => url.includes("/balises-template"))).toBe(true);
+    });
   });
 
   it("retire le template d'un contrat par null : le type n'y est plus proposé", async () => {
@@ -362,19 +603,21 @@ describe("page d'un type de document", () => {
     );
     rendre();
 
-    const champ = await screen.findByLabelText<HTMLSelectElement>("Convention cadre (CC)");
-    await waitFor(() => expect(champ.value).toBe("DRIVE-DOC-CE"));
+    const champ = await screen.findByLabelText("Convention cadre (CC)");
+    await waitFor(() => expect(valeurAffichee(champ)).toBe(NOM_CE));
+    expect(await optionsDe(champ)).toContain("Aucun — type non proposé pour ce contrat");
+    // L'état le dit déjà : seul le contrat CC a un template.
     expect(
-      within(champ).getByRole("option", { name: "Aucun — type non proposé pour ce contrat" }),
+      screen.getByText("Non proposé pour : Convention d'étude, Bon de commande."),
     ).toBeDefined();
-    fireEvent.change(champ, { target: { value: "" } });
+    await choisir(champ, "Aucun — type non proposé pour ce contrat");
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0].corps).toEqual({ templates_contrat: { CC: null } });
   });
 
-  it("décocher la case reprend le template d'un contrat pour tous", async () => {
+  it("revenir à un seul template reprend le template d'un contrat pour tous", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(
       MEMBRE_MANAGE,
@@ -390,9 +633,9 @@ describe("page d'un type de document", () => {
     rendre();
 
     await screen.findByLabelText("Bon de commande (BC)");
-    fireEvent.click(screen.getByLabelText("Le template dépend du type de contrat"));
-    const champ = screen.getByLabelText<HTMLSelectElement>("Template pour tous les contrats");
-    await waitFor(() => expect(champ.value).toBe("DRIVE-DOC-BC"));
+    fireEvent.click(screen.getByRole("radio", { name: "Un template pour tous les contrats" }));
+    const champ = screen.getByLabelText("Template pour tous les contrats");
+    await waitFor(() => expect(valeurAffichee(champ)).toBe(NOM_BC));
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
@@ -401,22 +644,53 @@ describe("page d'un type de document", () => {
       templates_contrat: { BC: null },
     });
   });
+
+  it("relit le template dans l'état quand l'enregistrement en change", async () => {
+    let lus = 0;
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/balises-template",
+        () => {
+          lus += 1;
+          return reponseJson({ cles: [], constats: [], constats_signature: [] });
+        },
+      ],
+      ...routes(),
+    ]);
+    rendre();
+
+    const champ = await screen.findByLabelText("Template pour tous les contrats");
+    await waitFor(() => expect(valeurAffichee(champ)).toBe(NOM_CE));
+    await waitFor(() => expect(lus).toBe(1));
+    await choisir(champ, NOM_BC);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(lus).toBe(2));
+  });
+
+  it("dit, dans l'état, qu'un type sans template n'est pas proposé, et mène au choix", async () => {
+    simulerApi(MEMBRE_MANAGE, routes({ types: [{ ...CE, template_drive_file_id: null }] }));
+    rendre();
+
+    const ligne = await ligneEtat("Aucun template : le type n'est pas proposé à la génération.");
+    fireEvent.click(ligne.getByRole("button", { name: "Choisir un template" }));
+    expect(document.activeElement?.closest("#template")).not.toBeNull();
+  });
 });
 
-describe("onglet Avenants", () => {
+describe("avenants", () => {
   it("choisit les avenants qui complètent un type qui en reçoit", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Avenants" }));
-    const panneau = within(screen.getByRole("tabpanel", { name: "Avenants" }));
-    expect((panneau.getByRole("radio", { name: /Reçoit des avenants/ }) as HTMLInputElement).checked).toBe(true);
-    // Deux colonnes de types compatibles : AV, pas le RM (famille intervenant).
-    const grille = within(panneau.getByRole("group", { name: "Avenants qui le complètent" }));
+    const recoit = await screen.findByRole("radio", { name: /Reçoit des avenants/ });
+    expect(recoit.getAttribute("aria-checked")).toBe("true");
+    // Les types compatibles : AV, pas le RM (famille intervenant).
+    const grille = within(screen.getByRole("group", { name: "Avenants qui le complètent" }));
     expect(grille.queryByText("RM")).toBeNull();
     fireEvent.click(grille.getByRole("checkbox"));
-    fireEvent.click(panneau.getByRole("button", { name: "Enregistrer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0]).toMatchObject({
@@ -435,30 +709,107 @@ describe("onglet Avenants", () => {
     );
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Avenants" }));
-    const panneau = within(screen.getByRole("tabpanel", { name: "Avenants" }));
-    fireEvent.click(panneau.getByRole("radio", { name: /Aucun/ }));
-    fireEvent.click(panneau.getByRole("button", { name: "Enregistrer" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /^Aucun/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
-    expect(await panneau.findByText(/Refus : conflict/)).toBeDefined();
+    expect(await screen.findByText(/Refus : conflict/)).toBeDefined();
+  });
+
+  it("n'enregistre pas un avenant qui ne complète rien", async () => {
+    simulerApi(MEMBRE_MANAGE, routes({ types: [AV, CE, RM] }));
+    rendre(2);
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Est un avenant/ }));
+    expect(await screen.findByText("Choisissez le type que cet avenant complète.")).toBeDefined();
+    const enregistrer = screen.getByRole("button", { name: "Enregistrer" });
+    expect(enregistrer.getAttribute("aria-disabled") ?? String(enregistrer.hasAttribute("disabled"))).toBe(
+      "true",
+    );
   });
 });
 
-describe("onglet Balises", () => {
-  it("liste les balises du type et en retire une d'un geste", async () => {
+describe("balises du type", () => {
+  it("retire une balise depuis son menu, enregistrée par la barre sous la liste", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    expect(within(await screen.findByRole("table")).getByText("{{numero}}")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Retirer {{numero}} de ce type" }));
+    const table = await screen.findByRole("table", { name: "Balises du type" });
+    expect(await within(table).findByText("{{numero}}")).toBeDefined();
+    const menu = await menuBalise("numero");
+    fireEvent.click(menu.getByRole("menuitem", { name: "Retirer de ce type" }));
+
+    // Rien ne part avant « Enregistrer », qui suit la liste des balises.
+    expect(await screen.findByText("Non enregistré : {{numero}} retirée.")).toBeDefined();
+    expect(within(table).queryByText("{{numero}}")).toBeNull();
+    expect(ecritures).toHaveLength(0);
+    const enregistrer = screen.getByRole("button", { name: "Enregistrer" });
+    expect(
+      table.compareDocumentPosition(enregistrer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(enregistrer);
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0]).toMatchObject({ methode: "PUT", corps: { balise_ids: [] } });
+    expect(await screen.findByText("Enregistré")).toBeDefined();
+    expect(screen.queryByText(/Non enregistré/)).toBeNull();
   });
 
-  it("trie par clé, garde celles qu'un template écrit, et la comparaison ouverte nomme les autres", async () => {
+  it("annule ajouts et retraits de balises, sans rien écrire", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
+    rendre();
+
+    const table = within(await screen.findByRole("table", { name: "Balises du type" }));
+    await table.findByText("{{numero}}");
+    fireEvent.click(
+      (await menuBalise("numero")).getByRole("menuitem", { name: "Retirer de ce type" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter des balises" }));
+    const dialogue = within(await screen.findByRole("dialog"));
+    // {{numero}}, retirée de la saisie, y est de nouveau proposée.
+    fireEvent.click(await dialogue.findByRole("checkbox", { name: "{{client_nom}}" }));
+    fireEvent.click(dialogue.getByRole("button", { name: "Ajouter (1)" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(table.getByText("{{client_nom}}")).toBeDefined();
+    expect(
+      screen.getByText("Non enregistré : {{client_nom}} ajoutée, {{numero}} retirée."),
+    ).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(await table.findByText("{{numero}}")).toBeDefined();
+    expect(table.queryByText("{{client_nom}}")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
+    expect(ecritures).toHaveLength(0);
+  });
+
+  it("enregistre balises et propriétés d'un geste : retraits, propriétés, puis ajouts", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
+    rendre();
+
+    await screen.findByRole("table", { name: "Balises du type" });
+    fireEvent.click(
+      (await menuBalise("numero")).getByRole("menuitem", { name: "Retirer de ce type" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter des balises" }));
+    const dialogue = within(await screen.findByRole("dialog"));
+    // {{numero}}, retirée de la saisie, y est de nouveau proposée.
+    fireEvent.click(await dialogue.findByRole("checkbox", { name: "{{client_nom}}" }));
+    fireEvent.click(dialogue.getByRole("button", { name: "Ajouter (1)" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.change(screen.getByLabelText(/^Libellé/), { target: { value: "Convention" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(3));
+    expect(ecritures.map((ecriture) => ecriture.methode)).toEqual(["PUT", "PATCH", "PUT"]);
+    expect(ecritures[0].corps).toEqual({ balise_ids: [] });
+    expect(ecritures[1].corps).toEqual({ libelle: "Convention" });
+    expect(ecritures[2].corps).toEqual({ balise_ids: [2] });
+    expect(await screen.findByText("Enregistré")).toBeDefined();
+  });
+
+  it("trie par clé, garde celles qu'un template écrit, et l'état nomme les autres", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(
       MEMBRE_MANAGE,
@@ -470,26 +821,24 @@ describe("onglet Balises", () => {
     );
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (2)" }));
-    const retirerNumero = await screen.findByRole("button", {
-      name: "Retirer {{numero}} de ce type",
-    });
-    await waitFor(() => expect(retirerNumero.hasAttribute("disabled")).toBe(true));
-    expect(retirerNumero.getAttribute("title")).toMatch(/retirez-la d'abord du template/);
-    expect(retirerNumero.getAttribute("aria-describedby")).toBe("balise-ecrite-1");
-
-    const lignes = screen.getAllByRole("row").slice(1);
+    const tableau = within(await screen.findByRole("table", { name: "Balises du type" }));
+    await tableau.findByText("{{numero}}");
+    const lignes = tableau.getAllByRole("row").slice(1);
     expect(lignes.map((ligne) => ligne.textContent?.match(/\{\{(\w+)\}\}/)?.[1])).toEqual([
       "client_nom",
       "numero",
     ]);
-    // Ouverte d'office : c'est elle, et non la liste, qui nomme la balise sans emploi.
-    const absentes = (await screen.findByText("Employées, absentes du template (1)")).closest(
-      "section",
-    )!;
-    expect(within(absentes).getByText("{{client_nom}}")).toBeDefined();
+    // L'état du type, lu à l'ouverture, nomme la balise sans emploi.
+    const absentes = await ligneEtat("Employées, absentes du template (1)");
+    expect(absentes.getByText("{{client_nom}}", { selector: "code" })).toBeDefined();
 
-    fireEvent.click(screen.getByRole("button", { name: "Retirer {{client_nom}} de ce type" }));
+    const menu = await menuBalise("numero");
+    const retirer = menu.getByRole("menuitem", { name: /Retirer de ce type/ });
+    expect(retirer.getAttribute("aria-disabled")).toBe("true");
+    expect(retirer.textContent).toMatch(/retirez-la d'abord du template/);
+
+    fireEvent.click(absentes.getByRole("button", { name: "Retirer {{client_nom}}" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0]).toMatchObject({ methode: "PUT", corps: { balise_ids: [1] } });
   });
@@ -499,24 +848,42 @@ describe("onglet Balises", () => {
     simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
     fireEvent.click(await screen.findByRole("button", { name: "Ajouter des balises" }));
-    const modale = within(screen.getByRole("dialog"));
-    expect(await modale.findByText("{{client_nom}}")).toBeDefined();
+    const dialogue = within(await screen.findByRole("dialog"));
+    expect(await dialogue.findByText("{{client_nom}}")).toBeDefined();
     // Déjà employée, ou d'intervenant sur une convention : non proposée.
-    expect(modale.queryByText("{{numero}}")).toBeNull();
-    expect(modale.queryByText("{{adresse_intervenant}}")).toBeNull();
+    expect(dialogue.queryByText("{{numero}}")).toBeNull();
+    expect(dialogue.queryByText("{{adresse_intervenant}}")).toBeNull();
     // Le rang d'un avenant, sur une CE qui n'en est pas un : non proposé non plus.
-    expect(modale.queryByText("{{rang}}")).toBeNull();
+    expect(dialogue.queryByText("{{rang}}")).toBeNull();
 
-    fireEvent.click(modale.getByRole("checkbox"));
-    fireEvent.click(modale.getByRole("button", { name: "Ajouter (1)" }));
+    fireEvent.click(dialogue.getByRole("checkbox"));
+    fireEvent.click(dialogue.getByRole("button", { name: "Ajouter (1)" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(ecritures).toHaveLength(0);
 
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0].corps).toEqual({ balise_ids: [1, 2] });
   });
 
-  it("enchaîne deux gestes sans que le second efface le premier", async () => {
+  it("garde les cases cochées quand on ferme l'ajout sans ajouter", async () => {
+    simulerApi(MEMBRE_MANAGE, routes());
+    rendre();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Ajouter des balises" }));
+    let dialogue = within(await screen.findByRole("dialog"));
+    await dialogue.findByText("{{client_nom}}");
+    fireEvent.click(dialogue.getByRole("checkbox"));
+    fireEvent.click(dialogue.getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter des balises" }));
+    dialogue = within(await screen.findByRole("dialog"));
+    expect(await dialogue.findByRole("button", { name: "Ajouter (1)" })).toBeDefined();
+  });
+
+  it("enchaîne deux gestes de l'état, enregistrés d'un seul remplacement", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(
       MEMBRE_MANAGE,
@@ -531,22 +898,20 @@ describe("onglet Balises", () => {
     );
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
     fireEvent.click(await screen.findByRole("button", { name: "Les ajouter" }));
+    // Aussitôt après : {{numero}}, absente du template, se retire — de la saisie qui vient
+    // de recevoir l'ajout, pas de celle d'avant.
+    fireEvent.click(await screen.findByRole("button", { name: "Retirer {{numero}}" }));
+    expect(ecritures).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
     await waitFor(() => expect(ecritures).toHaveLength(1));
-    // Aussitôt après : {{numero}}, absente du template, se retire — de la sélection qui vient
-    // d'être enregistrée, pas de celle d'avant.
-    const retirer = await screen.findByRole("button", { name: "Retirer" });
-    await waitFor(() => expect((retirer as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(retirer);
-
-    await waitFor(() => expect(ecritures).toHaveLength(2));
-    expect(ecritures[0].corps).toEqual({ balise_ids: [1, 2] });
-    expect(ecritures[1].corps).toEqual({ balise_ids: [2] });
+    expect(ecritures[0].corps).toEqual({ balise_ids: [2] });
   });
+});
 
-  it("compare au template : nomme ses marqueurs à corriger", async () => {
+describe("état du type : comparaison avec le template", () => {
+  it("nomme les marqueurs du template à corriger", async () => {
     const message = "Un bloc « {{#if …}} » n'est jamais fermé.";
     simulerApi(
       MEMBRE_MANAGE,
@@ -560,15 +925,12 @@ describe("onglet Balises", () => {
     );
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
-
     expect(await screen.findByText(message)).toBeDefined();
     expect(screen.getByText("Dans le template, à corriger (1)")).toBeDefined();
     expect(screen.queryByText(/concordent/)).toBeNull();
   });
 
-  it("compare au template : signale à part une directive de signature manquante (SIG-03)", async () => {
+  it("signale à part une directive de signature manquante", async () => {
     const message = "Le template ne porte pas la directive « {{#signature president}} ».";
     simulerApi(
       MEMBRE_MANAGE,
@@ -582,16 +944,13 @@ describe("onglet Balises", () => {
     );
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
-
     expect(await screen.findByText(message)).toBeDefined();
     expect(screen.getByText("Signature électronique, à compléter (1)")).toBeDefined();
     // Non bloquant : les balises, elles, concordent toujours.
     expect(screen.getByText(/concordent/)).toBeDefined();
   });
 
-  it("compare au template : ajoute ce qu'il écrit, propose de créer l'inconnu", async () => {
+  it("ajoute ce que le template écrit, et crée l'inconnu dans un tiroir", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(
       MEMBRE_MANAGE,
@@ -608,17 +967,35 @@ describe("onglet Balises", () => {
         },
       }),
     );
-    rendre();
+    const { router } = rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
-
-    expect(await screen.findByText("{{date_debut}}")).toBeDefined();
-    expect(screen.getByRole("button", { name: "Créer" })).toBeDefined();
+    const aCreer = await ligneEtat("Dans le template, à créer (1)");
+    expect(aCreer.getByText("{{date_debut}}", { selector: "code" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Les ajouter" }));
+    expect(await screen.findByText("Non enregistré : {{client_nom}} ajoutée.")).toBeDefined();
+
+    // La clé trouvée est proposée ; la balise créée au référentiel s'ajoute à la saisie du type.
+    fireEvent.click(aCreer.getByRole("button", { name: "Créer {{date_debut}}" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
+    expect(router.state.location.search).toBe("?balise=nouvelle&cle=date_debut");
+    expect(tiroir.getByLabelText<HTMLInputElement>(/^Clé/).value).toBe("date_debut");
+    await choisir(tiroir.getByRole("combobox", { name: /^Provenance/ }), "Étude");
+    await choisirDonnee(tiroir, "début", "Date de début");
+    expect(valeurAffichee(tiroir.getByRole("combobox", { name: "Format" }))).toBe("Date");
+    fireEvent.click(tiroir.getByRole("button", { name: "Créer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
-    expect(ecritures[0].corps).toEqual({ balise_ids: [1, 2] });
+    expect(ecritures[0]).toMatchObject({
+      methode: "POST",
+      corps: { cle: "date_debut", source: "dates.debut", format: "date" },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.search).toBe("");
+    expect(screen.getByText(/\{\{date_debut\}\} créée\./)).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(ecritures).toHaveLength(2));
+    expect(ecritures[1].corps).toEqual({ balise_ids: [1, 2, 99] });
   });
 
   it("compare les balises à chacun des templates du type", async () => {
@@ -630,16 +1007,15 @@ describe("onglet Balises", () => {
           lus.push(url);
           // Le template des études sous BC n'écrit pas {{numero}}, que le type emploie.
           return reponseJson(
-            url.includes("type_contrat=BC") ? { cles: [] } : { cles: [{ cle: "numero", balise_id: 1 }] },
+            url.includes("type_contrat=BC")
+              ? { cles: [], constats: [], constats_signature: [] }
+              : { cles: [{ cle: "numero", balise_id: 1 }], constats: [], constats_signature: [] },
           );
         },
       ],
       ...routes({ types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM] }),
     ]);
     rendre();
-
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
 
     // Le template du type ne sert plus qu'aux contrats sans template propre.
     expect(
@@ -651,7 +1027,7 @@ describe("onglet Balises", () => {
     expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
     expect(screen.getAllByText(/concordent/)).toHaveLength(1);
     // {{numero}} sert au template du type : la retirer depuis le bloc BC l'ôterait aux deux.
-    expect(screen.queryByRole("button", { name: "Retirer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Retirer/ })).toBeNull();
     expect(lus.some((url) => url.includes("type_contrat=BC"))).toBe(true);
     expect(lus.some((url) => !url.includes("type_contrat"))).toBe(true);
   });
@@ -659,10 +1035,7 @@ describe("onglet Balises", () => {
   it("nomme les balises qu'aucun des templates n'écrit, et les retire", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(MEMBRE_MANAGE, [
-      [
-        "/balises-template",
-        () => reponseJson({ cles: [], constats: [], constats_signature: [] }),
-      ],
+      ["/balises-template", () => reponseJson({ cles: [], constats: [], constats_signature: [] })],
       ...routes({
         ecritures,
         types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM],
@@ -670,13 +1043,11 @@ describe("onglet Balises", () => {
     ]);
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
-
-    expect(await screen.findByText("Employées par aucun template (1)")).toBeDefined();
-    const retirer = await screen.findByRole("button", { name: "Retirer" });
+    const ligne = await ligneEtat("Employées par aucun template (1)");
+    const retirer = ligne.getByRole("button", { name: "Retirer {{numero}}" });
     await waitFor(() => expect((retirer as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(retirer);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0].corps).toEqual({ balise_ids: [] });
   });
@@ -687,26 +1058,25 @@ describe("onglet Balises", () => {
         "/balises-template",
         (url) =>
           reponseJson(
-            url.includes("type_contrat=BC") ? { cles: [{ cle: "numero", balise_id: 1 }] } : { cles: [] },
+            url.includes("type_contrat=BC")
+              ? { cles: [{ cle: "numero", balise_id: 1 }], constats: [], constats_signature: [] }
+              : { cles: [], constats: [], constats_signature: [] },
           ),
       ],
       ...routes({ types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM] }),
     ]);
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
-
     expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
     expect(screen.queryByText(/Employées par aucun template/)).toBeNull();
   });
 
   it("n'annonce aucune balise sans emploi avec un seul template", async () => {
-    simulerApi(MEMBRE_MANAGE, routes({ template: { cles: [], constats: [], constats_signature: [] } }));
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({ template: { cles: [], constats: [], constats_signature: [] } }),
+    );
     rendre();
-
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
 
     expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
     expect(screen.queryByText(/Employées par aucun template/)).toBeNull();
@@ -719,7 +1089,11 @@ describe("onglet Balises", () => {
         "/balises-template",
         (url) => {
           lus.push(url);
-          return reponseJson({ cles: [{ cle: "numero", balise_id: 1 }] });
+          return reponseJson({
+            cles: [{ cle: "numero", balise_id: 1 }],
+            constats: [],
+            constats_signature: [],
+          });
         },
       ],
       ...routes({
@@ -732,52 +1106,49 @@ describe("onglet Balises", () => {
     ]);
     rendre();
 
-    // Ouverte d'office : l'onglet et la comparaison partagent les mêmes lectures.
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-
     expect(
       await screen.findByRole("heading", { name: "Template pour : Convention d'étude" }),
     ).toBeDefined();
     expect(
       screen.getByRole("heading", { name: "Template pour : Convention cadre, Bon de commande" }),
     ).toBeDefined();
-    expect(await screen.findByText(/^Relu à /)).toBeDefined();
+    expect(await screen.findByText(/^Vérifié à /)).toBeDefined();
     expect(lus).toHaveLength(2);
   });
 
-  it("relit les templates à chaque « Comparer au template », et le montre", async () => {
+  it("relit les templates à chaque « Vérifier le template », et le montre", async () => {
     let lus = 0;
     simulerApi(MEMBRE_MANAGE, [
       [
         "/balises-template",
         () => {
           lus += 1;
-          return reponseJson({ cles: [{ cle: "numero", balise_id: 1 }] });
+          return reponseJson({
+            cles: [{ cle: "numero", balise_id: 1 }],
+            constats: [],
+            constats_signature: [],
+          });
         },
       ],
       ...routes(),
     ]);
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    expect(await screen.findByText(/^Relu à /)).toBeDefined();
+    // L'en-tête dit la lecture en cours, puis l'heure de la dernière.
+    expect(await screen.findByText("Lecture du template…")).toBeDefined();
+    expect(await screen.findByText(/^Vérifié à /)).toBeDefined();
     expect(lus).toBe(1);
 
-    // Déjà ouverte, résultat identique : la relecture a lieu, et l'en-tête le dit.
-    fireEvent.click(screen.getByRole("button", { name: "Comparer au template" }));
-    expect(await screen.findByText("Lecture du template…")).toBeDefined();
-    expect(await screen.findByText(/^Relu à /)).toBeDefined();
-    expect(lus).toBe(2);
+    // Résultat identique : la relecture a lieu quand même.
+    fireEvent.click(screen.getByRole("button", { name: "Vérifier le template" }));
+    await waitFor(() => expect(lus).toBe(2));
+    expect(await screen.findByText(/^Vérifié à /)).toBeDefined();
   });
 
   it("attend la première lecture sur une seule ligne, pas un squelette de tableau", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      ["/balises-template", () => reponseJson({ cles: [{ cle: "numero", balise_id: 1 }] })],
-      ...routes(),
-    ]);
+    simulerApi(MEMBRE_MANAGE, routes({ template: { cles: [{ cle: "numero", balise_id: 1 }], constats: [], constats_signature: [] } }));
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
     expect(await screen.findByRole("status", { name: "Lecture du template en cours" })).toBeDefined();
     expect(await screen.findByText(/concordent/)).toBeDefined();
     expect(screen.queryByRole("status", { name: "Lecture du template en cours" })).toBeNull();
@@ -792,17 +1163,166 @@ describe("onglet Balises", () => {
     );
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    const bouton = await screen.findByRole("button", { name: "Comparer au template" });
-    expect((bouton as HTMLButtonElement).disabled).toBe(false);
+    const bouton = await screen.findByRole("button", { name: "Vérifier le template" });
+    expect(bouton.hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("ne compare pas un type sans template", async () => {
     simulerApi(MEMBRE_MANAGE, routes({ types: [{ ...CE, template_drive_file_id: null }] }));
     rendre();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
-    const bouton = await screen.findByRole("button", { name: "Comparer au template" });
-    expect((bouton as HTMLButtonElement).disabled).toBe(true);
+    const bouton = await screen.findByRole("button", { name: "Vérifier le template" });
+    expect(bouton.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Associez d'abord un template au type")).toBeDefined();
+  });
+});
+
+describe("tiroir d'une balise", () => {
+  it("s'ouvre par son adresse, depuis le titre de sa ligne, et enregistre la balise", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
+    const { router } = rendre();
+
+    const lien = await screen.findByRole("link", { name: "{{numero}}" });
+    expect(lien.getAttribute("href")).toBe("/types-document/1?balise=1");
+    fireEvent.click(lien);
+
+    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{numero}}" }));
+    expect(router.state.location.search).toBe("?balise=1");
+    fireEvent.change(tiroir.getByLabelText("Description"), { target: { value: "Le numéro" } });
+    fireEvent.click(tiroir.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toMatchObject({
+      methode: "PUT",
+      corps: { cle: "numero", description: "Le numéro", source: "etude.numero" },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("{{numero}} enregistrée.")).toBeDefined();
+  });
+
+  it("demande confirmation avant de fermer une saisie, et la garde si on continue", async () => {
+    simulerApi(MEMBRE_MANAGE, routes());
+    const { router } = rendre("/types-document/1?balise=1");
+
+    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{numero}}" }));
+    fireEvent.change(tiroir.getByLabelText("Description"), { target: { value: "Brouillon" } });
+    fireEvent.click(tiroir.getByRole("button", { name: "Annuler" }));
+
+    const confirmation = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(confirmation.getByRole("button", { name: "Continuer la saisie" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(tiroir.getByLabelText<HTMLTextAreaElement>("Description").value).toBe("Brouillon");
+
+    fireEvent.click(tiroir.getByRole("button", { name: "Annuler" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Fermer sans enregistrer",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("se ferme sans question quand rien n'a changé", async () => {
+    simulerApi(MEMBRE_MANAGE, routes());
+    const { router } = rendre("/types-document/1?balise=1");
+
+    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{numero}}" }));
+    fireEvent.click(tiroir.getByRole("button", { name: "Annuler" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("dit introuvable une balise inconnue de l'adresse, et se ferme", async () => {
+    simulerApi(MEMBRE_MANAGE, routes());
+    const { router } = rendre("/types-document/1?balise=999");
+
+    const tiroir = within(await screen.findByRole("dialog", { name: "Balise introuvable" }));
+    fireEvent.click(tiroir.getByRole("button", { name: "Fermer" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("crée une balise depuis « Nouvelle balise » et l'ajoute au type", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
+    rendre();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Nouvelle balise" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
+    fireEvent.change(tiroir.getByLabelText(/^Clé/), { target: { value: "{{numero_bis}}" } });
+    // Les accolades collées sont retirées.
+    expect(tiroir.getByLabelText<HTMLInputElement>(/^Clé/).value).toBe("numero_bis");
+    await choisir(tiroir.getByRole("combobox", { name: /^Provenance/ }), "Étude");
+    await choisirDonnee(tiroir, "numéro", "Numéro de l'étude");
+    fireEvent.click(tiroir.getByRole("button", { name: "Créer" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toMatchObject({
+      methode: "POST",
+      corps: { cle: "numero_bis", source: "etude.numero" },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(ecritures).toHaveLength(2));
+    expect(ecritures[1].corps).toEqual({ balise_ids: [1, 99] });
+  });
+
+  it("affiche le refus du serveur sous la clé", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/balises",
+        (url, init) =>
+          init?.method === "POST"
+            ? reponseJson(
+                {
+                  error: {
+                    code: "validation_error",
+                    message: "Refus.",
+                    details: { errors: [{ loc: ["body", "cle"], msg: "Clé déjà prise.", type: "x" }] },
+                  },
+                },
+                422,
+              )
+            : url.endsWith("/sources")
+              ? reponseJson(SOURCES)
+              : reponseJson([NUMERO, CLIENT]),
+      ],
+      ...routes(),
+    ]);
+    rendre("/types-document/1?balise=nouvelle&cle=numero");
+
+    const tiroir = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
+    await choisir(await tiroir.findByRole("combobox", { name: /^Provenance/ }), "Étude");
+    await choisirDonnee(tiroir, "numéro", "Numéro de l'étude");
+    fireEvent.click(tiroir.getByRole("button", { name: "Créer" }));
+
+    expect(await tiroir.findByText("Clé déjà prise.")).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Nouvelle balise" })).toBeDefined();
+  });
+
+  it("laisse saisir le nom interne quand HubSpot ne répond pas", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/balises/proprietes-hubspot", () => reponseErreur("hubspot_indisponible", 503)],
+      ...routes(),
+    ]);
+    rendre("/types-document/1?balise=nouvelle");
+
+    const tiroir = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
+    fireEvent.change(await tiroir.findByLabelText(/^Clé/), { target: { value: "nom" } });
+    await choisir(tiroir.getByRole("combobox", { name: /^Provenance/ }), "Client");
+    const nom = await tiroir.findByLabelText("Nom interne de la propriété");
+    fireEvent.change(nom, { target: { value: "Nom" } });
+    expect(tiroir.getByText("Minuscules, chiffres et _, une lettre en tête.")).toBeDefined();
+    fireEvent.change(nom, { target: { value: "lastname" } });
+    expect(tiroir.queryByText("Minuscules, chiffres et _, une lettre en tête.")).toBeNull();
+    const creer = tiroir.getByRole("button", { name: "Créer" });
+    expect(creer.getAttribute("aria-disabled") ?? String(creer.hasAttribute("disabled"))).not.toBe(
+      "true",
+    );
   });
 });

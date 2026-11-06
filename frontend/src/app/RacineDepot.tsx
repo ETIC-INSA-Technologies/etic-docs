@@ -1,15 +1,19 @@
+import { ErrorBanner, ErrorBannerProvider, appliquerTheme } from "@etic-insa/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Outlet, useRouteError } from "react-router-dom";
-import { ErrorState } from "../components/ErrorState";
+import { decrireErreurDocs, messageDe } from "../lib/erreurs";
 import { creerQueryClient } from "../lib/queryClient";
 
 const CLASSE_PAGE_DEPOT = "page-depot";
 
 /** Fond et échelle propres à la page, posés sur `<html>` (voir `index.css`) : la page
- *  s'affiche dans une fenêtre HubSpot et doit s'y fondre. */
+ *  s'affiche dans une fenêtre HubSpot et doit s'y fondre. Toujours en clair, comme cette
+ *  fenêtre : la page n'a pas de compte, donc pas de préférence de thème, et `theme-boot.js`
+ *  l'aurait peinte du thème du système. */
 function useAspectPageDepot() {
   useEffect(() => {
+    appliquerTheme("light");
     document.documentElement.classList.add(CLASSE_PAGE_DEPOT);
     return () => document.documentElement.classList.remove(CLASSE_PAGE_DEPOT);
   }, []);
@@ -33,7 +37,9 @@ export function RacineDepot() {
   useAspectPageDepot();
   return (
     <QueryClientProvider client={queryClient}>
-      <Outlet />
+      <ErrorBannerProvider masquerCode decrire={decrireErreurDocs}>
+        <Outlet />
+      </ErrorBannerProvider>
     </QueryClientProvider>
   );
 }
@@ -46,15 +52,16 @@ export function RacineDepot() {
 export function ErreurDepot() {
   const erreur = useRouteError();
   useAspectPageDepot();
-  const message =
-    erreur instanceof Error ? erreur.message : "Erreur inattendue au chargement de la page.";
+  const message = messageDe(erreur) ?? "Erreur inattendue au chargement de la page.";
   return (
-    <main className="p-1">
-      <ErrorState erreur={new Error(message)} />
-      <p className="mt-4 max-w-prose text-sm text-muted">
-        Rouvrez le dépôt depuis la carte ETIC Docs de la transaction pour obtenir un nouveau
-        lien.
-      </p>
-    </main>
+    <ErrorBannerProvider masquerCode decrire={decrireErreurDocs}>
+      <main className="mx-auto flex max-w-xl flex-col gap-4 p-4">
+        <ErrorBanner erreur={{ message }} />
+        <p className="text-sm text-muted-foreground">
+          Rouvrez le dépôt depuis la carte ETIC Docs de la transaction pour obtenir un nouveau
+          lien.
+        </p>
+      </main>
+    </ErrorBannerProvider>
   );
 }

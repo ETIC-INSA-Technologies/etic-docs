@@ -1,5 +1,4 @@
-import { useIntervenants } from "../../hooks/useEtudes";
-import { libelleContact } from "../../lib/intervenants";
+import { useNomContact } from "../../hooks/useEtudes";
 
 /**
  * Intervenant désigné par un document (MET-16), nommé depuis HubSpot.
@@ -16,7 +15,7 @@ export function CelluleIntervenant({
 }: {
   hubspotContactId: string | null | undefined;
 }) {
-  const intervenants = useIntervenants();
-  if (!hubspotContactId) return <span className="text-muted">—</span>;
-  return <>{libelleContact(hubspotContactId, intervenants.data?.items)}</>;
+  const nomContact = useNomContact();
+  if (!hubspotContactId) return <span className="text-muted-foreground">—</span>;
+  return <>{nomContact(hubspotContactId)}</>;
 }

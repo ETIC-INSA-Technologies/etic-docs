@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { refusPhasageLocal } from "../lib/phasage";
 import type { NatureSource } from "../types/api";
 
@@ -9,7 +9,7 @@ import type { NatureSource } from "../types/api";
  *
  * `controler` rend le fichier s'il peut partir, ou `null` en posant `refus` : un fichier qui
  * n'est pas un PDF ou qui dépasse la taille admise ne part pas. Choisir un autre fichier
- * efface le refus précédent.
+ * efface le refus précédent, et rend caduc un contrôle en cours (il rend alors `null`).
  *
  * Le contexte part pré-rempli de celui de l'étude (`contexteInitial`) : ce que le dépôt envoie
  * le **remplace**. `joindreContexte` n'ajoute le champ `contexte` que s'il reste du texte une
@@ -30,16 +30,33 @@ export function useFichierPhasage(contexteInitial = "") {
     setContexte(contexteInitial);
   }
 
+  // Un fichier choisi ou retiré pendant le contrôle du précédent rend ce contrôle caduc.
+  const choix = useRef(0);
+  // Contrôle en cours (lecture du fichier) : le bouton d'envoi est occupé, un second clic
+  // ne lance pas un second envoi.
+  const [enControle, setEnControle] = useState(false);
+  const controleEnCours = useRef(false);
+
   function choisir(nouveau: File | null) {
+    choix.current += 1;
     setFichier(nouveau);
     setRefus(null);
   }
 
   async function controler(): Promise<File | null> {
-    if (!fichier) return null;
-    const refusLocal = await refusPhasageLocal(fichier);
-    setRefus(refusLocal);
-    return refusLocal ? null : fichier;
+    if (!fichier || controleEnCours.current) return null;
+    const choixControle = choix.current;
+    controleEnCours.current = true;
+    setEnControle(true);
+    try {
+      const refusLocal = await refusPhasageLocal(fichier);
+      if (choixControle !== choix.current) return null;
+      setRefus(refusLocal);
+      return refusLocal ? null : fichier;
+    } finally {
+      controleEnCours.current = false;
+      setEnControle(false);
+    }
   }
 
   /** Prêt à partir : un fichier ET sa nature, que le serveur exige sans valeur par défaut. */
@@ -56,6 +73,7 @@ export function useFichierPhasage(contexteInitial = "") {
 
   /** Après un dépôt : le fichier part, le contexte envoyé est désormais celui de l'étude. */
   function vider() {
+    choix.current += 1;
     setFichier(null);
     setNature("");
   }
@@ -65,6 +83,7 @@ export function useFichierPhasage(contexteInitial = "") {
     refus,
     choisir,
     controler,
+    enControle,
     nature,
     setNature,
     pret,

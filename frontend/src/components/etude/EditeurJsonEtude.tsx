@@ -1,14 +1,19 @@
 import { useMemo, useState } from "react";
 import { ErreurApi } from "@etic-insa/auth";
-import { useBlocageNavigation } from "../../hooks/useBlocageNavigation";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  ErrorBanner,
+  SectionCard,
+  Textarea,
+  TooltipButton,
+} from "@etic-insa/ui";
 import { useEnregistrerEtudeJson, useSimulerEtudeJson } from "../../hooks/useEtudes";
 import { erreursChamps } from "../../lib/erreurs";
 import type { EtudeJson } from "../../types/api";
-import { Button } from "../Button";
-import { Card, CardBody, CardHeader } from "../Card";
-import { ErrorState } from "../ErrorState";
-import { Textarea } from "../Field";
 import { BarreConfirmationJson } from "./BarreConfirmationJson";
+import { useSaisieFiche } from "./GardeFiche";
 
 /* -- Édition libre et confirmation (ADM-05, MET-07, MET-17) --------------- */
 
@@ -49,7 +54,7 @@ function estJsonModifieEntreTemps(erreur: unknown): boolean {
   );
 }
 
-/** Onglet « JSON d'étude » : édition libre, simulée puis confirmée (MET-17). */
+/** Onglet « JSON d'étude » : édition libre, vérifiée puis confirmée (MET-17). */
 export function EditeurJsonEtude({
   id,
   json,
@@ -64,33 +69,31 @@ export function EditeurJsonEtude({
 
   const texteInitial = useMemo(() => JSON.stringify(json.payload, null, 2), [json.payload]);
   // `null` tant que rien n'est saisi : l'éditeur montre alors la version du serveur, et
-  // suit d'elle-même une nouvelle version (recalcul MET-06, resynchronisation). Une
-  // saisie en cours, elle, n'est jamais écrasée, et retient la version sur laquelle elle a
-  // commencé : c'est le verrou optimiste renvoyé au serveur, tel quel (`updated_at_lu`).
+  // suit d'elle-même une nouvelle version (recalcul MET-06, synchronisation). Une saisie en
+  // cours, elle, n'est jamais écrasée, et retient la version sur laquelle elle a commencé :
+  // c'est le verrou optimiste renvoyé au serveur, tel quel (`updated_at_lu`).
   const [saisie, setSaisie] = useState<{ texte: string; versionLue: string } | null>(null);
-  // Texte EXACTEMENT simulé. L'annonce est liée à lui et non à un drapeau : une
-  // frappe de plus la périme d'elle-même, et l'on ne peut donc jamais confirmer
-  // autre chose que ce qui vient d'être annoncé.
+  // Texte EXACTEMENT simulé. L'annonce est liée à lui et non à un drapeau : une frappe de
+  // plus la périme d'elle-même, et l'on ne peut donc jamais confirmer autre chose que ce qui
+  // vient d'être annoncé.
   const [texteSimule, setTexteSimule] = useState<string | null>(null);
   const texte = saisie?.texte ?? texteInitial;
   const versionLue = saisie?.versionLue ?? json.updated_at;
 
   const modifie = texte !== texteInitial;
-  useBlocageNavigation(
-    modifie,
-    "Le JSON d'étude a été modifié et n'est pas enregistré. Quitter cette page perdra la saisie.",
-  );
+  // Une saisie modifiée retient la fermeture de l'onglet du navigateur, et toute navigation
+  // qui quitte la fiche (`GardeFiche`) ; changer d'onglet de la fiche la garde.
+  useSaisieFiche("json", modifie);
 
-  // Le JSON a changé sous la saisie : vu ici (onglet voisin, resynchronisation) ou refusé
-  // par le serveur. Pendant l'enregistrement, la version change justement par lui.
+  // Le JSON a changé sous la saisie : vu ici (onglet voisin, synchronisation) ou refusé par
+  // le serveur. Pendant l'enregistrement, la version change justement par lui.
   const modifieEntreTemps =
     (saisie !== null && saisie.versionLue !== json.updated_at && !enregistrement.isPending) ||
     estJsonModifieEntreTemps(simulation.error) ||
     estJsonModifieEntreTemps(enregistrement.error);
 
-  // Validation LOCALE : elle ne remplace pas la validation Pydantic versionnée
-  // du serveur (MET-07, seule normative), elle évite juste d'envoyer un texte
-  // qui n'est même pas du JSON.
+  // Validation LOCALE : elle ne remplace pas la validation Pydantic versionnée du serveur
+  // (MET-07, seule normative), elle évite juste d'envoyer un texte qui n'est même pas du JSON.
   const erreurLocale = useMemo(() => {
     if (!modifie) return null;
     try {
@@ -100,15 +103,15 @@ export function EditeurJsonEtude({
       }
       return null;
     } catch (cause) {
-      return `JSON invalide : ${cause instanceof Error ? cause.message : String(cause)}`;
+      return `JSON invalide\xa0: ${cause instanceof Error ? cause.message : String(cause)}`;
     }
   }, [texte, modifie]);
 
   // Ce que le serveur a annoncé POUR CE TEXTE-LÀ, ou rien.
   const annonce = simulation.isSuccess && texteSimule === texte ? simulation.data : null;
 
-  // Payload d'avant l'envoi : sans lui, impossible de distinguer ce que
-  // l'utilisateur a saisi de ce que le serveur a réécrit tout seul.
+  // Payload d'avant l'envoi : sans lui, impossible de distinguer ce que l'utilisateur a saisi
+  // de ce que le serveur a réécrit tout seul.
   const [avantEnvoi, setAvantEnvoi] = useState<unknown>(null);
 
   function oublierAnnonce() {
@@ -125,10 +128,10 @@ export function EditeurJsonEtude({
   }
 
   /** Premier temps (MET-17) : le serveur valide, recalcule et contrôle — sans rien écrire. */
-  function simuler() {
+  function verifier() {
     if (erreurLocale) return;
-    // Le refus d'une écriture précédente ne concerne plus ce texte : l'afficher
-    // sous une confirmation fraîche ferait lire un refus pour l'annonce en cours.
+    // Le refus d'une écriture précédente ne concerne plus ce texte : l'afficher sous une
+    // confirmation fraîche ferait lire un refus pour l'annonce en cours.
     enregistrement.reset();
     setTexteSimule(texte);
     simulation.mutate({
@@ -157,12 +160,10 @@ export function EditeurJsonEtude({
   /**
    * Champs que l'écriture ne retiendra PAS tels quels, montrés avant de confirmer.
    *
-   * Le payload simulé est exactement ce que l'écriture produira : le comparer à
-   * la saisie donne, sans rien deviner, les champs recalculés (MET-06) et ceux
-   * que le serveur détient (identité de l'étude, métadonnées). Contrairement au
-   * retour d'après écriture, aucune intersection avec ce que l'utilisateur a
-   * modifié : un `prix_phase` recalculé depuis un `nb_jeh` saisi est justement ce
-   * qu'il faut annoncer.
+   * Le payload simulé est exactement ce que l'écriture produira : le comparer à la saisie
+   * donne, sans rien deviner, les champs recalculés (MET-06) et ceux que le serveur détient
+   * (identité de l'étude, métadonnées). Un `prix_phase` recalculé depuis un `nb_jeh` saisi
+   * est justement ce qu'il faut annoncer.
    */
   const champsRecalcules = useMemo(() => {
     if (annonce === null) return [];
@@ -178,14 +179,12 @@ export function EditeurJsonEtude({
   }, [annonce, texte]);
 
   /**
-   * Champs que l'utilisateur a modifiés et que le serveur n'a PAS retenus :
-   * bloc `etude` (MET-13), métadonnées de synchronisation (MET-08), version de
-   * schéma et champs calculés (MET-06). Sans ce retour, l'enregistrement réussit
-   * et la saisie disparaît sans un mot — l'édition passe pour cassée.
+   * Champs que l'utilisateur a modifiés et que le serveur n'a PAS retenus : bloc `etude`
+   * (MET-13), métadonnées de synchronisation (MET-08), version de schéma et champs calculés
+   * (MET-06). Sans ce retour, l'enregistrement réussit et la saisie disparaît sans un mot.
    *
-   * Intersection de deux écarts, et pas seulement « envoyé ≠ renvoyé » : le
-   * recalcul d'un `prix_phase` consécutif à un `nb_jeh` saisi n'est pas une saisie
-   * refusée.
+   * Intersection de deux écarts, et pas seulement « envoyé ≠ renvoyé » : le recalcul d'un
+   * `prix_phase` consécutif à un `nb_jeh` saisi n'est pas une saisie refusée.
    */
   const champsReecrits = useMemo(() => {
     const envoye = enregistrement.variables?.payload;
@@ -195,58 +194,65 @@ export function EditeurJsonEtude({
     return cheminsDivergents(envoye, renvoye).filter((chemin) => saisis.has(chemin));
   }, [enregistrement.isSuccess, enregistrement.variables, enregistrement.data, avantEnvoi]);
 
+  // Ce qui retient « Vérifier les modifications », dit sur le bouton.
+  const verrou = !modifie
+    ? "Modifiez d'abord le JSON."
+    : erreurLocale !== null
+      ? "Le texte n'est pas un JSON valide."
+      : modifieEntreTemps
+        ? "Le JSON a changé entre-temps\xa0: rechargez-le."
+        : annonce !== null
+          ? "Confirmez ou annulez d'abord la vérification ci-dessous."
+          : undefined;
+
   return (
-    <Card className="flex flex-1 flex-col">
-      <CardHeader
-        titre="Édition du JSON"
-        actions={
-          <div className="flex gap-2">
-            <Button
-              taille="sm"
-              variante="secondaire"
-              disabled={!modifie || enregistrement.isPending}
-              onClick={() => {
-                setSaisie(null);
-                oublierAnnonce();
-                enregistrement.reset();
-              }}
-            >
-              Annuler les modifications
-            </Button>
-            <Button
-              taille="sm"
-              variante="primaire"
-              // Neutralisé tant qu'une annonce attend sa suite : l'action a
-              // basculé dans la barre de confirmation, sous l'éditeur.
-              disabled={
-                !modifie || erreurLocale !== null || annonce !== null || modifieEntreTemps
-              }
-              occupe={simulation.isPending}
-              onClick={simuler}
-            >
-              Enregistrer
-            </Button>
-          </div>
-        }
-      />
-      <CardBody className="flex flex-1 flex-col space-y-3">
+    <SectionCard titre="JSON d'étude">
+      <div className="flex flex-col gap-3">
+        {/* Sans retour à la ligne : une valeur ne se coupe pas, la zone défile en largeur, et
+            en hauteur au-delà de 70 % de l'écran (sa barre de défilement reste à portée). */}
         <Textarea
           value={texte}
-          // L'espace laissé par la page (`remplit` de l'onglet) et les messages sous l'éditeur ;
-          // 20rem au moins, quitte à faire défiler la page quand le haut en prend trop.
-          className="min-h-80 flex-1"
+          wrap="off"
+          className="max-h-[70vh] min-h-96 overflow-auto font-mono text-xs whitespace-pre"
           spellCheck={false}
           aria-label="JSON d'étude"
           onChange={(e) => setSaisie({ texte: e.target.value, versionLue })}
         />
 
+        {/* Hors de l'en-tête de `SectionCard`, qui ne replie pas ses actions à 390 px
+            (défaut de la bibliothèque). */}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            variant="ghost"
+            disabled={!modifie || enregistrement.isPending}
+            onClick={() => {
+              setSaisie(null);
+              oublierAnnonce();
+              enregistrement.reset();
+            }}
+          >
+            Annuler les modifications
+          </Button>
+          <TooltipButton
+            // Le premier temps ne fait que simuler : il ne s'appelle pas « Enregistrer ».
+            // Une annonce affichée : l'action principale est dans la barre de confirmation.
+            variant={annonce ? "outline" : "default"}
+            disabled={verrou !== undefined}
+            verrou={verrou}
+            enCours={simulation.isPending}
+            onClick={verifier}
+          >
+            Vérifier les modifications
+          </TooltipButton>
+        </div>
+
         {erreurLocale && (
-          <p role="alert" className="text-sm text-danger">
+          <p role="alert" className="text-sm text-destructive">
             {erreurLocale}
           </p>
         )}
 
-        {/* La saisie est refusée à la SIMULATION, donc avant toute confirmation :
+        {/* La saisie est refusée à la VÉRIFICATION, donc avant toute confirmation :
             l'utilisateur ne confirme jamais une édition que le serveur rejettera. */}
         {modifieEntreTemps ? (
           <JsonModifieEntreTemps onRecharger={recharger} />
@@ -269,35 +275,39 @@ export function EditeurJsonEtude({
         )}
 
         {enregistrement.isSuccess && !modifie && champsReecrits.length === 0 && (
-          <p className="text-sm text-ok">JSON enregistré.</p>
+          <Alert variant="success">
+            <AlertDescription>JSON enregistré.</AlertDescription>
+          </Alert>
         )}
 
-        {/* L'enregistrement a bien eu lieu — mais une partie de la saisie n'a pas
-            été retenue, et c'est précisément ce que l'éditeur doit dire. */}
+        {/* L'enregistrement a bien eu lieu — mais une partie de la saisie n'a pas été
+            retenue, et c'est précisément ce que l'éditeur doit dire. */}
         {enregistrement.isSuccess && !modifie && champsReecrits.length > 0 && (
-          <div role="status" className="rounded-md border border-warn/30 bg-warn/5 px-4 py-3">
-            <p className="text-sm text-ink">
-              JSON enregistré, mais la saisie de ces champs n'a pas été retenue telle quelle :
-            </p>
-            <ul className="mt-2 space-y-0.5 font-mono text-xs text-ink">
-              {champsReecrits.map((chemin) => (
-                <li key={chemin}>{chemin}</li>
-              ))}
-            </ul>
-            <p className="mt-2 text-xs text-muted">
-              Le bloc <code>etude</code> se corrige dans HubSpot ; les totaux et prix de phase se
-              déduisent de <code>nb_jeh</code> et <code>prix_jeh</code>.
-            </p>
-          </div>
+          <Alert variant="warning" role="status">
+            <AlertDescription>
+              <p>
+                JSON enregistré, mais la saisie de ces champs n'a pas été retenue telle quelle :
+              </p>
+              <ul className="mt-1 flex flex-col gap-0.5 font-mono text-xs text-foreground">
+                {champsReecrits.map((chemin) => (
+                  <li key={chemin}>{chemin}</li>
+                ))}
+              </ul>
+              <p className="mt-1">
+                Le bloc <code>etude</code> se corrige dans HubSpot ; les totaux et prix de phase
+                se déduisent de <code>nb_jeh</code> et <code>prix_jeh</code>.
+              </p>
+            </AlertDescription>
+          </Alert>
         )}
 
         {modifie && !erreurLocale && annonce === null && !modifieEntreTemps && (
-          <p className="text-xs text-muted">
-            Modifications non enregistrées. Quitter la page demandera confirmation.
+          <p className="text-sm text-muted-foreground">
+            Modifications non enregistrées. Quitter la fiche demandera confirmation.
           </p>
         )}
-      </CardBody>
-    </Card>
+      </div>
+    </SectionCard>
   );
 }
 
@@ -305,32 +315,32 @@ export function EditeurJsonEtude({
  *  La saisie reste visible au-dessus, pour en recopier ce qui doit l'être après rechargement. */
 function JsonModifieEntreTemps({ onRecharger }: { onRecharger: () => void }) {
   return (
-    <div role="alert" className="rounded-lg border border-warn/30 bg-warn/5 px-4 py-3">
-      <p className="text-sm text-ink">
-        Le JSON de cette étude a été modifié depuis le début de votre saisie.
-      </p>
-      <div className="mt-2">
-        <Button taille="sm" variante="secondaire" onClick={onRecharger}>
+    <Alert variant="warning">
+      <AlertDescription className="flex flex-col items-start gap-2">
+        <p>Le JSON de cette étude a été modifié depuis le début de votre saisie.</p>
+        <Button size="sm" variant="outline" onClick={onRecharger}>
           Recharger le JSON
         </Button>
-      </div>
-    </div>
+      </AlertDescription>
+    </Alert>
   );
 }
 
-/** Rendu explicite d'un refus de validation (MET-07) : le message générique ne
- *  suffit pas, l'utilisateur doit savoir QUEL champ est en cause. */
+/** Rendu explicite d'un refus de validation (MET-07) : le message générique ne suffit pas,
+ *  l'utilisateur doit savoir QUEL champ est en cause. */
 function RejetValidation({ erreur }: { erreur: unknown }) {
   const champs =
-    erreur instanceof ErreurApi && erreur.code === "json_schema_invalid" ? erreursChamps(erreur) : [];
+    erreur instanceof ErreurApi && erreur.code === "json_schema_invalid"
+      ? erreursChamps(erreur)
+      : [];
 
   return (
-    <div className="space-y-2">
-      <ErrorState erreur={erreur} compact />
+    <div className="flex flex-col gap-2">
+      <ErrorBanner erreur={erreur} />
       {champs.length > 0 && (
-        <ul className="rounded-md border border-danger/30 bg-danger/5 px-4 py-3 text-sm">
+        <ul className="rounded-lg border border-destructive/30 px-4 py-3">
           {champs.map((champ, index) => (
-            <li key={index} className="font-mono text-xs text-ink">
+            <li key={index} className="font-mono text-xs">
               {champ.chemin || "(racine)"} — {champ.msg ?? champ.type ?? "invalide"}
             </li>
           ))}

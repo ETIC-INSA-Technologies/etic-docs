@@ -13,6 +13,11 @@
       donc `window.__ENV__` est disponible dès le premier import de `src/env.ts`.
     -->
     <script src="/env.js"></script>
+    <!-- Thème mémorisé, appliqué avant le premier rendu : script d'@etic-insa/ui, copié dans
+         public/ par `npm run theme-boot` (predev, prebuild ; voir `useThemeApplique`). -->
+    <script src="/theme-boot.js"></script>
+    <!-- Page de dépôt : toujours en clair, dès la première image (public/theme-depot.js). -->
+    <script src="/theme-depot.js"></script>
   </head>
   <body>
     <div id="root"></div>

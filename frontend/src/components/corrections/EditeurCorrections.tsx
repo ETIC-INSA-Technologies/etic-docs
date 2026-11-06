@@ -1,5 +1,19 @@
-import { useState, type ReactNode } from "react";
-import { useIntervenants } from "../../hooks/useEtudes";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import {
+  Button,
+  Checkbox,
+  ErrorBanner,
+  Field,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FormField,
+  Input,
+  Textarea,
+  TooltipButton,
+} from "@etic-insa/ui";
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { useNomContact } from "../../hooks/useEtudes";
 import {
   LIBELLES_STATUT_PHASE,
   basculerPhase,
@@ -23,25 +37,26 @@ import {
   type StatutPhase,
 } from "../../lib/corrections";
 import { formaterEuros } from "../../lib/format";
-import { libelleContact } from "../../lib/intervenants";
 import type { CorrectionsEcriture, OptionPhase } from "../../types/api";
-import { Button } from "../Button";
-import { ErrorState } from "../ErrorState";
-import { Field, Input, Select } from "../Field";
+import { BlocTitre } from "../BlocTitre";
+import { ChampChoix } from "../ChampChoix";
 
-/** Zone de texte d'une description : la police du texte courant, pas celle de l'éditeur JSON. */
-const ZONE_TEXTE =
-  "w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink " +
-  "placeholder:text-muted focus:border-accent disabled:bg-canvas disabled:text-muted";
+/** Colonne chiffrée d'un champ : alignée à droite. */
+const CHIFFRE = "text-right tabular-nums";
+
+const OPTIONS_STATUT = (Object.keys(LIBELLES_STATUT_PHASE) as StatutPhase[]).map((statut) => ({
+  valeur: statut,
+  libelle: LIBELLES_STATUT_PHASE[statut],
+}));
 
 /**
- * GEN-17 — éditeur des phases et des livrables, partagé par la fenêtre de génération et par
- * l'aperçu d'une analyse de phasage prête (PHA-06).
+ * GEN-17 — éditeur des phases et des livrables, partagé par la page de génération et par le
+ * résultat d'une analyse de phasage prête (PHA-06).
  *
  *   • **phases** (`phases` non nul) : titre, description, facturée / offerte / en option, JEH,
  *     semaines, et la répartition de leurs JEH quand plusieurs intervenants se les partagent ;
- *     une phase se corrige à sa place, sauf avec `phasesModulables` (l'aperçu d'une analyse,
- *     2026-10-27) : ajouter, retirer — les rattachements suivent la renumérotation ;
+ *     une phase se corrige à sa place, sauf avec `phasesModulables` (le résultat d'une
+ *     analyse) : ajouter, retirer — les rattachements suivent la renumérotation ;
  *   • **livrables** (`livrables` non nul) : nom, format, fonctionnalités, utilisation,
  *     ressources et phase de rattachement ; ajouter, retirer, réordonner. L'identifiant d'un
  *     livrable n'est jamais affiché : il repart tel quel ;
@@ -69,6 +84,7 @@ export function EditeurCorrections({
   erreur,
   onEnregistrer,
   onAnnuler,
+  onModification,
 }: {
   phases: readonly PhaseServie[] | null;
   livrables: readonly LivrableServi[] | null;
@@ -78,10 +94,10 @@ export function EditeurCorrections({
   optionsPhases: readonly OptionPhase[];
   intervenants: readonly string[];
   repartitionStricte: boolean;
-  /** Les phases s'ajoutent et se retirent (l'aperçu d'une analyse) ; sinon, à leur place. */
+  /** Les phases s'ajoutent et se retirent (le résultat d'une analyse) ; sinon, à leur place. */
   phasesModulables?: boolean;
-  /** Le prix du JEH se corrige (l'aperçu d'une analyse, PHA-04) : prix par défaut et phases qui
-   *  le reçoivent. Absent : pas de champ de prix. */
+  /** Le prix du JEH se corrige (le résultat d'une analyse, PHA-04) : prix par défaut et phases
+   *  qui le reçoivent. Absent : pas de champ de prix. */
   prixJeh?: PrixJehCorrigeable | null;
   /** Ne montre que l'élément qu'une ligne « À compléter » ouvre, à ce rang de sa liste (les
    *  listes non visées arrivent `null`) : les autres restent tels quels (ils partent inchangés
@@ -94,6 +110,9 @@ export function EditeurCorrections({
   erreur: unknown;
   onEnregistrer: (corps: CorrectionsEcriture) => void;
   onAnnuler: () => void;
+  /** La saisie s'écarte de celle de l'ouverture (`true`), ou y revient : pour une garde de
+   *  navigation. */
+  onModification?: (modifie: boolean) => void;
 }) {
   const [depart] = useState(() =>
     saisiesInitiales(phases, livrables, elementsClient, intervenants, phasesModulables, prixJeh),
@@ -106,11 +125,20 @@ export function EditeurCorrections({
     depart.elements,
   );
 
+  // Chaque geste remplace une liste : tant qu'aucune ne l'a été, rien n'est modifié.
+  const modifie =
+    saisiePhases !== depart.phases ||
+    saisieLivrables !== depart.livrables ||
+    saisieElements !== depart.elements;
+  useEffect(() => {
+    onModification?.(modifie);
+  }, [modifie, onModification]);
+
   // Une phase renommée dans l'éditeur se propose aussitôt au rattachement des livrables.
-  const phasesRattachables: OptionPhase[] =
-    saisiePhases?.map((phase) => ({ numero: phase.numero, titre: phase.titre })) ?? [
-      ...optionsPhases,
-    ];
+  const phasesRattachables: OptionPhase[] = saisiePhases?.map((phase) => ({
+    numero: phase.numero,
+    titre: phase.titre,
+  })) ?? [...optionsPhases];
 
   // Un rang borne aussi le contrôle : un élément qu'on ne montre pas ne retient pas l'envoi.
   const ouvert = rangCible === undefined || rangCible === null;
@@ -123,17 +151,17 @@ export function EditeurCorrections({
           (repartitionStricte && resteARepartir(phase, intervenants) !== null)),
     ) ||
     (saisieLivrables ?? []).some(
-      (livrable, rang) =>
-        dansLaCible(rang) && erreursLivrable(livrable).length > 0,
+      (livrable, rang) => dansLaCible(rang) && erreursLivrable(livrable).length > 0,
     ) ||
     (saisieElements ?? []).some(
-      (element, rang) =>
-        dansLaCible(rang) && erreursLivrable(element).length > 0,
+      (element, rang) => dansLaCible(rang) && erreursLivrable(element).length > 0,
     );
 
   function modifierPhase(rang: number, champs: Partial<PhaseSaisie>) {
     setSaisiePhases((avant) =>
-      avant === null ? avant : avant.map((phase, r) => (r === rang ? { ...phase, ...champs } : phase)),
+      avant === null
+        ? avant
+        : avant.map((phase, r) => (r === rang ? { ...phase, ...champs } : phase)),
     );
   }
 
@@ -149,49 +177,31 @@ export function EditeurCorrections({
     setSaisieElements(suite.elements);
   }
 
-  function modifierLivrable(rang: number, champs: Partial<LivrableSaisi>) {
-    setSaisieLivrables((avant) =>
-      avant === null
-        ? avant
-        : avant.map((livrable, r) => (r === rang ? { ...livrable, ...champs } : livrable)),
-    );
-  }
-
-  function modifierElement(rang: number, champs: Partial<ElementClientSaisi>) {
-    setSaisieElements((avant) =>
-      avant === null
-        ? avant
-        : avant.map((element, r) => (r === rang ? { ...element, ...champs } : element)),
-    );
-  }
-
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-6">
       {saisiePhases !== null && (
-        <section className="space-y-3">
-          <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Phases</h3>
+        <BlocTitre titre="Phases" className="gap-3">
           {saisiePhases.map((phase, rang) =>
             !dansLaCible(rang) ? null : (
-            <EditeurPhase
-              key={phase.cle}
-              phase={phase}
-              intervenants={intervenants}
-              defautPrix={prixJeh?.defaut ?? null}
-              occupe={occupe}
-              onModifier={(champs) => modifierPhase(rang, champs)}
-              // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
-              onRetirer={
-                phasesModulables && ouvert && saisiePhases.length > 1
-                  ? () => retirerPhase(rang)
-                  : undefined
-              }
-            />
+              <EditeurPhase
+                key={phase.cle}
+                phase={phase}
+                intervenants={intervenants}
+                defautPrix={prixJeh?.defaut ?? null}
+                occupe={occupe}
+                onModifier={(champs) => modifierPhase(rang, champs)}
+                // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
+                onRetirer={
+                  phasesModulables && ouvert && saisiePhases.length > 1
+                    ? () => retirerPhase(rang)
+                    : undefined
+                }
+              />
             ),
           )}
           {phasesModulables && ouvert && (
-            <Button
-              taille="sm"
-              disabled={occupe}
+            <BoutonAjouter
+              occupe={occupe}
               onClick={() =>
                 setSaisiePhases((avant) =>
                   avant === null
@@ -201,108 +211,64 @@ export function EditeurCorrections({
               }
             >
               Ajouter une phase
-            </Button>
+            </BoutonAjouter>
           )}
-        </section>
+        </BlocTitre>
       )}
 
       {saisieLivrables !== null && (
-        <section className="space-y-3">
-          <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Livrables</h3>
-          {saisieLivrables.length === 0 && (
-            <p className="text-sm text-muted">Aucun livrable.</p>
-          )}
-          {saisieLivrables.map((livrable, rang) =>
-            !dansLaCible(rang) ? null : (
+        <SectionListe
+          titre="Livrables"
+          vide="Aucun livrable."
+          libelleAjouter="Ajouter un livrable"
+          elements={saisieLivrables}
+          changer={(suite) => setSaisieLivrables((avant) => avant && suite(avant))}
+          nouveau={nouveauLivrable}
+          ouvert={ouvert}
+          dansLaCible={dansLaCible}
+          occupe={occupe}
+          carte={(livrable, rang, commandes) => (
             <EditeurLivrable
-              key={livrable.cle}
               numero={rang + 1}
               livrable={livrable}
               phases={phasesRattachables}
-              premier={rang === 0 || !ouvert}
-              dernier={rang === saisieLivrables.length - 1 || !ouvert}
               occupe={occupe}
-              onModifier={(champs) => modifierLivrable(rang, champs)}
-              onDeplacer={(sens) =>
-                setSaisieLivrables((avant) => (avant === null ? avant : deplacer(avant, rang, sens)))
-              }
-              onRetirer={() =>
-                setSaisieLivrables((avant) =>
-                  avant === null ? avant : avant.filter((_, r) => r !== rang),
-                )
-              }
+              {...commandes}
             />
-            ),
           )}
-          {ouvert && (
-            <Button
-              taille="sm"
-              disabled={occupe}
-              onClick={() =>
-                setSaisieLivrables((avant) =>
-                  avant === null ? avant : [...avant, nouveauLivrable()],
-                )
-              }
-            >
-              Ajouter un livrable
-            </Button>
-          )}
-        </section>
+        />
       )}
 
       {saisieElements !== null && (
-        <section className="space-y-3">
-          <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
-            Éléments à fournir par le client
-          </h3>
-          {saisieElements.length === 0 && <p className="text-sm text-muted">Aucun élément.</p>}
-          {saisieElements.map((element, rang) =>
-            !dansLaCible(rang) ? null : (
+        <SectionListe
+          titre="Éléments à fournir par le client"
+          vide="Aucun élément."
+          libelleAjouter="Ajouter un élément"
+          elements={saisieElements}
+          changer={(suite) => setSaisieElements((avant) => avant && suite(avant))}
+          nouveau={nouvelElementClient}
+          ouvert={ouvert}
+          dansLaCible={dansLaCible}
+          occupe={occupe}
+          carte={(element, rang, commandes) => (
             <EditeurElementClient
-              key={element.cle}
               numero={rang + 1}
               element={element}
               phases={phasesRattachables}
-              premier={rang === 0 || !ouvert}
-              dernier={rang === saisieElements.length - 1 || !ouvert}
               occupe={occupe}
-              onModifier={(champs) => modifierElement(rang, champs)}
-              onDeplacer={(sens) =>
-                setSaisieElements((avant) => (avant === null ? avant : deplacer(avant, rang, sens)))
-              }
-              onRetirer={() =>
-                setSaisieElements((avant) =>
-                  avant === null ? avant : avant.filter((_, r) => r !== rang),
-                )
-              }
+              {...commandes}
             />
-            ),
           )}
-          {ouvert && (
-            <Button
-              taille="sm"
-              disabled={occupe}
-              onClick={() =>
-                setSaisieElements((avant) =>
-                  avant === null ? avant : [...avant, nouvelElementClient()],
-                )
-              }
-            >
-              Ajouter un élément
-            </Button>
-          )}
-        </section>
+        />
       )}
 
-      <div className="space-y-3 border-t border-line pt-4">
-        <p className="text-sm text-ink">{avertissement}</p>
-        {erreur ? <ErrorState erreur={erreur} compact /> : null}
+      <div className="flex flex-col gap-3 border-t pt-4">
+        <p className="text-sm text-muted-foreground">{avertissement}</p>
+        {erreur ? <ErrorBanner erreur={erreur} /> : null}
         <div className="flex flex-wrap gap-2">
           <Button
-            variante="primaire"
-            taille="sm"
             disabled={invalide}
-            occupe={occupe}
+            enCours={occupe}
             onClick={() =>
               onEnregistrer(
                 corrections(saisiePhases, saisieLivrables, intervenants, saisieElements),
@@ -311,12 +277,175 @@ export function EditeurCorrections({
           >
             {libelleEnregistrer}
           </Button>
-          <Button taille="sm" variante="discret" disabled={occupe} onClick={onAnnuler}>
+          <Button variant="ghost" disabled={occupe} onClick={onAnnuler}>
             Annuler
           </Button>
         </div>
       </div>
     </div>
+  );
+}
+
+/** Ce qu'une carte de liste reçoit pour se corriger, se déplacer et se retirer. */
+interface CommandesCarte<T> {
+  premier: boolean;
+  dernier: boolean;
+  onModifier: (champs: Partial<T>) => void;
+  onDeplacer: (sens: -1 | 1) => void;
+  onRetirer: () => void;
+}
+
+/**
+ * Une liste corrigée (livrables, éléments client) : une carte par élément, à modifier,
+ * déplacer ou retirer, et l'ajout d'un élément. Un rang ciblé ne montre que son élément, sans
+ * ordre ni ajout.
+ */
+function SectionListe<T extends { cle: string }>({
+  titre,
+  vide,
+  libelleAjouter,
+  elements,
+  changer,
+  nouveau,
+  ouvert,
+  dansLaCible,
+  occupe,
+  carte,
+}: {
+  titre: string;
+  vide: string;
+  libelleAjouter: string;
+  elements: readonly T[];
+  /** Remplace la liste par ce que `suite` en fait. */
+  changer: (suite: (avant: T[]) => T[]) => void;
+  nouveau: () => T;
+  ouvert: boolean;
+  dansLaCible: (rang: number) => boolean;
+  occupe: boolean;
+  carte: (element: T, rang: number, commandes: CommandesCarte<T>) => ReactNode;
+}) {
+  return (
+    <BlocTitre titre={titre} className="gap-3">
+      {elements.length === 0 && <p className="text-sm text-muted-foreground">{vide}</p>}
+      {elements.map((element, rang) =>
+        !dansLaCible(rang) ? null : (
+          <Fragment key={element.cle}>
+            {carte(element, rang, {
+              premier: rang === 0 || !ouvert,
+              dernier: rang === elements.length - 1 || !ouvert,
+              onModifier: (champs) =>
+                changer((avant) =>
+                  avant.map((autre, r) => (r === rang ? { ...autre, ...champs } : autre)),
+                ),
+              onDeplacer: (sens) => changer((avant) => deplacer(avant, rang, sens)),
+              onRetirer: () => changer((avant) => avant.filter((_, r) => r !== rang)),
+            })}
+          </Fragment>
+        ),
+      )}
+      {ouvert && (
+        <BoutonAjouter occupe={occupe} onClick={() => changer((avant) => [...avant, nouveau()])}>
+          {libelleAjouter}
+        </BoutonAjouter>
+      )}
+    </BlocTitre>
+  );
+}
+
+function BoutonAjouter({
+  occupe,
+  onClick,
+  children,
+}: {
+  occupe: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button size="sm" variant="outline" className="self-start" disabled={occupe} onClick={onClick}>
+      <PlusIcon data-icon="inline-start" />
+      {children}
+    </Button>
+  );
+}
+
+/** Le cadre d'un élément corrigé : son nom à gauche, ses commandes (icônes) à droite. */
+function Carte({
+  titre,
+  commandes,
+  erreurs,
+  children,
+}: {
+  titre: ReactNode;
+  commandes?: ReactNode;
+  erreurs: readonly string[];
+  children: ReactNode;
+}) {
+  return (
+    <div className="rounded-lg border px-3 py-3">
+      <div className="mb-2 flex min-h-8 flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium">{titre}</p>
+        {commandes && <div className="flex gap-0.5">{commandes}</div>}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-4">{children}</div>
+      {erreurs.length > 0 && (
+        <ul className="mt-2 flex flex-col gap-0.5 text-sm text-destructive">
+          {erreurs.map((message) => (
+            <li key={message}>{message}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Monter, descendre, retirer : des icônes nommées, la corbeille rouge au survol seulement. */
+function CommandesOrdre({
+  nom,
+  premier,
+  dernier,
+  occupe,
+  onDeplacer,
+  onRetirer,
+}: {
+  nom: string;
+  premier: boolean;
+  dernier: boolean;
+  occupe: boolean;
+  onDeplacer: (sens: -1 | 1) => void;
+  onRetirer: () => void;
+}) {
+  return (
+    <>
+      <TooltipButton
+        variant="ghost"
+        size="icon-sm"
+        infobulle={`Monter ${nom}`}
+        disabled={occupe || premier}
+        onClick={() => onDeplacer(-1)}
+      >
+        <ArrowUpIcon />
+      </TooltipButton>
+      <TooltipButton
+        variant="ghost"
+        size="icon-sm"
+        infobulle={`Descendre ${nom}`}
+        disabled={occupe || dernier}
+        onClick={() => onDeplacer(1)}
+      >
+        <ArrowDownIcon />
+      </TooltipButton>
+      <TooltipButton
+        variant="ghost"
+        size="icon-sm"
+        destructif
+        infobulle={`Retirer ${nom}`}
+        disabled={occupe}
+        onClick={onRetirer}
+      >
+        <Trash2Icon />
+      </TooltipButton>
+    </>
   );
 }
 
@@ -337,181 +466,151 @@ function EditeurPhase({
   /** Absent : la phase ne se retire pas. */
   onRetirer?: () => void;
 }) {
-  const connus = useIntervenants();
+  const nomContact = useNomContact();
   const erreurs = erreursPhase(phase);
   const reste = resteARepartir(phase, intervenants);
   const prixJeh = phase.prixJeh;
 
   return (
-    <div className="rounded-md border border-line px-3 py-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium text-ink">
+    <Carte
+      titre={
+        <>
           Phase {phase.numero}
-          {phase.origine === null && <span className="ml-2 text-xs text-muted">ajoutée</span>}
-        </p>
-        {onRetirer && (
-          <Button
-            taille="sm"
-            variante="discret"
+          {phase.origine === null && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground">ajoutée</span>
+          )}
+        </>
+      }
+      commandes={
+        onRetirer && (
+          <TooltipButton
+            variant="ghost"
+            size="icon-sm"
+            destructif
+            infobulle={`Retirer la phase ${phase.numero}`}
             disabled={occupe}
-            aria-label={`Retirer la phase ${phase.numero}`}
             onClick={onRetirer}
           >
-            Retirer
-          </Button>
-        )}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-4">
-        <div className="sm:col-span-2">
-          <Field libelle="Titre">
-            {(id) => (
-              <Input
-                id={id}
-                value={phase.titre}
-                disabled={occupe}
-                onChange={(e) => onModifier({ titre: e.target.value })}
-              />
-            )}
-          </Field>
-        </div>
-        <Field libelle="Statut">
-          {(id) => (
-            <Select
-              id={id}
-              value={phase.statut}
-              disabled={occupe}
-              onChange={(e) => onModifier({ statut: e.target.value as StatutPhase })}
-            >
-              {(Object.keys(LIBELLES_STATUT_PHASE) as StatutPhase[]).map((statut) => (
-                <option key={statut} value={statut}>
-                  {LIBELLES_STATUT_PHASE[statut]}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Field libelle="JEH">
-          {(id) => (
-            <Input
-              id={id}
-              type="number"
-              inputMode="numeric"
-              min={0}
-              step={1}
-              className="text-right tabular-nums"
-              value={phase.nbJeh}
-              disabled={occupe}
-              onChange={(e) => onModifier({ nbJeh: e.target.value })}
-            />
-          )}
-        </Field>
-        {prixJeh !== null && (
-          <Field libelle="Prix du JEH (€)">
-            {(id) => (
-              <Input
-                id={id}
-                // Texte et non nombre : un nombre refusé par le navigateur (« 12,5 » selon la
-                // langue) arriverait vide, pris pour le prix par défaut sans un mot.
-                type="text"
-                inputMode="decimal"
-                className="text-right tabular-nums"
-                placeholder={
-                  defautPrix === null ? "Prix par défaut" : `Par défaut : ${formaterEuros(defautPrix)}`
-                }
-                value={prixJeh}
-                disabled={occupe}
-                onChange={(e) => onModifier({ prixJeh: e.target.value })}
-              />
-            )}
-          </Field>
-        )}
-        <Field libelle="Semaine de début">
-          {(id) => (
-            <Input
-              id={id}
-              type="number"
-              inputMode="numeric"
-              min={1}
-              step={1}
-              value={phase.semaineDebut}
-              disabled={occupe}
-              onChange={(e) => onModifier({ semaineDebut: e.target.value })}
-            />
-          )}
-        </Field>
-        <Field libelle="Semaine de fin">
-          {(id) => (
-            <Input
-              id={id}
-              type="number"
-              inputMode="numeric"
-              min={1}
-              step={1}
-              value={phase.semaineFin}
-              disabled={occupe}
-              onChange={(e) => onModifier({ semaineFin: e.target.value })}
-            />
-          )}
-        </Field>
-        <div className="sm:col-span-4">
-          <Field libelle="Description">
-            {(id) => (
-              <textarea
-                id={id}
-                rows={2}
-                className={ZONE_TEXTE}
-                value={phase.description}
-                disabled={occupe}
-                onChange={(e) => onModifier({ description: e.target.value })}
-              />
-            )}
-          </Field>
-        </div>
-      </div>
+            <Trash2Icon />
+          </TooltipButton>
+        )
+      }
+      erreurs={erreurs}
+    >
+      <FormField libelle="Titre" className="sm:col-span-2">
+        <Input
+          value={phase.titre}
+          disabled={occupe}
+          onChange={(e) => onModifier({ titre: e.target.value })}
+        />
+      </FormField>
+      <ChampChoix
+        libelle="Statut"
+        options={OPTIONS_STATUT}
+        valeur={phase.statut}
+        desactive={occupe}
+        onChange={(statut) => onModifier({ statut })}
+      />
+      <FormField libelle="JEH">
+        <Input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          step={1}
+          className={CHIFFRE}
+          value={phase.nbJeh}
+          disabled={occupe}
+          onChange={(e) => onModifier({ nbJeh: e.target.value })}
+        />
+      </FormField>
+      {prixJeh !== null && (
+        <FormField libelle="Prix du JEH (€)">
+          <Input
+            // Texte et non nombre : un nombre refusé par le navigateur (« 12,5 » selon la
+            // langue) arriverait vide, pris pour le prix par défaut sans un mot.
+            type="text"
+            inputMode="decimal"
+            className={CHIFFRE}
+            placeholder={
+              defautPrix === null ? "Prix par défaut" : `Par défaut\xa0: ${formaterEuros(defautPrix)}`
+            }
+            value={prixJeh}
+            disabled={occupe}
+            onChange={(e) => onModifier({ prixJeh: e.target.value })}
+          />
+        </FormField>
+      )}
+      <FormField libelle="Semaine de début">
+        <Input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          step={1}
+          value={phase.semaineDebut}
+          disabled={occupe}
+          onChange={(e) => onModifier({ semaineDebut: e.target.value })}
+        />
+      </FormField>
+      <FormField libelle="Semaine de fin">
+        <Input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          step={1}
+          value={phase.semaineFin}
+          disabled={occupe}
+          onChange={(e) => onModifier({ semaineFin: e.target.value })}
+        />
+      </FormField>
+      <FormField libelle="Description" className="sm:col-span-4">
+        <Textarea
+          rows={2}
+          value={phase.description}
+          disabled={occupe}
+          onChange={(e) => onModifier({ description: e.target.value })}
+        />
+      </FormField>
 
       {intervenants.length >= 2 && (
-        <div className="mt-3">
-          <p className="mb-1 text-xs font-medium text-muted">Répartition des JEH</p>
+        <FieldSet className="gap-2 sm:col-span-4">
+          <FieldLegend variant="label">Répartition des JEH</FieldLegend>
           <div className="flex flex-wrap gap-3">
             {intervenants.map((contact) => (
-              <div key={contact} className="w-40">
-                <Field libelle={libelleContact(contact, connus.data?.items)}>
-                  {(id) => (
-                    <Input
-                      id={id}
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      step={1}
-                      placeholder="0"
-                      className="text-right tabular-nums"
-                      value={phase.repartition[contact] ?? ""}
-                      disabled={occupe}
-                      onChange={(e) =>
-                        onModifier({
-                          repartition: { ...phase.repartition, [contact]: e.target.value },
-                        })
-                      }
-                    />
-                  )}
-                </Field>
-              </div>
+              <FormField
+                key={contact}
+                libelle={nomContact(contact)}
+                className="w-40"
+              >
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  step={1}
+                  placeholder="0"
+                  className={CHIFFRE}
+                  value={phase.repartition[contact] ?? ""}
+                  disabled={occupe}
+                  onChange={(e) =>
+                    onModifier({
+                      repartition: { ...phase.repartition, [contact]: e.target.value },
+                    })
+                  }
+                />
+              </FormField>
             ))}
           </div>
-          {reste && <p className="mt-1 text-xs text-warn">{reste}</p>}
-        </div>
+          {reste && <p className="text-sm text-warning">{reste}</p>}
+        </FieldSet>
       )}
-
-      {erreurs.length > 0 && (
-        <ul className="mt-2 space-y-0.5 text-xs text-danger">
-          {erreurs.map((message) => (
-            <li key={message}>{message}</li>
-          ))}
-        </ul>
-      )}
-    </div>
+    </Carte>
   );
 }
+
+const TEXTES: { champ: "fonctionnalites" | "utilisation" | "ressources"; libelle: string }[] = [
+  { champ: "fonctionnalites", libelle: "Fonctionnalités" },
+  { champ: "utilisation", libelle: "Utilisation" },
+  { champ: "ressources", libelle: "Ressources" },
+];
 
 function EditeurLivrable({
   numero,
@@ -534,121 +633,64 @@ function EditeurLivrable({
   onDeplacer: (sens: -1 | 1) => void;
   onRetirer: () => void;
 }) {
-  const erreurs = erreursLivrable(livrable);
-  const textes: { champ: "fonctionnalites" | "utilisation" | "ressources"; libelle: string }[] = [
-    { champ: "fonctionnalites", libelle: "Fonctionnalités" },
-    { champ: "utilisation", libelle: "Utilisation" },
-    { champ: "ressources", libelle: "Ressources" },
+  // « Aucune » est un vrai choix : il détache le livrable de sa phase.
+  const optionsPhase = [
+    { valeur: "", libelle: "Aucune" },
+    ...phases.map((phase) => ({
+      valeur: String(phase.numero),
+      libelle: `${phase.numero}. ${phase.titre}`,
+    })),
   ];
-
   return (
-    <div className="rounded-md border border-line px-3 py-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium text-ink">L{numero}</p>
-        <div className="flex flex-wrap gap-1">
-          <Button
-            taille="sm"
-            variante="discret"
-            disabled={occupe || premier}
-            aria-label={`Monter le livrable L${numero}`}
-            onClick={() => onDeplacer(-1)}
-          >
-            Monter
-          </Button>
-          <Button
-            taille="sm"
-            variante="discret"
-            disabled={occupe || dernier}
-            aria-label={`Descendre le livrable L${numero}`}
-            onClick={() => onDeplacer(1)}
-          >
-            Descendre
-          </Button>
-          <Button
-            taille="sm"
-            variante="discret"
+    <Carte
+      titre={`Livrable ${numero}`}
+      commandes={
+        <CommandesOrdre
+          nom={`le livrable L${numero}`}
+          premier={premier}
+          dernier={dernier}
+          occupe={occupe}
+          onDeplacer={onDeplacer}
+          onRetirer={onRetirer}
+        />
+      }
+      erreurs={erreursLivrable(livrable)}
+    >
+      <FormField libelle="Nom" className="sm:col-span-2">
+        <Input
+          value={livrable.nom}
+          disabled={occupe}
+          onChange={(e) => onModifier({ nom: e.target.value })}
+        />
+      </FormField>
+      <FormField libelle="Format">
+        <Input
+          value={livrable.format}
+          disabled={occupe}
+          onChange={(e) => onModifier({ format: e.target.value })}
+        />
+      </FormField>
+      <ChampChoix
+        libelle="Phase"
+        options={optionsPhase}
+        valeur={livrable.phase}
+        placeholder="Aucune"
+        desactive={occupe}
+        onChange={(phase) => onModifier({ phase })}
+      />
+      {TEXTES.map(({ champ, libelle }) => (
+        <FormField key={champ} libelle={libelle} className="sm:col-span-4">
+          <Textarea
+            rows={2}
+            value={livrable[champ]}
             disabled={occupe}
-            aria-label={`Retirer le livrable L${numero}`}
-            onClick={onRetirer}
-          >
-            Retirer
-          </Button>
-        </div>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-4">
-        <div className="sm:col-span-2">
-          <Field libelle="Nom">
-            {(id) => (
-              <Input
-                id={id}
-                value={livrable.nom}
-                disabled={occupe}
-                onChange={(e) => onModifier({ nom: e.target.value })}
-              />
-            )}
-          </Field>
-        </div>
-        <Field libelle="Format">
-          {(id) => (
-            <Input
-              id={id}
-              value={livrable.format}
-              disabled={occupe}
-              onChange={(e) => onModifier({ format: e.target.value })}
-            />
-          )}
-        </Field>
-        <Field libelle="Phase">
-          {(id) => (
-            <Select
-              id={id}
-              value={livrable.phase}
-              disabled={occupe}
-              onChange={(e) => onModifier({ phase: e.target.value })}
-            >
-              <option value="">Aucune</option>
-              {phases.map((phase) => (
-                <option key={phase.numero} value={String(phase.numero)}>
-                  {phase.numero}. {phase.titre}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        {textes.map(({ champ, libelle }) => (
-          <div key={champ} className="sm:col-span-4">
-            <Field libelle={libelle}>
-              {(id) => (
-                <textarea
-                  id={id}
-                  rows={2}
-                  className={ZONE_TEXTE}
-                  value={livrable[champ]}
-                  disabled={occupe}
-                  onChange={(e) => onModifier({ [champ]: e.target.value })}
-                />
-              )}
-            </Field>
-          </div>
-        ))}
-      </div>
-      {erreurs.length > 0 && (
-        <ul className="mt-2 space-y-0.5 text-xs text-danger">
-          {erreurs.map((message) => (
-            <li key={message}>{message}</li>
-          ))}
-        </ul>
-      )}
-    </div>
+            onChange={(e) => onModifier({ [champ]: e.target.value })}
+          />
+        </FormField>
+      ))}
+    </Carte>
   );
 }
-
-const TEXTES_ELEMENT: { champ: "fonctionnalites" | "utilisation" | "ressources"; libelle: string }[] =
-  [
-    { champ: "fonctionnalites", libelle: "Fonctionnalités" },
-    { champ: "utilisation", libelle: "Utilisation" },
-    { champ: "ressources", libelle: "Ressources" },
-  ];
 
 function EditeurElementClient({
   numero,
@@ -671,112 +713,74 @@ function EditeurElementClient({
   onDeplacer: (sens: -1 | 1) => void;
   onRetirer: () => void;
 }) {
-  const erreurs = erreursLivrable(element);
   const nom = element.nom.trim() || `n° ${numero}`;
   const ordre = phases.map((phase) => phase.numero);
 
   return (
-    <div className="rounded-md border border-line px-3 py-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium text-ink">Élément {numero}</p>
-        <div className="flex flex-wrap gap-1">
-          <Button
-            taille="sm"
-            variante="discret"
-            disabled={occupe || premier}
-            aria-label={`Monter l'élément ${nom}`}
-            onClick={() => onDeplacer(-1)}
-          >
-            Monter
-          </Button>
-          <Button
-            taille="sm"
-            variante="discret"
-            disabled={occupe || dernier}
-            aria-label={`Descendre l'élément ${nom}`}
-            onClick={() => onDeplacer(1)}
-          >
-            Descendre
-          </Button>
-          <Button
-            taille="sm"
-            variante="discret"
-            disabled={occupe}
-            aria-label={`Retirer l'élément ${nom}`}
-            onClick={onRetirer}
-          >
-            Retirer
-          </Button>
-        </div>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-4">
-        <div className="sm:col-span-3">
-          <Field libelle="Nom">
-            {(id) => (
-              <Input
-                id={id}
-                value={element.nom}
-                disabled={occupe}
-                onChange={(e) => onModifier({ nom: e.target.value })}
-              />
-            )}
-          </Field>
-        </div>
-        <Field libelle="Format">
-          {(id) => (
-            <Input
-              id={id}
-              value={element.format}
-              disabled={occupe}
-              onChange={(e) => onModifier({ format: e.target.value })}
-            />
-          )}
-        </Field>
-        <fieldset className="sm:col-span-4">
-          <legend className="mb-1 text-xs font-medium text-muted">Phases</legend>
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {phases.map((phase) => (
-              <label key={phase.numero} className="flex items-center gap-2 text-sm text-ink">
-                <input
-                  type="checkbox"
+    <Carte
+      titre={`Élément ${numero}`}
+      commandes={
+        <CommandesOrdre
+          nom={`l'élément ${nom}`}
+          premier={premier}
+          dernier={dernier}
+          occupe={occupe}
+          onDeplacer={onDeplacer}
+          onRetirer={onRetirer}
+        />
+      }
+      erreurs={erreursLivrable(element)}
+    >
+      <FormField libelle="Nom" className="sm:col-span-3">
+        <Input
+          value={element.nom}
+          disabled={occupe}
+          onChange={(e) => onModifier({ nom: e.target.value })}
+        />
+      </FormField>
+      <FormField libelle="Format">
+        <Input
+          value={element.format}
+          disabled={occupe}
+          onChange={(e) => onModifier({ format: e.target.value })}
+        />
+      </FormField>
+      <FieldSet className="gap-2 sm:col-span-4">
+        <FieldLegend variant="label">Phases</FieldLegend>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          {phases.map((phase) => {
+            const id = `element-${element.cle}-phase-${phase.numero}`;
+            return (
+              <Field key={phase.numero} orientation="horizontal" className="w-auto">
+                <Checkbox
+                  id={id}
                   checked={element.phases.includes(phase.numero)}
                   disabled={occupe}
-                  onChange={() =>
+                  onCheckedChange={() =>
                     onModifier({ phases: basculerPhase(element.phases, phase.numero, ordre) })
                   }
                 />
-                {phase.numero}. {phase.titre}
-              </label>
-            ))}
-          </div>
-          {element.phases.length === 0 && (
-            <p className="mt-1 text-xs text-warn">Rattachez-le à au moins une phase.</p>
-          )}
-        </fieldset>
-        {TEXTES_ELEMENT.map(({ champ, libelle }) => (
-          <div key={champ} className="sm:col-span-4">
-            <Field libelle={libelle}>
-              {(id) => (
-                <textarea
-                  id={id}
-                  rows={2}
-                  className={ZONE_TEXTE}
-                  value={element[champ]}
-                  disabled={occupe}
-                  onChange={(e) => onModifier({ [champ]: e.target.value })}
-                />
-              )}
-            </Field>
-          </div>
-        ))}
-      </div>
-      {erreurs.length > 0 && (
-        <ul className="mt-2 space-y-0.5 text-xs text-danger">
-          {erreurs.map((message) => (
-            <li key={message}>{message}</li>
-          ))}
-        </ul>
-      )}
-    </div>
+                <FieldLabel htmlFor={id} className="font-normal">
+                  {phase.numero}. {phase.titre}
+                </FieldLabel>
+              </Field>
+            );
+          })}
+        </div>
+        {element.phases.length === 0 && (
+          <p className="text-sm text-warning">Rattachez-le à au moins une phase.</p>
+        )}
+      </FieldSet>
+      {TEXTES.map(({ champ, libelle }) => (
+        <FormField key={champ} libelle={libelle} className="sm:col-span-4">
+          <Textarea
+            rows={2}
+            value={element[champ]}
+            disabled={occupe}
+            onChange={(e) => onModifier({ [champ]: e.target.value })}
+          />
+        </FormField>
+      ))}
+    </Carte>
   );
 }

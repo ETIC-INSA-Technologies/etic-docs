@@ -9,6 +9,13 @@
 # ETIC Members :8013 (scripts/faux_etic_members.py), qui accepte aussitôt le membre de démo.
 # Logs, PID et base dans ${DEMO_DIR:-${TMPDIR:-/tmp}/etic-docs-demo}. Une seule démo à la fois
 # (ports fixes) : `start` depuis un autre worktree exige d'abord un `stop`.
+#
+# Bibliothèque : Vite sert par défaut les sources du checkout local d'etic-packages
+# (`@etic-insa/ui` et `@etic-insa/auth`, voir frontend/vite.config.ts), cherchées dans
+# ETIC_UI_SOURCES (chemin de packages/ui/src), sinon à côté du dépôt ; ETIC_UI_SOURCES=npm force
+# les paquets installés. `start` dit laquelle est servie. Côté Python, ETIC_AUTH_PYTHON=local
+# fait lire etic_auth dans packages/auth/python (PYTHONPATH, jamais d'installation dans le venv,
+# partagé avec main).
 set -euo pipefail
 
 PORT_API=8011
@@ -21,6 +28,39 @@ BASE="$ETAT/demo.db"
 URL="http://127.0.0.1:$PORT_VITE"
 
 ecoute() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+# Checkout d'etic-packages : celui que désigne ETIC_UI_SOURCES (packages/ui/src), sinon celui
+# d'à côté du dépôt, comme frontend/vite.config.ts.
+etic_packages() {
+  if [[ -n "${ETIC_UI_SOURCES:-}" && "$ETIC_UI_SOURCES" != npm ]]; then
+    realpath -m "$ETIC_UI_SOURCES/../../.."
+  else
+    realpath -m "$(dirname "$(git -C "$RACINE" rev-parse --path-format=absolute \
+      --git-common-dir)")/../etic-packages"
+  fi
+}
+
+# PYTHONPATH de l'API : etic_auth local avec ETIC_AUTH_PYTHON=local, sinon celui du venv.
+pythonpath_api() {
+  [[ "${ETIC_AUTH_PYTHON:-}" == local ]] || return 0
+  local chemin
+  chemin="$(etic_packages)/packages/auth/python"
+  if [[ ! -d "$chemin/etic_auth" ]]; then
+    echo "ETIC_AUTH_PYTHON=local : $chemin/etic_auth introuvable" >&2
+    exit 1
+  fi
+  echo "$chemin"
+}
+
+# Source de la bibliothèque, annoncée par Vite au démarrage (« Bibliothèque : … »).
+annoncer_bibliotheque() {
+  local ligne
+  ligne="$(grep -m1 -o 'Bibliothèque : .*' "$ETAT/vite.log" 2>/dev/null || true)"
+  echo "  ${ligne:-Bibliothèque : inconnue (voir $ETAT/vite.log)}"
+  if [[ -n "$PYTHONPATH_API" ]]; then
+    echo "  etic_auth (Python) : $PYTHONPATH_API"
+  fi
+}
 
 attendre() { # attendre NOM PORT CHEMIN DELAI
   local nom=$1 port=$2 chemin=$3 delai=$4 i
@@ -71,13 +111,23 @@ start() {
   fi
   preparer
   echo "$RACINE" >"$ETAT/racine"
+  # Chemin absolu : Vite le lit depuis frontend/, pas depuis le dossier de l'appel.
+  if [[ -n "${ETIC_UI_SOURCES:-}" && "$ETIC_UI_SOURCES" != npm ]]; then
+    ETIC_UI_SOURCES="$(realpath -m "$ETIC_UI_SOURCES")"
+    export ETIC_UI_SOURCES
+  fi
+  PYTHONPATH_API="$(pythonpath_api)"
+  local avec_auth=()
+  if [[ -n "$PYTHONPATH_API" ]]; then
+    avec_auth=(env "PYTHONPATH=$PYTHONPATH_API${PYTHONPATH:+:$PYTHONPATH}")
+  fi
 
   if ecoute "$PORT_API"; then
     echo "  api déjà active sur :$PORT_API (base conservée)"
   else
     "$PYTHON" "$RACINE/backend/scripts/demo_locale.py" init --db "$BASE"
-    lancer api "$RACINE/backend" "$PYTHON" scripts/demo_locale.py servir --db "$BASE" \
-      --port "$PORT_API"
+    lancer api "$RACINE/backend" "${avec_auth[@]}" \
+      "$PYTHON" scripts/demo_locale.py servir --db "$BASE" --port "$PORT_API"
     attendre api "$PORT_API" /health 30
   fi
 
@@ -95,8 +145,11 @@ start() {
       npm run dev -- --host 127.0.0.1 --port "$PORT_VITE" --strictPort
     attendre vite "$PORT_VITE" / 60
   fi
+  annoncer_bibliotheque
 
-  echo "Admin de démo : $URL/etudes   (connexion « Membre de démo » ; journaux : $ETAT)"
+  echo "Admin de démo : $URL/etudes"
+  echo "  Cliquer « Se connecter avec ETIC Members » : le faux serveur connecte aussitôt le" \
+    "« Membre de démo » (journaux : $ETAT)."
 }
 
 stop() {

@@ -1,4 +1,18 @@
 import { useState } from "react";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  DetailItem,
+  DetailList,
+  ErrorBanner,
+  SectionCard,
+  StatusBadge,
+  TooltipButton,
+  compte,
+} from "@etic-insa/ui";
 import type { ChoixAcompte } from "../../hooks/useGeneration";
 import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
@@ -9,26 +23,23 @@ import type {
   IncoherencePrevue,
   Regeneration,
 } from "../../types/api";
-import { Badge } from "../Badge";
-import { Button } from "../Button";
-import { Card, CardBody, CardHeader, Donnee } from "../Card";
-import { EcartIncoherence } from "../EcartIncoherence";
-import { ErrorState } from "../ErrorState";
+import { ListeIncoherencesPrevues } from "../etude/ListeIncoherencesPrevues";
 import { DemandesGeneration, DocumentConcerne, type ReponseDemande } from "./DemandesGeneration";
 
 /**
  * L'aperçu : ce que la génération produirait, et rien de plus qu'elle ne produirait.
  *
- * Ce que la fenêtre demande — un intervenant ou un livrable à désigner, une confirmation —
+ * Ce que la page demande — un intervenant ou un livrable à désigner, une confirmation —
  * vient du serveur (`demandes`, §5.7), et se rend par `DemandesGeneration`.
  *
  * Il porte aussi les refus de la génération elle-même, quand les données ont changé entre la
  * vérification et le clic : ils sont rendus par les MÊMES blocs, parce qu'ils disent la même
  * chose — ce n'est pas une panne, c'est l'aperçu qui a vieilli.
  *
- * « Générer » attend que tout soit posé : aucune action en vol (`occupe`), aucune saisie
- * ouverte et non enregistrée dans une fenêtre (`useSaisies`), qui serait perdue sans un mot,
- * et, pour doubler un document envoyé ou signé, la case cochée sur CET aperçu (GEN-06).
+ * « Générer le document » attend que tout soit posé, et dit ce qui manque encore (`verrou`) :
+ * aucune action en vol, aucune saisie ouverte et non enregistrée (`useSaisies`), qui serait
+ * perdue sans un mot, et, pour doubler un document envoyé ou signé, la case cochée sur CET
+ * aperçu (GEN-06).
  */
 export function ApercuGenere({
   apercu,
@@ -70,8 +81,7 @@ export function ApercuGenere({
   erreurGeneration: unknown;
 }) {
   // Le refus de la génération fait foi sur l'aperçu : il est plus récent que lui.
-  const manquantes =
-    refusManquantes.length > 0 ? refusManquantes : apercu.donnees_manquantes;
+  const manquantes = refusManquantes.length > 0 ? refusManquantes : apercu.donnees_manquantes;
   const sourcesIndisponibles = apercu.sources_indisponibles;
   const perime = refusManquantes.length > 0;
   const incoherences = apercu.incoherences_ouvertes;
@@ -93,33 +103,45 @@ export function ApercuGenere({
     ) ||
     (pret && confirmationDue && !accordDonne);
 
+  // Ce qui retient « Générer », dit sur le bouton (R14).
+  const verrou = generationPossible
+    ? undefined
+    : saisies.enCours
+      ? MOTIF_SAISIE_EN_COURS
+      : designationAttendue
+        ? "Faites d'abord les choix demandés."
+        : manquantes.length > 0 || incoherences.length > 0
+          ? "Corrigez les données ci-dessus, puis relancez la vérification."
+          : occupe
+            ? "Une action est en cours."
+            : undefined;
+
   return (
-    <Card>
-      <CardHeader
-        titre={`${apercu.type_code_affiche} — ${apercu.type_libelle}`}
-        actions={<Badge ton="neutre">{apercu.famille_libelle}</Badge>}
-      />
-      <CardBody className="space-y-4">
-        <dl className="grid gap-4 sm:grid-cols-2">
-          <Donnee libelle="Nom du fichier">
+    <SectionCard
+      titre={`${apercu.type_code_affiche} — ${apercu.type_libelle}`}
+      actions={<Badge variant="outline">{apercu.famille_libelle}</Badge>}
+    >
+      <div className="flex flex-col gap-4">
+        <DetailList>
+          <DetailItem libelle="Nom du fichier">
             <span className="break-words">{apercu.nom_fichier}</span>
-          </Donnee>
-          <Donnee libelle="Prêt à générer">
+          </DetailItem>
+          <DetailItem libelle="Prêt à générer">
             {pret && !designationAttendue ? (
-              <Badge ton="ok">Oui</Badge>
+              <StatusBadge ton="success">Oui</StatusBadge>
             ) : designationAttendue ? (
-              <Badge ton="warn">Choix à faire ci-dessous</Badge>
+              <StatusBadge ton="warning">Choix à faire ci-dessous</StatusBadge>
             ) : incoherences.length > 0 ? (
-              <Badge ton="warn">Incohérence à corriger</Badge>
+              <StatusBadge ton="warning">Incohérence à corriger</StatusBadge>
             ) : manquantes.length > 0 ? (
-              <Badge ton="warn">
-                {manquantes.length} donnée{manquantes.length > 1 ? "s" : ""} à compléter
-              </Badge>
+              <StatusBadge ton="warning">
+                {compte(manquantes.length, "donnée")} à compléter
+              </StatusBadge>
             ) : (
-              <Badge ton="neutre">Vérification…</Badge>
+              <StatusBadge>Vérification…</StatusBadge>
             )}
-          </Donnee>
-        </dl>
+          </DetailItem>
+        </DetailList>
 
         <SaisiesContext value={saisies.signaler}>
           <DemandesGeneration
@@ -141,11 +163,13 @@ export function ApercuGenere({
         </SaisiesContext>
 
         {sourcesIndisponibles.length > 0 && (
-          <p className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2 text-sm text-ink">
-            Une source externe n'a pas répondu pendant la vérification : les données qu'elle
-            fournit peuvent apparaître comme manquantes alors qu'elles existent. Réessayez dans
-            quelques instants avant de corriger quoi que ce soit.
-          </p>
+          <Alert variant="warning">
+            <AlertDescription>
+              Une source externe n'a pas répondu pendant la vérification : les données qu'elle
+              fournit peuvent apparaître comme manquantes alors qu'elles existent. Réessayez dans
+              quelques instants avant de corriger quoi que ce soit.
+            </AlertDescription>
+          </Alert>
         )}
 
         {incoherences.length > 0 && <IncoherencesOuvertes incoherences={incoherences} />}
@@ -158,32 +182,22 @@ export function ApercuGenere({
           <BlocRemplacement regeneration={apercu.regeneration} />
         )}
 
-        {erreurGeneration ? <ErrorState erreur={erreurGeneration} compact /> : null}
+        {erreurGeneration ? <ErrorBanner erreur={erreurGeneration} /> : null}
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
-          <Button
-            variante="primaire"
+        <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+          <TooltipButton
+            verrou={verrou}
             disabled={!generationPossible}
-            occupe={enCours}
+            enCours={enCours}
             // `confirmation` n'est posée que lorsque la régénération l'exige : la poser sans
             // qu'elle soit due ne change rien, mais laisserait croire qu'elle a été demandée.
             onClick={() => onGenerer(confirmationDue)}
           >
             Générer le document
-          </Button>
-          {saisies.enCours ? (
-            <span className="text-xs text-muted">{MOTIF_SAISIE_EN_COURS}</span>
-          ) : (
-            !generationPossible &&
-            (manquantes.length > 0 || incoherences.length > 0) && (
-              <span className="text-xs text-muted">
-                Corrigez les données ci-dessus, puis relancez la vérification.
-              </span>
-            )
-          )}
+          </TooltipButton>
         </div>
-      </CardBody>
-    </Card>
+      </div>
+    </SectionCard>
   );
 }
 
@@ -204,43 +218,36 @@ function DonneesManquantes({
   onRevalider: () => void;
 }) {
   return (
-    <div role="alert" className="rounded-lg border border-warn/30 bg-warn/5 px-4 py-3">
-      <p className="text-sm font-semibold text-warn">
+    <Alert variant="warning">
+      <AlertTitle>
         {perime
-          ? "La génération a été refusée : des données manquent"
+          ? "La génération a été refusée\xa0: des données manquent"
           : "Ce document ne peut pas être généré en l'état"}
-      </p>
-      {perime && (
-        <p className="mt-1 max-w-prose text-sm text-ink">
-          Les données ont changé depuis la vérification. Aucun fichier n'a été créé.
-        </p>
-      )}
-      <div className="mt-3 space-y-3">
-        {grouperDonneesManquantes(donnees).map((groupe) => (
-          <div key={groupe.cle}>
-            <p className="text-xs font-semibold tracking-wide text-muted uppercase">
-              {groupe.libelle}
-            </p>
-            <ul className="mt-1 space-y-1.5">
-              {groupe.elements.map((donnee) => (
-                <li key={`${donnee.cle}-${donnee.libelle}`} className="text-sm">
-                  <span className="font-medium text-ink">{donnee.libelle}</span>
-                  <span className="ml-2 font-mono text-xs text-muted">{donnee.cle}</span>
-                  <p className="max-w-prose text-sm text-ink">{donnee.message}</p>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-      {perime && (
-        <div className="mt-3">
-          <Button taille="sm" variante="secondaire" onClick={onRevalider}>
+      </AlertTitle>
+      <AlertDescription>
+        {perime && <p>Les données ont changé depuis la vérification. Aucun fichier n'a été créé.</p>}
+        <div className="mt-2 flex w-full flex-col gap-3">
+          {grouperDonneesManquantes(donnees).map((groupe) => (
+            <div key={groupe.cle}>
+              <p className="font-medium text-foreground">{groupe.libelle}</p>
+              <ul className="mt-1 flex flex-col gap-1.5">
+                {groupe.elements.map((donnee) => (
+                  <li key={`${donnee.cle}-${donnee.libelle}`}>
+                    <span className="font-medium text-foreground">{donnee.libelle}</span>
+                    <p>{donnee.message}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        {perime && (
+          <Button size="sm" variant="outline" className="mt-3" onClick={onRevalider}>
             Relancer la vérification
           </Button>
-        </div>
-      )}
-    </div>
+        )}
+      </AlertDescription>
+    </Alert>
   );
 }
 
@@ -251,36 +258,27 @@ function DonneesManquantes({
  */
 function BlocRemplacement({ regeneration }: { regeneration: Regeneration }) {
   return (
-    <div className="rounded-lg border border-info/30 bg-info/5 px-4 py-3">
-      <p className="text-sm font-semibold text-info">
-        Un brouillon de ce type existe déjà : il sera remplacé
-      </p>
-      <p className="mt-1 max-w-prose text-sm text-ink">{regeneration.message}</p>
-      <DocumentConcerne regeneration={regeneration} />
-    </div>
+    <Alert variant="info">
+      <AlertTitle>Un brouillon de ce type existe déjà&nbsp;: il sera remplacé</AlertTitle>
+      <AlertDescription>
+        <p>{regeneration.message}</p>
+        <DocumentConcerne regeneration={regeneration} />
+      </AlertDescription>
+    </Alert>
   );
 }
 
 /**
  * MET-10 — une incohérence ouverte refuse la génération : le JSON ne concorde pas avec la
- * transaction. L'aperçu s'ouvre quand même, pour servir la correction qui la répare ; il la
- * rédige comme l'écran des incohérences.
+ * transaction. L'aperçu s'ouvre quand même, pour servir la correction qui la répare.
  */
 function IncoherencesOuvertes({ incoherences }: { incoherences: IncoherencePrevue[] }) {
   return (
-    <div role="alert" className="rounded-lg border border-warn/30 bg-warn/5 px-4 py-3">
-      <p className="text-sm font-semibold text-warn">
-        Ce document ne peut pas être généré tant que l'étude est incohérente
-      </p>
-      <ul className="mt-2 space-y-3">
-        {incoherences.map((incoherence, index) => (
-          <li key={`${incoherence.nature}-${index}`}>
-            <p className="text-sm font-medium text-ink">{incoherence.nature_libelle}</p>
-            <EcartIncoherence comparaison={incoherence.comparaison} message={incoherence.message} />
-          </li>
-        ))}
-      </ul>
-    </div>
+    <Alert variant="warning">
+      <AlertTitle>Ce document ne peut pas être généré tant que l'étude est incohérente</AlertTitle>
+      <AlertDescription>
+        <ListeIncoherencesPrevues incoherences={incoherences} className="mt-1" />
+      </AlertDescription>
+    </Alert>
   );
 }
-

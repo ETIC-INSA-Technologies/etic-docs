@@ -1,4 +1,11 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
+import {
+  type QueryClient,
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type { ErreurApi } from "@etic-insa/auth";
 import {
   type EditionEtudeJson,
@@ -22,6 +29,7 @@ import type {
   ParamsEtudes,
   SimulationEtudeJson,
 } from "../types/api";
+import { libelleContact } from "../lib/intervenants";
 import { invaliderCles } from "../lib/queryClient";
 import { invaliderDocuments } from "./useDocuments";
 import { clesIncoherences } from "./useIncoherences";
@@ -34,6 +42,10 @@ export const clesEtudes = {
   intervenants: () => ["etudes", "intervenants"] as const,
   detail: (id: string) => ["etudes", "detail", id] as const,
   json: (id: string) => ["etudes", "json", id] as const,
+  /** Hors du préfixe des documents : seuls l'import et la génération peuvent créer le dossier. */
+  // Hors du préfixe `etudes` : une recherche Drive, relue seulement par les gestes qui peuvent
+  // créer le dossier (import, génération), pas par chaque invalidation des études.
+  dossierDrive: (id: string) => ["dossier-drive", id] as const,
 };
 
 /**
@@ -89,14 +101,26 @@ export function useEtudeParNumero(numero: string) {
   });
 }
 
-/** Options du filtre par intervenant. Les noms viennent de HubSpot à chaque lecture : la
- *  liste est gardée quelques minutes plutôt que relue à chaque retour sur la page. */
-export function useIntervenants() {
-  return useQuery<IntervenantsConnus, ErreurApi>({
+/** Les intervenants connus. Les noms viennent de HubSpot à chaque lecture : la liste est
+ *  gardée quelques minutes plutôt que relue à chaque retour sur la page. */
+export function optionsIntervenants() {
+  return queryOptions<IntervenantsConnus, ErreurApi>({
     queryKey: clesEtudes.intervenants(),
     queryFn: ({ signal }) => listerIntervenants(signal),
     staleTime: 5 * 60_000,
   });
+}
+
+/** Options du filtre par intervenant, noms des intervenants affichés. */
+export function useIntervenants() {
+  return useQuery(optionsIntervenants());
+}
+
+/** Nom d'un contact parmi les intervenants connus, lus dans HubSpot à l'affichage (MET-18) :
+ *  son identifiant tant qu'il n'y figure pas (`libelleContact`). */
+export function useNomContact(): (hubspotContactId: string) => string {
+  const connus = useIntervenants().data?.items;
+  return useCallback((id: string) => libelleContact(id, connus), [connus]);
 }
 
 export function useEtude(id: string) {
@@ -167,7 +191,12 @@ export function useSupprimerEtude(id: string) {
   return useMutation<null, ErreurApi, OptionsSuppressionEtude>({
     mutationFn: (options) => supprimerEtude(id, options),
     onSuccess: () => {
-      for (const queryKey of [clesEtudes.detail(id), clesEtudes.json(id), clesIncoherences.tout()])
+      for (const queryKey of [
+        clesEtudes.detail(id),
+        clesEtudes.json(id),
+        clesEtudes.dossierDrive(id),
+        clesIncoherences.tout(),
+      ])
         queryClient.removeQueries({ queryKey });
       invaliderCles(queryClient, clesEtudes.tout());
       invaliderDocuments(queryClient);

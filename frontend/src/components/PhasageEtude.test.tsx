@@ -19,9 +19,11 @@
  *   • l'aperçu montre ce qui sera écrit, et la confirmation dit ce qu'elle
  *     remplace.
  */
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PhasageEtude } from "./PhasageEtude";
+import { NATURES_DEPOT } from "../lib/phasage";
+import { choisir, coche, inactif, optionsDe, valeurAffichee } from "../test/controles";
 import {
   intervalleInterrogation,
   INTERVALLE_LENT_MS,
@@ -311,16 +313,22 @@ function simulerPhasage(etats: EtatPhasage[], echec?: { url: string; reponse: Re
 function rendre() {
   return rendrePage(<PhasageEtude etudeId="42" />, "/etudes/42", "/etudes/:id");
 }
-
 function pdf(nom = "phasage.pdf") {
   return new File(["%PDF-1.7 contenu"], nom, { type: "application/pdf" });
 }
 
 /** Choisit le fichier d'un dépôt et sa nature — obligatoire, sans valeur présélectionnée. */
-function choisirDocument(fichier: File, nature: string | null = "phasage") {
-  fireEvent.change(screen.getByLabelText("Document"), { target: { files: [fichier] } });
+/** Le champ caché de la zone de dépôt (`FileDropZone`) : son choix se lit après coup. */
+function champFichier() {
+  return document.querySelector<HTMLInputElement>('input[type="file"]')!;
+}
+
+async function choisirDocument(fichier: File, nature: string | null = "phasage") {
+  fireEvent.change(champFichier(), { target: { files: [fichier] } });
+  await screen.findByText(fichier.name);
   if (nature !== null) {
-    fireEvent.change(screen.getByLabelText("Nature du document"), { target: { value: nature } });
+    const libelle = NATURES_DEPOT.find((element) => element.valeur === nature)!.libelle;
+    await choisir(screen.getByLabelText("Nature du document"), libelle);
   }
 }
 
@@ -330,26 +338,26 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText(/Aucune analyse n'a encore eu lieu/);
-    const nature = screen.getByLabelText<HTMLSelectElement>("Nature du document");
-    expect(nature.value).toBe("");
-    expect([...nature.options].map((option) => option.textContent)).toEqual([
-      "Choisir…",
+    const nature = screen.getByLabelText("Nature du document");
+    expect(valeurAffichee(nature)).toBe("Choisir…");
+    expect(await optionsDe(nature)).toEqual([
       "Phasage technique",
       "Proposition commerciale",
       "Convention d'étude",
       "Bon de commande",
     ]);
 
-    choisirDocument(pdf(), null);
+    await choisirDocument(pdf(), null);
     const bouton = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Déposer un document",
+      name: "Déposer le document",
     });
-    expect(bouton.disabled).toBe(true);
+    expect(inactif(bouton)).toBe(true);
     fireEvent.click(bouton);
     expect(actions).toHaveLength(0);
 
-    fireEvent.change(nature, { target: { value: "BC" } });
-    expect(bouton.disabled).toBe(false);
+    await choisir(nature, "Bon de commande");
+    expect(valeurAffichee(nature)).toBe("Bon de commande");
+    expect(inactif(bouton)).toBe(false);
     fireEvent.click(bouton);
     await waitFor(() => expect(actions).toHaveLength(1));
     const corps = actions[0]?.corps as FormData;
@@ -391,10 +399,13 @@ describe("phasage d'une étude", () => {
       await screen.findByRole("button", { name: `Analyser ${DOCUMENT_CE.nom_fichier}` }),
     );
     // Rien ne part avant la confirmation.
-    await screen.findByText(/remplace l'analyse en cours/);
+    const confirmation = await screen.findByRole("alertdialog", {
+      name: "Remplacer l'analyse ouverte",
+    });
+    expect(confirmation.textContent).toMatch(/la remplace, sans rien écrire dans le JSON/);
     expect(actions).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Oui, remplacer l'analyse" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remplacer l'analyse" }));
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]?.url).toContain("/phasage/42/document");
     expect(actions[0]?.corps).toMatchObject({ document_id: 31, reprise: true });
@@ -435,8 +446,8 @@ describe("phasage d'une étude", () => {
 
     await screen.findByText(/Aucune analyse n'a encore eu lieu/);
 
-    choisirDocument(pdf());
-    fireEvent.click(screen.getByRole("button", { name: "Déposer un document" }));
+    await choisirDocument(pdf());
+    fireEvent.click(screen.getByRole("button", { name: "Déposer le document" }));
 
     await waitFor(() => {
       expect(actions).toHaveLength(1);
@@ -451,16 +462,36 @@ describe("phasage d'une étude", () => {
     expect(corps.has("contexte")).toBe(false);
   });
 
+  it("choisit le PDF dans une zone de dépôt, refuse un autre type et permet d'en changer", async () => {
+    const { actions } = simulerPhasage([etat()]);
+    rendre();
+
+    await screen.findByText(/Aucune analyse n'a encore eu lieu/);
+    // Pas de contrôle natif (« Choose File ») : la zone de la bibliothèque et son bouton.
+    expect(screen.getByRole("button", { name: "Choisir un fichier" })).toBeTruthy();
+
+    fireEvent.change(champFichier(), {
+      target: { files: [new File(["texte"], "phasage.docx", { type: "application/msword" })] },
+    });
+    expect(await screen.findByText(/phasage\.docx\s*: type de fichier non accepté/)).toBeTruthy();
+
+    await choisirDocument(pdf());
+    fireEvent.click(screen.getByRole("button", { name: "Changer de fichier" }));
+    expect(screen.queryByText("phasage.pdf")).toBeNull();
+    expect(screen.getByRole("button", { name: "Choisir un fichier" })).toBeTruthy();
+    expect(actions).toHaveLength(0);
+  });
+
   it("joint au dépôt le contexte saisi, sans ses blancs de bord", async () => {
     const { actions } = simulerPhasage([etat()]);
     rendre();
 
     await screen.findByText(/Aucune analyse n'a encore eu lieu/);
-    choisirDocument(pdf());
+    await choisirDocument(pdf());
     fireEvent.change(screen.getByLabelText("Contexte de l'étude (facultatif)"), {
       target: { value: "  La phase 3 est offerte au client.\n" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Déposer un document" }));
+    fireEvent.click(screen.getByRole("button", { name: "Déposer le document" }));
 
     await waitFor(() => {
       expect(actions).toHaveLength(1);
@@ -474,7 +505,7 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText(/une convention cadre n'a pas de phases propres/);
-    expect(screen.queryByLabelText("Document")).toBeNull();
+    expect(screen.queryByLabelText(/Document \(PDF/)).toBeNull();
   });
 
   it("interroge l'état tant que l'analyse travaille, et s'arrête ensuite", async () => {
@@ -541,11 +572,13 @@ describe("phasage d'une étude", () => {
     expect(screen.getByText("Phase 2 — nombre de JEH")).toBeTruthy();
     expect(screen.queryByText(/phases\[/)).toBeNull();
     // Les facultatifs sont repliés sous leur compte.
-    const replie = screen.getByText("Facultatifs (2)").closest("details");
-    expect(replie).toBeTruthy();
-    expect(replie?.open).toBe(false);
-    expect(replie?.textContent).toContain("Phase 1 — description");
-    expect(replie?.textContent).toContain("Synthèse — objectifs");
+    const replie = screen.getByRole("button", { name: /Facultatifs/ });
+    expect(replie.textContent).toContain("2");
+    expect(replie.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Phase 1 — description")).toBeNull();
+    fireEvent.click(replie);
+    expect(await screen.findByText("Phase 1 — description")).toBeTruthy();
+    expect(screen.getByText("Synthèse — objectifs")).toBeTruthy();
   });
 
   it("n'applique pas une analyse incomplète : le bouton reste désactivé", async () => {
@@ -564,7 +597,9 @@ describe("phasage d'une étude", () => {
     const bouton = await screen.findByRole<HTMLButtonElement>("button", {
       name: "Confirmer et appliquer au JSON d'étude",
     });
-    expect(bouton.disabled).toBe(true);
+    expect(inactif(bouton)).toBe(true);
+    // Le bouton dit pourquoi.
+    expect(screen.getByText("Complétez d'abord ce qui est nécessaire pour appliquer.")).toBeTruthy();
     fireEvent.click(bouton);
     expect(actions).toHaveLength(0);
     // L'aperçu part du résultat : la phase sans JEH s'y lit.
@@ -622,11 +657,11 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("À compléter");
-    expect(screen.getByText("Facultatifs (1)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Facultatifs/ }).textContent).toContain("1");
     const bouton = screen.getByRole<HTMLButtonElement>("button", {
       name: "Confirmer et appliquer au JSON d'étude",
     });
-    expect(bouton.disabled).toBe(false);
+    expect(inactif(bouton)).toBe(false);
   });
 
   it("présente l'aperçu dans l'ordre : à compléter, ce qui change, HubSpot, avertissement", async () => {
@@ -659,17 +694,20 @@ describe("phasage d'une étude", () => {
     expect(screen.getByText("2 250,00 €")).toBeTruthy();
     expect(screen.getByText("Phases : 2 inchangés")).toBeTruthy();
 
-    // Mis à jour dans HubSpot : une ligne par propriété, avec son « ! » jaune.
+    // Mis à jour dans HubSpot : une ligne par propriété, chacune marquée.
     expect(screen.getByText("Montant total sans frais")).toBeTruthy();
     expect(screen.getByText(/vide →/)).toBeTruthy();
-    expect(screen.getAllByText("!")).toHaveLength(CHANGEMENTS.proprietes_hubspot.length);
+    const hubspot = screen
+      .getByRole("heading", { name: "Mis à jour dans HubSpot" })
+      .closest<HTMLElement>("[data-slot='card']");
+    expect(within(hubspot!).getAllByRole("listitem")).toHaveLength(
+      CHANGEMENTS.proprietes_hubspot.length,
+    );
 
     // L'avertissement sur le montant n'empêche rien.
     expect(screen.getByText(/Le document imprime 9 000 €/)).toBeTruthy();
     expect(
-      screen.getByRole<HTMLButtonElement>("button", {
-        name: "Confirmer et appliquer au JSON d'étude",
-      }).disabled,
+      inactif(screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" })),
     ).toBe(false);
   });
 
@@ -760,21 +798,22 @@ describe("phasage d'une étude", () => {
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]?.url).toContain("/phasage/42/reverifier");
 
-    // 2 — compléter : le contexte part tel quel, borné à 4000 caractères.
+    // 2 — compléter le contexte : il part tel quel, borné à 4000 caractères.
     const zone = screen.getByLabelText("Contexte de l'étude");
     expect(zone.getAttribute("maxlength")).toBe("4000");
-    const relance = screen.getByRole("button", { name: "Relancer avec ce contexte" });
-    expect(relance.hasAttribute("disabled")).toBe(true);
+    const relance = screen.getByRole("button", { name: "Relancer l'analyse" });
+    expect(inactif(relance)).toBe(true);
     fireEvent.change(zone, { target: { value: "La phase 2 court du 3 au 28 mars." } });
-    fireEvent.click(screen.getByRole("button", { name: "Relancer avec ce contexte" }));
+    fireEvent.click(screen.getByRole("button", { name: "Relancer l'analyse" }));
     await waitFor(() => expect(actions).toHaveLength(2));
     expect(actions[1]?.url).toContain("/phasage/42/completer");
     expect(actions[1]?.corps).toEqual({ contexte: "La phase 2 court du 3 au 28 mars." });
 
-    // 3 — reprendre de zéro : un nouveau PDF, et l'analyse ouverte est abandonnée.
-    choisirDocument(pdf("phasage-corrige.pdf"));
+    // 3 — reprendre de zéro : un nouveau PDF, et l'analyse ouverte est abandonnée, après
+    // confirmation.
+    await choisirDocument(pdf("phasage-corrige.pdf"));
     fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce document" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Oui, abandonner" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Abandonner et repartir" }));
     await waitFor(() => expect(actions).toHaveLength(3));
     const corps = actions[2]?.corps as FormData;
     expect(corps.get("reprise")).toBe("true");
@@ -896,7 +935,7 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText(/Analyse appliquée le/);
-    expect(screen.getByRole("button", { name: "Déposer un document" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Déposer le document" })).toBeTruthy();
     // Une analyse fermée ne s'abandonne plus.
     expect(screen.queryByRole("button", { name: "Abandonner l'analyse" })).toBeNull();
   });
@@ -917,8 +956,8 @@ describe("phasage d'une étude", () => {
     // vraiment : un recontrôle ne lève pas un manque du document.
     await screen.findByText("Revérifier le résultat conservé");
     expect(screen.queryByText("Corriger HubSpot, puis revérifier")).toBeNull();
-    expect(screen.getByText(/complétez par un contexte/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Relancer avec ce contexte" })).toBeTruthy();
+    expect(screen.getByText(/complétez le contexte/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Relancer l'analyse" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Abandonner et repartir de ce document" })).toBeTruthy();
   });
 
@@ -1059,7 +1098,7 @@ describe("phasage d'une étude", () => {
     const camille = await screen.findByLabelText("Camille Martin (HubSpot)");
     fireEvent.change(camille, { target: { value: "3" } });
     // 3 JEH répartis sur 4 : l'analyse refuse une phase qui ne tombe pas juste (PHA-05).
-    const envoi = screen.getByRole("button", { name: "Corriger l'aperçu" });
+    const envoi = screen.getByRole("button", { name: "Enregistrer la correction" });
     expect(screen.getByText("Reste 1 JEH à répartir.")).toBeTruthy();
     expect(envoi.hasAttribute("disabled")).toBe(true);
     fireEvent.change(screen.getByLabelText("Contact HubSpot 102"), { target: { value: "1" } });
@@ -1131,7 +1170,7 @@ describe("phasage d'une étude", () => {
     const cases = screen.getAllByRole("checkbox", { name: /^1\. / });
     fireEvent.click(cases[cases.length - 1]!);
 
-    const envoi = screen.getByRole("button", { name: "Corriger l'aperçu" });
+    const envoi = screen.getByRole("button", { name: "Enregistrer la correction" });
     expect(envoi.hasAttribute("disabled")).toBe(false);
     fireEvent.click(envoi);
     await waitFor(() => expect(actions).toHaveLength(1));
@@ -1165,12 +1204,12 @@ describe("phasage d'une étude", () => {
     fireEvent.change(titres[1]!, { target: { value: "Recette" } });
     fireEvent.change(screen.getAllByLabelText("JEH")[1]!, { target: { value: "2" } });
     // Une phase ajoutée n'a pas de dates du document : ses semaines sont requises.
-    const envoi = screen.getByRole("button", { name: "Corriger l'aperçu" });
+    const envoi = screen.getByRole("button", { name: "Enregistrer la correction" });
     expect(screen.getByText("Donnez la semaine de début et la semaine de fin.")).toBeTruthy();
     fireEvent.change(screen.getAllByLabelText("Semaine de début")[1]!, { target: { value: "3" } });
     fireEvent.change(screen.getAllByLabelText("Semaine de fin")[1]!, { target: { value: "4" } });
     // Le livrable passe à la phase 2, l'élément client est rattaché aux deux.
-    fireEvent.change(screen.getAllByLabelText("Phase")[0]!, { target: { value: "2" } });
+    await choisir(screen.getAllByLabelText("Phase")[0]!, "2. Recette");
     for (const nom of ["1. Cadrage et maquettes", "2. Recette"]) {
       fireEvent.click(screen.getByRole("checkbox", { name: nom }));
     }
@@ -1178,7 +1217,7 @@ describe("phasage d'une étude", () => {
     // Retirer la phase 1 : la phase ajoutée devient la 1, et les rattachements la suivent.
     fireEvent.click(screen.getByRole("button", { name: "Retirer la phase 1" }));
     expect(screen.getAllByLabelText("Titre")).toHaveLength(1);
-    expect(screen.getByRole("checkbox", { name: "1. Recette" })).toHaveProperty("checked", true);
+    expect(coche(screen.getByRole("checkbox", { name: "1. Recette" }))).toBe(true);
 
     expect(envoi.hasAttribute("disabled")).toBe(false);
     fireEvent.click(envoi);
@@ -1201,24 +1240,25 @@ describe("phasage d'une étude", () => {
     ]);
     rendre();
 
-    await screen.findByText("Préciser à Claude");
+    // Compléter le contexte : le même geste que dans l'attente, replié sous le résultat.
+    fireEvent.click(await screen.findByRole("button", { name: "Compléter le contexte" }));
     const confirmer = () =>
       screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" });
-    const zone = screen.getByLabelText("Contexte de l'étude");
+    const zone = await screen.findByLabelText("Contexte de l'étude");
     fireEvent.change(zone, { target: { value: "Scinde la phase 1 en deux." } });
     // Un contexte écrit et pas envoyé serait perdu par la confirmation.
-    expect(confirmer().hasAttribute("disabled")).toBe(true);
+    expect(inactif(confirmer())).toBe(true);
 
-    // Une correction ouverte retient la relance : le nouvel aperçu la perdrait.
+    // Une correction ouverte retient la relance : le nouveau résultat la perdrait.
     fireEvent.click(
       screen.getByRole("button", {
         name: "Corriger les phases, les livrables et les éléments client",
       }),
     );
-    const relance = screen.getByRole("button", { name: "Relancer avec ce contexte" });
-    expect(relance.hasAttribute("disabled")).toBe(true);
+    const relance = screen.getByRole("button", { name: "Relancer l'analyse" });
+    expect(inactif(relance)).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
-    expect(relance.hasAttribute("disabled")).toBe(false);
+    expect(inactif(relance)).toBe(false);
 
     fireEvent.click(relance);
     await waitFor(() => expect(actions).toHaveLength(1));
@@ -1239,18 +1279,20 @@ describe("phasage d'une étude", () => {
     ]);
     rendre();
 
-    await screen.findByText("Préciser à Claude");
-    const zone = screen.getByLabelText<HTMLTextAreaElement>("Contexte de l'étude");
+    fireEvent.click(await screen.findByRole("button", { name: "Compléter le contexte" }));
+    const zone = await screen.findByLabelText<HTMLTextAreaElement>("Contexte de l'étude");
     expect(zone.value).toBe("La phase 2 est offerte.");
     // Inchangé, il ne retient pas la confirmation : rien ne serait perdu.
     const confirmer = screen.getByRole("button", {
       name: "Confirmer et appliquer au JSON d'étude",
     });
-    expect(confirmer.hasAttribute("disabled")).toBe(false);
-    expect(screen.getByText("La phase 2 est offerte.", { selector: "p" })).toBeTruthy();
+    expect(inactif(confirmer)).toBe(false);
+    // Le contexte se relit aussi dans le suivi, replié.
+    fireEvent.click(screen.getByRole("button", { name: "Suivi de l'analyse" }));
+    expect(await screen.findByText("La phase 2 est offerte.", { selector: "p" })).toBeTruthy();
 
     fireEvent.change(zone, { target: { value: "La phase 2 est offerte. Jeanne fait 5 JEH." } });
-    fireEvent.click(screen.getByRole("button", { name: "Relancer avec ce contexte" }));
+    fireEvent.click(screen.getByRole("button", { name: "Relancer l'analyse" }));
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]?.corps).toEqual({ contexte: "La phase 2 est offerte. Jeanne fait 5 JEH." });
   });
@@ -1266,19 +1308,20 @@ describe("phasage d'une étude", () => {
     await screen.findByText("Cadrage et maquettes");
     const confirmer = () =>
       screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" });
-    expect(confirmer().hasAttribute("disabled")).toBe(false);
+    expect(inactif(confirmer())).toBe(false);
 
+    fireEvent.click(screen.getByRole("button", { name: "Compléter le contexte" }));
     fireEvent.click(
       screen.getByRole("button", {
         name: "Corriger les phases, les livrables et les éléments client",
       }),
     );
-    expect(confirmer().hasAttribute("disabled")).toBe(true);
-    // Sous la confirmation et sous la relance avec un contexte : toutes deux la perdraient.
+    expect(inactif(confirmer())).toBe(true);
+    // Sur la confirmation et sur la relance avec un contexte : toutes deux la perdraient.
     expect(screen.getAllByText("Enregistrez d'abord vos modifications.")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
-    expect(confirmer().hasAttribute("disabled")).toBe(false);
+    expect(inactif(confirmer())).toBe(false);
   });
 
   it("abandonne une analyse ouverte après confirmation", async () => {
@@ -1292,7 +1335,7 @@ describe("phasage d'une étude", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Abandonner l'analyse" }));
     expect(actions).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Oui, abandonner" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Abandonner" }));
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]?.url).toContain("/phasage/42/abandonner");
   });
@@ -1310,20 +1353,21 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("Sortir de l'attente");
-    choisirDocument(pdf("phasage-corrige.pdf"));
+    await choisirDocument(pdf("phasage-corrige.pdf"));
     fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce document" }));
     // Premier temps, une fois le PDF contrôlé : la question, aucun appel.
     expect(
-      await screen.findByText(/Abandonner l'analyse ouverte et en lancer une nouvelle/),
+      await screen.findByText(/L'analyse ouverte est abandonnée et une nouvelle part sur ce document/),
     ).toBeTruthy();
     expect(actions).toHaveLength(0);
 
-    // « Revenir » rend le bouton, toujours sans appel.
-    fireEvent.click(screen.getByRole("button", { name: "Revenir" }));
+    // « Annuler » ferme la question, toujours sans appel.
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(actions).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce document" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Oui, abandonner" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Abandonner et repartir" }));
     await waitFor(() => expect(actions).toHaveLength(1));
     const corps = actions[0]?.corps as FormData;
     expect(corps.get("reprise")).toBe("true");
@@ -1363,7 +1407,7 @@ describe("phasage d'une étude", () => {
     expect(prix.map((champ) => champ.value)).toEqual(["450", ""]);
     expect(prix[1]?.placeholder).toContain("Par défaut");
 
-    const envoi = screen.getByRole("button", { name: "Corriger l'aperçu" });
+    const envoi = screen.getByRole("button", { name: "Enregistrer la correction" });
     fireEvent.change(prix[0]!, { target: { value: "0" } });
     expect(screen.getByText(/de plus de 0 à 5000 €/)).toBeTruthy();
     expect(envoi.hasAttribute("disabled")).toBe(true);

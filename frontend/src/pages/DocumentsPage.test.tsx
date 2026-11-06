@@ -1,15 +1,14 @@
 /**
- * Explorateur de documents — ADM-01, ADM-02, DATA-03.
+ * Liste des documents — ADM-01, ADM-02, DATA-03, DATA-04, SIG-04, SIG-08, SIG-09, MET-16,
+ * MET-20, GEN-05.
  *
- * Deux défauts qu'aucun test ne couvrait, et qui ont tous deux existé :
- *   • la pagination réécrivait l'URL sans `offset` : l'explorateur restait bloqué
- *     page 1, visible seulement au-delà de 25 documents ;
- *   • le sélecteur de type se vidait quand le référentiel était indisponible,
- *     laissant croire que le filtre était réinitialisé alors qu'il restait actif.
+ * Inventaire exécutable des règles de la page : filtres et pagination portés par l'URL, gestes
+ * proposés selon le serveur et confirmés, import, tiroir de détail.
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { DocumentsPage } from "./DocumentsPage";
+import { chercher, choisir } from "../test/controles";
 import {
   MEMBRE_MANAGE,
   rendrePage,
@@ -20,7 +19,7 @@ import {
 import { libelleStatut } from "../lib/libelles";
 import type { ApercuSignature, Document, SignatureDocument } from "../types/api";
 
-function document(id: number, surcharge: Partial<Document> = {}): Document {
+function doc(id: number, surcharge: Partial<Document> = {}): Document {
   return {
     id,
     etude_id: 7,
@@ -34,10 +33,9 @@ function document(id: number, surcharge: Partial<Document> = {}): Document {
     type_code: "CE",
     etude_numero: "0421",
     transitions_possibles: ["envoye"],
-    // Faux par défaut : « Supprimer » n'apparaît que là où un test le demande (DATA-04).
+    // Faux par défaut : « Supprimer » n'est actif que là où un test le demande (DATA-04).
     supprimable: false,
-    // Origine d'un document de l'explorateur : importé par un membre par défaut. Seul un
-    // document `genere` s'exporte en PDF (GEN-05).
+    // Importé par défaut : seul un document `genere` s'exporte en PDF (GEN-05).
     origine: "importe",
     // Un auteur nommé par défaut : la colonne « Ajouté par » ne montre de tiret qu'à la demande.
     cree_par: "m-auteur",
@@ -70,8 +68,7 @@ const TYPES = [
   },
 ];
 
-/** Type qui a l'intervenant pour cible (MET-16) : le seul qui fasse apparaître le champ
- *  intervenant à l'import. La cible servie est ce qui compte, jamais le code. */
+/** Type qui a l'intervenant pour cible (MET-16) : la cible servie compte, jamais le code. */
 const TYPE_RM = {
   ...TYPES[0],
   id: 3,
@@ -85,11 +82,9 @@ const TYPE_RM = {
   role_destinataire_libelle: "Intervenant.e",
 };
 
-/** Référentiel des tests qui touchent à l'intervenant : une CE et un RM, aucun archivé. */
 const TYPES_AVEC_RM = [...TYPES, TYPE_RM];
 
-/** Options du filtre et du formulaire : identifiant de contact HubSpot et nom LU dans
- *  HubSpot (MET-18 — jamais stocké par ETIC Docs). */
+/** Intervenants connus : identifiant de contact HubSpot et nom LU dans HubSpot (MET-18). */
 const INTERVENANTS = {
   items: [
     { hubspot_contact_id: "102", nom: "Adam Durand", nb_etudes: 2 },
@@ -98,18 +93,94 @@ const INTERVENANTS = {
   sources_indisponibles: [],
 };
 
-/** 30 documents : au-delà de la page de 25, donc la pagination est réellement offerte. */
+/** 30 documents : au-delà de la page de 25, la pagination est réellement offerte. */
 function pageDocuments(url: string) {
   const offset = Number(new URL(url, "http://test").searchParams.get("offset") ?? 0);
-  return reponseJson({
-    items: [document(offset + 1)],
-    total: 30,
-    limit: 25,
-    offset,
-  });
+  return reponseJson({ items: [doc(offset + 1)], total: 30, limit: 25, offset });
 }
 
-describe("explorateur de documents", () => {
+function liste(items: Document[]) {
+  return reponseJson({ items, total: items.length, limit: 25, offset: 0 });
+}
+
+/** Deux études : le faux `/etudes` répond selon `numero` ou `recherche` (début du numéro),
+ *  et sert aussi `/etudes/intervenants`, comme le vrai. */
+type EtudeMinimale = { id: number; numero: string; hubspot_deal_id: string; titre: string | null };
+const ETUDES: EtudeMinimale[] = [
+  { id: 7, numero: "0421", hubspot_deal_id: "DEAL-0421", titre: "Site vitrine" },
+  { id: 8, numero: "0422", hubspot_deal_id: "DEAL-0422", titre: null },
+];
+
+function etudes(url: string) {
+  if (url.includes("/etudes/intervenants")) return reponseJson(INTERVENANTS);
+  const params = new URL(url, "http://test").searchParams;
+  const numero = params.get("numero");
+  const recherche = params.get("recherche") ?? "";
+  const items = ETUDES.filter((etude) =>
+    numero !== null ? etude.numero === numero : etude.numero.startsWith(recherche),
+  ).map((etude) => ({
+    ...etude,
+    type_contrat: "CE",
+    type_contrat_libelle: "Convention d'étude",
+    convention_cadre_id: null,
+    incoherences_ouvertes: 0,
+    created_at: "2026-09-01T10:00:00Z",
+    updated_at: "2026-09-01T10:00:00Z",
+  }));
+  return reponseJson({ items, total: items.length, limit: 20, offset: 0 });
+}
+
+/* -- Gestes de l'interface ------------------------------------------------------------ */
+
+/** Ouvre le menu « … » d'une ligne. */
+async function menuDe(nomFichier: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Actions pour ${nomFichier}` }));
+  return within(await screen.findByRole("menu"));
+}
+
+/** Choisit un geste du menu « … » d'une ligne, et rend sa confirmation. */
+async function demander(nomFichier: string, geste: string) {
+  fireEvent.click((await menuDe(nomFichier)).getByRole("menuitem", { name: geste }));
+  return within(await screen.findByRole("alertdialog"));
+}
+
+/** Les entrées actives (non grisées) d'un menu. */
+function entreesActives(menu: ReturnType<typeof within>): string[] {
+  const entrees: HTMLElement[] = menu.getAllByRole("menuitem");
+  return entrees
+    .filter((entree) => entree.getAttribute("aria-disabled") !== "true")
+    .map((entree) => entree.textContent ?? "");
+}
+
+/** Bouton impossible : désactivé, ou verrouillé (focalisable, `aria-disabled`). */
+function estBloque(bouton: HTMLElement) {
+  return (bouton as HTMLButtonElement).disabled || bouton.getAttribute("aria-disabled") === "true";
+}
+
+function dialogue() {
+  return within(screen.getByRole("dialog"));
+}
+
+function ligneDe(nomFichier: string) {
+  return within(screen.getByText(nomFichier).closest("tr")!);
+}
+
+/** Ouvre le popover « Filtres » (statut, étude, intervenant) et rend le champ demandé. */
+async function champReplie(nom: "Statut" | "Étude" | "Intervenant") {
+  fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+  return (await screen.findByRole("combobox", { name: nom })) as HTMLInputElement;
+}
+
+function lecturesListe(simulation: { appels: { url: string; methode: string }[] }) {
+  return simulation.appels.filter(
+    (appel) =>
+      appel.methode === "GET" &&
+      appel.url.includes("/api/v1/documents") &&
+      !appel.url.includes("/signature/"),
+  ).length;
+}
+
+describe("liste des documents", () => {
   it("nomme le membre qui a ajouté chaque document, un tiret sans nom connu", async () => {
     simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
@@ -118,8 +189,8 @@ describe("explorateur de documents", () => {
         () =>
           reponseJson({
             items: [
-              document(1, { cree_par: "m-1", cree_par_nom: "Ada Lovelace" }),
-              document(2, { cree_par: "m-2", cree_par_nom: null }),
+              doc(1, { cree_par: "m-1", cree_par_nom: "Ada Lovelace" }),
+              doc(2, { cree_par: "m-2", cree_par_nom: null }),
             ],
             total: 2,
             limit: 25,
@@ -144,10 +215,8 @@ describe("explorateur de documents", () => {
     rendrePage(<DocumentsPage />, "/documents");
 
     await screen.findByText("document-1.pdf");
-    fireEvent.click(screen.getByRole("button", { name: /suivant/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Page suivante" }));
 
-    // La requête suivante DOIT porter l'offset : sans la garde, `majFiltre` le
-    // supprimait et la page 2 relisait la page 1.
     await waitFor(() =>
       expect(
         simulation.appels.some(
@@ -157,15 +226,16 @@ describe("explorateur de documents", () => {
     );
   });
 
-  it("ramène en première page quand un filtre change (ADM-01)", async () => {
+  it("ramène en première page quand un filtre change, et choisit l'étude par son numéro", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/etudes", etudes],
       ["/api/v1/documents", pageDocuments],
     ]);
-    rendrePage(<DocumentsPage />, "/documents?offset=25");
+    const { router } = rendrePage(<DocumentsPage />, "/documents?offset=25");
 
     await screen.findByText("document-26.pdf");
-    fireEvent.change(screen.getByLabelText("Étude"), { target: { value: "0421" } });
+    await chercher(await champReplie("Étude"), "042", /0421 — Site vitrine/);
 
     await waitFor(() =>
       expect(
@@ -175,6 +245,7 @@ describe("explorateur de documents", () => {
         ),
       ).toBe(true),
     );
+    expect(router.state.location.search).toBe("?etude=0421");
   });
 
   it("retombe en saisie libre quand le référentiel des types est indisponible", async () => {
@@ -184,257 +255,231 @@ describe("explorateur de documents", () => {
     ]);
     rendrePage(<DocumentsPage />, "/documents?type=CE");
 
-    // Le filtre reste actif côté requête : l'interface doit le montrer, pas
-    // afficher un sélecteur vide qui laisserait croire à une réinitialisation.
-    // Délai large : la politique de cache rejoue **une** fois les 5xx avant de
-    // conclure à l'indisponibilité (NFR-06). C'est ce comportement réel qu'on veut
-    // traverser, pas une version raccourcie pour le test.
-    await waitFor(
-      () => {
-        const champ = screen.getByLabelText("Type de document") as HTMLInputElement;
-        expect(champ.tagName).toBe("INPUT");
-        expect(champ.value).toBe("CE");
-      },
-      { timeout: 5000 },
-    );
+    // Le filtre reste actif côté requête : l'interface le montre, au lieu d'un menu vide qui
+    // laisserait croire à une réinitialisation (le 5xx est rejoué une fois, sans délai en test).
+    await waitFor(() => {
+      const champ = screen.getByLabelText("Type de document") as HTMLInputElement;
+      expect(champ.tagName).toBe("INPUT");
+      expect(champ.value).toBe("CE");
+    });
   });
 
-  it("propose l'import à un manage et envoie un multipart (ADM-02)", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [
+  it("ouvre le fichier sur le Drive par le titre, dans un nouvel onglet (INT-04)", async () => {
+    simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/etudes", etudesParNumero],
-      [
-        "/api/v1/documents",
-        (url, init) => (init?.method === "POST" ? reponseJson(document(99), 201) : pageDocuments(url)),
-      ],
+      ["/api/v1/documents", () => liste([doc(1), doc(2, { lien_drive: null })])],
     ]);
     rendrePage(<DocumentsPage />, "/documents");
 
-    const modale = await ouvrirImport();
-    fireEvent.change(modale.getByLabelText("Étude de rattachement"), {
-      target: { value: "0421" },
-    });
-    await modale.findByText(/Étude 0421/);
-    remplirTypeEtFichier(modale);
-    fireEvent.click(modale.getByRole("button", { name: "Importer" }));
+    const lien = await screen.findByRole("link", { name: /document-1\.pdf/ });
+    expect(lien.getAttribute("href")).toBe("https://drive.google.com/open?id=drive-1");
+    expect(lien.getAttribute("target")).toBe("_blank");
+    // Aucune URL fabriquée côté interface : sans lien servi, le dire.
+    expect(screen.queryByRole("link", { name: /document-2\.pdf/ })).toBeNull();
+    expect(ligneDe("document-2.pdf").getByText("(lien indisponible)")).toBeDefined();
+  });
 
-    await waitFor(() =>
-      expect(
-        simulation.appels.some(
-          (appel) => appel.methode === "POST" && appel.url.includes("/api/v1/documents"),
-        ),
-      ).toBe(true),
-    );
+  it("dit pourquoi la liste est vide, et quoi faire", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/documents", () => liste([])],
+    ]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents?statut=signe");
+
+    expect(await screen.findByText("Aucun document pour ces filtres")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser les filtres" }));
+    expect(await screen.findByText("Aucun document référencé")).toBeDefined();
+    expect(router.state.location.search).toBe("");
   });
 });
 
-/** Deux études distinctes : le faux `/etudes` répond selon le `numero` demandé, comme le
- *  serveur — et, SANS `numero`, rend la première étude venue, comme le serveur aussi. */
-type EtudeMinimale = { id: number; numero: string; hubspot_deal_id: string };
-const ETUDES_PAR_NUMERO: Record<string, EtudeMinimale> = {
-  "0421": { id: 7, numero: "0421", hubspot_deal_id: "DEAL-0421" },
-  "0422": { id: 8, numero: "0422", hubspot_deal_id: "DEAL-0422" },
-};
+/* -- Import (ADM-02) ------------------------------------------------------------------- */
 
-function etudesParNumero(url: string) {
-  // `/etudes/intervenants` est servi par la même racine que la liste des études : le faux
-  // serveur les distingue comme le vrai, sinon les options du filtre recevraient des études.
-  if (url.includes("/etudes/intervenants")) return reponseJson(INTERVENANTS);
-  const numero = new URL(url, "http://test").searchParams.get("numero");
-  const trouvee = numero === null ? ETUDES_PAR_NUMERO["0421"] : ETUDES_PAR_NUMERO[numero];
-  const items = trouvee
-    ? [
-        {
-          ...trouvee,
-          type_contrat: "CE",
-          type_contrat_libelle: "Convention d'étude",
-          titre: null,
-          convention_cadre_id: null,
-          created_at: "2026-09-01T10:00:00Z",
-          updated_at: "2026-09-01T10:00:00Z",
-        },
-      ]
-    : [];
-  return reponseJson({ items, total: items.length, limit: 1, offset: 0 });
-}
+type Modale = ReturnType<typeof within>;
 
 async function ouvrirImport() {
   fireEvent.click(await screen.findByRole("button", { name: "Importer un document" }));
-  // Le libellé « Type de document » existe aussi dans les filtres : on reste
-  // à l'intérieur de la boîte de dialogue.
-  return within(screen.getByRole("dialog"));
+  await screen.findByRole("dialog");
+  return dialogue();
 }
 
-/** Tout sauf l'étude : type, statut (ADM-02, décision §15.3) et fichier. */
-function remplirTypeEtFichier(modale: ReturnType<typeof within>) {
-  fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: "1" } });
-  fireEvent.change(modale.getByLabelText("Statut du document"), { target: { value: "signe" } });
-  fireEvent.change(modale.getByLabelText("Fichier"), {
-    target: { files: [new File(["%PDF-1.7"], "convention.pdf", { type: "application/pdf" })] },
+function boutonImporter(modale: Modale) {
+  return modale.getByRole("button", { name: "Importer" });
+}
+
+function choisirFichier(nom = "convention.pdf") {
+  const champ = screen.getByRole("dialog").querySelector<HTMLInputElement>('input[type="file"]')!;
+  fireEvent.change(champ, {
+    target: { files: [new File(["%PDF-1.7"], nom, { type: "application/pdf" })] },
   });
 }
 
-function boutonImporter(modale: ReturnType<typeof within>) {
-  return modale.getByRole("button", { name: "Importer" }) as HTMLButtonElement;
+async function choisirEtude(modale: Modale, numero: string) {
+  await chercher(modale.getByRole("combobox", { name: "Étude" }), numero, new RegExp(`^${numero}`));
 }
 
-/** Recherches d'étude — pas les options du filtre par intervenant, servies par la même racine. */
-function appelsEtudes(simulation: { appels: { url: string }[] }) {
-  return simulation.appels.filter(
-    (appel) => appel.url.includes("/api/v1/etudes") && !appel.url.includes("/intervenants"),
-  );
+async function choisirType(modale: Modale, libelle: RegExp) {
+  await choisir(modale.getByRole("combobox", { name: /Type de document/ }), libelle);
 }
 
-describe("import : l'étude visée est exactement celle saisie", () => {
-  it("ne cherche aucune étude et n'autorise pas l'import tant que le numéro est vide", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/etudes", etudesParNumero],
-      ["/api/v1/documents", pageDocuments],
-    ]);
-    rendrePage(<DocumentsPage />, "/documents");
+async function choisirStatut(modale: Modale, statut: string) {
+  await choisir(modale.getByRole("combobox", { name: /Statut du document/ }), statut);
+}
 
-    const modale = await ouvrirImport();
-    // Attendre le référentiel : c'est le sélecteur de TYPE qui se remplit après la réponse.
-    await waitFor(() =>
-      expect(
-        within(modale.getByLabelText("Type de document")).getAllByRole("option").length,
-      ).toBeGreaterThan(1),
-    );
-    remplirTypeEtFichier(modale);
+type Route = [string, (url: string, init?: RequestInit) => Response];
 
-    expect(boutonImporter(modale).disabled).toBe(true);
-    expect(modale.queryByText(/Étude 0421/)).toBeNull();
-    expect(appelsEtudes(simulation)).toEqual([]);
-  });
+/** Simulation commune de l'import : le POST garde le multipart envoyé. */
+function simulerImport(
+  corps: FormData[],
+  {
+    types = TYPES as unknown[],
+    reponsePost = () => reponseJson(doc(99), 201),
+    documents = pageDocuments as (url: string) => Response,
+    routes = [] as Route[],
+  } = {},
+) {
+  return simulerApi(MEMBRE_MANAGE, [
+    ...routes,
+    ["/types-document", () => reponseJson(types)],
+    ["/api/v1/etudes", etudes],
+    [
+      "/api/v1/documents",
+      (url, init) => {
+        if (init?.method !== "POST") return documents(url);
+        corps.push(init.body as FormData);
+        return reponsePost();
+      },
+    ],
+  ]);
+}
 
-  it("ne cherche aucune étude pour un numéro incomplet et le signale", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/etudes", etudesParNumero],
-      ["/api/v1/documents", pageDocuments],
-    ]);
-    rendrePage(<DocumentsPage />, "/documents");
+/** Ce qu'un import demande toujours : fichier, étude 0421, statut « Signé ». */
+async function remplirCommun(modale: Modale) {
+  choisirFichier();
+  await modale.findByText("convention.pdf");
+  await choisirEtude(modale, "0421");
+  await choisirStatut(modale, "Signé");
+}
 
-    const modale = await ouvrirImport();
-    remplirTypeEtFichier(modale);
-    fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "042" } });
-
-    expect(await modale.findByText(/Identifiant incomplet ou invalide/)).toBeDefined();
-    const champ = modale.getByLabelText("Étude de rattachement");
-    expect(champ.getAttribute("aria-invalid")).toBe("true");
-    expect(boutonImporter(modale).disabled).toBe(true);
-    expect(appelsEtudes(simulation)).toEqual([]);
-  });
-
-  it("suit le numéro saisi : 0421 puis 0422 importe dans 0422, jamais dans 0421", async () => {
+describe("import d'un document (ADM-02)", () => {
+  it("dépose le fichier dans l'étude choisie, l'annonce et ouvre le document importé", async () => {
     const corps: FormData[] = [];
-    let repondre0422: (() => void) | null = null;
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      [
-        "/api/v1/etudes",
-        (url) => {
-          if (!url.includes("numero=0422")) return etudesParNumero(url);
-          // La réponse pour 0422 se fait attendre : pendant ce temps, rien de 0421 ne doit
-          // rester à l'écran ni permettre l'import.
-          return new Promise<Response>((resoudre) => {
-            repondre0422 = () => resoudre(etudesParNumero(url));
-          }) as unknown as Response;
-        },
-      ],
-      [
-        "/api/v1/documents",
-        (url, init) => {
-          if (init?.method === "POST") {
-            corps.push(init.body as FormData);
-            return reponseJson(document(99), 201);
-          }
-          return pageDocuments(url);
-        },
-      ],
-    ]);
+    simulerImport(corps);
+    const { router } = rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await remplirCommun(modale);
+    await choisirType(modale, /Convention d'étude/);
+    expect(estBloque(boutonImporter(modale))).toBe(false);
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("etude_id")).toBe("7");
+    expect(corps[0]?.get("type_document_id")).toBe("1");
+    expect((corps[0]!.get("fichier") as File).name).toBe("convention.pdf");
+    // Le dialogue se ferme, sans demander s'il faut abandonner la saisie ; le tiroir du
+    // document importé s'ouvre, avec l'annonce.
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Importer un document" })).toBeNull(),
+    );
+    expect(screen.queryByText("Abandonner la saisie ?")).toBeNull();
+    await waitFor(() => expect(router.state.location.search).toContain("document=99"));
+    expect(
+      await screen.findByText(/« document-99\.pdf » est importé dans l'étude 0421/),
+    ).toBeDefined();
+  });
+
+  it("n'importe pas tant qu'aucune étude n'est choisie, et dit ce qui manque", async () => {
+    const simulation = simulerImport([]);
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    remplirTypeEtFichier(modale);
-    const champ = modale.getByLabelText("Étude de rattachement");
-    fireEvent.change(champ, { target: { value: "0421" } });
-    await modale.findByText(/Étude 0421 — transaction DEAL-0421/);
-    expect(boutonImporter(modale).disabled).toBe(false);
+    choisirFichier();
+    await choisirType(modale, /Convention d'étude/);
+    await choisirStatut(modale, "Signé");
 
-    fireEvent.change(champ, { target: { value: "0422" } });
-    expect(await modale.findByText("Recherche de l'étude…")).toBeDefined();
-    expect(modale.queryByText(/Étude 0421/)).toBeNull();
-    expect(boutonImporter(modale).disabled).toBe(true);
+    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(modale.getByText("Choisissez l'étude.")).toBeDefined();
+    fireEvent.click(boutonImporter(modale));
+    expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(false);
+  });
 
-    await waitFor(() => expect(repondre0422).not.toBeNull());
-    repondre0422!();
-    await modale.findByText(/Étude 0422 — transaction DEAL-0422/);
+  it("importe dans l'étude choisie en dernier : 0421 puis 0422 importe dans 0422", async () => {
+    const corps: FormData[] = [];
+    simulerImport(corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await remplirCommun(modale);
+    await choisirType(modale, /Convention d'étude/);
+    await choisirEtude(modale, "0422");
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]?.get("etude_id")).toBe("8");
-    expect(appelsEtudes(simulation).every((appel) => appel.url.includes("numero="))).toBe(true);
   });
 
-  it("refuse une étude dont le numéro ne correspond pas exactement à la saisie", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      // Serveur qui ignorerait le filtre : il rend 0421 quel que soit le numéro demandé.
-      ["/api/v1/etudes", () => etudesParNumero("/api/v1/etudes?numero=0421")],
-      ["/api/v1/documents", pageDocuments],
-    ]);
+  it("reprend l'étude du filtre", async () => {
+    simulerImport([]);
+    rendrePage(<DocumentsPage />, "/documents?etude=0421");
+
+    await screen.findByText("document-1.pdf");
+    expect(screen.getByRole("button", { name: "Filtres (1)" })).toBeDefined();
+    const modale = await ouvrirImport();
+    await waitFor(() =>
+      expect((modale.getByRole("combobox", { name: "Étude" }) as HTMLInputElement).value).toBe(
+        "0421 — Site vitrine",
+      ),
+    );
+  });
+
+  it("ne propose que les types non archivés", async () => {
+    const facture = { ...TYPES[0], id: 2, code: "FA", code_affiche: "FA", libelle: "Facture" };
+    simulerImport([], { types: [...TYPES, { ...facture, archive: true }] });
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    remplirTypeEtFichier(modale);
-    fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "0422" } });
+    fireEvent.click(modale.getByRole("combobox", { name: /Type de document/ }));
+    await screen.findByRole("option", { name: /Convention d'étude/ });
+    expect(screen.queryByRole("option", { name: /Facture/ })).toBeNull();
+  });
 
-    expect(await modale.findByText("Aucune étude ne porte ce numéro.")).toBeDefined();
-    expect(boutonImporter(modale).disabled).toBe(true);
+  it("protège la saisie : fermer demande d'abord s'il faut l'abandonner (R9)", async () => {
+    simulerImport([]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    choisirFichier();
+    await modale.findByText("convention.pdf");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+    expect(await modale.findByText("Abandonner la saisie ?")).toBeDefined();
+    fireEvent.click(modale.getByRole("button", { name: "Continuer la saisie" }));
+    expect(modale.getByText("convention.pdf")).toBeDefined();
+
+    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
+    fireEvent.click(await modale.findByRole("button", { name: "Abandonner" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 
-describe("import : le statut est choisi, jamais deviné (ADM-02, décision §15.3)", () => {
-  /** Simulation commune : le POST d'import garde le multipart envoyé. */
-  function simulerImport(corps: FormData[]) {
-    return simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/etudes", etudesParNumero],
-      [
-        "/api/v1/documents",
-        (url, init) => {
-          if (init?.method !== "POST") return pageDocuments(url);
-          corps.push(init.body as FormData);
-          return reponseJson(document(99), 201);
-        },
-      ],
-    ]);
-  }
-
+describe("import : le statut est choisi, jamais deviné (décision §15.3)", () => {
   it("n'importe pas tant qu'aucun statut n'est choisi, et le dit", async () => {
-    const corps: FormData[] = [];
-    const simulation = simulerImport(corps);
+    const simulation = simulerImport([]);
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    // Tout est rempli SAUF le statut : l'import doit rester impossible.
-    fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: "1" } });
-    fireEvent.change(modale.getByLabelText("Fichier"), {
-      target: { files: [new File(["%PDF-1.7"], "convention.pdf", { type: "application/pdf" })] },
-    });
-    fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "0421" } });
-    await modale.findByText(/Étude 0421/);
+    choisirFichier();
+    await choisirEtude(modale, "0421");
+    await choisirType(modale, /Convention d'étude/);
 
-    const champ = modale.getByLabelText("Statut du document") as HTMLSelectElement;
-    // Aucune valeur présélectionnée : le choix vaut attestation, il ne se devine pas.
-    expect(champ.value).toBe("");
+    // Aucune valeur présélectionnée : le choix vaut attestation.
+    expect(modale.getByRole("combobox", { name: /Statut du document/ }).textContent).toContain(
+      "Choisir un statut…",
+    );
     expect(modale.getByText(/un document ne s'importe pas sans son statut/i)).toBeDefined();
-    expect(boutonImporter(modale).disabled).toBe(true);
-
+    expect(estBloque(boutonImporter(modale))).toBe(true);
     fireEvent.click(boutonImporter(modale));
-    expect(corps).toEqual([]);
     expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(false);
   });
 
@@ -444,24 +489,18 @@ describe("import : le statut est choisi, jamais deviné (ADM-02, décision §15.
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    const champ = modale.getByLabelText("Statut du document");
-    // Les statuts existants sont proposés avec leurs libellés accentués…
-    expect(within(champ).getByRole("option", { name: "Envoyé" })).toBeDefined();
-    expect(within(champ).getByRole("option", { name: "Signé" })).toBeDefined();
-    fireEvent.change(champ, { target: { value: "envoye" } });
-    fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: "1" } });
-    fireEvent.change(modale.getByLabelText("Fichier"), {
-      target: { files: [new File(["%PDF-1.7"], "convention.pdf", { type: "application/pdf" })] },
-    });
-    fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "0421" } });
-    await modale.findByText(/Étude 0421/);
+    choisirFichier();
+    await choisirEtude(modale, "0421");
+    await choisirType(modale, /Convention d'étude/);
+    await choisirStatut(modale, "Envoyé");
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
-    // … et transmis sous la valeur que la base connaît.
     expect(corps[0]?.get("statut")).toBe("envoye");
   });
 });
+
+/* -- Filtres --------------------------------------------------------------------------- */
 
 const TYPE_ARCHIVE = {
   ...TYPES[0],
@@ -476,69 +515,73 @@ const TYPE_ARCHIVE = {
   archive: true,
 };
 
-/** Référentiel complet pour le filtre, non archivés seuls pour l'import — comme le serveur. */
-function typesSelonRequete(url: string) {
-  return reponseJson(
-    url.includes("archive=false") ? TYPES : [...TYPES, TYPE_ARCHIVE],
-  );
+function lecturesDocuments(simulation: { appels: { url: string; methode: string }[] }) {
+  return simulation.appels
+    .filter((appel) => appel.methode === "GET" && appel.url.includes("/api/v1/documents"))
+    .map((appel) => appel.url);
 }
 
-describe("filtres de l'explorateur", () => {
-  it("signale un identifiant d'étude incomplet et ne prétend pas filtrer", async () => {
+describe("filtres de la liste", () => {
+  it("n'envoie pas une étude invalide de l'adresse, et ne la présente pas comme un filtre", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/documents", () => reponseJson({ items: [], total: 0, limit: 25, offset: 0 })],
+      ["/api/v1/documents", () => liste([])],
     ]);
     rendrePage(<DocumentsPage />, "/documents?etude=042");
 
-    expect(await screen.findByText(/Identifiant incomplet : filtre non appliqué/)).toBeDefined();
-    expect(screen.getByLabelText("Étude").getAttribute("aria-invalid")).toBe("true");
     // Rien n'est filtré : l'état vide ne parle pas de filtres.
     expect(await screen.findByText("Aucun document référencé")).toBeDefined();
     expect(screen.queryByText("Aucun document pour ces filtres")).toBeNull();
+    expect(screen.getByRole("button", { name: "Filtres" })).toBeDefined();
+    expect((await champReplie("Étude")).value).toBe("");
     expect(simulation.appels.some((appel) => appel.url.includes("etude_numero"))).toBe(false);
-    // La saisie reste effaçable d'un clic.
-    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser" }));
-    await waitFor(() =>
-      expect((screen.getByLabelText("Étude") as HTMLInputElement).value).toBe(""),
-    );
   });
 
   it("propose au filtre les types archivés, signalés, et garde un filtre sur l'un d'eux", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", typesSelonRequete],
+      ["/types-document", () => reponseJson([...TYPES, TYPE_ARCHIVE])],
       ["/api/v1/documents", pageDocuments],
     ]);
     rendrePage(<DocumentsPage />, "/documents?type=FA");
 
-    await waitFor(() => {
-      const menu = screen.getByLabelText("Type de document") as HTMLSelectElement;
-      expect(menu.value).toBe("FA");
-      expect(menu.selectedOptions[0]?.textContent).toBe("FA — Facture (archivé)");
-    });
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Type de document" }).textContent).toContain(
+        "FA — Facture (archivé)",
+      ),
+    );
     expect(
       simulation.appels.some(
         (appel) => appel.url.includes("/api/v1/documents") && appel.url.includes("type=FA"),
       ),
     ).toBe(true);
-
-    // L'import, lui, ne propose que les types non archivés.
-    const modale = await ouvrirImport();
-    const choixType = () => within(modale.getByLabelText("Type de document"));
-    await waitFor(() => expect(choixType().getAllByRole("option")).toHaveLength(2));
-    expect(choixType().queryByRole("option", { name: /Facture/ })).toBeNull();
   });
 
   it("garde visible un type de l'URL absent du référentiel", async () => {
     simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", typesSelonRequete],
+      ["/types-document", () => reponseJson(TYPES)],
       ["/api/v1/documents", pageDocuments],
     ]);
     rendrePage(<DocumentsPage />, "/documents?type=ZZ");
 
     await waitFor(() =>
-      expect((screen.getByLabelText("Type de document") as HTMLSelectElement).value).toBe("ZZ"),
+      expect(screen.getByRole("combobox", { name: "Type de document" }).textContent).toContain(
+        "ZZ (type inconnu)",
+      ),
     );
+  });
+
+  it("filtre par statut, porte le filtre dans l'URL et revient en première page", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents?offset=25");
+
+    await screen.findByText("document-26.pdf");
+    await choisir(await champReplie("Statut"), "Signé");
+
+    await waitFor(() => expect(router.state.location.search).toBe("?statut=signe"));
+    expect(lecturesDocuments(simulation).at(-1)).toContain("statut=signe");
   });
 
   it("revient à la dernière page quand l'offset dépasse le total", async () => {
@@ -558,76 +601,201 @@ describe("filtres de l'explorateur", () => {
 
     expect(await screen.findByText("document-26.pdf")).toBeDefined();
     expect(router.state.location.search).toBe("?offset=25");
-    expect(
-      simulation.appels.some(
-        (appel) => appel.url.includes("/api/v1/documents") && appel.url.includes("offset=25"),
-      ),
-    ).toBe(true);
+    expect(lecturesDocuments(simulation).some((url) => url.includes("offset=25"))).toBe(true);
+  });
+
+  it("trie par en-tête de colonne et porte le tri dans l'URL", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(screen.getByRole("button", { name: /^Étude/ }));
+
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?tri=etude_numero&sens=asc"),
+    );
+    expect(lecturesDocuments(simulation).at(-1)).toContain("tri=etude_numero");
   });
 });
 
-/** Un document par statut, chacun avec les transitions que le serveur déclare admissibles. */
-const PAR_STATUT: Document[] = [
-  document(1, { statut: "brouillon", transitions_possibles: ["envoye"] }),
-  document(2, { statut: "envoye", transitions_possibles: ["signe"] }),
-  document(3, { statut: "signe", transitions_possibles: [] }),
-];
+describe("filtre par intervenant (ADM-01, MET-18)", () => {
+  function simuler(documents: (url: string) => Response = pageDocuments, intervenants = INTERVENANTS) {
+    return simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+      ["/api/v1/etudes/intervenants", () => reponseJson(intervenants)],
+      ["/api/v1/etudes", etudes],
+      ["/api/v1/documents", documents],
+    ]);
+  }
 
-interface AppelStatut {
-  url: string;
-  corps: unknown;
-}
+  it("se combine à tous les autres filtres et nomme la personne choisie", async () => {
+    const simulation = simuler();
+    rendrePage(
+      <DocumentsPage />,
+      "/documents?etude=0421&type=RM&statut=signe&intervenant=101&recherche=mission",
+    );
 
-/** Faux `/api/v1/documents` : la liste en GET, `reponsePatch` pour un changement de statut. */
-function documentsAvecStatut(appels: AppelStatut[], reponsePatch: () => Response) {
-  return (url: string, init?: RequestInit) => {
-    if (init?.method === "PATCH") {
-      appels.push({ url, corps: JSON.parse(String(init.body)) });
-      return reponsePatch();
-    }
-    return reponseJson({ items: PAR_STATUT, total: PAR_STATUT.length, limit: 25, offset: 0 });
-  };
-}
+    await screen.findByText("document-1.pdf");
+    // Statut, étude et intervenant sont repliés : le bouton les compte.
+    expect(screen.getByRole("button", { name: "Filtres (3)" })).toBeDefined();
+    // L'URL ne porte que l'identifiant de contact ; le nom vient de HubSpot à l'affichage.
+    const champ = await champReplie("Intervenant");
+    await waitFor(() => expect(champ.value).toBe("Zoé Martin"));
+    await waitFor(() =>
+      expect((screen.getByRole("combobox", { name: "Étude" }) as HTMLInputElement).value).toBe(
+        "0421 — Site vitrine",
+      ),
+    );
+    const url = new URL(lecturesDocuments(simulation).at(-1) ?? "", "http://test");
+    expect(url.searchParams.get("intervenant")).toBe("101");
+    expect(url.searchParams.get("etude_numero")).toBe("0421");
+    expect(url.searchParams.get("type")).toBe("RM");
+    expect(url.searchParams.get("statut")).toBe("signe");
+    expect(url.searchParams.get("recherche")).toBe("mission");
+  });
 
-function lecturesListe(simulation: { appels: { url: string; methode: string }[] }) {
-  return simulation.appels.filter(
-    (appel) => appel.methode === "GET" && appel.url.includes("/api/v1/documents"),
-  ).length;
-}
+  it("choisit un intervenant par son nom, le porte dans l'URL et revient en première page", async () => {
+    const simulation = simuler();
+    const { router } = rendrePage(<DocumentsPage />, "/documents?statut=signe&offset=25");
 
-function ligneDe(nomFichier: string) {
-  return within(screen.getByText(nomFichier).closest("tr")!);
-}
+    await screen.findByText("document-26.pdf");
+    await chercher(await champReplie("Intervenant"), "adam", "Adam Durand");
+
+    await waitFor(() =>
+      expect(
+        lecturesDocuments(simulation).some(
+          (url) =>
+            url.includes("intervenant=102") &&
+            url.includes("statut=signe") &&
+            !url.includes("offset=25"),
+        ),
+      ).toBe(true),
+    );
+    expect(router.state.location.search).toContain("intervenant=102");
+    // Le filtre se retire comme les autres, sans toucher au reste de la disposition.
+    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser" }));
+    await waitFor(() => expect(router.state.location.search).not.toContain("intervenant"));
+  });
+
+  it("attend la liste des intervenants au lieu de dire qu'il n'y en a aucun", async () => {
+    // HubSpot lent : la liste des intervenants n'arrive qu'à la demande du test.
+    let repondre: (reponse: Response) => void = () => {};
+    const lente = new Promise<Response>((resoudre) => {
+      repondre = resoudre;
+    });
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+      ["/api/v1/etudes/intervenants", () => lente as unknown as Response],
+      ["/api/v1/etudes", etudes],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    const champ = await champReplie("Intervenant");
+    champ.focus();
+    fireEvent.keyDown(champ, { key: "ArrowDown" });
+    fireEvent.input(champ, { target: { value: "zo" } });
+    expect(await screen.findByText("Recherche…")).toBeDefined();
+    expect(screen.queryByText("Aucun intervenant connu.")).toBeNull();
+
+    repondre(reponseJson(INTERVENANTS));
+    expect(await screen.findByRole("option", { name: "Zoé Martin" })).toBeDefined();
+  });
+
+  it("garde visible un intervenant filtré absent de la liste des options", async () => {
+    simuler();
+    rendrePage(<DocumentsPage />, "/documents?intervenant=999");
+
+    await screen.findByText("document-1.pdf");
+    expect((await champReplie("Intervenant")).value).toBe("Contact HubSpot 999");
+  });
+
+  it("montre l'intervenant d'un document dans sa colonne, un tiret ailleurs", async () => {
+    simuler(() =>
+      liste([
+        doc(1, { nom_fichier: "rm.pdf", type_code: "RM", hubspot_contact_id: "101" }),
+        doc(2, { nom_fichier: "convention.pdf" }),
+      ]),
+    );
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("rm.pdf");
+    // Masquée par défaut : la liste porte surtout des documents d'étude.
+    expect(screen.queryByRole("columnheader", { name: "Intervenant" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Colonnes" }));
+    const caseIntervenant = await screen.findByRole("checkbox", { name: "Intervenant" });
+    fireEvent.click(document.getElementById(caseIntervenant.getAttribute("aria-labelledby")!)!);
+
+    expect(await screen.findByRole("columnheader", { name: "Intervenant" })).toBeDefined();
+    await waitFor(() => expect(ligneDe("rm.pdf").getByText("Zoé Martin")).toBeDefined());
+    expect(ligneDe("convention.pdf").getByText("—")).toBeDefined();
+  });
+
+  it("montre la colonne Intervenant dès qu'on filtre sur lui (R8)", async () => {
+    simuler(() => liste([doc(1, { nom_fichier: "rm.pdf", hubspot_contact_id: "101" })]));
+    rendrePage(<DocumentsPage />, "/documents?intervenant=101");
+
+    expect(await screen.findByRole("columnheader", { name: "Intervenant" })).toBeDefined();
+  });
+
+  it("dit pourquoi la liste filtrée par intervenant est vide", async () => {
+    simuler(() => liste([]));
+    rendrePage(<DocumentsPage />, "/documents?intervenant=101");
+
+    expect(await screen.findByText(/récapitulatifs de mission et leurs avenants/)).toBeDefined();
+  });
+
+  it("nomme l'intervenant avant de confirmer un changement de statut", async () => {
+    simuler(() => liste([doc(1, { nom_fichier: "rm.pdf", hubspot_contact_id: "101" })]));
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await demander("rm.pdf", "Marquer comme envoyé");
+    expect(modale.getByText("Intervenant")).toBeDefined();
+    expect(await modale.findByText("Zoé Martin")).toBeDefined();
+  });
+});
+
+/* -- Gestes sur un document ------------------------------------------------------------ */
 
 describe("suppression d'un document non signé (DATA-04)", () => {
-  /** Faux `/api/v1/documents` : la liste en GET, `reponseDelete` pour une suppression. */
   function documentsAvecSuppression(reponseDelete: () => Response, appels: string[] = []) {
     return (url: string, init?: RequestInit) => {
       if (init?.method === "DELETE") {
         appels.push(url);
         return reponseDelete();
       }
-      const items = [document(1, { supprimable: true }), document(3, { statut: "signe" })];
-      return reponseJson({ items, total: items.length, limit: 25, offset: 0 });
+      return liste([doc(1, { supprimable: true }), doc(3, { statut: "signe" })]);
     };
   }
 
-  it("ne propose « Supprimer » qu'à un document supprimable, et confirme avant", async () => {
-    const appels: string[] = [];
-    const simulation = simulerApi(MEMBRE_MANAGE, [
+  function simuler(reponseDelete: () => Response, appels: string[] = []) {
+    return simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
-      [
-        "/api/v1/documents",
-        documentsAvecSuppression(() => new Response(null, { status: 204 }), appels),
-      ],
+      ["/api/v1/documents", documentsAvecSuppression(reponseDelete, appels)],
     ]);
+  }
+
+  const demanderSuppression = () => demander("document-1.pdf", "Supprimer");
+
+  it("ne permet « Supprimer » qu'à un document supprimable, dit pourquoi, et confirme avant", async () => {
+    const appels: string[] = [];
+    const simulation = simuler(() => new Response(null, { status: 204 }), appels);
     rendrePage(<DocumentsPage />, "/documents");
 
     await screen.findByText("document-1.pdf");
-    expect(ligneDe("document-3.pdf").queryByRole("button", { name: "Supprimer" })).toBeNull();
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Supprimer" }));
+    const menuSigne = await menuDe("document-3.pdf");
+    const supprimerSigne = menuSigne.getByRole("menuitem", { name: /Supprimer/ });
+    expect(supprimerSigne.getAttribute("aria-disabled")).toBe("true");
+    expect(supprimerSigne.textContent).toContain("Un document signé ne se supprime pas.");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await demanderSuppression();
     expect(modale.getByText(/corbeille du Drive/)).toBeDefined();
     expect(appels).toEqual([]);
 
@@ -636,37 +804,30 @@ describe("suppression d'un document non signé (DATA-04)", () => {
 
     await waitFor(() => expect(appels).toHaveLength(1));
     expect(appels[0]).toContain("/api/v1/documents/1");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
+    expect(await screen.findByText(/« document-1\.pdf » est supprimé/)).toBeDefined();
   });
 
   it("demande une seconde confirmation pour un avenant ou un RM envoyé (§15.38)", async () => {
     const appels: string[] = [];
     let premiere = true;
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      [
-        "/api/v1/documents",
-        documentsAvecSuppression(() => {
-          if (!premiere) return new Response(null, { status: 204 });
-          premiere = false;
-          return reponseErreur("validation_error", 422, {
-            errors: [
-              {
-                loc: ["query", "confirmation"],
-                msg: "« document-1.pdf » a été envoyé : sa référence est chez son destinataire.",
-                type: "confirmation_requise",
-              },
-            ],
-          });
-        }, appels),
-      ],
-    ]);
+    simuler(() => {
+      if (!premiere) return new Response(null, { status: 204 });
+      premiere = false;
+      return reponseErreur("validation_error", 422, {
+        errors: [
+          {
+            loc: ["query", "confirmation"],
+            msg: "« document-1.pdf » a été envoyé : sa référence est chez son destinataire.",
+            type: "confirmation_requise",
+          },
+        ],
+      });
+    }, appels);
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Supprimer" }));
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await demanderSuppression();
     fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
 
     const quandMeme = await modale.findByRole("button", { name: "Supprimer quand même" });
@@ -677,138 +838,143 @@ describe("suppression d'un document non signé (DATA-04)", () => {
     await waitFor(() => expect(appels).toHaveLength(2));
     expect(appels[0]).not.toContain("confirmation");
     expect(appels[1]).toContain("confirmation=true");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
   it("retire « Supprimer quand même » sur un refus ferme après confirmation", async () => {
     let premiere = true;
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      [
-        "/api/v1/documents",
-        documentsAvecSuppression(() => {
-          if (!premiere) return reponseErreur("conflict", 409, { raison: "document_signe" });
-          premiere = false;
-          return reponseErreur("validation_error", 422, {
-            errors: [
-              {
-                loc: ["query", "confirmation"],
-                msg: "« document-1.pdf » a été envoyé.",
-                type: "confirmation_requise",
-              },
-            ],
-          });
-        }),
-      ],
-    ]);
+    simuler(() => {
+      if (!premiere) return reponseErreur("conflict", 409, { raison: "document_signe" });
+      premiere = false;
+      return reponseErreur("validation_error", 422, {
+        errors: [
+          {
+            loc: ["query", "confirmation"],
+            msg: "« document-1.pdf » a été envoyé.",
+            type: "confirmation_requise",
+          },
+        ],
+      });
+    });
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Supprimer" }));
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await demanderSuppression();
     fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
     fireEvent.click(await modale.findByRole("button", { name: "Supprimer quand même" }));
 
-    await waitFor(() => expect(modale.getByRole("alert")).toBeDefined());
+    expect(await modale.findByText("Refus : conflict.")).toBeDefined();
     expect(modale.queryByRole("button", { name: "Supprimer quand même" })).toBeNull();
   });
 
-  it("garde la boîte ouverte sur un refus du serveur et relit la liste", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      [
-        "/api/v1/documents",
-        documentsAvecSuppression(() =>
-          reponseErreur("conflict", 409, { raison: "signature_en_cours" }),
-        ),
-      ],
-    ]);
+  it("garde le dialogue ouvert sur un refus du serveur et relit la liste", async () => {
+    const simulation = simuler(() =>
+      reponseErreur("conflict", 409, { raison: "signature_en_cours" }),
+    );
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Supprimer" }));
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await demanderSuppression();
     const lecturesAvant = lecturesListe(simulation);
     fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
 
-    await waitFor(() => expect(modale.getByRole("alert")).toBeDefined());
-    expect(screen.getByRole("dialog")).toBeDefined();
+    expect(await modale.findByText("Refus : conflict.")).toBeDefined();
+    expect(screen.getByRole("alertdialog")).toBeDefined();
     await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
   });
 });
 
-describe("changement de statut d'un document", () => {
+/** Un document par statut, chacun avec les transitions que le serveur déclare admissibles. */
+const PAR_STATUT: Document[] = [
+  doc(1, { statut: "brouillon", transitions_possibles: ["envoye"] }),
+  doc(2, { statut: "envoye", transitions_possibles: ["signe"] }),
+  doc(3, { statut: "signe", transitions_possibles: [] }),
+];
+
+interface AppelEcriture {
+  url: string;
+  corps: unknown;
+}
+
+function documentsAvecStatut(appels: AppelEcriture[], reponsePatch: () => Response) {
+  return (url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") {
+      appels.push({ url, corps: JSON.parse(String(init.body)) });
+      return reponsePatch();
+    }
+    return liste(PAR_STATUT);
+  };
+}
+
+describe("changement de statut d'un document (DATA-03)", () => {
   it("ne propose que les transitions admissibles depuis le statut courant", async () => {
     simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/documents", documentsAvecStatut([], () => reponseJson(document(1)))],
+      ["/api/v1/documents", documentsAvecStatut([], () => reponseJson(doc(1)))],
     ]);
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    const boutonsDe = (nom: string) =>
-      ligneDe(nom)
-        .queryAllByRole("button")
-        .map((bouton) => bouton.textContent);
-
-    expect(boutonsDe("document-1.pdf")).toEqual(["Passer à « Envoyé »"]);
-    expect(boutonsDe("document-2.pdf")).toEqual(["Passer à « Signé »"]);
-    // État final : aucune action de statut.
-    expect(boutonsDe("document-3.pdf")).toEqual([]);
+    const gestesStatut = async (nom: string) => {
+      const menu = await menuDe(nom);
+      const gestes = entreesActives(menu).filter(
+        (texte) => texte.startsWith("Marquer") || texte.startsWith("Remettre"),
+      );
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      return gestes;
+    };
+    expect(await gestesStatut("document-1.pdf")).toEqual(["Marquer comme envoyé"]);
+    expect(await gestesStatut("document-2.pdf")).toEqual(["Marquer comme signé"]);
+    // État final : aucun geste de statut.
+    expect(await gestesStatut("document-3.pdf")).toEqual([]);
   });
 
-  it("demande confirmation, envoie le PATCH, confirme le succès et relit la liste", async () => {
-    const appels: AppelStatut[] = [];
+  it("demande confirmation, envoie le PATCH, annonce la réussite et relit la liste", async () => {
+    const appels: AppelEcriture[] = [];
     const simulation = simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
       [
         "/api/v1/documents",
         documentsAvecStatut(appels, () =>
-          reponseJson(document(2, { statut: "signe", transitions_possibles: [] })),
+          reponseJson(doc(2, { statut: "signe", transitions_possibles: [] })),
         ),
       ],
     ]);
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-2.pdf");
-    fireEvent.click(ligneDe("document-2.pdf").getByRole("button", { name: /Signé/ }));
-
+    const modale = await demander("document-2.pdf", "Marquer comme signé");
     // Rien n'est envoyé avant la confirmation ; le passage à « Signé » est signalé.
-    const modale = within(screen.getByRole("dialog"));
     expect(modale.getByText(/signé par toutes les parties/)).toBeDefined();
     expect(appels).toEqual([]);
 
     const lecturesAvant = lecturesListe(simulation);
-    fireEvent.click(modale.getByRole("button", { name: "Confirmer" }));
+    fireEvent.click(modale.getByRole("button", { name: "Marquer comme signé" }));
 
     await waitFor(() => expect(appels).toHaveLength(1));
     expect(appels[0]?.url).toContain("/api/v1/documents/2/statut");
     expect(appels[0]?.corps).toEqual({ statut: "signe" });
 
-    const succes = await screen.findByRole("status");
-    expect(succes.textContent).toContain("« document-2.pdf » est passé au statut « Signé »");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    const succes = await screen.findByText(/« document-2\.pdf » est passé au statut « Signé »/);
+    expect(succes.closest("[role=status]")).not.toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
   });
 
   it("n'envoie rien quand on annule", async () => {
-    const appels: AppelStatut[] = [];
+    const appels: AppelEcriture[] = [];
     simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/documents", documentsAvecStatut(appels, () => reponseJson(document(1)))],
+      ["/api/v1/documents", documentsAvecStatut(appels, () => reponseJson(doc(1)))],
     ]);
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: /Envoyé/ }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Annuler" }));
+    const modale = await demander("document-1.pdf", "Marquer comme envoyé");
+    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
 
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(appels).toEqual([]);
   });
 
   it("affiche un 409 et propose de recharger la liste", async () => {
-    const appels: AppelStatut[] = [];
+    const appels: AppelEcriture[] = [];
     const simulation = simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
       [
@@ -824,21 +990,18 @@ describe("changement de statut d'un document", () => {
     ]);
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: /Envoyé/ }));
-    const modale = within(screen.getByRole("dialog"));
-    fireEvent.click(modale.getByRole("button", { name: "Confirmer" }));
+    const modale = await demander("document-1.pdf", "Marquer comme envoyé");
+    fireEvent.click(modale.getByRole("button", { name: "Marquer comme envoyé" }));
 
     expect(await modale.findByText("Changement de statut refusé")).toBeDefined();
-    expect(modale.getByText(/code : invalid_status_transition/)).toBeDefined();
-    // Réessayer à l'identique échouerait : la boîte propose de recharger, pas de confirmer.
-    expect(modale.queryByRole("button", { name: "Confirmer" })).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(modale.getByText(/Refus : invalid_status_transition\./)).toBeDefined();
+    // Confirmer à l'identique échouerait : le dialogue propose de recharger.
+    expect(modale.queryByRole("button", { name: "Marquer comme envoyé" })).toBeNull();
 
     const lecturesAvant = lecturesListe(simulation);
     fireEvent.click(modale.getByRole("button", { name: "Recharger la liste" }));
 
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
     expect(appels).toHaveLength(1);
   });
@@ -860,7 +1023,7 @@ describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () =>
   const APERCU: ApercuSignature = {
     document_id: 1,
     envoyable: true,
-    // Dans le désordre : la boîte les range par `ordre`.
+    // Dans le désordre : le dialogue les range par `ordre`.
     signataires: [
       {
         ordre: 2,
@@ -881,21 +1044,17 @@ describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () =>
     ],
   };
 
-  /** Faux `/api/v1/documents` : la liste, l'aperçu, et les POST de signature consignés. */
   function routesSignature(
-    liste: Document[],
+    documents: Document[],
     {
       apercu = () => reponseJson(APERCU),
-      action = () => reponseJson(liste[0]),
+      action = () => reponseJson(documents[0]),
       posts = [],
-    }: {
-      apercu?: () => Response;
-      action?: () => Response;
-      posts?: string[];
-    } = {},
-  ): [string, (url: string, init?: RequestInit) => Response][] {
+    }: { apercu?: () => Response; action?: () => Response; posts?: string[] } = {},
+  ): Route[] {
     return [
       ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/etudes", etudes],
       ["/signature/apercu", apercu],
       [
         "/api/v1/documents",
@@ -904,7 +1063,7 @@ describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () =>
             posts.push(url);
             return action();
           }
-          return reponseJson({ items: liste, total: liste.length, limit: 25, offset: 0 });
+          return liste(documents);
         },
       ],
     ];
@@ -914,57 +1073,62 @@ describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () =>
     simulerApi(
       MEMBRE_MANAGE,
       routesSignature([
-        document(1, {
+        doc(1, {
           transitions_possibles: [],
           signature: signature({ statut: "envoye", actions: ["annuler", "relancer"] }),
         }),
-        document(2, { transitions_possibles: [], signature: signature({ actions: [] }) }),
+        doc(2, { transitions_possibles: [], signature: signature({ actions: [] }) }),
       ]),
     );
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    const boutonsDe = (nom: string) =>
-      ligneDe(nom)
-        .queryAllByRole("button")
-        .map((bouton) => bouton.textContent);
-    expect(boutonsDe("document-1.pdf")).toEqual(["Relancer les signataires", "Annuler l'envoi"]);
-    expect(boutonsDe("document-2.pdf")).toEqual([]);
+    const signatureDe = async (nom: string) => {
+      const gestes = entreesActives(await menuDe(nom)).filter(
+        (texte) => texte.includes("signat") || texte.includes("envoi"),
+      );
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      return gestes;
+    };
+    expect(await signatureDe("document-1.pdf")).toEqual([
+      "Relancer les signataires",
+      "Annuler l'envoi en signature",
+    ]);
+    expect(await signatureDe("document-2.pdf")).toEqual([]);
   });
 
   it("confirme l'envoi avec les signataires dans l'ordre, puis l'envoie", async () => {
     const posts: string[] = [];
     simulerApi(
       MEMBRE_MANAGE,
-      routesSignature(
-        [document(1, { transitions_possibles: [], signature: signature() })],
-        { posts },
-      ),
+      routesSignature([doc(1, { transitions_possibles: [], signature: signature() })], { posts }),
     );
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Envoyer en signature" }));
-
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await demander("document-1.pdf", "Envoyer en signature");
     await modale.findByText("Paul Président · president@etic.example");
-    const roles = modale.getAllByRole("listitem").map((ligne) => ligne.textContent ?? "");
-    expect(roles[0]).toContain("1. Président");
-    expect(roles[1]).toContain("2. Signataire");
+    const signataires = within(modale.getByRole("list", { name: "Signataires" }))
+      .getAllByRole("listitem")
+      .map((ligne) => ligne.textContent ?? "");
+    expect(signataires[0]).toContain("1. Président");
+    expect(signataires[1]).toContain("2. Signataire");
     expect(posts).toEqual([]);
 
     fireEvent.click(modale.getByRole("button", { name: "Envoyer" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(posts).toHaveLength(1);
     expect(posts[0]).toMatch(/\/api\/v1\/documents\/1\/signature$/);
+    expect(await screen.findByText(/est envoyé en signature/)).toBeDefined();
   });
 
-  it("montre le refus d'un signataire et ne propose pas l'envoi", async () => {
+  it("montre le refus d'un signataire et verrouille l'envoi", async () => {
     const refus = "Aucun contact « Signataire » n'est associé à la transaction.";
+    const posts: string[] = [];
     simulerApi(
       MEMBRE_MANAGE,
-      routesSignature([document(1, { transitions_possibles: [], signature: signature() })], {
+      routesSignature([doc(1, { transitions_possibles: [], signature: signature() })], {
+        posts,
         apercu: () =>
           reponseJson({
             ...APERCU,
@@ -978,74 +1142,67 @@ describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () =>
     );
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Envoyer en signature" }));
-
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await demander("document-1.pdf", "Envoyer en signature");
     expect(await modale.findByText(refus)).toBeDefined();
-    expect(modale.queryByRole("button", { name: "Envoyer" })).toBeNull();
+    const envoyer = modale.getByRole("button", { name: "Envoyer" });
+    expect(estBloque(envoyer)).toBe(true);
+    fireEvent.click(envoyer);
+    expect(posts).toEqual([]);
   });
 
   it("nomme l'intervenant avant de confirmer une action de signature", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      ["/api/v1/etudes", etudesParNumero],
-      ...routesSignature([
-        document(1, {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesSignature([
+        doc(1, {
           nom_fichier: "rm.pdf",
           hubspot_contact_id: "101",
           transitions_possibles: [],
           signature: signature({ statut: "envoye", actions: ["relancer"] }),
         }),
       ]),
-    ]);
+    );
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("rm.pdf");
-    fireEvent.click(ligneDe("rm.pdf").getByRole("button", { name: "Relancer les signataires" }));
-
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await demander("rm.pdf", "Relancer les signataires");
     expect(modale.getByText("Intervenant")).toBeDefined();
     expect(await modale.findByText("Zoé Martin")).toBeDefined();
   });
 
-  it("garde la boîte ouverte sur un refus du serveur, son message affiché", async () => {
+  it("garde le dialogue ouvert sur un refus du serveur, son message affiché", async () => {
     simulerApi(
       MEMBRE_MANAGE,
       routesSignature(
         [
-          document(1, {
+          doc(1, {
             transitions_possibles: [],
             signature: signature({ statut: "envoye", actions: ["annuler"] }),
           }),
         ],
-        {
-          action: () =>
-            reponseErreur("conflict", 409, { raison: "signature_terminee" }),
-        },
+        { action: () => reponseErreur("conflict", 409, { raison: "signature_terminee" }) },
       ),
     );
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("document-1.pdf");
-    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: "Annuler l'envoi" }));
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await demander("document-1.pdf", "Annuler l'envoi en signature");
     fireEvent.click(modale.getByRole("button", { name: "Annuler l'envoi" }));
 
     expect(await modale.findByText("Refus : conflict.")).toBeDefined();
-    expect(screen.getByRole("dialog")).toBeDefined();
+    expect(screen.getByRole("alertdialog")).toBeDefined();
   });
 
-  it("affiche le suivi, le motif d'un retour en brouillon et le PDF signé", async () => {
+  it("résume la signature dans la ligne et la détaille dans le tiroir, PDF signé compris", async () => {
     simulerApi(
       MEMBRE_MANAGE,
       routesSignature([
-        document(1, {
+        doc(1, {
           transitions_possibles: [],
           signature: signature({
             statut: "refuse",
             statut_libelle: "Refusé",
             motif_fin: "Claire Client a refusé de signer.",
             lien_pdf_signe: "https://drive.google.com/open?id=signe",
+            actions: [],
             signataires: [
               {
                 ordre: 2,
@@ -1059,219 +1216,47 @@ describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () =>
                 ordre: 1,
                 role: "president",
                 role_libelle: "Président",
-                statut: "en_attente",
-                statut_libelle: "en attente",
-                horodatage: null,
+                statut: "signe",
+                statut_libelle: "signé",
+                horodatage: "2026-11-03T09:00:00Z",
               },
             ],
           }),
         }),
       ]),
     );
-    rendrePage(<DocumentsPage />, "/documents");
+    rendrePage(<DocumentsPage />, "/documents?document=1");
 
-    await screen.findByText("document-1.pdf");
-    const ligne = ligneDe("document-1.pdf");
-    expect(ligne.getByText("Président : en attente")).toBeDefined();
-    expect(ligne.getByText("Signataire : refusé")).toBeDefined();
-    expect(ligne.getByText("Refusé : Claire Client a refusé de signer.")).toBeDefined();
-    expect(ligne.getByRole("link", { name: /PDF signé/ }).getAttribute("href")).toBe(
+    await screen.findByText("Signature : refusé");
+    const tiroir = within(await screen.findByRole("dialog"));
+    const signataires = tiroir
+      .getAllByRole("listitem")
+      .map((ligne) => ligne.textContent ?? "");
+    expect(signataires[0]).toContain("1. Président");
+    expect(signataires[0]).toContain("Signé");
+    expect(signataires[0]).toContain("03 novembre 2026");
+    expect(signataires[1]).toContain("Refusé");
+    expect(tiroir.getByText("Claire Client a refusé de signer.")).toBeDefined();
+    expect(tiroir.getByRole("link", { name: /PDF signé/ }).getAttribute("href")).toBe(
       "https://drive.google.com/open?id=signe",
     );
   });
 });
 
-/** Requêtes de LISTE des documents (pas les imports), dans l'ordre. */
-function lecturesDocuments(simulation: { appels: { url: string; methode: string }[] }) {
-  return simulation.appels
-    .filter((appel) => appel.methode === "GET" && appel.url.includes("/api/v1/documents"))
-    .map((appel) => appel.url);
-}
+/* -- Import : champs selon le type (MET-16, §5.3, MET-20) -------------------------------- */
 
-describe("filtre par intervenant de l'explorateur (ADM-01)", () => {
-  it("se combine à tous les autres filtres et nomme la personne choisie", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
-      ["/api/v1/etudes", etudesParNumero],
-      ["/api/v1/documents", pageDocuments],
-    ]);
-    rendrePage(
-      <DocumentsPage />,
-      "/documents?etude=0421&type=RM&statut=signe&intervenant=101&recherche=mission",
-    );
-
-    await screen.findByText("document-1.pdf");
-    // L'URL ne porte que l'identifiant de contact ; le nom vient de HubSpot à l'affichage.
-    await waitFor(() => {
-      const menu = screen.getByLabelText("Intervenant") as HTMLSelectElement;
-      expect(menu.value).toBe("101");
-      expect(menu.selectedOptions[0]?.textContent).toContain("Zoé Martin");
-    });
-
-    const url = new URL(lecturesDocuments(simulation).at(-1) ?? "", "http://test");
-    expect(url.searchParams.get("intervenant")).toBe("101");
-    expect(url.searchParams.get("etude_numero")).toBe("0421");
-    expect(url.searchParams.get("type")).toBe("RM");
-    expect(url.searchParams.get("statut")).toBe("signe");
-    expect(url.searchParams.get("recherche")).toBe("mission");
-  });
-
-  it("choisit un intervenant par son nom, le porte dans l'URL et revient en première page", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
-      ["/api/v1/etudes", etudesParNumero],
-      ["/api/v1/documents", pageDocuments],
-    ]);
-    const { router } = rendrePage(<DocumentsPage />, "/documents?statut=signe&offset=25");
-
-    await screen.findByRole("option", { name: /Adam Durand/ });
-    fireEvent.change(screen.getByLabelText("Intervenant"), { target: { value: "102" } });
-
-    await waitFor(() =>
-      expect(
-        lecturesDocuments(simulation).some(
-          (url) =>
-            url.includes("intervenant=102") &&
-            url.includes("statut=signe") &&
-            !url.includes("offset=25"),
-        ),
-      ).toBe(true),
-    );
-    expect(router.state.location.search).toContain("intervenant=102");
-    // Le filtre se retire comme les autres, sans toucher au reste de la disposition.
-    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser" }));
-    await waitFor(() => expect(router.state.location.search).not.toContain("intervenant"));
-  });
-
-  it("garde visible un intervenant filtré absent de la liste des options", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
-      ["/api/v1/etudes", etudesParNumero],
-      ["/api/v1/documents", pageDocuments],
-    ]);
-    rendrePage(<DocumentsPage />, "/documents?intervenant=999");
-
-    await screen.findByText("document-1.pdf");
-    await waitFor(() =>
-      expect((screen.getByLabelText("Intervenant") as HTMLSelectElement).value).toBe("999"),
-    );
-    expect(screen.getByRole("option", { name: "Contact HubSpot 999" })).toBeDefined();
-  });
-
-  it("montre l'intervenant d'un document dans la colonne dédiée, un tiret ailleurs", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
-      ["/api/v1/etudes", etudesParNumero],
-      [
-        "/api/v1/documents",
-        () =>
-          reponseJson({
-            items: [
-              document(1, { nom_fichier: "rm.pdf", type_code: "RM", hubspot_contact_id: "101" }),
-              document(2, { nom_fichier: "convention.pdf" }),
-            ],
-            total: 2,
-            limit: 25,
-            offset: 0,
-          }),
-      ],
-    ]);
-    rendrePage(<DocumentsPage />, "/documents");
-
-    await screen.findByText("rm.pdf");
-    // La colonne n'est pas affichée par défaut : la liste porte surtout des documents d'étude.
-    expect(screen.queryByRole("columnheader", { name: "Intervenant" })).toBeNull();
-
-    fireEvent.click(screen.getByText("Colonnes"));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Intervenant" }));
-
-    expect(await screen.findByRole("columnheader", { name: "Intervenant" })).toBeDefined();
-    await waitFor(() =>
-      expect(within(screen.getByText("rm.pdf").closest("tr")!).getByText("Zoé Martin")).toBeDefined(),
-    );
-    // Un document d'étude ne désigne personne : la cellule reste vide de nom.
-    expect(
-      within(screen.getByText("convention.pdf").closest("tr")!).getByText("—"),
-    ).toBeDefined();
-  });
-
-  it("nomme l'intervenant avant de confirmer un changement de statut", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
-      ["/api/v1/etudes", etudesParNumero],
-      [
-        "/api/v1/documents",
-        () =>
-          reponseJson({
-            items: [document(1, { nom_fichier: "rm.pdf", hubspot_contact_id: "101" })],
-            total: 1,
-            limit: 25,
-            offset: 0,
-          }),
-      ],
-    ]);
-    rendrePage(<DocumentsPage />, "/documents");
-
-    await screen.findByText("rm.pdf");
-    fireEvent.click(ligneDe("rm.pdf").getByRole("button", { name: /Envoyé/ }));
-
-    const modale = within(screen.getByRole("dialog"));
-    expect(modale.getByText("Intervenant")).toBeDefined();
-    expect(await modale.findByText("Zoé Martin")).toBeDefined();
-  });
-});
-
-/** Import : référentiel avec un RM, études et intervenants nommés ; le POST est enregistré
- *  et sa réponse choisie par le test. */
-function simulerImportIntervenant(
-  corps: FormData[],
-  reponsePost: () => Response = () => reponseJson(document(99), 201),
-) {
-  return simulerApi(MEMBRE_MANAGE, [
-    ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
-    ["/api/v1/etudes", etudesParNumero],
-    [
-      "/api/v1/documents",
-      (url, init) => {
-        if (init?.method !== "POST") return pageDocuments(url);
-        corps.push(init.body as FormData);
-        return reponsePost();
-      },
-    ],
-  ]);
-}
-
-/** Choisit un type une fois le référentiel chargé : un `select` ne retient pas une valeur
- *  dont l'option n'existe pas encore. */
-async function choisirType(modale: ReturnType<typeof within>, id: string, libelle: RegExp) {
-  await modale.findByRole("option", { name: libelle });
-  fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: id } });
-}
-
-/** Tout sauf le type et l'intervenant : étude résolue, statut et fichier. */
-async function remplirResteImport(modale: ReturnType<typeof within>) {
-  fireEvent.change(modale.getByLabelText("Statut du document"), { target: { value: "signe" } });
-  fireEvent.change(modale.getByLabelText("Fichier"), {
-    target: { files: [new File(["%PDF-1.7"], "recap.pdf", { type: "application/pdf" })] },
-  });
-  fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "0421" } });
-  await modale.findByText(/Étude 0421/);
-}
-
-describe("import : l'intervenant est demandé selon la famille du type (ADM-02, MET-16)", () => {
+describe("import : l'intervenant est demandé selon la famille du type (MET-16)", () => {
   it("ne demande pas d'intervenant pour un type qui n'en désigne aucun", async () => {
     const corps: FormData[] = [];
-    simulerImportIntervenant(corps);
+    simulerImport(corps, { types: TYPES_AVEC_RM });
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    await choisirType(modale, "1", /Convention d'étude/);
-    await remplirResteImport(modale);
+    await remplirCommun(modale);
+    await choisirType(modale, /Convention d'étude/);
 
-    expect(modale.queryByLabelText("Intervenant de l'étude")).toBeNull();
-    expect(boutonImporter(modale).disabled).toBe(false);
+    expect(modale.queryByRole("combobox", { name: /Intervenant de l'étude/ })).toBeNull();
     fireEvent.click(boutonImporter(modale));
-
     await waitFor(() => expect(corps).toHaveLength(1));
     // Pas même une valeur vide : un intervenant fourni ferait refuser l'import.
     expect(corps[0]?.has("hubspot_contact_id")).toBe(false);
@@ -1279,21 +1264,20 @@ describe("import : l'intervenant est demandé selon la famille du type (ADM-02, 
 
   it("demande l'intervenant dès qu'un type de la famille intervenant est choisi, et l'envoie", async () => {
     const corps: FormData[] = [];
-    simulerImportIntervenant(corps);
+    simulerImport(corps, { types: TYPES_AVEC_RM });
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    await choisirType(modale, "3", /Récapitulatif de mission/);
-    await remplirResteImport(modale);
+    await remplirCommun(modale);
+    await choisirType(modale, /Récapitulatif de mission/);
 
     // Le champ apparaît, et l'écran dit POURQUOI : c'est la famille du type.
-    const champ = await modale.findByLabelText("Intervenant de l'étude");
+    const champ = await modale.findByRole("combobox", { name: /Intervenant de l'étude/ });
     expect(modale.getByText(/Famille « Intervenant »/)).toBeDefined();
-    // Tant qu'aucune personne n'est choisie, l'import ne part pas.
-    expect(boutonImporter(modale).disabled).toBe(true);
+    expect(estBloque(boutonImporter(modale))).toBe(true);
 
-    fireEvent.change(champ, { target: { value: "101" } });
-    expect(boutonImporter(modale).disabled).toBe(false);
+    await chercher(champ, "zo", "Zoé Martin");
+    await waitFor(() => expect(estBloque(boutonImporter(modale))).toBe(false));
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
@@ -1301,84 +1285,85 @@ describe("import : l'intervenant est demandé selon la famille du type (ADM-02, 
     expect(corps[0]?.get("type_document_id")).toBe("3");
   });
 
-  it("oublie l'intervenant choisi quand le type redevient un document d'étude", async () => {
+  it("oublie l'intervenant choisi quand le type change", async () => {
     const corps: FormData[] = [];
-    simulerImportIntervenant(corps);
+    simulerImport(corps, { types: TYPES_AVEC_RM });
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    await choisirType(modale, "3", /Récapitulatif de mission/);
-    await remplirResteImport(modale);
-    fireEvent.change(await modale.findByLabelText("Intervenant de l'étude"), {
-      target: { value: "101" },
-    });
+    await remplirCommun(modale);
+    await choisirType(modale, /Récapitulatif de mission/);
+    await chercher(
+      await modale.findByRole("combobox", { name: /Intervenant de l'étude/ }),
+      "zo",
+      "Zoé Martin",
+    );
 
-    await choisirType(modale, "1", /Convention d'étude/);
-    expect(modale.queryByLabelText("Intervenant de l'étude")).toBeNull();
+    await choisirType(modale, /Convention d'étude/);
+    expect(modale.queryByRole("combobox", { name: /Intervenant de l'étude/ })).toBeNull();
 
-    // Rouvert sur un RM, le champ repart sans personne choisie : la précédente ne se
-    // rattache pas en silence à un autre document.
-    await choisirType(modale, "3", /Récapitulatif de mission/);
-    const champ = (await modale.findByLabelText("Intervenant de l'étude")) as HTMLSelectElement;
-    expect(champ.value).toBe("");
-    expect(boutonImporter(modale).disabled).toBe(true);
+    // Revenu sur un RM, le champ repart sans personne : la précédente ne se rattache pas en
+    // silence à un autre document.
+    await choisirType(modale, /Récapitulatif de mission/);
+    const champ = await modale.findByRole("combobox", { name: /Intervenant de l'étude/ });
+    expect((champ as HTMLInputElement).value).toBe("");
+    expect(estBloque(boutonImporter(modale))).toBe(true);
 
-    await choisirType(modale, "1", /Convention d'étude/);
+    await choisirType(modale, /Convention d'étude/);
     fireEvent.click(boutonImporter(modale));
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]?.has("hubspot_contact_id")).toBe(false);
   });
 
   it("propose les intervenants sans leur nom quand HubSpot n'a pas répondu", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
-      [
-        "/api/v1/etudes/intervenants",
-        () =>
-          reponseJson({
-            items: [{ hubspot_contact_id: "101", nom: null, nb_etudes: 1 }],
-            sources_indisponibles: ["hubspot"],
-          }),
+    simulerImport([], {
+      types: TYPES_AVEC_RM,
+      routes: [
+        [
+          "/api/v1/etudes/intervenants",
+          () =>
+            reponseJson({
+              items: [{ hubspot_contact_id: "101", nom: null, nb_etudes: 1 }],
+              sources_indisponibles: ["hubspot"],
+            }),
+        ],
       ],
-      ["/api/v1/etudes", etudesParNumero],
-      ["/api/v1/documents", pageDocuments],
-    ]);
+    });
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    await choisirType(modale, "3", /Récapitulatif de mission/);
+    await choisirType(modale, /Récapitulatif de mission/);
 
-    expect(await modale.findByRole("option", { name: "Contact HubSpot 101" })).toBeDefined();
-    expect(modale.getByText(/HubSpot n'a pas répondu/)).toBeDefined();
+    expect(await modale.findByText(/HubSpot n'a pas répondu/)).toBeDefined();
+    await chercher(
+      modale.getByRole("combobox", { name: /Intervenant de l'étude/ }),
+      "",
+      "Contact HubSpot 101",
+    );
   });
 });
 
-/** Refus du serveur sur le champ `hubspot_contact_id` : `422 validation_error`, motif
- *  machine dans `details.errors[0].type`. */
+/** Refus du serveur sur `hubspot_contact_id` : `422`, motif machine dans `errors[0].type`. */
 function refusIntervenant(type: string) {
   return reponseErreur("validation_error", 422, {
-    errors: [
-      { loc: ["body", "hubspot_contact_id"], msg: "Message technique du serveur.", type },
-    ],
+    errors: [{ loc: ["body", "hubspot_contact_id"], msg: "Message technique du serveur.", type }],
   });
 }
 
 describe("import : chaque refus lié à l'intervenant se dit en langage métier", () => {
-  async function importerEtLireLeRefus(reponsePost: () => Response, typeId = "3") {
-    simulerImportIntervenant([], reponsePost);
+  async function importerEtLireLeRefus(reponsePost: () => Response, rm = true) {
+    simulerImport([], { types: TYPES_AVEC_RM, reponsePost });
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    await choisirType(
-      modale,
-      typeId,
-      typeId === "3" ? /Récapitulatif de mission/ : /Convention d'étude/,
-    );
-    await remplirResteImport(modale);
-    if (typeId === "3") {
-      fireEvent.change(await modale.findByLabelText("Intervenant de l'étude"), {
-        target: { value: "101" },
-      });
+    await remplirCommun(modale);
+    await choisirType(modale, rm ? /Récapitulatif de mission/ : /Convention d'étude/);
+    if (rm) {
+      await chercher(
+        await modale.findByRole("combobox", { name: /Intervenant de l'étude/ }),
+        "zo",
+        "Zoé Martin",
+      );
     }
     fireEvent.click(boutonImporter(modale));
     return modale;
@@ -1386,7 +1371,6 @@ describe("import : chaque refus lié à l'intervenant se dit en langage métier"
 
   it("dit qu'un récapitulatif de mission doit désigner quelqu'un", async () => {
     const modale = await importerEtLireLeRefus(() => refusIntervenant("intervenant_obligatoire"));
-
     expect(await modale.findByText("Intervenant à choisir")).toBeDefined();
     expect(modale.getByText(/choisissez-le avant d'importer/)).toBeDefined();
   });
@@ -1394,24 +1378,26 @@ describe("import : chaque refus lié à l'intervenant se dit en langage métier"
   it("dit qu'un document d'étude ne désigne pas d'intervenant", async () => {
     const modale = await importerEtLireLeRefus(
       () => refusIntervenant("intervenant_non_attendu"),
-      "1",
+      false,
     );
-
-    expect(await modale.findByText("Ce type de document ne désigne pas d'intervenant")).toBeDefined();
+    expect(
+      await modale.findByText("Ce type de document ne désigne pas d'intervenant"),
+    ).toBeDefined();
     expect(modale.getByText(/récapitulatifs de mission et leurs avenants/)).toBeDefined();
   });
 
   it("renvoie vers HubSpot quand le contact n'intervient pas sur l'étude", async () => {
     const modale = await importerEtLireLeRefus(() => refusIntervenant("intervenant_hors_etude"));
-
-    expect(await modale.findByText("Ce contact n'est pas intervenant de cette étude")).toBeDefined();
-    // La correction se fait dans le CRM, pas dans le formulaire.
-    expect(modale.getByText(/associez-le à la transaction avec le libellé « Intervenant.e »/)).toBeDefined();
+    expect(
+      await modale.findByText("Ce contact n'est pas intervenant de cette étude"),
+    ).toBeDefined();
+    expect(
+      modale.getByText(/associez-le à la transaction avec le libellé « Intervenant.e »/),
+    ).toBeDefined();
   });
 
   it("demande de compléter une fiche HubSpot sans prénom ni nom", async () => {
     const modale = await importerEtLireLeRefus(() => refusIntervenant("intervenant_sans_nom"));
-
     expect(await modale.findByText("Fiche HubSpot incomplète")).toBeDefined();
     expect(modale.getByText(/Complétez sa fiche dans HubSpot/)).toBeDefined();
   });
@@ -1423,7 +1409,6 @@ describe("import : chaque refus lié à l'intervenant se dit en langage métier"
         service_libelle: "HubSpot",
       }),
     );
-
     expect(await modale.findByText("HubSpot est injoignable")).toBeDefined();
     expect(modale.getByText(/Rien n'a été déposé : réessayez/)).toBeDefined();
   });
@@ -1435,22 +1420,20 @@ describe("import : chaque refus lié à l'intervenant se dit en langage métier"
           service: "hubspot",
           service_libelle: "HubSpot",
         }),
-      "1",
+      false,
     );
-
-    expect(await modale.findByText("Service externe indisponible")).toBeDefined();
+    expect(await modale.findByText("Refus : external_service_unavailable.")).toBeDefined();
     expect(modale.queryByText(/Le dossier de l'intervenant/)).toBeNull();
   });
 
-  it("laisse l'état d'erreur commun traiter un refus qui ne porte pas sur l'intervenant", async () => {
+  it("laisse le bandeau d'erreur commun traiter un refus qui ne porte pas sur l'intervenant", async () => {
     const modale = await importerEtLireLeRefus(() =>
       reponseErreur("external_service_unavailable", 502, {
         service: "drive",
         service_libelle: "Google Drive",
       }),
     );
-
-    expect(await modale.findByText("Service externe indisponible")).toBeDefined();
+    expect(await modale.findByText("Refus : external_service_unavailable.")).toBeDefined();
     expect(modale.queryByText("HubSpot est injoignable")).toBeNull();
   });
 });
@@ -1474,12 +1457,12 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
   };
   // `types_avenant_acceptes` est calculé par le serveur : l'écran ne fait que le lire.
   const SIGNES: Document[] = [
-    document(40, {
+    doc(40, {
       statut: "signe",
       nom_fichier: "0421_CE.pdf",
       types_avenant_acceptes: [{ id: 5, code: "AV", code_affiche: "AV", libelle: "Avenant" }],
     }),
-    document(41, {
+    doc(41, {
       statut: "signe",
       nom_fichier: "0421_RM_Martin.pdf",
       type_document_id: 3,
@@ -1488,7 +1471,7 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
       ],
     }),
     // Un avenant signé ne reçoit pas d'avenant : il n'est jamais proposé.
-    document(42, {
+    doc(42, {
       statut: "signe",
       nom_fichier: "0421_AV1.pdf",
       type_document_id: 5,
@@ -1496,52 +1479,46 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
     }),
   ];
 
-  function simulerImportAvenant(
-    corps: FormData[],
-    reponsePost: () => Response = () => reponseJson(document(99), 201),
-  ) {
-    return simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson([...TYPES_AVEC_RM, TYPE_AV, TYPE_ARM])],
-      ["/api/v1/etudes", etudesParNumero],
-      [
-        "/api/v1/documents",
-        (url, init) => {
-          if (init?.method === "POST") {
-            corps.push(init.body as FormData);
-            return reponsePost();
-          }
-          const params = new URL(url, "http://test").searchParams;
-          if (params.get("statut") === "signe" && params.get("etude") === "7") {
-            return reponseJson({ items: SIGNES, total: SIGNES.length, limit: 200, offset: 0 });
-          }
-          return pageDocuments(url);
-        },
-      ],
-    ]);
+  function simulerAvenant(corps: FormData[], reponsePost?: () => Response) {
+    return simulerImport(corps, {
+      types: [...TYPES_AVEC_RM, TYPE_AV, TYPE_ARM],
+      reponsePost,
+      documents: (url) => {
+        const params = new URL(url, "http://test").searchParams;
+        if (params.get("statut") === "signe" && params.get("etude") === "7") {
+          return reponseJson({ items: SIGNES, total: SIGNES.length, limit: 200, offset: 0 });
+        }
+        return pageDocuments(url);
+      },
+    });
   }
 
-  async function preparerAvenant(typeId: string, libelle: RegExp) {
+  async function preparerAvenant(type: RegExp) {
     rendrePage(<DocumentsPage />, "/documents");
     const modale = await ouvrirImport();
-    await choisirType(modale, typeId, libelle);
-    await remplirResteImport(modale);
+    await remplirCommun(modale);
+    await choisirType(modale, type);
     return modale;
+  }
+
+  async function choisirOrigine(modale: Modale, nom: string) {
+    await choisir(modale.getByRole("combobox", { name: /Document d'origine/ }), nom);
   }
 
   it("demande le document d'origine parmi les documents signés du type complété", async () => {
     const corps: FormData[] = [];
-    simulerImportAvenant(corps);
-    const modale = await preparerAvenant("5", /^AV — Avenant$/);
+    simulerAvenant(corps);
+    const modale = await preparerAvenant(/^AV — Avenant$/);
 
-    const champ = (await modale.findByLabelText("Document d'origine")) as HTMLSelectElement;
-    await modale.findByRole("option", { name: "0421_CE.pdf" });
-    expect([...champ.options].map((option) => option.text)).toEqual([
-      "Choisir un document signé…",
+    fireEvent.click(await modale.findByRole("combobox", { name: /Document d'origine/ }));
+    await screen.findByRole("option", { name: "0421_CE.pdf" });
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "0421_CE.pdf",
     ]);
-    expect(boutonImporter(modale).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    expect(estBloque(boutonImporter(modale))).toBe(true);
 
-    fireEvent.change(champ, { target: { value: "40" } });
+    await choisirOrigine(modale, "0421_CE.pdf");
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
@@ -1551,13 +1528,11 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
 
   it("ne demande pas d'intervenant pour l'avenant d'un récapitulatif : il est repris", async () => {
     const corps: FormData[] = [];
-    simulerImportAvenant(corps);
-    const modale = await preparerAvenant("6", /Avenant de récapitulatif/);
+    simulerAvenant(corps);
+    const modale = await preparerAvenant(/Avenant de récapitulatif/);
 
-    expect(modale.queryByLabelText("Intervenant de l'étude")).toBeNull();
-    expect(modale.queryByText(/à choisir ci-dessous/)).toBeNull();
-    await modale.findByRole("option", { name: "0421_RM_Martin.pdf" });
-    fireEvent.change(modale.getByLabelText("Document d'origine"), { target: { value: "41" } });
+    expect(modale.queryByRole("combobox", { name: /Intervenant de l'étude/ })).toBeNull();
+    await choisirOrigine(modale, "0421_RM_Martin.pdf");
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
@@ -1567,26 +1542,17 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
 
   it("n'envoie aucun document d'origine pour un type qui n'est pas un avenant", async () => {
     const corps: FormData[] = [];
-    simulerImportAvenant(corps);
-    const modale = await preparerAvenant("1", /Convention d'étude/);
+    simulerAvenant(corps);
+    const modale = await preparerAvenant(/Convention d'étude/);
 
-    expect(modale.queryByLabelText("Document d'origine")).toBeNull();
+    expect(modale.queryByRole("combobox", { name: /Document d'origine/ })).toBeNull();
     fireEvent.click(boutonImporter(modale));
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]?.has("document_parent_id")).toBe(false);
   });
 
-  async function refusSurLeChamp(reponsePost: () => Response) {
-    simulerImportAvenant([], reponsePost);
-    const modale = await preparerAvenant("5", /^AV — Avenant$/);
-    await modale.findByRole("option", { name: "0421_CE.pdf" });
-    fireEvent.change(modale.getByLabelText("Document d'origine"), { target: { value: "40" } });
-    fireEvent.click(boutonImporter(modale));
-    return modale;
-  }
-
-  it("affiche sur le champ le refus de validation du serveur", async () => {
-    const modale = await refusSurLeChamp(() =>
+  it("affiche sur le champ le refus de validation du serveur, une seule fois", async () => {
+    simulerAvenant([], () =>
       reponseErreur("validation_error", 422, {
         errors: [
           {
@@ -1597,29 +1563,35 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
         ],
       }),
     );
+    const modale = await preparerAvenant(/^AV — Avenant$/);
+    await choisirOrigine(modale, "0421_CE.pdf");
+    fireEvent.click(boutonImporter(modale));
 
     expect(
       await modale.findByText(
         "Un avenant de type « AV » ne complète pas un document de type « RM ».",
       ),
     ).toBeDefined();
-    // Dit une seule fois, sur le champ : pas de second bandeau d'erreur générique.
     expect(modale.queryByText("Refus : validation_error.")).toBeNull();
   });
 
   it("affiche sur le champ le refus d'un document qui n'est pas signé", async () => {
-    const modale = await refusSurLeChamp(() =>
+    simulerAvenant([], () =>
       reponseErreur("conflict", 409, { raison: "document_parent_non_signe" }),
     );
+    const modale = await preparerAvenant(/^AV — Avenant$/);
+    await choisirOrigine(modale, "0421_CE.pdf");
+    fireEvent.click(boutonImporter(modale));
 
     const refus = await modale.findByText("Refus : conflict.");
-    expect(refus.getAttribute("role")).toBe("alert");
+    expect(
+      refus.closest("[data-slot=field]") ?? refus.closest("[data-slot=form-field]"),
+    ).not.toBeNull();
   });
 });
 
-/* -- Documents de livrable (MET-20) --------------------------------------------------- */
+/* -- Documents de livrable (MET-20) ---------------------------------------------------- */
 
-/** Le PVFR : sa cible est le livrable, ce qui fait demander le livrable à l'import. */
 const TYPE_PVFR = {
   ...TYPES[0],
   id: 4,
@@ -1643,34 +1615,37 @@ function jsonEtude() {
 }
 
 describe("documents de livrable (MET-20)", () => {
-  const PVFR = document(5, {
+  const PVFR = doc(5, {
     nom_fichier: "pvfr.pdf",
     type_code: "PVFR",
     livrable: { id: "0000bbbb", numero: 2, nom: "Site" },
   });
-  const ORPHELIN = document(6, {
+  const ORPHELIN = doc(6, {
     nom_fichier: "orphelin.pdf",
     type_code: "PVFR",
     livrable: { id: "0000cccc", numero: null, nom: null },
   });
 
-  function simuler(appels: AppelStatut[] = [], corps: FormData[] = []) {
+  function simuler(appels: AppelEcriture[] = [], corps: FormData[] = []) {
     return simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson([...TYPES, TYPE_PVFR])],
       ["/json", jsonEtude],
-      ["/api/v1/etudes", etudesParNumero],
+      ["/api/v1/etudes", etudes],
       [
         "/api/v1/documents",
         (url, init) => {
           if (init?.method === "PATCH") {
             appels.push({ url, corps: JSON.parse(String(init.body)) });
-            return reponseJson({ ...ORPHELIN, livrable: { id: "0000aaaa", numero: 1, nom: "Maquettes" } });
+            return reponseJson({
+              ...ORPHELIN,
+              livrable: { id: "0000aaaa", numero: 1, nom: "Maquettes" },
+            });
           }
           if (init?.method === "POST") {
             corps.push(init.body as FormData);
             return reponseJson(PVFR, 201);
           }
-          return reponseJson({ items: [PVFR, ORPHELIN, document(1)], total: 3, limit: 25, offset: 0 });
+          return liste([PVFR, ORPHELIN, doc(1)]);
         },
       ],
     ]);
@@ -1684,22 +1659,23 @@ describe("documents de livrable (MET-20)", () => {
     expect(ligneDe("pvfr.pdf").getByText("L2 · Site")).toBeDefined();
     expect(ligneDe("orphelin.pdf").getByText("Livrable retiré")).toBeDefined();
     expect(
-      ligneDe("document-1.pdf").queryByRole("button", { name: "Rattacher à un autre livrable" }),
+      (await menuDe("document-1.pdf")).queryByRole("menuitem", {
+        name: "Rattacher à un autre livrable",
+      }),
     ).toBeNull();
   });
 
   it("rattache un PVFR à un autre livrable de son étude", async () => {
-    const appels: AppelStatut[] = [];
+    const appels: AppelEcriture[] = [];
     simuler(appels);
     rendrePage(<DocumentsPage />, "/documents");
 
-    await screen.findByText("orphelin.pdf");
     fireEvent.click(
-      ligneDe("orphelin.pdf").getByRole("button", { name: "Rattacher à un autre livrable" }),
+      (await menuDe("orphelin.pdf")).getByRole("menuitem", { name: "Rattacher à un autre livrable" }),
     );
-    const modale = within(screen.getByRole("dialog"));
-    await modale.findByRole("option", { name: "L1 · Maquettes" });
-    fireEvent.change(modale.getByLabelText("Livrable"), { target: { value: "0000aaaa" } });
+    await screen.findByRole("dialog");
+    const modale = dialogue();
+    await choisir(modale.getByRole("combobox", { name: "Livrable" }), "L1 · Maquettes");
     fireEvent.click(modale.getByRole("button", { name: "Rattacher" }));
 
     await waitFor(() => expect(appels).toHaveLength(1));
@@ -1714,17 +1690,253 @@ describe("documents de livrable (MET-20)", () => {
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    await choisirType(modale, "4", /Procès-verbal de fin de recette/);
-    await remplirResteImport(modale);
+    await remplirCommun(modale);
+    await choisirType(modale, /Procès-verbal de fin de recette/);
 
-    const champ = await modale.findByLabelText("Livrable");
-    await modale.findByRole("option", { name: "L2 · Site" });
-    expect(boutonImporter(modale).disabled).toBe(true);
-    fireEvent.change(champ, { target: { value: "0000bbbb" } });
+    const champ = await modale.findByRole("combobox", { name: /Livrable/ });
+    expect(estBloque(boutonImporter(modale))).toBe(true);
+    await choisir(champ, "L2 · Site");
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]?.get("livrable_id")).toBe("0000bbbb");
     expect(corps[0]?.has("hubspot_contact_id")).toBe(false);
+  });
+});
+
+/* -- Tiroir du document, export PDF, avenants ------------------------------------------ */
+
+describe("tiroir du document", () => {
+  function simuler(documents: Document[], routes: Route[] = []) {
+    return simulerApi(MEMBRE_MANAGE, [
+      ...routes,
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/etudes", etudes],
+      ["/api/v1/documents", () => liste(documents)],
+    ]);
+  }
+
+  it("s'ouvre d'un clic sur la ligne, porte le document dans l'URL et se ferme par Échap", async () => {
+    simuler([doc(1), doc(2)]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents?statut=brouillon");
+
+    // Un clic ailleurs que sur le titre (ici, le type) ouvre le tiroir.
+    await screen.findByText("document-2.pdf");
+    fireEvent.click(ligneDe("document-2.pdf").getByText("CE"));
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?statut=brouillon&document=2"),
+    );
+    const tiroir = await screen.findByRole("dialog");
+    expect(within(tiroir).getByRole("heading", { name: "document-2.pdf" })).toBeDefined();
+
+    fireEvent.keyDown(tiroir, { key: "Escape" });
+    await waitFor(() => expect(router.state.location.search).toBe("?statut=brouillon"));
+  });
+
+  it("s'ouvre au clavier par « Voir le détail » du menu de la ligne", async () => {
+    simuler([doc(1)]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents");
+
+    fireEvent.click((await menuDe("document-1.pdf")).getByRole("menuitem", { name: "Voir le détail" }));
+    await waitFor(() => expect(router.state.location.search).toBe("?document=1"));
+    expect(
+      within(await screen.findByRole("dialog")).getByRole("heading", { name: "document-1.pdf" }),
+    ).toBeDefined();
+  });
+
+  it("rouvre le même document depuis un lien, avec son étude, ses dates et son lien Drive", async () => {
+    simuler([doc(1, { hubspot_contact_id: "101" })]);
+    rendrePage(<DocumentsPage />, "/documents?document=1");
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    expect(await tiroir.findByRole("heading", { name: "document-1.pdf" })).toBeDefined();
+    expect(tiroir.getByRole("link", { name: "0421" }).getAttribute("href")).toBe("/etudes/7");
+    expect(tiroir.getByRole("link", { name: /Ouvrir sur le Drive/ }).getAttribute("href")).toBe(
+      "https://drive.google.com/open?id=drive-1",
+    );
+    expect(await tiroir.findByText("Zoé Martin")).toBeDefined();
+    expect(tiroir.getByText("Référencé le")).toBeDefined();
+  });
+
+  it("garde le document ouvert quand un geste le fait sortir de la liste filtrée", async () => {
+    let marque = false;
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        (url, init) => {
+          if (init?.method === "PATCH") {
+            marque = true;
+            return reponseJson(doc(1, { statut: "envoye", transitions_possibles: ["signe"] }));
+          }
+          const envoye = doc(1, { statut: "envoye", transitions_possibles: ["signe"] });
+          if (url.includes("statut=brouillon")) return liste(marque ? [] : [doc(1)]);
+          return liste([marque ? envoye : doc(1)]);
+        },
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents?statut=brouillon&document=1");
+
+    const tiroir = within(await screen.findByRole("dialog", { name: "document-1.pdf" }));
+    fireEvent.click(await tiroir.findByRole("button", { name: "Marquer comme envoyé" }));
+    const confirmation = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(confirmation.getByRole("button", { name: "Marquer comme envoyé" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await screen.findByText("Aucun document pour ces filtres");
+    // Le tiroir reste sur le document, à jour, au lieu de le dire introuvable.
+    const apres = within(screen.getByRole("dialog", { name: "document-1.pdf" }));
+    expect(await apres.findByText("Envoyé")).toBeDefined();
+    expect(apres.queryByText("Ce document n'est pas dans la liste affichée")).toBeNull();
+  });
+
+  it("dit qu'un document du lien n'est pas dans la liste", async () => {
+    simuler([doc(1)]);
+    rendrePage(<DocumentsPage />, "/documents?document=404");
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    expect(await tiroir.findByText("Ce document n'est pas dans la liste affichée")).toBeDefined();
+  });
+
+  it("met en avant l'envoi en signature d'un brouillon signable, et dit la différence avec « Marquer comme envoyé »", async () => {
+    simuler([
+      doc(1, {
+        origine: "genere",
+        signature: {
+          statut: null,
+          statut_libelle: null,
+          signataires: [],
+          motif_fin: null,
+          lien_pdf_signe: null,
+          actions: ["envoyer"],
+        },
+      }),
+    ]);
+    rendrePage(<DocumentsPage />, "/documents?document=1");
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    const envoyer = await tiroir.findByRole("button", { name: "Envoyer en signature" });
+    const marquer = tiroir.getByRole("button", { name: "Marquer comme envoyé" });
+    // R1 : une seule action principale, l'autre en contour.
+    expect(envoyer.className).toContain("bg-primary");
+    expect(marquer.className).not.toContain("bg-primary");
+    expect(tiroir.getByText(/sans signature électronique/)).toBeDefined();
+
+    fireEvent.click(envoyer);
+    expect(await screen.findByRole("alertdialog")).toBeDefined();
+  });
+
+  it("range le reste sous « Plus d'actions »", async () => {
+    simuler([doc(1, { supprimable: true, origine: "genere", transitions_possibles: ["envoye"] })]);
+    rendrePage(<DocumentsPage />, "/documents?document=1");
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    fireEvent.click(await tiroir.findByRole("button", { name: "Plus d'actions" }));
+    const menu = within(await screen.findByRole("menu"));
+    expect(entreesActives(menu)).toEqual(["Exporter en PDF", "Supprimer"]);
+  });
+
+  it("liste les avenants du document et ouvre l'un d'eux", async () => {
+    const origine = doc(40, { statut: "signe", nom_fichier: "0421_CE.pdf", transitions_possibles: [] });
+    const avenant = doc(41, {
+      nom_fichier: "0421_AV1.pdf",
+      document_parent_id: 40,
+      rang_avenant: 1,
+    });
+    simuler([origine, avenant]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents?document=40");
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    fireEvent.click(await tiroir.findByRole("button", { name: "0421_AV1.pdf" }));
+    await waitFor(() => expect(router.state.location.search).toBe("?document=41"));
+    expect(
+      await within(screen.getByRole("dialog")).findByRole("heading", { name: "0421_AV1.pdf" }),
+    ).toBeDefined();
+  });
+});
+
+describe("export en PDF (GEN-05)", () => {
+  it("n'est proposé qu'aux documents générés, et annonce le PDF produit", async () => {
+    const posts: string[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        (url, init) => {
+          if (init?.method === "POST") {
+            posts.push(url);
+            return reponseJson(doc(1, { origine: "genere", lien_pdf: "https://drive.google.com/open?id=pdf-1" }));
+          }
+          return liste([doc(1, { origine: "genere" }), doc(2)]);
+        },
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const menuImporte = await menuDe("document-2.pdf");
+    expect(menuImporte.queryByRole("menuitem", { name: "Exporter en PDF" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    fireEvent.click((await menuDe("document-1.pdf")).getByRole("menuitem", { name: "Exporter en PDF" }));
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatch(/\/api\/v1\/documents\/1\/pdf$/);
+    expect(await screen.findByText(/Le PDF de « document-1\.pdf » est exporté/)).toBeDefined();
+    expect(screen.getByRole("link", { name: "Ouvrir le PDF" }).getAttribute("href")).toBe(
+      "https://drive.google.com/open?id=pdf-1",
+    );
+  });
+
+  it("dit l'échec de l'export", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        (_url, init) =>
+          init?.method === "POST"
+            ? reponseErreur("external_service_unavailable", 502, { service: "drive" })
+            : liste([doc(1, { origine: "genere" })]),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    fireEvent.click((await menuDe("document-1.pdf")).getByRole("menuitem", { name: "Exporter en PDF" }));
+    expect(
+      await screen.findByText(/L'export en PDF de « document-1\.pdf » a échoué/),
+    ).toBeDefined();
+  });
+});
+
+describe("avenants (§5.3)", () => {
+  it("« Faire un … » mène à la génération de l'avenant, rattaché à son document", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        () =>
+          liste([
+            doc(40, {
+              statut: "signe",
+              transitions_possibles: [],
+              types_avenant_possibles: [
+                { id: 5, code: "AV", code_affiche: "CE AV", libelle: "Avenant à la convention d'étude" },
+              ],
+            }),
+          ]),
+      ],
+    ]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents");
+
+    fireEvent.click(
+      (await menuDe("document-40.pdf")).getByRole("menuitem", {
+        name: "Faire un avenant à la convention d'étude",
+      }),
+    );
+    await waitFor(() =>
+      expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(
+        "/etudes/7/documents/nouveau?avenant-de=40&type=5",
+      ),
+    );
   });
 });

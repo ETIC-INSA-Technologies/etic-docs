@@ -23,11 +23,14 @@ export function useCorrespondanceHubspot() {
 }
 
 /** Options du portail des listes de choix, lues sous les noms de propriété en vigueur. Une
- *  panne n'empêche pas la page : les valeurs se saisissent alors en texte. */
+ *  panne n'empêche pas la page : les valeurs se saisissent alors en texte. Gardées quelques
+ *  minutes, comme les propriétés du portail : il change rarement, et chaque lecture interroge
+ *  HubSpot ; un nom de liste enregistré les fait relire. */
 export function useOptionsCorrespondance() {
   return useQuery<OptionsCorrespondance, ErreurApi>({
     queryKey: cleOptions,
     queryFn: ({ signal }) => lireOptionsCorrespondance(signal),
+    staleTime: 5 * 60_000,
     retry: false,
   });
 }

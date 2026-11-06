@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_f
 
 from app.core import libelles
 from app.core.libelles import libelle
+from app.schemas.common import SORTIE_COMPLETE
+from app.schemas.corrections import CorrectionsContenuOut, CorrectionsIn
 from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.incoherence import LigneComparaison, NatureIncoherence
 
@@ -260,3 +262,26 @@ class IntervenantsConnus(BaseModel):
     #: `["hubspot"]` quand les noms n'ont pas pu être lus : la liste reste servie, par
     #: identifiant, plutôt que d'échouer en bloc.
     sources_indisponibles: list[str] = Field(default_factory=list)
+
+
+class ContenuCorrigeableOut(BaseModel):
+    """Ce que « Corriger le contenu » de la fiche d'étude pré-remplit (GEN-17) : les trois
+    listes en vigueur et les intervenants entre qui répartir les JEH ; `null` sans phase à
+    corriger (pas de JSON d'étude, aucune phase)."""
+
+    model_config = SORTIE_COMPLETE
+
+    corrections: CorrectionsContenuOut | None = None
+
+
+class CorrectionContenuIn(CorrectionsIn):
+    """Corps de « Corriger le contenu » (GEN-17) : les listes corrigées — formes de la fenêtre
+    de génération — et la confirmation de l'avertissement."""
+
+    confirmation: bool = False
+
+
+class CorrectionContenuOut(ContenuCorrigeableOut):
+    """Les listes relues après la correction, et les incohérences qu'elle a créées (MET-17)."""
+
+    incoherences_creees: list[IncoherencePrevue] = Field(default_factory=list)

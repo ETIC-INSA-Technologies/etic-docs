@@ -18,7 +18,7 @@ import type {
   ParamsDocuments,
   StatutDocument,
 } from "../types/api";
-import { invaliderApresSynchro } from "./useEtudes";
+import { clesEtudes, invaliderApresSynchro } from "./useEtudes";
 import { useListePaginee } from "./useListePaginee";
 
 export const clesDocuments = {
@@ -158,7 +158,11 @@ export function useImporterDocument() {
   const queryClient = useQueryClient();
   return useMutation<Document, ErreurApi, FormData>({
     mutationFn: importerDocument,
-    onSuccess: () => invaliderDocuments(queryClient),
+    // Le premier document déposé crée le dossier Drive de l'étude.
+    onSuccess: (document) => {
+      invaliderDocuments(queryClient);
+      invaliderCles(queryClient, clesEtudes.dossierDrive(String(document.etude_id)));
+    },
     onSettled: (_document, _erreur, formulaire) => {
       const etudeId = formulaire.get("etude_id");
       if (typeof etudeId === "string") invaliderApresSynchro(queryClient, etudeId);

@@ -1601,3 +1601,81 @@ def test_gen17_un_read_ne_corrige_pas_le_contenu(
 
     assert reponse.status_code == 403, reponse.text
     assert evenements_audit(db, action=audit.ACTION_JSON_CORRECTION) == []
+
+
+# --- Depuis la fiche de l'étude, dans l'admin (ADM-06) -------------------------------------
+# Les mêmes listes et la même écriture que l'onglet « Contenu » de la carte, sous
+# `/etudes/{id}/contenu/correction`, réservées à `eticdocs.manage`.
+
+
+def _chemin_contenu_admin(etude_id: int) -> str:
+    return f"/api/v1/etudes/{etude_id}/contenu/correction"
+
+
+def test_adm06_la_fiche_sert_le_contenu_a_corriger_pre_rempli(client, entetes_manage, etude):
+    reponse = client.get(_chemin_contenu_admin(etude.id), headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    corrections = reponse.json()["corrections"]
+    assert corrections["phases"] == [PHASE_SERVIE]
+    assert [(liv["nom"], liv["phase"]) for liv in corrections["livrables"]] == [
+        ("Maquettes", 1),
+        ("Site", 1),
+    ]
+    assert corrections["intervenants"] == [INTERVENANT]
+
+
+def test_adm06_la_fiche_sans_json_n_a_rien_a_corriger(client, entetes_manage, make_etude):
+    nue = make_etude(numero="0421", hubspot_deal_id=DEAL)
+
+    reponse = client.get(_chemin_contenu_admin(nue.id), headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() == {"corrections": None}
+
+
+def test_adm06_un_livrable_se_rattache_depuis_la_fiche(client, entetes_manage, etude, db: Session):
+    """La correction de la carte, depuis l'admin : incohérence levée, listes relues, audit
+    d'origine « contenu »."""
+    _ecrire_json(
+        client, entetes_manage, etude, livrables=[LIVRABLES[0], {"nom": "Site", "phase": None}]
+    )
+    lues = client.get(_chemin_contenu_admin(etude.id), headers=entetes_manage).json()
+    maquettes, site = lues["corrections"]["livrables"]
+
+    reponse = client.post(
+        _chemin_contenu_admin(etude.id),
+        json={"confirmation": True, "livrables": [maquettes, {**site, "phase": 1}]},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["incoherences_creees"] == []
+    livrables = corps["corrections"]["livrables"]
+    assert [(liv["id"], liv["phase"]) for liv in livrables] == [
+        (maquettes["id"], 1),
+        (site["id"], 1),
+    ]
+    assert incoherences.ouvertes_pour_transaction(db, DEAL) == []
+    (entree,) = evenements_audit(db, action=audit.ACTION_JSON_CORRECTION)
+    assert entree.details["origine"] == "contenu"
+
+
+def test_adm06_la_fiche_refuse_une_correction_non_confirmee_ou_hors_manage(
+    client, entetes_manage, entetes_write, etude, db: Session
+):
+    corps = {"livrables": [{"nom": "Site", "phase": 1}]}
+    sans_confirmation = client.post(
+        _chemin_contenu_admin(etude.id), json=corps, headers=entetes_manage
+    )
+    sans_droit = client.post(
+        _chemin_contenu_admin(etude.id),
+        json={**corps, "confirmation": True},
+        headers=entetes_write,
+    )
+
+    assert sans_confirmation.status_code == 422, sans_confirmation.text
+    assert erreur(sans_confirmation)["details"]["errors"][0]["loc"][-1] == "confirmation"
+    assert sans_droit.status_code == 403, sans_droit.text
+    assert evenements_audit(db, action=audit.ACTION_JSON_CORRECTION) == []

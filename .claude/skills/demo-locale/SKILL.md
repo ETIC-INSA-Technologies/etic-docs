@@ -14,8 +14,9 @@ ETIC Members `:8013` (`scripts/faux_etic_members.py`) qui accepte aussitôt le m
 ## Procédure
 
 1. `scripts/demo-locale.sh start` (depuis la racine du dépôt ou du worktree) : réinitialise la
-   base (7 études fictives 2519–2604 dont une CC et deux BC, 16 documents, 3 incohérences,
-   balises, audit), lance les trois serveurs, attend qu'ils répondent, affiche l'URL.
+   base (7 études fictives 2519–2604 dont une CC et deux BC, 15 documents, 3 incohérences,
+   balises, audit), lance les trois serveurs, attend qu'ils répondent, dit quelle bibliothèque
+   est servie, affiche l'URL et le bouton à cliquer (« Se connecter avec ETIC Members »).
    Idempotent : relancé, il garde ce qui tourne (et la base de l'API déjà active).
 2. Vérification rapide sans navigateur (cookie dans un fichier, redirections suivies) :
    `curl -s -c /tmp/j -b /tmp/j -L -o /dev/null -w '%{url_effective}\n'
@@ -23,7 +24,8 @@ ETIC Members `:8013` (`scripts/faux_etic_members.py`) qui accepte aussitôt le m
    `curl -s -b /tmp/j http://127.0.0.1:5183/api/v1/auth/me` → le membre de démo.
 3. Captures par le sous-agent `navigateur` (outil Agent, `subagent_type: "navigateur"` ; la
    session n'a pas de MCP Playwright). Lui donner les URL `http://127.0.0.1:5183/<page>` —
-   `etudes`, `etudes/1`, `documents`, `incoherences`, `types-document`, `parametres`, `audit` —,
+   `etudes`, `etudes/1`, `documents`, `incoherences`, `types-document`, `balises`,
+   `parametres`, `audit`, `erreurs` —,
    et lui dire de cliquer d'abord « Se connecter avec ETIC Members » sur l'écran de connexion
    (le faux serveur répond sans écran), ce qu'il faut regarder, et le texte qui signale la fin
    du chargement (par ex. « éléments » pour une liste : la première seconde n'affiche que des
@@ -35,6 +37,19 @@ ETIC Members `:8013` (`scripts/faux_etic_members.py`) qui accepte aussitôt le m
 `scripts/demo-locale.sh status` donne l'état des ports et la racine qui a lancé la démo.
 Journaux, PID et base : `${TMPDIR:-/tmp}/etic-docs-demo/` (`api.log`, `members.log`,
 `vite.log`, `demo.db`).
+
+## Contre les sources locales d'etic-packages
+
+Vite sert par défaut les **sources** du checkout d'etic-packages (`@etic-insa/ui` et
+`@etic-insa/auth` ; mécanisme dans `frontend/vite.config.ts`) : une modification de la
+bibliothèque se voit aussitôt, sans publication. Checkout cherché dans `ETIC_UI_SOURCES` (chemin
+de `packages/ui/src`, comme pour ETIC Members), sinon `../etic-packages` à côté du dépôt (aussi
+depuis un worktree). Il faut ses `node_modules` (`npm install` à sa racine) : sans eux, Vite
+sert les paquets installés. `start` affiche la source retenue (« Bibliothèque : sources locales
+… (branche commit) » ou « paquets npm installés (raison) »). `ETIC_UI_SOURCES=npm` force les
+paquets ; changer de source impose `stop` puis `start`. `ETIC_AUTH_PYTHON=local` fait lire
+`etic_auth` à l'API dans `packages/auth/python` (`PYTHONPATH`, rien d'installé dans le venv).
+Build, tests et CI : toujours les paquets installés.
 
 ## Autres membres
 

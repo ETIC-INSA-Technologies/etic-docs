@@ -1,15 +1,14 @@
 import { useState } from "react";
+import { ErrorBanner, TooltipButton } from "@etic-insa/ui";
 import { useCompleterPhasage } from "../../hooks/usePhasage";
 import { MOTIF_SAISIE_EN_COURS, useSaisieSignalee } from "../../hooks/useSaisies";
-import { Button } from "../Button";
-import { ErrorState } from "../ErrorState";
 import { ChampContexte } from "./ChampContexte";
 
 /**
- * PHA-05 — le contexte de l'étude, en langage naturel, avec lequel l'analyse est relancée : le
- * fournisseur d'IA part de la fiche actuelle, corrections comprises, et la modifie à sa
- * lumière. Sert l'attente (ce que le document ne dit pas) comme l'aperçu d'une analyse prête
- * (ce qu'il faut y changer).
+ * PHA-05 — compléter le contexte de l'étude, en langage naturel, et relancer l'analyse avec
+ * lui : le fournisseur d'IA part de la fiche actuelle, corrections comprises, et la modifie à
+ * sa lumière. Sert l'attente (ce que le document ne dit pas) comme le résultat d'une analyse
+ * prête (ce qu'il faut y changer) : le même geste, sous le même nom.
  *
  * Un seul contexte, commun à tous : le champ est pré-rempli avec celui de l'étude, repart de
  * lui quand il change, et ce qui est envoyé le remplace. Une modification pas encore envoyée
@@ -27,7 +26,7 @@ export function FormulaireContexte({
   contexteEtude: string | null;
   principale: boolean;
   exemple: string;
-  /** Une correction ouverte : la relance remplacerait l'aperçu et la perdrait sans un mot. */
+  /** Une correction ouverte : la relance remplacerait le résultat et la perdrait sans un mot. */
   retenu?: boolean;
 }) {
   const complement = useCompleterPhasage(etudeId);
@@ -44,7 +43,7 @@ export function FormulaireContexte({
   useSaisieSignalee("contexte", contexte !== enregistre.trim());
 
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-3">
       <ChampContexte
         libelle="Contexte de l'étude"
         valeur={texte}
@@ -52,19 +51,24 @@ export function FormulaireContexte({
         exemple={exemple}
         desactive={complement.isPending}
       />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variante={principale ? "primaire" : "secondaire"}
-          taille="sm"
+      <div>
+        <TooltipButton
+          variant={principale ? "default" : "outline"}
           disabled={contexte === "" || retenu}
-          occupe={complement.isPending}
+          verrou={
+            retenu
+              ? MOTIF_SAISIE_EN_COURS
+              : contexte === ""
+                ? "Saisissez d'abord le contexte."
+                : undefined
+          }
+          enCours={complement.isPending}
           onClick={() => complement.mutate(contexte)}
         >
-          Relancer avec ce contexte
-        </Button>
-        {retenu && <span className="text-xs text-muted">{MOTIF_SAISIE_EN_COURS}</span>}
+          Relancer l'analyse
+        </TooltipButton>
       </div>
-      {complement.error ? <ErrorState erreur={complement.error} compact /> : null}
+      {complement.error ? <ErrorBanner erreur={complement.error} /> : null}
     </div>
   );
 }

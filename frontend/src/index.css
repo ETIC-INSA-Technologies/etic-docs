@@ -1,62 +1,39 @@
+/*
+ * Feuille unique de l'interface : Tailwind et @etic-insa/ui (thème complet clair et sombre,
+ * neutres de la suite, `color-scheme`, polices Geist, base). Les pages s'écrivent avec les
+ * composants de la bibliothèque et des utilitaires Tailwind ; ce fichier ne porte que ce qui
+ * est propre à ETIC Docs : sa couleur d'accent et l'aspect de la page de dépôt. Un défaut de
+ * la bibliothèque se corrige dans etic-packages, pas ici.
+ */
 @import "tailwindcss";
+@import "@etic-insa/ui/styles.css";
 
-/* ---------------------------------------------------------------------------
- * Thème ETIC Docs — CHA-01 (CAHIER_DES_CHARGES.md §12) : thème CLAIR, moderne,
- * sobre. Aucune bibliothèque de composants : les composants maison de
- * `src/components/` s'appuient uniquement sur ces jetons.
- *
- * POINT UNIQUE DE DÉFINITION DE LA COULEUR D'ACCENT : la ligne `--color-accent`
- * ci-dessous est la SEULE occurrence de l'orange HubSpot dans tout le dépôt
- * front. C'est un critère d'acceptation (CHA-01, ARCHITECTURE.md §8) : toute
- * nuance dérivée (survol, fond doux) s'obtient par un utilitaire Tailwind
- * (`brightness`, `/10`…) ou par `color-mix()` sur `--color-accent`, JAMAIS par
- * une seconde valeur hexadécimale.
- *
- * CONTRASTE (WCAG AA : 4,5:1 pour du texte) — l'orange est trop clair pour
- * porter du texte blanc (2,6:1) ou pour servir lui-même de couleur de texte sur
- * fond clair (2,6:1 sur blanc, 2,3:1 sur `accent/10`) :
- *   • sur un fond `bg-accent`, le texte est `text-ink` (6,9:1 ; 6,3:1 au survol
- *     `brightness-95`, 5,7:1 à l'appui `brightness-90`) ;
- *   • un texte couleur d'accent utilise `text-accent-fort`, l'accent mêlé à
- *     35 % de noir (6,5:1 sur `accent/10`, 7,1:1 sur blanc ; au moins 4,7:1
- *     avec le repli sRGB que le build émet pour les navigateurs sans
- *     `color-mix()`).
- * `accent` reste réservé aux aplats, bordures et pastilles décoratives.
- * ------------------------------------------------------------------------- */
-@theme {
-  --color-accent: #ff7a59;
-  --color-accent-fort: color-mix(in oklab, var(--color-accent) 65%, black);
+/* Classes employées par les composants de la bibliothèque installée. En développement, quand
+   les sources d'etic-packages sont à côté, vite.config.ts ajoute aussi leur @source. */
+@source "../node_modules/@etic-insa/ui/dist";
 
-  /* Neutres du thème clair */
-  --color-canvas: #f6f7f9;
-  --color-surface: #ffffff;
-  --color-line: #e3e6eb;
-  --color-ink: #101828;
-  --color-muted: #667085;
-
-  /* États — sobres, jamais criards */
-  --color-danger: #b42318;
-  --color-warn: #b54708;
-  --color-ok: #067647;
-  --color-info: #175cd3;
-
-  --font-sans:
-    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+/* Accent d'ETIC Docs, l'orange HubSpot, en un point unique : le contrat à quatre variables de
+   la bibliothèque (README d'@etic-insa/ui), clair puis sombre. L'orange est trop clair pour
+   du texte blanc ou pour servir de texte : texte foncé dessus, et un orange plus sombre (en
+   clair) ou plus pâle (en sombre) pour l'accent employé comme texte. En sombre, l'orange
+   lui-même sert d'anneau de focus. Les quatre variables sont redéclarées en sombre : la
+   bibliothèque y pose ses propres valeurs. L'orange n'est écrit qu'une fois. */
+:root {
+  --orange-hubspot: #ff7a59;
+  --primary: var(--orange-hubspot);
+  --primary-foreground: #1a1d23;
+  --primary-text: #c2410c;
+  --ring: #c2410c;
+}
+.dark {
+  --primary: var(--orange-hubspot);
+  --primary-foreground: #1a1d23;
+  --primary-text: #ff9b80;
+  --ring: var(--orange-hubspot);
 }
 
 @layer base {
-  html {
-    -webkit-text-size-adjust: 100%;
-  }
-
-  body {
-    @apply bg-canvas text-ink font-sans antialiased;
-    margin: 0;
-  }
-
-  /* Page de dépôt du phasage, affichée dans une fenêtre HubSpot (`RacineDepot`) : fond blanc
+  /* Page de dépôt du phasage, affichée dans une fenêtre HubSpot (`RacineDepot`) : fond uni
    * comme celui de la fenêtre, et tout l'écran (texte, contrôles, marges, tous en rem) agrandi
    * à l'échelle de l'interface HubSpot qui l'entoure. */
   html.page-depot {
@@ -64,17 +41,6 @@
   }
 
   html.page-depot body {
-    @apply bg-surface;
-  }
-
-  /* Anneau de focus visible et homogène : accessibilité au clavier. Variante
-   * foncée : l'orange n'atteint que 2,6:1 sur blanc, sous les 3:1 exigés pour
-   * un indicateur non textuel. */
-  :focus-visible {
-    @apply outline-accent-fort outline-2 outline-offset-2;
-  }
-
-  a {
-    @apply text-info underline-offset-2 hover:underline;
+    @apply bg-background;
   }
 }

@@ -1,199 +1,220 @@
-import { useState } from "react";
-import { Badge } from "../components/Badge";
-import { Button } from "../components/Button";
-import { Card, CardBody, CardHeader } from "../components/Card";
-import { ErrorState } from "../components/ErrorState";
-import { EtatRequete } from "../components/EtatRequete";
-import { Field, Textarea, idErreur } from "../components/Field";
-import { ModaleConfirmation } from "../components/ModaleConfirmation";
-import { PageHeader } from "../components/PageHeader";
-import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
+import { useId, useState } from "react";
+import {
+  Button,
+  ConfirmDialog,
+  ErrorBanner,
+  FieldError,
+  QueryBoundary,
+  SaveBar,
+  SectionCard,
+  SkeletonCard,
+  StatusBadge,
+  Textarea,
+  UnsavedChangesDialog,
+} from "@etic-insa/ui";
+import { useEnregistrementParCle } from "../hooks/useEnregistrementParCle";
+import { useGardeNavigation } from "../hooks/useGardeNavigation";
 import {
   useEnregistrerPromptIa,
   usePromptsIa,
   useReinitialiserPromptIa,
 } from "../hooks/usePromptsIa";
-import { refusChamp } from "../lib/erreurs";
+import { refusChamp, saisieRefusee } from "../lib/erreurs";
 import type { PromptIA } from "../types/api";
 
-/** Hauteur de la zone de saisie : le texte entier, dans des bornes raisonnables. */
-function lignes(texte: string): number {
-  return Math.min(30, Math.max(4, texte.split("\n").length + 1));
-}
+const TEXTE_VIDE = "Le texte ne peut pas être vide.";
 
 /**
- * Textes envoyés à l'IA, regroupés par analyse. Chacun vaut son texte par défaut
- * tant qu'il n'est pas modifié, et se rétablit individuellement. Une modification
- * vaut pour la prochaine analyse lancée.
+ * Textes envoyés à l'IA, une section par analyse. Chacun vaut son texte par défaut tant qu'il
+ * n'est pas modifié, et se rétablit seul. Comme les autres onglets des paramètres, la page est
+ * un seul formulaire : « Enregistrer » écrit chaque texte modifié, l'un après l'autre, et un
+ * refus s'affiche sous son champ. Une modification vaut pour la prochaine analyse lancée.
  */
 export function PromptsIaPage() {
   const prompts = usePromptsIa();
-
   return (
-    <>
-      <PageHeader
-        titre="Prompts IA"
-        description="Textes envoyés à l'IA par chaque analyse. Une modification vaut pour la prochaine analyse lancée."
-      />
-      <EtatRequete
-        chargement={prompts.isPending}
-        erreur={prompts.error}
-        onReessayer={() => void prompts.refetch()}
-        lignesSquelette={8}
-      >
-        {prompts.data && <Liste prompts={prompts.data} />}
-      </EtatRequete>
-    </>
-  );
-}
-
-function Liste({ prompts }: { prompts: PromptIA[] }) {
-  const [saisies, setSaisies] = useState<Record<string, string>>({});
-  const groupes = [...new Set(prompts.map((prompt) => prompt.groupe))];
-  const modifie = prompts.some(
-    (prompt) => saisies[prompt.cle] !== undefined && saisies[prompt.cle] !== prompt.valeur,
-  );
-
-  useBlocageNavigation(
-    modifie,
-    "Un prompt a été modifié et n'est pas enregistré. Quitter cette page perdra la saisie.",
-  );
-
-  function oublier(cle: string) {
-    setSaisies((avant) => Object.fromEntries(Object.entries(avant).filter(([c]) => c !== cle)));
-  }
-
-  return (
-    <div className="grid gap-6">
-      {groupes.map((groupe) => (
-        <section key={groupe} className="grid gap-4">
-          <h2 className="text-base font-semibold text-ink">{groupe}</h2>
-          {prompts
-            .filter((prompt) => prompt.groupe === groupe)
-            .map((prompt) => (
-              <CartePrompt
-                key={prompt.cle}
-                prompt={prompt}
-                saisie={saisies[prompt.cle] ?? prompt.valeur}
-                onSaisie={(texte) => setSaisies((avant) => ({ ...avant, [prompt.cle]: texte }))}
-                onOublier={() => oublier(prompt.cle)}
-              />
-            ))}
-        </section>
-      ))}
+    <div className="flex flex-col gap-6">
+      <QueryBoundary requete={prompts} squelette={<SkeletonCard />} vide="Aucun prompt réglable">
+        {(liste) => <Formulaire prompts={liste} />}
+      </QueryBoundary>
     </div>
   );
 }
 
-function CartePrompt({
-  prompt,
-  saisie,
-  onSaisie,
-  onOublier,
-}: {
-  prompt: PromptIA;
-  saisie: string;
-  onSaisie: (texte: string) => void;
-  onOublier: () => void;
-}) {
+function Formulaire({ prompts }: { prompts: PromptIA[] }) {
   const enregistrement = useEnregistrerPromptIa();
   const reinitialisation = useReinitialiserPromptIa();
-  const [confirmation, setConfirmation] = useState(false);
+  const [saisies, setSaisies] = useState<Record<string, string>>({});
+  const { refus, panne, enCours, enregistre, enregistrer: envoyer, ...suivi } =
+    useEnregistrementParCle<string>();
+  const [aRetablir, setARetablir] = useState<PromptIA | null>(null);
 
-  const change = saisie !== prompt.valeur;
-  const vide = saisie.trim() === "";
-  // Une saisie modifiée depuis l'envoi n'est plus celle que le serveur a refusée.
-  const refusee = enregistrement.variables?.texte === saisie;
-  const erreurChamp = refusee ? refusChamp(enregistrement.error, "texte") : null;
-  const erreur = vide ? "Le texte ne peut pas être vide." : (erreurChamp ?? undefined);
-  const erreurGenerale = refusee && enregistrement.error && !erreurChamp;
+  const groupes = [...new Set(prompts.map((prompt) => prompt.groupe))];
+  const saisie = (prompt: PromptIA) => saisies[prompt.cle] ?? prompt.valeur;
+  const modifies = prompts.filter((prompt) => saisie(prompt) !== prompt.valeur);
+  const videDe = (prompt: PromptIA) => saisie(prompt) !== prompt.valeur && saisie(prompt).trim() === "";
+  const vide = modifies.some(videDe);
+  const modifie = modifies.length > 0;
+  const blocage = useGardeNavigation(modifie);
 
-  function enregistrer() {
-    enregistrement.mutate({ cle: prompt.cle, texte: saisie }, { onSuccess: onOublier });
+  const sansSaisie = (cle: string) => setSaisies(({ [cle]: _oublie, ...reste }) => reste);
+
+  function oublier(cle: string) {
+    sansSaisie(cle);
+    suivi.oublierRefus(cle);
   }
 
-  function reinitialiser() {
-    reinitialisation.mutate(prompt.cle, {
-      onSuccess: () => {
-        onOublier();
-        setConfirmation(false);
+  function changer(cle: string, texte: string) {
+    suivi.saisieChangee(cle);
+    setSaisies((avant) => ({ ...avant, [cle]: texte }));
+  }
+
+  async function enregistrer() {
+    if (!modifie || vide || enCours) return;
+    await envoyer(
+      modifies,
+      async (prompt) => {
+        await enregistrement.mutateAsync({ cle: prompt.cle, texte: saisie(prompt) });
+        sansSaisie(prompt.cle);
       },
-    });
+      (erreur) => {
+        const motif = refusChamp(erreur, "texte");
+        return motif !== null && saisieRefusee(erreur) ? motif : null;
+      },
+    );
   }
 
   return (
-    <Card>
-      <CardHeader
-        titre={
-          <span className="flex flex-wrap items-center gap-2">
-            {prompt.libelle}
-            {prompt.modifie && <Badge ton="warn">Modifié</Badge>}
-          </span>
-        }
-        description={prompt.description}
+    <>
+      <form
+        className="flex flex-col gap-6"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void enregistrer();
+        }}
+      >
+        <fieldset disabled={enCours} className="contents">
+          {groupes.map((groupe) => (
+            <SectionCard key={groupe} titre={groupe}>
+              <div className="flex flex-col gap-8">
+                {prompts
+                  .filter((prompt) => prompt.groupe === groupe)
+                  .map((prompt) => (
+                    <ChampPrompt
+                      key={prompt.cle}
+                      prompt={prompt}
+                      saisie={saisie(prompt)}
+                      erreur={videDe(prompt) ? TEXTE_VIDE : (refus[prompt.cle] ?? null)}
+                      onSaisie={(suivant) => changer(prompt.cle, suivant)}
+                      onRetablir={() => setARetablir(prompt)}
+                    />
+                  ))}
+              </div>
+            </SectionCard>
+          ))}
+        </fieldset>
+        <ErrorBanner erreur={panne} />
+        <SaveBar
+          collante
+          masqueeAuRepos
+          modifie={modifie}
+          enCours={enCours}
+          desactive={!modifie || vide}
+          enregistre={enregistre && !modifie}
+          onAnnuler={
+            modifie
+              ? () => {
+                  setSaisies({});
+                  suivi.oublierTout();
+                }
+              : undefined
+          }
+        />
+      </form>
+
+      <ConfirmDialog
+        ouvert={aRetablir !== null}
+        onOuvertChange={(ouvert) => {
+          if (!ouvert) setARetablir(null);
+        }}
+        titre="Rétablir le texte par défaut"
+        description={`Le texte modifié de « ${aRetablir?.libelle ?? ""} » sera remplacé par le texte par défaut.`}
+        libelleConfirmer="Rétablir"
+        destructif
+        onConfirmer={async () => {
+          if (!aRetablir) return;
+          await reinitialisation.mutateAsync(aRetablir.cle);
+          oublier(aRetablir.cle);
+        }}
+      >
+        {aRetablir && saisie(aRetablir) !== aRetablir.valeur && (
+          <p className="text-sm text-muted-foreground">La saisie non enregistrée sera aussi perdue.</p>
+        )}
+      </ConfirmDialog>
+
+      <UnsavedChangesDialog
+        blocage={blocage}
+        description="Un prompt a été modifié et n'est pas enregistré. Si vous quittez la page, la saisie sera perdue."
       />
-      <CardBody className="grid gap-3">
-        <Field libelle="Texte" erreur={erreur}>
-          {(id) => (
-            <Textarea
-              id={id}
-              value={saisie}
-              rows={lignes(saisie)}
-              spellCheck={false}
-              // Figé pendant l'envoi : sa réussite efface la saisie, une frappe y serait perdue.
-              readOnly={enregistrement.isPending}
-              className="text-xs leading-relaxed"
-              aria-invalid={erreur !== undefined || undefined}
-              aria-describedby={erreur ? idErreur(id) : undefined}
-              onChange={(e) => onSaisie(e.target.value)}
-            />
-          )}
-        </Field>
-        {erreurGenerale && <ErrorState erreur={enregistrement.error} compact />}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button
-            variante="secondaire"
-            disabled={!prompt.modifie || reinitialisation.isPending}
-            onClick={() => setConfirmation(true)}
-          >
+    </>
+  );
+}
+
+/**
+ * Un prompt : son nom, qui est le libellé du champ, sa description, puis son texte. « Rétablir
+ * le défaut » n'apparaît que pour un texte modifié, en haut à droite.
+ */
+function ChampPrompt({
+  prompt,
+  saisie,
+  erreur,
+  onSaisie,
+  onRetablir,
+}: {
+  prompt: PromptIA;
+  saisie: string;
+  erreur: string | null;
+  onSaisie: (texte: string) => void;
+  onRetablir: () => void;
+}) {
+  const id = useId();
+  const idDescription = `${id}-description`;
+  const idErreur = `${id}-erreur`;
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h3 className="flex flex-wrap items-center gap-2 font-medium">
+            <label htmlFor={id}>{prompt.libelle}</label>
+            {prompt.modifie && <StatusBadge ton="info">Modifié</StatusBadge>}
+          </h3>
+          <p id={idDescription} className="text-sm text-muted-foreground">
+            {prompt.description}
+          </p>
+        </div>
+        {prompt.modifie && (
+          <Button type="button" variant="outline" size="sm" onClick={onRetablir}>
             Rétablir le défaut
           </Button>
-          <Button
-            variante="secondaire"
-            disabled={!change || enregistrement.isPending}
-            onClick={onOublier}
-          >
-            Annuler
-          </Button>
-          <Button
-            variante="primaire"
-            disabled={!change || vide}
-            occupe={enregistrement.isPending}
-            onClick={enregistrer}
-          >
-            Enregistrer
-          </Button>
-        </div>
-      </CardBody>
-      {confirmation && (
-        <ModaleConfirmation
-          titre="Rétablir le texte par défaut"
-          message={`Le texte modifié de « ${prompt.libelle} » sera remplacé par le texte par défaut.`}
-          details={
-            change ? (
-              <p className="text-sm text-muted">La saisie non enregistrée sera aussi perdue.</p>
-            ) : undefined
-          }
-          libelleConfirmer="Rétablir"
-          occupe={reinitialisation.isPending}
-          erreur={reinitialisation.error}
-          onConfirmer={reinitialiser}
-          onAnnuler={() => {
-            reinitialisation.reset();
-            setConfirmation(false);
-          }}
-        />
+        )}
+      </div>
+      <Textarea
+        id={id}
+        value={saisie}
+        spellCheck={false}
+        aria-describedby={erreur ? `${idDescription} ${idErreur}` : idDescription}
+        aria-invalid={erreur ? true : undefined}
+        // La zone suit son texte (`field-sizing`), dans des bornes raisonnables.
+        className="max-h-[36rem] min-h-24 font-mono text-xs leading-relaxed"
+        onChange={(e) => onSaisie(e.target.value)}
+      />
+      {/* Sans `role="alert"`, comme `FormField` : l'erreur est dans la description du champ. */}
+      {erreur && (
+        <FieldError id={idErreur} role={undefined}>
+          {erreur}
+        </FieldError>
       )}
-    </Card>
+    </section>
   );
 }

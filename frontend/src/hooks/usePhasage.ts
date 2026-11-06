@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ErreurApi } from "@etic-insa/auth";
 import {
   abandonnerPhasage,
@@ -74,8 +74,8 @@ export function intervalleInterrogation(
  *   • l'interrogation est un `refetch` en arrière-plan — l'écran garde l'état
  *     précédent affiché et ne clignote pas (`isPending`, jamais `isFetching`).
  */
-export function useEtatPhasage(etudeId: string) {
-  return useQuery<EtatPhasage, ErreurApi>({
+export function optionsEtatPhasage(etudeId: string) {
+  return queryOptions<EtatPhasage, ErreurApi>({
     queryKey: clesPhasage.etat(etudeId),
     queryFn: ({ signal }) => getEtatPhasage(etudeId, signal),
     enabled: etudeId !== "",
@@ -84,6 +84,10 @@ export function useEtatPhasage(etudeId: string) {
     staleTime: 0,
     refetchInterval: (requete) => intervalleInterrogation(requete.state.data?.analyse),
   });
+}
+
+export function useEtatPhasage(etudeId: string) {
+  return useQuery(optionsEtatPhasage(etudeId));
 }
 
 /**

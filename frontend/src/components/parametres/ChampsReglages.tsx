@@ -1,0 +1,327 @@
+import { useId, type ReactNode } from "react";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  FormField,
+  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+  StatusBadge,
+  Switch,
+} from "@etic-insa/ui";
+import { useModelesIa } from "../../hooks/useParametres";
+import {
+  EFFORTS_IA,
+  LONGUEUR_MAX_CLE_API,
+  adressePresidentDepuisValeur,
+  apercuSecret,
+  secretARessaisir,
+} from "../../lib/parametres";
+import type { Parametre } from "../../types/api";
+import { ChampChoix } from "../ChampChoix";
+import {
+  effortEnregistre,
+  valeurInexploitable,
+  nombreParDefaut,
+  texteEnregistre,
+  type ReglageNombre,
+  type SaisieAdresse,
+} from "./reglages";
+
+/** L'erreur d'un champ : la saisie d'abord (tant qu'elle est fautive, rien n'est parti), puis
+ *  le refus du serveur, en lignes. */
+export type ErreurReglage = string | string[] | null;
+
+/** Un réglage chiffré, avec son unité dans le champ. */
+export function ChampNombre({
+  reglage,
+  texte,
+  parametre,
+  erreur,
+  onChange,
+}: {
+  reglage: ReglageNombre;
+  texte: string;
+  parametre: Parametre | undefined;
+  erreur: ErreurReglage;
+  onChange: (texte: string) => void;
+}) {
+  // Une valeur enregistrée inexploitable laisse le champ vide : le dire, plutôt que de faire
+  // croire à un réglage absent. Le serveur refuse cette écriture ; il n'en subsiste qu'une
+  // posée hors de l'API, qu'il ignore. Sans réglage, le champ montre le repli du serveur.
+  const inexploitable =
+    parametre !== undefined && valeurInexploitable(reglage, parametre.valeur);
+  const description = inexploitable
+    ? reglage.indiceInexploitable
+    : nombreParDefaut(reglage, texte, parametre)
+      ? "Valeur par défaut."
+      : undefined;
+  return (
+    <FormField libelle={reglage.libelle} description={description} erreur={erreur}>
+      <InputGroup>
+        <InputGroupInput
+          value={texte}
+          inputMode={reglage.inputMode}
+          autoComplete="off"
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <InputGroupAddon align="inline-end">
+          <InputGroupText>{reglage.unite}</InputGroupText>
+        </InputGroupAddon>
+      </InputGroup>
+    </FormField>
+  );
+}
+
+/** Canal Slack des alertes : son identifiant, vide pour couper les alertes. */
+export function ChampCanal({
+  texte,
+  erreur,
+  onChange,
+}: {
+  texte: string;
+  erreur: ErreurReglage;
+  onChange: (texte: string) => void;
+}) {
+  return (
+    <FormField
+      libelle="Canal des alertes"
+      description="Identifiant du canal (C0123ABCD…), dans ses détails sur Slack. Vide&nbsp;: aucune alerte."
+      erreur={erreur}
+    >
+      <Input
+        value={texte}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </FormField>
+  );
+}
+
+/**
+ * Clé API du fournisseur d'IA — **écriture seule** (NFR-02). L'API n'en rend qu'un aperçu,
+ * affiché comme un état ; le champ part toujours vide et ce qu'on y écrit REMPLACE la clé
+ * enregistrée. Renvoyer l'aperçu effacerait la clé par sa propre représentation (le serveur
+ * refuse d'ailleurs cette écriture, 422).
+ */
+export function ChampCleApi({
+  texte,
+  parametre,
+  erreur,
+  onChange,
+}: {
+  texte: string;
+  parametre: Parametre | undefined;
+  erreur: ErreurReglage;
+  onChange: (texte: string) => void;
+}) {
+  const apercu = apercuSecret(parametre?.valeur);
+  const absente = parametre === undefined;
+  const aRessaisir = !absente && secretARessaisir(parametre.valeur);
+  return (
+    <FormField
+      libelle={absente ? "Clé API" : "Remplacer la clé API"}
+      description={
+        <span className="flex flex-wrap items-center gap-2">
+          {absente || aRessaisir ? (
+            <>
+              <StatusBadge ton="warning">
+                {absente ? "Aucune clé enregistrée" : "Clé à ressaisir"}
+              </StatusBadge>
+              Sans clé, l'analyse ne peut pas être lancée.
+            </>
+          ) : (
+            <>
+              <StatusBadge ton="success">Clé enregistrée</StatusBadge>
+              {apercu && <code className="font-mono">{apercu}</code>}
+            </>
+          )}
+        </span>
+      }
+      erreur={erreur}
+    >
+      <Input
+        // Écriture seule : le champ ne porte JAMAIS la valeur enregistrée, et le navigateur
+        // n'a rien à préremplir ici.
+        type="password"
+        value={texte}
+        maxLength={LONGUEUR_MAX_CLE_API}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="Coller la clé API Claude"
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </FormField>
+  );
+}
+
+/**
+ * Modèle de l'analyse : choisi dans la liste que le fournisseur rend pour la clé enregistrée.
+ * Sans cette liste — pas de clé, clé refusée, fournisseur injoignable —, l'identifiant se
+ * saisit à la main. Sans clé lisible, la liste n'est pas demandée : le fournisseur la refuserait.
+ */
+export function ChampModele({
+  texte,
+  parametre,
+  cleLisible,
+  erreur,
+  onChange,
+}: {
+  texte: string;
+  parametre: Parametre | undefined;
+  /** Une clé API est enregistrée, et le serveur sait la lire. */
+  cleLisible: boolean;
+  erreur: ErreurReglage;
+  onChange: (texte: string) => void;
+}) {
+  const modeles = useModelesIa(cleLisible);
+  const saisieLibre = !cleLisible || modeles.isError;
+  const enregistre = texteEnregistre(parametre);
+  // Saisi à la main, le champ vide le dit lui-même (« Modèle par défaut »).
+  const description =
+    parametre === undefined
+      ? saisieLibre
+        ? undefined
+        : "Aucun modèle enregistré\xa0: l'application utilise son modèle par défaut."
+      : typeof parametre.valeur !== "string"
+        ? "La valeur enregistrée n'est pas un modèle\xa0: l'application utilise son modèle par défaut."
+        : undefined;
+
+  // Le modèle enregistré reste affiché même quand le fournisseur ne le propose plus : l'écran
+  // dit ce qui est réglé. De même pour un identifiant saisi à la main avant que la liste
+  // n'arrive : la liste montre ce qu'« Enregistrer » enverrait.
+  const options = modeles.data ?? [];
+  const horsListe = [...new Set([enregistre, texte])].filter(
+    (valeur) => valeur !== "" && !options.some((modele) => modele.id === valeur),
+  );
+
+  if (saisieLibre) {
+    return (
+      <FormField libelle="Modèle" description={description} erreur={erreur}>
+        <Input
+          value={texte}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Modèle par défaut"
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </FormField>
+    );
+  }
+
+  const choix = [
+    ...horsListe.map((valeur) => ({
+      valeur,
+      libelle: modeles.isPending ? valeur : `${valeur} (indisponible)`,
+    })),
+    ...options.map((modele) => ({ valeur: modele.id, libelle: modele.nom })),
+  ];
+  return (
+    <ChampChoix
+      libelle="Modèle"
+      description={description}
+      erreur={erreur}
+      options={choix}
+      // Sans réglage, rien n'est présélectionné : rien ne part sans un choix.
+      valeur={texte || null}
+      placeholder="Choisir un modèle"
+      desactive={modeles.isPending}
+      onChange={onChange}
+    />
+  );
+}
+
+/** Effort de Claude : la profondeur de sa réflexion, donc la durée de l'analyse. */
+export function ChampEffort({
+  choix,
+  parametre,
+  erreur,
+  onChange,
+}: {
+  choix: string;
+  parametre: Parametre | undefined;
+  erreur: ErreurReglage;
+  onChange: (choix: string) => void;
+}) {
+  return (
+    <ChampChoix
+      libelle="Effort"
+      description={
+        effortEnregistre(parametre) === null
+          ? "Aucun effort valable enregistré\xa0: l'application utilise « Faible »."
+          : "Un effort plus élevé rend l'analyse plus lente, pas forcément plus juste."
+      }
+      erreur={erreur}
+      options={EFFORTS_IA}
+      valeur={choix}
+      onChange={onChange}
+    />
+  );
+}
+
+/**
+ * Adresse de signature du président : activée, sa demande de signature part à cette adresse,
+ * toujours la même, au lieu de celle d'ETIC Members ; il signe toujours sous son nom. Le champ
+ * n'apparaît qu'activé.
+ */
+export function ChampAdressePresident({
+  saisie,
+  parametre,
+  erreur,
+  onChange,
+}: {
+  saisie: SaisieAdresse;
+  parametre: Parametre | undefined;
+  erreur: ErreurReglage;
+  onChange: (saisie: SaisieAdresse) => void;
+}) {
+  const id = useId();
+  const inexploitable =
+    parametre !== undefined && adressePresidentDepuisValeur(parametre.valeur) === null;
+  const description: ReactNode = inexploitable
+    ? "La valeur enregistrée est inexploitable\xa0: les demandes partent à l'adresse d'ETIC Members."
+    : saisie.active
+      ? undefined
+      : "Les demandes du président partent à son adresse dans ETIC Members.";
+
+  return (
+    <div className="flex flex-col gap-4 sm:col-span-2">
+      <Field orientation="horizontal">
+        <Switch
+          id={id}
+          checked={saisie.active}
+          onCheckedChange={(active) => onChange({ ...saisie, active })}
+        />
+        <FieldContent>
+          <FieldLabel htmlFor={id}>Adresse de signature fixe pour le président</FieldLabel>
+          {description && <FieldDescription>{description}</FieldDescription>}
+        </FieldContent>
+      </Field>
+      {saisie.active && (
+        <FormField
+          libelle="Adresse de signature"
+          description="Les demandes du président partent à cette adresse."
+          erreur={erreur}
+        >
+          <Input
+            type="email"
+            value={saisie.texte}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => onChange({ ...saisie, texte: e.target.value })}
+          />
+        </FormField>
+      )}
+      {!saisie.active && erreur !== null && (
+        // Un refus du serveur sur l'adresse désactivée : il reste visible.
+        <FieldError errors={[erreur].flat().map((message) => ({ message }))} />
+      )}
+    </div>
+  );
+}

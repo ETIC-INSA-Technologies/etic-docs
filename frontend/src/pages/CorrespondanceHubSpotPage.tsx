@@ -1,13 +1,23 @@
 import { useState } from "react";
-import { ErreurApi } from "@etic-insa/auth";
-import { Button } from "../components/Button";
-import { Card, CardBody, CardHeader } from "../components/Card";
-import { ErrorState } from "../components/ErrorState";
-import { EtatRequete } from "../components/EtatRequete";
-import { Field, Input, Select, idErreur } from "../components/Field";
-import { IconeChevron } from "../components/Icones";
-import { PageHeader } from "../components/PageHeader";
-import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
+  Collapsible,
+  CollapsibleContent,
+  DisclosureTrigger,
+  ErrorBanner,
+  FormField,
+  Input,
+  QueryBoundary,
+  SaveBar,
+  SectionCard,
+  SkeletonCard,
+  UnsavedChangesDialog,
+} from "@etic-insa/ui";
+import { ChampChoix } from "../components/ChampChoix";
+import { useGardeNavigation } from "../hooks/useGardeNavigation";
 import {
   useCorrespondanceHubspot,
   useEnregistrerCorrespondance,
@@ -33,7 +43,7 @@ const CATEGORIES: { categorie: CategorieCorrespondance; titre: string }[] = [
 ];
 
 const AVERTISSEMENT_OPTIONS =
-  "Les options des listes de choix n'ont pas pu être lues sur le portail HubSpot : saisissez les valeurs telles qu'elles y figurent.";
+  "Les options des listes de choix n'ont pas pu être lues sur le portail HubSpot\xa0: saisissez les valeurs telles qu'elles y figurent.";
 
 /** Une option telle que HubSpot l'affiche, suivie de sa valeur quand elle diffère. */
 function libelleOption(option: OptionPortail): string {
@@ -45,11 +55,7 @@ const MOTIF_NOM_PROPRIETE = /^[a-z][a-z0-9_]{0,99}$/;
 const LONGUEUR_MAX_LIBELLE = 100;
 
 function estPropriete(categorie: CategorieCorrespondance): boolean {
-  return (
-    categorie === "propriete_transaction" ||
-    categorie === "propriete_contact" ||
-    categorie === "propriete_ligne"
-  );
+  return categorie.startsWith("propriete_");
 }
 
 /** Même refus de forme que le serveur, pour ne pas envoyer ce qu'il refuserait. */
@@ -76,31 +82,38 @@ function erreurLocale(entree: EntreeCorrespondance, saisie: string): string | nu
  */
 export function CorrespondanceHubSpotPage() {
   const correspondance = useCorrespondanceHubspot();
-
+  // Lues avec la correspondance, non un aller-retour après elle.
+  const options = useOptionsCorrespondance();
   return (
-    <>
-      <PageHeader
-        titre="Correspondance HubSpot"
-        description="Noms internes utilisés dans le portail HubSpot pour les propriétés, les types de contrat et les rôles des contacts."
-      />
-      <EtatRequete
-        chargement={correspondance.isPending}
-        erreur={correspondance.error}
-        onReessayer={() => void correspondance.refetch()}
-        lignesSquelette={10}
+    <div className="flex flex-col gap-6">
+      <QueryBoundary
+        requete={correspondance}
+        squelette={
+          <>
+            <SkeletonCard />
+            <SkeletonCard />
+          </>
+        }
       >
-        {correspondance.data && <Formulaire correspondance={correspondance.data} />}
-      </EtatRequete>
-    </>
+        {(donnees) => <Formulaire correspondance={donnees} options={options} />}
+      </QueryBoundary>
+    </div>
   );
 }
 
-function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot }) {
+function Formulaire({
+  correspondance,
+  options,
+}: {
+  correspondance: CorrespondanceHubSpot;
+  options: ReturnType<typeof useOptionsCorrespondance>;
+}) {
   const enregistrement = useEnregistrerCorrespondance();
   const verification = useVerifierCorrespondance();
-  const options = useOptionsCorrespondance();
   const [saisies, setSaisies] = useState<Record<string, string>>({});
   const [deroulees, setDeroulees] = useState<ReadonlySet<string>>(new Set());
+  // « Enregistré » jusqu'à la prochaine saisie.
+  const [enregistre, setEnregistre] = useState(false);
 
   const entrees = correspondance.entrees;
   const saisie = (entree: EntreeCorrespondance) => (saisies[entree.cle] ?? entree.valeur).trim();
@@ -115,10 +128,7 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
     }),
   );
 
-  useBlocageNavigation(
-    nombreModifiees > 0,
-    "La correspondance a été modifiée et n'est pas enregistrée. Quitter cette page perdra la saisie.",
-  );
+  const blocage = useGardeNavigation(nombreModifiees > 0);
 
   const erreurs = enregistrement.error;
   const erreursServeur = new Map(
@@ -126,8 +136,8 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
       .filter((champ) => champ.chemin.startsWith("body.valeurs.") && champ.msg !== null)
       .map((champ) => [champ.chemin.slice("body.valeurs.".length), champ.msg as string]),
   );
-  const erreurGenerale =
-    erreurs && !(erreurs instanceof ErreurApi && erreurs.status === 422 && erreursServeur.size > 0);
+  // Un refus placé sous ses champs n'a pas besoin de bandeau.
+  const erreurGenerale = erreursServeur.size === 0 ? erreurs : null;
 
   const enVigueur = Object.fromEntries(entrees.map((entree) => [entree.cle, entree.valeur]));
   // Un écart ne vaut que pour la valeur vérifiée : une valeur rechargée depuis (autre
@@ -139,9 +149,11 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
   );
 
   function enregistrer() {
+    if (nombreModifiees === 0 || erreursLocales.size > 0 || enregistrement.isPending) return;
     enregistrement.mutate(modifiees, {
       onSuccess: () => {
         setSaisies({});
+        setEnregistre(true);
         // Les valeurs vérifiées ne sont plus celles en vigueur.
         verification.reset();
       },
@@ -158,10 +170,11 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
     );
   }
 
-  function basculer(cle: string) {
+  function basculer(cle: string, ouvert: boolean) {
     setDeroulees((avant) => {
       const apres = new Set(avant);
-      if (!apres.delete(cle)) apres.add(cle);
+      if (ouvert) apres.add(cle);
+      else apres.delete(cle);
       return apres;
     });
   }
@@ -171,93 +184,84 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
    *  cours ne devienne pas une liste sous le curseur. */
   function champ(entree: EntreeCorrespondance, choix?: OptionPortail[], enAttente = false) {
     const valeur = saisies[entree.cle] ?? entree.valeur;
-    const erreur = erreurDe(entree);
-    const commun = {
-      value: valeur,
-      "aria-invalid": erreur !== undefined || undefined,
-      onChange: (e: { target: { value: string } }) =>
-        setSaisies((avant) => ({ ...avant, [entree.cle]: e.target.value })),
+    const changer = (nouvelle: string) => {
+      setEnregistre(false);
+      setSaisies((avant) => ({ ...avant, [entree.cle]: nouvelle }));
     };
+    const libelle = entree.libelle;
+    const erreur = erreurDe(entree);
+    const description =
+      saisie(entree) !== entree.defaut ? (
+        <>
+          Par défaut : <code className="font-mono">{entree.defaut}</code>
+        </>
+      ) : undefined;
+    if (!choix) {
+      return (
+        <FormField key={entree.cle} libelle={libelle} erreur={erreur} description={description}>
+          <Input
+            value={valeur}
+            placeholder={entree.defaut}
+            disabled={enAttente}
+            spellCheck={false}
+            autoComplete="off"
+            className={estPropriete(entree.categorie) ? "font-mono" : undefined}
+            onChange={(e) => changer(e.target.value)}
+          />
+        </FormField>
+      );
+    }
+    const options = [
+      ...(choix.some((option) => option.valeur === valeur)
+        ? []
+        : [{ valeur, libelle: `${valeur} (absente du portail)` }]),
+      ...choix.map((option) => ({ valeur: option.valeur, libelle: libelleOption(option) })),
+    ];
     return (
-      <Field
+      <ChampChoix
         key={entree.cle}
-        libelle={entree.libelle}
+        libelle={libelle}
         erreur={erreur}
-        indice={
-          saisie(entree) !== entree.defaut ? (
-            <>
-              Par défaut : <code className="font-mono">{entree.defaut}</code>
-            </>
-          ) : undefined
-        }
-      >
-        {(id) =>
-          choix ? (
-            <Select id={id} {...commun} aria-describedby={erreur ? idErreur(id) : undefined}>
-              {!choix.some((option) => option.valeur === valeur) && (
-                <option value={valeur}>{`${valeur} (absente du portail)`}</option>
-              )}
-              {choix.map((option) => (
-                <option key={option.valeur} value={option.valeur}>
-                  {libelleOption(option)}
-                </option>
-              ))}
-            </Select>
-          ) : (
-            <Input
-              id={id}
-              {...commun}
-              placeholder={entree.defaut}
-              disabled={enAttente}
-              spellCheck={false}
-              autoComplete="off"
-              className={estPropriete(entree.categorie) ? "font-mono" : ""}
-              aria-describedby={erreur ? idErreur(id) : undefined}
-            />
-          )
-        }
-      </Field>
+        description={description}
+        options={options}
+        valeur={valeur}
+        onChange={changer}
+      />
     );
   }
 
-  /** Une propriété liste de choix : son nom, et ses valeurs à dérouler — déroulées d'office
-   *  quand l'une est en erreur, pour que l'erreur se voie. Ses options ne valent que pour le
-   *  nom sous lequel le serveur les a lues : sous un autre nom, les valeurs se saisissent. */
+  /** Une propriété liste de choix : son nom, dans sa colonne comme tout autre champ, et ses
+   *  valeurs à dérouler — déroulées d'office quand l'une est en erreur, pour que l'erreur se
+   *  voie. Le repli s'ouvre sous la ligne, sur toute la largeur : la racine du repli s'efface
+   *  de la grille (`contents`), et la grille dense laisse le champ voisin remonter à côté du
+   *  nom. Ses options ne valent que pour le nom sous lequel le serveur les a lues : sous un
+   *  autre nom, les valeurs se saisissent. */
   function liste(propriete: EntreeCorrespondance, valeurs: EntreeCorrespondance[]) {
-    const deroulee =
-      deroulees.has(propriete.cle) || valeurs.some((entree) => erreurDe(entree) !== undefined);
+    const enErreur = valeurs.some((entree) => erreurDe(entree) !== undefined);
+    const deroulee = deroulees.has(propriete.cle) || enErreur;
     const modifiee = valeurs.some((entree) => saisie(entree) !== entree.valeur);
     const lues = options.data?.options?.[propriete.cle];
     const choix = lues?.propriete === saisie(propriete) ? lues.options : undefined;
     // Rien encore lu sous ce nom, mais une lecture en cours : elle peut en apporter.
     const enAttente = choix === undefined && options.isFetching;
-    const idValeurs = `${propriete.cle}-valeurs`;
     return (
-      <div key={propriete.cle} className="grid gap-3 sm:col-span-2">
-        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+      <Collapsible
+        key={propriete.cle}
+        className="contents"
+        open={deroulee}
+        onOpenChange={(ouvert) => basculer(propriete.cle, ouvert || enErreur)}
+      >
+        <div className="flex flex-col gap-2">
           {champ(propriete)}
-          <button
-            type="button"
-            aria-expanded={deroulee}
-            aria-controls={deroulee ? idValeurs : undefined}
-            onClick={() => basculer(propriete.cle)}
-            className="inline-flex h-9 w-fit items-center gap-1.5 text-sm text-muted hover:text-ink sm:mt-5"
-          >
-            <IconeChevron
-              taille={14}
-              className={`shrink-0 transition-transform ${deroulee ? "rotate-90" : ""}`}
-            />
-            {"Valeurs "}
-            <span className="sr-only">{`de ${propriete.libelle} `}</span>({valeurs.length})
-            {modifiee && " · modifiées"}
-          </button>
+          <DisclosureTrigger className="self-start">
+            Valeurs<span className="sr-only">{` de ${propriete.libelle}`}</span>
+            {modifiee && " · modifiées"} <Badge variant="secondary">{valeurs.length}</Badge>
+          </DisclosureTrigger>
         </div>
-        {deroulee && (
-          <div id={idValeurs} className="grid gap-4 border-l-2 border-line pl-4 sm:grid-cols-2">
-            {valeurs.map((entree) => champ(entree, choix, enAttente))}
-          </div>
-        )}
-      </div>
+        <CollapsibleContent className="grid gap-5 rounded-lg border bg-muted/40 p-4 sm:col-span-2 sm:grid-cols-2">
+          {valeurs.map((entree) => champ(entree, choix, enAttente))}
+        </CollapsibleContent>
+      </Collapsible>
     );
   }
 
@@ -265,61 +269,71 @@ function Formulaire({ correspondance }: { correspondance: CorrespondanceHubSpot 
     ? [AVERTISSEMENT_OPTIONS]
     : (options.data?.avertissements ?? []);
 
+  // Le geste vaut pour toute la page : dans l'en-tête de la première section, à droite du
+  // titre, plutôt que seul sur sa ligne.
+  const verifier = (
+    <Button
+      type="button"
+      variant="outline"
+      enCours={verification.isPending}
+      onClick={() => verification.mutate(enVigueur)}
+    >
+      Vérifier sur le portail
+    </Button>
+  );
+
   return (
-    <div className="grid gap-4">
-      <Avertissements avertissements={avertissementsOptions} />
-      {CATEGORIES.map(({ categorie, titre }) => (
-        <Card key={categorie}>
-          <CardHeader titre={titre} />
-          <CardBody className="grid gap-4 sm:grid-cols-2">
-            {entrees
-              .filter((entree) => entree.categorie === categorie && !entree.propriete)
-              .map((entree) => {
-                const valeurs = entrees.filter((autre) => autre.propriete === entree.cle);
-                return valeurs.length > 0 ? liste(entree, valeurs) : champ(entree);
-              })}
-          </CardBody>
-        </Card>
-      ))}
-
-      {erreurGenerale && <ErrorState erreur={erreurs} compact />}
-      <Avertissements avertissements={enregistrement.data?.avertissements ?? []} />
-
-      {verification.error && <ErrorState erreur={verification.error} compact />}
+    <>
+      <ErrorBanner erreur={verification.error} />
       {verification.data && (
         <ResultatVerification
           nombre={ecarts.size}
           avertissements={verification.data.avertissements}
         />
       )}
+      <Avertissements avertissements={avertissementsOptions} />
 
-      <div className="flex flex-wrap justify-between gap-2">
-        <Button
-          variante="secondaire"
-          occupe={verification.isPending}
-          onClick={() => verification.mutate(enVigueur)}
-        >
-          Vérifier sur le portail
-        </Button>
-        <div className="flex gap-2">
-          <Button
-            variante="secondaire"
-            disabled={Object.keys(saisies).length === 0 || enregistrement.isPending}
-            onClick={() => setSaisies({})}
-          >
-            Annuler
-          </Button>
-          <Button
-            variante="primaire"
-            disabled={nombreModifiees === 0 || erreursLocales.size > 0}
-            occupe={enregistrement.isPending}
-            onClick={enregistrer}
-          >
-            Enregistrer
-          </Button>
-        </div>
-      </div>
-    </div>
+      <form
+        className="flex flex-col gap-6"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          enregistrer();
+        }}
+      >
+        <fieldset disabled={enregistrement.isPending} className="contents">
+          {CATEGORIES.map(({ categorie, titre }, rang) => (
+            <SectionCard key={categorie} titre={titre} actions={rang === 0 ? verifier : undefined}>
+              <div className="grid grid-flow-row-dense gap-5 sm:grid-cols-2">
+                {entrees
+                  .filter((entree) => entree.categorie === categorie && !entree.propriete)
+                  .map((entree) => {
+                    const valeurs = entrees.filter((autre) => autre.propriete === entree.cle);
+                    return valeurs.length > 0 ? liste(entree, valeurs) : champ(entree);
+                  })}
+              </div>
+            </SectionCard>
+          ))}
+        </fieldset>
+
+        <ErrorBanner erreur={erreurGenerale} />
+        <Avertissements avertissements={enregistrement.data?.avertissements ?? []} />
+        <SaveBar
+          collante
+          masqueeAuRepos
+          modifie={nombreModifiees > 0}
+          enCours={enregistrement.isPending}
+          desactive={nombreModifiees === 0 || erreursLocales.size > 0}
+          enregistre={enregistre && nombreModifiees === 0}
+          onAnnuler={Object.keys(saisies).length > 0 ? () => setSaisies({}) : undefined}
+        />
+      </form>
+
+      <UnsavedChangesDialog
+        blocage={blocage}
+        description="La correspondance a été modifiée et n'est pas enregistrée. Si vous quittez la page, la saisie sera perdue."
+      />
+    </>
   );
 }
 
@@ -335,22 +349,20 @@ function ResultatVerification({
   return (
     <>
       {nombre > 0 && (
-        <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">
-          <p className="text-sm text-ink">
+        <Alert variant="destructive">
+          <AlertDescription>
             {nombre === 1
               ? "Une correspondance ne désigne rien sur le portail HubSpot"
               : `${nombre} correspondances ne désignent rien sur le portail HubSpot`}{" "}
             : corrigez les champs signalés. Tant qu'elles ne le sont pas, ETIC Docs ne trouve pas
             ces noms dans HubSpot.
-          </p>
-        </div>
+          </AlertDescription>
+        </Alert>
       )}
       {nombre === 0 && avertissements.length === 0 && (
-        <div role="status" className="rounded-lg border border-ok/30 bg-ok/5 px-4 py-3">
-          <p className="text-sm text-ok">
-            Toutes les correspondances existent sur le portail HubSpot.
-          </p>
-        </div>
+        <Alert variant="success">
+          <AlertDescription>Toutes les correspondances existent sur le portail HubSpot.</AlertDescription>
+        </Alert>
       )}
       <Avertissements avertissements={avertissements} />
     </>
@@ -361,12 +373,12 @@ function ResultatVerification({
 function Avertissements({ avertissements }: { avertissements: string[] }) {
   if (avertissements.length === 0) return null;
   return (
-    <div role="status" className="rounded-lg border border-info/30 bg-info/5 px-4 py-3">
-      {avertissements.map((avertissement) => (
-        <p key={avertissement} className="text-sm text-ink">
-          {avertissement}
-        </p>
-      ))}
-    </div>
+    <Alert variant="info">
+      <AlertDescription>
+        {avertissements.map((avertissement) => (
+          <p key={avertissement}>{avertissement}</p>
+        ))}
+      </AlertDescription>
+    </Alert>
   );
 }

@@ -24,10 +24,11 @@ export const PERMISSION_WRITE = "eticdocs.write";
 /** Utilisation + administration ; seul droit qui ouvre l'admin. */
 export const PERMISSION_MANAGE = "eticdocs.manage";
 
-/** Libellé lisible d'un droit, pour la page de profil. */
+/** Libellé d'un droit, pour la page de profil : le nom du droit, sans son code. Un code
+ *  inconnu (droit ajouté dans ETIC Members après cette version) s'affiche tel quel. */
 export function libellePermission(code: string): string {
-  if (code === PERMISSION_MANAGE) return "administration (eticdocs.manage)";
-  if (code === PERMISSION_WRITE) return "utilisation (eticdocs.write)";
-  if (code === PERMISSION_READ) return "lecture (eticdocs.read)";
+  if (code === PERMISSION_MANAGE) return "Administration";
+  if (code === PERMISSION_WRITE) return "Utilisation";
+  if (code === PERMISSION_READ) return "Lecture";
   return code;
 }

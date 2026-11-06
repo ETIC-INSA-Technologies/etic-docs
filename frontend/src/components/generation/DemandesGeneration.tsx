@@ -1,5 +1,32 @@
 import { useRef, useState } from "react";
-import { useIntervenants } from "../../hooks/useEtudes";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Checkbox,
+  ErrorBanner,
+  Field,
+  FieldContent,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FormField,
+  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+  Label,
+  RadioGroup,
+  RadioGroupItem,
+  StatusBadge,
+  Switch,
+  Textarea,
+  TooltipButton,
+} from "@etic-insa/ui";
+import { PlusIcon, XIcon } from "lucide-react";
+import { useIntervenants, useNomContact } from "../../hooks/useEtudes";
 import {
   type ChoixAcompte,
   useEnregistrerSyntheseCc,
@@ -9,7 +36,7 @@ import { useSaisieSignalee } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
 import { formaterEuros } from "../../lib/format";
 import type { RefusConfirmation } from "../../lib/generation";
-import { libelleContact, nomsIndisponibles } from "../../lib/intervenants";
+import { nomsIndisponibles } from "../../lib/intervenants";
 import { libelleOptionDemande } from "../../lib/livrables";
 import { libelleRole } from "../../lib/libelles";
 import type {
@@ -24,10 +51,8 @@ import type {
   Regeneration,
   TypeClient,
 } from "../../types/api";
-import { Badge } from "../Badge";
-import { Button } from "../Button";
-import { ErrorState } from "../ErrorState";
-import { Field, Input, Select, Textarea } from "../Field";
+import { ChampChoix } from "../ChampChoix";
+import { BadgeStatutDocument } from "../documents/BadgeStatutDocument";
 import { LienExterne } from "../LienExterne";
 import { CorrectionGeneration } from "./CorrectionGeneration";
 
@@ -88,7 +113,7 @@ export function DemandesGeneration({
   const livrables = demandes.find((demande) => demande.sorte === "livrables") ?? null;
   const elements = demandes.find((demande) => demande.sorte === "elements_client") ?? null;
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       {demandes.map((demande) => {
         switch (demande.sorte) {
           case "phases":
@@ -195,46 +220,43 @@ function DemandeIntervenant({
   onChoisir: (hubspotContactId: string) => void;
 }) {
   const connus = useIntervenants();
+  const nomContact = useNomContact();
 
   if (!demande.modifiable) {
     return demande.hubspot_contact_id ? (
-      <p className="text-sm text-ink">
-        <span className="text-muted">Intervenant : </span>
-        {libelleContact(demande.hubspot_contact_id, connus.data?.items)}
+      <p className="text-sm">
+        <span className="text-muted-foreground">Intervenant&nbsp;: </span>
+        {nomContact(demande.hubspot_contact_id)}
       </p>
     ) : null;
   }
+
+  const options = demande.options.map((contact) => ({
+    valeur: contact,
+    libelle: nomContact(contact),
+  }));
 
   function indice(): string | undefined {
     if (demande.options.length === 0) {
       return `Aucun intervenant n'est rattaché à cette étude. Associez le contact à la transaction dans HubSpot avec le libellé « ${libelleRole("intervenant")} », puis resynchronisez l'étude.`;
     }
     if (nomsIndisponibles(connus.data)) {
-      return "HubSpot n'a pas répondu : les intervenants sont proposés sans leur nom.";
+      return "HubSpot n'a pas répondu\xa0: les intervenants sont proposés sans leur nom.";
     }
     return undefined;
   }
 
   return (
-    <Field libelle="Intervenant de l'étude" indice={indice()}>
-      {(id) => (
-        <Select
-          id={id}
-          value={demande.hubspot_contact_id ?? ""}
-          disabled={occupe || demande.options.length === 0}
-          onChange={(e) => {
-            if (e.target.value !== "") onChoisir(e.target.value);
-          }}
-        >
-          <option value="">Choisir un intervenant…</option>
-          {demande.options.map((contact) => (
-            <option key={contact} value={contact}>
-              {libelleContact(contact, connus.data?.items)}
-            </option>
-          ))}
-        </Select>
-      )}
-    </Field>
+    <ChampChoix
+      libelle="Intervenant de l'étude"
+      description={indice()}
+      className="max-w-md"
+      options={options}
+      valeur={demande.hubspot_contact_id || null}
+      placeholder="Choisir un intervenant…"
+      desactive={occupe || demande.options.length === 0}
+      onChange={onChoisir}
+    />
   );
 }
 
@@ -249,32 +271,23 @@ function DemandeLivrable({
   onChoisir: (livrableId: string) => void;
 }) {
   return (
-    <Field
+    <ChampChoix
       libelle="Livrable"
-      indice={
+      className="max-w-md"
+      description={
         demande.options.length === 0
-          ? "Aucun livrable n'est encore connu pour cette étude : appliquez l'analyse d'un document."
+          ? "Aucun livrable n'est encore connu pour cette étude\xa0: appliquez l'analyse d'un document."
           : undefined
       }
-    >
-      {(id) => (
-        <Select
-          id={id}
-          value={demande.livrable_id ?? ""}
-          disabled={occupe || demande.options.length === 0}
-          onChange={(e) => {
-            if (e.target.value !== "") onChoisir(e.target.value);
-          }}
-        >
-          <option value="">Choisir un livrable…</option>
-          {demande.options.map((option) => (
-            <option key={option.id} value={option.id}>
-              {libelleOptionDemande(option)}
-            </option>
-          ))}
-        </Select>
-      )}
-    </Field>
+      options={demande.options.map((option) => ({
+        valeur: option.id,
+        libelle: libelleOptionDemande(option),
+      }))}
+      valeur={demande.livrable_id || null}
+      placeholder="Choisir un livrable…"
+      desactive={occupe || demande.options.length === 0}
+      onChange={onChoisir}
+    />
   );
 }
 
@@ -313,24 +326,26 @@ function DemandeTypeClient({
   }
 
   return (
-    <div className="space-y-2">
-      <fieldset className="flex flex-wrap items-center gap-4 text-sm text-ink">
-        <legend className="mb-1 text-sm font-medium">Client</legend>
-        {TYPES_CLIENT.map(({ valeur, libelle }) => (
-          <label key={valeur} className="flex items-center gap-2 select-none">
-            <input
-              type="radio"
-              name="type_client"
-              value={valeur}
-              checked={choix === valeur}
-              disabled={occupe || enregistrement.isPending}
-              onChange={() => choisir(valeur)}
-            />
-            {libelle}
-          </label>
-        ))}
-      </fieldset>
-      {enregistrement.error ? <ErrorState erreur={enregistrement.error} compact /> : null}
+    <div className="flex flex-col gap-2">
+      <FieldSet>
+        <FieldLegend variant="label">Type de client</FieldLegend>
+        <RadioGroup
+          value={choix}
+          onValueChange={(valeur) => choisir(valeur as TypeClient)}
+          disabled={occupe || enregistrement.isPending}
+          className="flex flex-wrap gap-4"
+        >
+          {TYPES_CLIENT.map(({ valeur, libelle }) => (
+            <Field key={valeur} orientation="horizontal" className="w-auto">
+              <RadioGroupItem value={valeur} id={`type-client-${valeur}`} />
+              <FieldLabel htmlFor={`type-client-${valeur}`} className="font-normal">
+                {libelle}
+              </FieldLabel>
+            </Field>
+          ))}
+        </RadioGroup>
+      </FieldSet>
+      {enregistrement.error ? <ErrorBanner erreur={enregistrement.error} /> : null}
     </div>
   );
 }
@@ -380,52 +395,44 @@ function DemandeSyntheseCc({
   }
 
   return (
-    <div className="space-y-3">
-      <div>
-        <p className="text-sm font-medium text-ink">Synthèse de la convention cadre</p>
-        {demande.consignes.map((consigne) => (
-          <p key={consigne} className="text-xs text-muted">
-            {consigne}
-          </p>
-        ))}
-      </div>
-      <Field libelle="Description">
-        {(id) => (
-          <Textarea
-            id={id}
-            rows={3}
-            required
-            value={description}
-            disabled={occupe}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        )}
-      </Field>
-      <ol className="space-y-2">
+    <FieldSet className="gap-3">
+      <FieldLegend>Synthèse de la convention cadre</FieldLegend>
+      {demande.consignes.map((consigne) => (
+        <p key={consigne} className="-mt-2 text-sm text-muted-foreground">
+          {consigne}
+        </p>
+      ))}
+      <FormField libelle="Description">
+        <Textarea
+          rows={3}
+          required
+          value={description}
+          disabled={occupe}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </FormField>
+      <ol className="flex flex-col gap-2">
         {objectifs.map((objectif, rang) => (
           <li key={objectif.id} className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <Field libelle={`Objectif ${rang + 1}`}>
-                {(id) => (
-                  <Input
-                    id={id}
-                    required
-                    value={objectif.texte}
-                    disabled={occupe}
-                    onChange={(e) => modifier(objectif.id, e.target.value)}
-                  />
-                )}
-              </Field>
-            </div>
+            <FormField libelle={`Objectif ${rang + 1}`} className="min-w-0 flex-1">
+              <Input
+                required
+                value={objectif.texte}
+                disabled={occupe}
+                onChange={(e) => modifier(objectif.id, e.target.value)}
+              />
+            </FormField>
             {objectifs.length > 1 && (
-              <Button
-                taille="sm"
-                variante="secondaire"
+              <TooltipButton
+                variant="ghost"
+                size="icon"
+                destructif
+                infobulle={`Retirer l'objectif ${rang + 1}`}
                 disabled={occupe}
                 onClick={() => setObjectifs((avant) => avant.filter((o) => o.id !== objectif.id))}
               >
-                Retirer
-              </Button>
+                <XIcon />
+              </TooltipButton>
             )}
           </li>
         ))}
@@ -433,22 +440,23 @@ function DemandeSyntheseCc({
       <div className="flex flex-wrap items-center gap-2">
         {objectifs.length < OBJECTIFS_CC_MAXIMUM && (
           <Button
-            taille="sm"
-            variante="secondaire"
+            size="sm"
+            variant="ghost"
             disabled={occupe}
             onClick={() => {
               const id = prochainId.current++;
               setObjectifs((avant) => [...avant, { id, texte: "" }]);
             }}
           >
+            <PlusIcon data-icon="inline-start" />
             Ajouter un objectif
           </Button>
         )}
         <Button
-          taille="sm"
-          variante={aJour ? "secondaire" : "primaire"}
+          size="sm"
+          variant="outline"
           disabled={occupe || !valide || aJour}
-          occupe={enregistrement.isPending}
+          enCours={enregistrement.isPending}
           onClick={() =>
             enregistrement.mutate(
               { ...apercu.cible, description: description.trim(), objectifs: textes },
@@ -458,10 +466,10 @@ function DemandeSyntheseCc({
         >
           Enregistrer
         </Button>
-        {aJour && <Badge ton="ok">Enregistré</Badge>}
+        {aJour && <StatusBadge ton="success">Enregistré</StatusBadge>}
       </div>
-      {enregistrement.error ? <ErrorState erreur={enregistrement.error} compact /> : null}
-    </div>
+      {enregistrement.error ? <ErrorBanner erreur={enregistrement.error} /> : null}
+    </FieldSet>
   );
 }
 
@@ -513,60 +521,60 @@ function DemandeAcompte({
   useSaisieSignalee("acompte", modifie);
 
   return (
-    <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm text-ink select-none">
-        <input
-          type="checkbox"
-          role="switch"
+    <div className="flex flex-col gap-3">
+      <Field orientation="horizontal" className="w-auto">
+        <Switch
+          id="acompte-actif"
           checked={actif}
           disabled={occupe}
-          onChange={(e) => setActif(e.target.checked)}
+          onCheckedChange={(coche) => setActif(coche)}
         />
-        Acompte
-      </label>
+        <FieldLabel htmlFor="acompte-actif">Acompte</FieldLabel>
+      </Field>
       {actif && (
-        <div className="max-w-48">
-          <Field
-            libelle="Pourcentage du montant total HT"
-            indice={valide ? undefined : "De 1 % à 99 %, au centième."}
-          >
-            {(id) => (
-              <Input
-                id={id}
-                type="number"
-                inputMode="decimal"
-                min={ACOMPTE_MINIMUM}
-                max={ACOMPTE_MAXIMUM}
-                step={ACOMPTE_PAS}
-                value={pourcentage}
-                disabled={occupe}
-                onChange={(e) => setPourcentage(e.target.value)}
-              />
-            )}
-          </Field>
-        </div>
+        <FormField
+          libelle="Pourcentage du montant total HT"
+          className="max-w-56"
+          erreur={valide ? undefined : "De 1 % à 99 %, au centième."}
+        >
+          <InputGroup>
+            <InputGroupInput
+              type="number"
+              inputMode="decimal"
+              min={ACOMPTE_MINIMUM}
+              max={ACOMPTE_MAXIMUM}
+              step={ACOMPTE_PAS}
+              value={pourcentage}
+              disabled={occupe}
+              onChange={(e) => setPourcentage(e.target.value)}
+            />
+            <InputGroupAddon align="inline-end">
+              <InputGroupText>%</InputGroupText>
+            </InputGroupAddon>
+          </InputGroup>
+        </FormField>
       )}
       {montants && !modifie && (
-        <p className="text-sm text-muted">
+        <p className="text-sm text-muted-foreground">
           {demande.actif &&
-            `Acompte : ${formaterEuros(montants.acompte_ht)} HT (${formaterEuros(montants.acompte_ttc)} TTC) · `}
+            `Acompte\xa0: ${formaterEuros(montants.acompte_ht)} HT (${formaterEuros(montants.acompte_ttc)} TTC) · `}
           Solde : {formaterEuros(montants.solde_ht)} HT ({formaterEuros(montants.solde_ttc)} TTC)
           sur {formaterEuros(montants.total_ht)} HT
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          taille="sm"
-          variante={aJour ? "secondaire" : "primaire"}
+          size="sm"
+          variant="outline"
           disabled={occupe || !valide || aJour}
-          occupe={enregistrement}
+          enCours={enregistrement}
           onClick={() => onEnregistrer({ actif, pourcentage: valeur })}
         >
           Enregistrer
         </Button>
-        {aJour && <Badge ton="ok">Enregistré</Badge>}
+        {aJour && <StatusBadge ton="success">Enregistré</StatusBadge>}
       </div>
-      {erreur ? <ErrorState erreur={erreur} compact /> : null}
+      {erreur ? <ErrorBanner erreur={erreur} /> : null}
     </div>
   );
 }
@@ -598,17 +606,16 @@ function DemandeConfirmation({
 }) {
   const avenant = refus?.avenant ?? demande.avenant;
   return (
-    <div className="rounded-lg border border-warn/30 bg-warn/5 px-4 py-3">
-      <p className="text-sm font-semibold text-warn">
-        Un document de ce type a déjà été envoyé ou signé
-      </p>
-      <p className="mt-1 max-w-prose text-sm text-ink">{refus?.message ?? regeneration.message}</p>
-      <DocumentConcerne regeneration={regeneration} />
-      {avenant && (
-        <div className="mt-3">
+    <Alert variant="warning">
+      <AlertTitle>Un document de ce type a déjà été envoyé ou signé</AlertTitle>
+      <AlertDescription>
+        <p>{refus?.message ?? regeneration.message}</p>
+        <DocumentConcerne regeneration={regeneration} />
+        {avenant && (
           <Button
-            taille="sm"
-            variante="secondaire"
+            size="sm"
+            variant="outline"
+            className="mt-3"
             disabled={occupe}
             onClick={() =>
               onFaireAvenant({
@@ -619,30 +626,33 @@ function DemandeConfirmation({
           >
             Générer plutôt un {avenant.libelle.toLocaleLowerCase("fr-FR")} ({avenant.code_affiche})
           </Button>
-        </div>
-      )}
-      <label className="mt-3 flex items-start gap-2 text-sm text-ink select-none">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={accorde}
-          disabled={occupe}
-          onChange={(e) => onAccorder(e.target.checked)}
-        />
-        Régénérer quand même : le document existant est conservé, un nouveau document est créé.
-      </label>
-    </div>
+        )}
+        <Field orientation="horizontal" className="mt-3">
+          <Checkbox
+            id="regenerer-quand-meme"
+            checked={accorde}
+            disabled={occupe}
+            onCheckedChange={(coche) => onAccorder(coche === true)}
+          />
+          <FieldContent>
+            <Label htmlFor="regenerer-quand-meme" className="font-normal text-foreground">
+              Régénérer quand même : le document existant est conservé, un nouveau document est
+              créé.
+            </Label>
+          </FieldContent>
+        </Field>
+      </AlertDescription>
+    </Alert>
   );
 }
 
 /** Le document déjà présent qu'une régénération remplacerait ou doublerait. */
 export function DocumentConcerne({ regeneration }: { regeneration: Regeneration }) {
+  const { document } = regeneration;
   return (
-    <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-      <LienExterne href={regeneration.document.lien_drive}>
-        {regeneration.document.nom_fichier}
-      </LienExterne>
-      <Badge ton="neutre">{regeneration.document.statut_libelle}</Badge>
+    <p className="mt-2 flex flex-wrap items-center gap-2">
+      <LienExterne href={document.lien_drive}>{document.nom_fichier}</LienExterne>
+      <BadgeStatutDocument document={document} />
     </p>
   );
 }

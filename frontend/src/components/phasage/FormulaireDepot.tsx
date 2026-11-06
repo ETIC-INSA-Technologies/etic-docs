@@ -1,78 +1,92 @@
-import { useRef, useState } from "react";
-import { ACCEPT_PHASAGE, TAILLE_MAX_PHASAGE_LIBELLE } from "../../api/phasage";
+import { useState } from "react";
+import {
+  ConfirmDialog,
+  ErrorBanner,
+  FileDropZone,
+  FormField,
+  TooltipButton,
+} from "@etic-insa/ui";
+import { ACCEPTER_PHASAGE, TAILLE_MAX_PHASAGE_OCTETS } from "../../api/phasage";
 import { useFichierPhasage } from "../../hooks/useFichierPhasage";
 import { useDeposerPhasage } from "../../hooks/usePhasage";
 import { EXEMPLE_CONTEXTE_DEPOT } from "../../lib/phasage";
-import { Button } from "../Button";
-import { ChampFichier } from "../ChampFichier";
-import { ErrorState } from "../ErrorState";
+import { FichierChoisi } from "../FichierChoisi";
 import { ChampContexte } from "./ChampContexte";
 import { ChampNature } from "./ChampNature";
-import { ConfirmationEnLigne } from "./ConfirmationEnLigne";
 
 /**
- * Dépôt d'un PDF — sa nature (phasage, PC, CE ou BC) obligatoire, sans valeur présélectionnée —, avec ou sans reprise de zéro, et le contexte de l'étude — pré-rempli, commun
- * à tous — que la première analyse reçoit avec le document (PHA-01). Ce qui est envoyé le
- * remplace ; un champ vidé l'efface.
+ * Dépôt d'un PDF — sa nature (phasage, PC, CE ou BC) obligatoire, sans valeur présélectionnée
+ * —, avec ou sans reprise de zéro, et le contexte de l'étude — pré-rempli, commun à tous — que
+ * la première analyse reçoit avec le document (PHA-01). Ce qui est envoyé le remplace ; un
+ * champ vidé l'efface.
  *
- * Les contrôles de forme sont faits AVANT l'envoi — un fichier qui n'est pas un
- * PDF ou qui dépasse la taille admise ne part pas. Ici, aucun lien n'est en jeu ;
- * c'est l'aller-retour, et le temps de l'utilisateur, qui sont épargnés.
+ * Les contrôles de forme sont faits AVANT l'envoi — un fichier qui n'est pas un PDF ou qui
+ * dépasse la taille admise ne part pas. Une reprise de zéro abandonne l'analyse ouverte : elle
+ * se confirme d'abord, comme l'abandon.
  */
 export function FormulaireDepot({
   etudeId,
   contexte,
   reprise = false,
   libelleBouton,
+  principale = true,
 }: {
   etudeId: string;
   /** Le contexte de l'étude, qui pré-remplit le champ ; `null` sans contexte. */
   contexte: string | null;
   reprise?: boolean;
   libelleBouton: string;
+  /** L'action principale de l'écran (bouton orange) ; sinon un bouton secondaire. */
+  principale?: boolean;
 }) {
   const depot = useDeposerPhasage(etudeId);
   const pdf = useFichierPhasage(contexte ?? "");
   // Une reprise de zéro abandonne l'analyse ouverte : le PDF contrôlé attend sa confirmation.
   // Figés pendant la question : le dépôt confirmé est bien celui qu'elle annonce.
   const [aConfirmer, setAConfirmer] = useState<File | null>(null);
-  // Un fichier choisi pendant le contrôle du précédent rend ce contrôle caduc.
-  const choix = useRef(0);
 
   async function lancer() {
-    const choixControle = choix.current;
     const fichier = await pdf.controler();
-    if (!fichier || choixControle !== choix.current) return;
+    if (!fichier) return;
     if (reprise) setAConfirmer(fichier);
     else deposer(fichier);
   }
 
-  function deposer(fichier: File) {
-    const formulaire = new FormData();
-    formulaire.append("fichier", fichier);
-    formulaire.append("etude_id", etudeId);
-    pdf.joindreNature(formulaire);
-    if (reprise) formulaire.append("reprise", "true");
-    pdf.joindreContexte(formulaire);
-    depot.mutate(formulaire, { onSuccess: pdf.vider, onSettled: () => setAConfirmer(null) });
+  function formulaire(fichier: File) {
+    const corps = new FormData();
+    corps.append("fichier", fichier);
+    corps.append("etude_id", etudeId);
+    pdf.joindreNature(corps);
+    if (reprise) corps.append("reprise", "true");
+    pdf.joindreContexte(corps);
+    return corps;
   }
 
-  function choisir(fichier: File | null) {
-    choix.current += 1;
-    pdf.choisir(fichier);
+  function deposer(fichier: File) {
+    depot.mutate(formulaire(fichier), { onSuccess: pdf.vider });
   }
+
   const fige = depot.isPending || aConfirmer !== null;
 
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-4">
       <ChampNature valeur={pdf.nature} onChange={pdf.setNature} desactive={fige} />
-      <ChampFichier
+      <FormField
+        // Format et taille : la zone de dépôt les dit déjà (R16).
         libelle="Document"
-        indice={`Un fichier PDF, de ${TAILLE_MAX_PHASAGE_LIBELLE} au plus.`}
-        accept={ACCEPT_PHASAGE}
-        desactive={fige}
-        onChoisir={choisir}
-      />
+        erreur={pdf.refus ?? undefined}
+      >
+        {pdf.fichier ? (
+          <FichierChoisi fichier={pdf.fichier} desactive={fige} onChanger={() => pdf.choisir(null)} />
+        ) : (
+          <FileDropZone
+            accepter={ACCEPTER_PHASAGE}
+            tailleMax={TAILLE_MAX_PHASAGE_OCTETS}
+            disabled={fige}
+            onChoisir={(fichiers) => pdf.choisir(fichiers[0] ?? null)}
+          />
+        )}
+      </FormField>
       <ChampContexte
         libelle="Contexte de l'étude (facultatif)"
         valeur={pdf.contexte}
@@ -80,34 +94,33 @@ export function FormulaireDepot({
         exemple={EXEMPLE_CONTEXTE_DEPOT}
         desactive={fige}
       />
-
-      {pdf.refus && (
-        <p role="alert" className="text-sm text-danger">
-          {pdf.refus}
-        </p>
-      )}
-      {depot.error ? <ErrorState erreur={depot.error} compact /> : null}
-
-      {aConfirmer ? (
-        <ConfirmationEnLigne
-          libelleConfirmer="Oui, abandonner"
-          occupe={depot.isPending}
-          onConfirmer={() => deposer(aConfirmer)}
-          onRevenir={() => setAConfirmer(null)}
-        >
-          Abandonner l'analyse ouverte et en lancer une nouvelle sur ce document ? Rien ne sera écrit
-          dans le JSON d'étude.
-        </ConfirmationEnLigne>
-      ) : (
-        <Button
-          variante="primaire"
-          taille="sm"
+      {depot.error && !reprise ? <ErrorBanner erreur={depot.error} /> : null}
+      <div>
+        <TooltipButton
+          variant={principale ? "default" : "outline"}
           disabled={!pdf.pret}
-          occupe={depot.isPending}
+          verrou={pdf.pret ? undefined : "Choisissez la nature et le PDF du document."}
+          enCours={depot.isPending || pdf.enControle}
           onClick={() => void lancer()}
         >
           {libelleBouton}
-        </Button>
+        </TooltipButton>
+      </div>
+
+      {reprise && (
+        <ConfirmDialog
+          ouvert={aConfirmer !== null}
+          onOuvertChange={(ouvert) => {
+            if (!ouvert) setAConfirmer(null);
+          }}
+          titre="Abandonner l'analyse ouverte"
+          description="L'analyse ouverte est abandonnée et une nouvelle part sur ce document. Rien ne sera écrit dans le JSON d'étude."
+          libelleConfirmer="Abandonner et repartir"
+          onConfirmer={async () => {
+            if (aConfirmer) await depot.mutateAsync(formulaire(aConfirmer));
+            pdf.vider();
+          }}
+        />
       )}
     </div>
   );

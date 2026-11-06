@@ -1,3 +1,4 @@
+import { StatusBadge, type StatusTon } from "@etic-insa/ui";
 import { useTemplatesDrive } from "../../hooks/useTypesDocument";
 import {
   etatTemplate,
@@ -7,17 +8,15 @@ import {
 } from "../../lib/typesDocument";
 import { TYPES_CONTRAT } from "../../lib/libelles";
 import type { TemplateDrive, TypeDocument } from "../../types/api";
-import { Badge, type TonBadge } from "../Badge";
-import { LienExterne } from "../LienExterne";
 
-const AFFICHAGE: Record<EtatTemplate, { ton: TonBadge; libelle: string } | null> = {
+const AFFICHAGE: Record<EtatTemplate, { ton: StatusTon; libelle: string } | null> = {
   non_generable: null,
-  aucun: { ton: "neutre", libelle: "Aucun" },
-  par_contrat: { ton: "neutre", libelle: "Selon le contrat" },
-  valide: { ton: "ok", libelle: "Rattaché" },
-  introuvable: { ton: "warn", libelle: "Introuvable" },
+  aucun: { ton: "neutral", libelle: "Aucun" },
+  par_contrat: { ton: "neutral", libelle: "Selon le contrat" },
+  valide: { ton: "success", libelle: "Rattaché" },
+  introuvable: { ton: "warning", libelle: "Introuvable" },
   // Associé, mais sans la liste du Drive : ni « rattaché » ni « introuvable », qu'on ignore.
-  inconnu: { ton: "neutre", libelle: "Associé" },
+  inconnu: { ton: "neutral", libelle: "Associé" },
 };
 
 /** Infobulle : le template du type, puis celui de chaque contrat qui a le sien (« CE : nom »). */
@@ -43,18 +42,23 @@ export function CelluleTemplate({ type }: { type: TypeDocument }) {
   const templates = useTemplatesDrive();
   const etat = etatTemplate(type, templates.data);
   const affichage = AFFICHAGE[etat];
-  if (affichage === null) return <span className="text-muted">—</span>;
+  if (affichage === null) return <span className="text-muted-foreground">—</span>;
   const badge = (
-    <Badge ton={affichage.ton} title={infobulle(type, templates.data)}>
+    <StatusBadge ton={affichage.ton} title={infobulle(type, templates.data)}>
       {affichage.libelle}
-    </Badge>
+    </StatusBadge>
   );
   const ouvrable = templateOuvrable(type, templates.data);
   if (!ouvrable) return badge;
   return (
-    <LienExterne href={ouvrable.lien_drive}>
+    <a
+      href={ouvrable.lien_drive}
+      target="_blank"
+      rel="noreferrer"
+      className="rounded-md focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+    >
       {badge}
       <span className="sr-only">, ouvrir le template {ouvrable.nom} dans le Drive</span>
-    </LienExterne>
+    </a>
   );
 }

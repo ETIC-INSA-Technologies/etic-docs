@@ -21,7 +21,10 @@ import { Outlet, RouterProvider, createMemoryRouter } from "react-router-dom";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
 import { AuthProvider } from "@etic-insa/auth";
+import { ErrorBannerProvider, LienProvider } from "@etic-insa/ui";
 import { PREFIXE_AUTH } from "../api/client";
+import { LienRouteur } from "../app/LienRouteur";
+import { decrireErreurDocs } from "../lib/erreurs";
 import { creerQueryClient } from "../lib/queryClient";
 import type { AnalysePhasage, EtatPhasage, Etude, EtudeJson, Me, TypeDocument } from "../types/api";
 
@@ -45,7 +48,7 @@ export const ETUDE = {
   created_at: "2026-09-01T10:00:00Z",
   updated_at: "2026-09-01T10:00:00Z",
   type_contrat_libelle: "Convention d'étude",
-  lien_hubspot: "https://app.hubspot.com/contacts/8632125/record/0-3/DEAL-0421",
+  lien_hubspot: "https://app.hubspot.com/contacts/1000001/record/0-3/DEAL-0421",
 } satisfies Etude;
 
 export const JSON_ETUDE = {
@@ -212,6 +215,18 @@ export function simulerApi(
 }
 
 /**
+ * Le client de requêtes de l'application, sa politique de nouvelle tentative comprise, mais
+ * sans le délai d'une seconde qui la précède : un test qui simule une panne n'attend pas une
+ * vraie seconde (attente réelle, qui échouait sous charge), il attend l'état d'échec.
+ */
+function clientDeTest() {
+  const client = creerQueryClient();
+  const defauts = client.getDefaultOptions();
+  client.setDefaultOptions({ ...defauts, queries: { ...defauts.queries, retryDelay: 0 } });
+  return client;
+}
+
+/**
  * Rend une page à l'intérieur des providers, sur l'URL demandée.
  *
  * `motif` est le patron de route : il doit être donné dès que la page lit un
@@ -224,9 +239,15 @@ export function rendrePage(element: ReactElement, chemin = "/", motif = "*") {
       {
         path: "/",
         element: (
-          <QueryClientProvider client={creerQueryClient()}>
+          <QueryClientProvider client={clientDeTest()}>
             <AuthProvider prefixe={PREFIXE_AUTH}>
-              <Outlet />
+              {/* Comme `Root` : les liens d'@etic-insa/ui naviguent par le routeur, et les
+                  bandeaux d'erreur taisent le code machine. */}
+              <ErrorBannerProvider masquerCode decrire={decrireErreurDocs}>
+                <LienProvider lien={LienRouteur}>
+                  <Outlet />
+                </LienProvider>
+              </ErrorBannerProvider>
             </AuthProvider>
           </QueryClientProvider>
         ),
@@ -253,8 +274,10 @@ export function rendrePageNue(element: ReactElement, chemin = "/", motif = "*") 
       {
         path: "/",
         element: (
-          <QueryClientProvider client={creerQueryClient()}>
-            <Outlet />
+          <QueryClientProvider client={clientDeTest()}>
+            <ErrorBannerProvider masquerCode decrire={decrireErreurDocs}>
+              <Outlet />
+            </ErrorBannerProvider>
           </QueryClientProvider>
         ),
         children: [{ path: motif, element }],

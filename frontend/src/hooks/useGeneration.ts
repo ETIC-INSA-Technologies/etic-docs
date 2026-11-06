@@ -23,7 +23,8 @@ import type {
   TypeClientGeneration,
 } from "../types/api";
 import { invaliderDocuments } from "./useDocuments";
-import { invaliderApresSynchro } from "./useEtudes";
+import { invaliderCles } from "../lib/queryClient";
+import { clesEtudes, invaliderApresSynchro } from "./useEtudes";
 
 /**
  * Génération des documents depuis l'admin — ADM-06, GEN-03 à GEN-08.
@@ -34,15 +35,19 @@ import { invaliderApresSynchro } from "./useEtudes";
  * payload et une fraîcheur périmés.
  */
 
-/** Ce que toute action de génération rend caduc : ce que la resynchronisation change, et la
- *  liste des documents pour celles qui en créent. Les options des intervenants (une lecture
- *  HubSpot de toutes les études) ne sont relues que pour la vérification et la génération : les
- *  fenêtres (acompte, type de client, correction) ne touchent pas aux personnes. */
+/** Ce que toute action de génération rend caduc : ce que la resynchronisation change, et pour
+ *  celles qui créent un document, la liste des documents et le dossier Drive (le premier
+ *  document le crée). Les options des intervenants (une lecture HubSpot de toutes les études)
+ *  ne sont relues que pour la vérification et la génération : les fenêtres (acompte, type de
+ *  client, correction) ne touchent pas aux personnes. */
 function useInvalidationEtude(etudeId: string) {
   const queryClient = useQueryClient();
   return ({ documents = false, intervenants = true } = {}) => {
     invaliderApresSynchro(queryClient, etudeId, { intervenants });
-    if (documents) invaliderDocuments(queryClient);
+    if (documents) {
+      invaliderDocuments(queryClient);
+      invaliderCles(queryClient, clesEtudes.dossierDrive(etudeId));
+    }
   };
 }
 

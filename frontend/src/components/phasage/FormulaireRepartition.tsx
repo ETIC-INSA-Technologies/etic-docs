@@ -1,15 +1,21 @@
 import { useState } from "react";
-import { useIntervenants } from "../../hooks/useEtudes";
+import {
+  Button,
+  ErrorBanner,
+  Input,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@etic-insa/ui";
+import { useNomContact } from "../../hooks/useEtudes";
 import { useRepartirPhasage } from "../../hooks/usePhasage";
 import { entierSaisi, sommeJeh } from "../../lib/corrections";
 import { formaterNombre } from "../../lib/format";
-import { libelleContact } from "../../lib/intervenants";
 import type { RepartitionEcriture, RepartitionPhasage } from "../../types/api";
-import { Button } from "../Button";
-import { ErrorState } from "../ErrorState";
-import { Input } from "../Field";
 import { NUMERIQUE } from "../ContenuEtude";
-import { Table, Td, Th, Tr } from "../Table";
 
 /**
  * PHA-05 — répartition des JEH de chaque phase entre les intervenants de la transaction,
@@ -37,7 +43,7 @@ export function FormulaireRepartition({
   principale?: boolean;
 }) {
   const envoi = useRepartirPhasage(etudeId);
-  const connus = useIntervenants();
+  const nomContact = useNomContact();
   const [saisie, setSaisie] = useState(() => saisieInitiale(repartition));
   const { intervenants, phases } = repartition;
 
@@ -46,7 +52,9 @@ export function FormulaireRepartition({
 
   function modifier(rang: number, colonne: number, valeur: string) {
     setSaisie((avant) =>
-      avant.map((ligne, r) => (r === rang ? ligne.map((v, c) => (c === colonne ? valeur : v)) : ligne)),
+      avant.map((ligne, r) =>
+        r === rang ? ligne.map((v, c) => (c === colonne ? valeur : v)) : ligne,
+      ),
     );
   }
 
@@ -61,63 +69,70 @@ export function FormulaireRepartition({
   }
 
   return (
-    <div className="space-y-3">
-      <Table>
-        <thead>
-          <tr>
-            <Th>Phase</Th>
-            {intervenants.map((id) => (
-              <Th key={id}>{libelleContact(id, connus.data?.items)}</Th>
-            ))}
-            <Th className={NUMERIQUE}>Réparti</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {phases.map((phase, rang) => {
-            const somme = sommes[rang];
-            const juste = somme === phase.nb_jeh;
-            return (
-              <Tr key={phase.numero}>
-                <Td>
-                  <p className="font-medium text-ink">
-                    {phase.numero} · {phase.titre || "—"}
-                  </p>
-                  <p className="text-xs text-muted">{formaterNombre(phase.nb_jeh)} JEH</p>
-                </Td>
-                {intervenants.map((id, colonne) => (
-                  <Td key={id}>
-                    <Input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      step={1}
-                      placeholder="0"
-                      aria-label={`${libelleContact(id, connus.data?.items)} · Phase ${phase.numero}`}
-                      className="w-20 text-right tabular-nums"
-                      value={saisie[rang]?.[colonne] ?? ""}
-                      disabled={envoi.isPending}
-                      onChange={(e) => modifier(rang, colonne, e.target.value)}
-                    />
-                  </Td>
-                ))}
-                <Td className={`${NUMERIQUE} ${juste ? "text-muted" : "font-medium text-warn"}`}>
-                  {somme === null ? "—" : formaterNombre(somme)} / {formaterNombre(phase.nb_jeh)}
-                </Td>
-              </Tr>
-            );
-          })}
-        </tbody>
-      </Table>
-      <Button
-        variante={principale ? "primaire" : "secondaire"}
-        taille="sm"
-        disabled={!toutJuste}
-        occupe={envoi.isPending}
-        onClick={envoyer}
-      >
-        Enregistrer la répartition
-      </Button>
-      {envoi.error ? <ErrorState erreur={envoi.error} compact /> : null}
+    <div className="flex flex-col gap-3">
+      <div className="overflow-x-auto rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Phase</TableHead>
+              {intervenants.map((id) => (
+                <TableHead key={id}>{nomContact(id)}</TableHead>
+              ))}
+              <TableHead className={NUMERIQUE}>Réparti</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {phases.map((phase, rang) => {
+              const somme = sommes[rang];
+              const juste = somme === phase.nb_jeh;
+              return (
+                <TableRow key={phase.numero}>
+                  <TableCell>
+                    <p className="font-medium">
+                      {phase.numero} · {phase.titre || "—"}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formaterNombre(phase.nb_jeh)} JEH
+                    </p>
+                  </TableCell>
+                  {intervenants.map((id, colonne) => (
+                    <TableCell key={id}>
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        step={1}
+                        placeholder="0"
+                        aria-label={`${nomContact(id)} · Phase ${phase.numero}`}
+                        className="w-20 text-right tabular-nums"
+                        value={saisie[rang]?.[colonne] ?? ""}
+                        disabled={envoi.isPending}
+                        onChange={(e) => modifier(rang, colonne, e.target.value)}
+                      />
+                    </TableCell>
+                  ))}
+                  <TableCell
+                    className={`${NUMERIQUE} ${juste ? "text-muted-foreground" : "font-medium text-warning"}`}
+                  >
+                    {somme === null ? "—" : formaterNombre(somme)} / {formaterNombre(phase.nb_jeh)}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
+      <div>
+        <Button
+          variant={principale ? "default" : "outline"}
+          disabled={!toutJuste}
+          enCours={envoi.isPending}
+          onClick={envoyer}
+        >
+          Enregistrer la répartition
+        </Button>
+      </div>
+      {envoi.error ? <ErrorBanner erreur={envoi.error} /> : null}
     </div>
   );
 }

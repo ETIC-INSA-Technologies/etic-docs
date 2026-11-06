@@ -1,37 +1,63 @@
-import { useState } from "react";
-import type { MouseEvent } from "react";
-import { useNavigate } from "react-router-dom";
-import { Badge } from "../components/Badge";
-import { Button } from "../components/Button";
-import { Card } from "../components/Card";
-import { ChampRecherche } from "../components/ChampRecherche";
-import { EnTeteTriable } from "../components/EnTeteTriable";
-import { ErrorState } from "../components/ErrorState";
-import { EtatRequete } from "../components/EtatRequete";
-import { Field, Input, Select } from "../components/Field";
-import { IconeAlerte } from "../components/Icones";
-import { LienExterne } from "../components/LienExterne";
-import { Modal } from "../components/Modal";
-import { OutilsListe } from "../components/OutilsListe";
-import { PageHeader } from "../components/PageHeader";
-import { Pagination } from "../components/Pagination";
-import { Table, Td, Th, Tr } from "../components/Table";
-import { useCreerEtude, useEtudes, useIntervenants } from "../hooks/useEtudes";
-import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import {
-  libelleContactInconnu,
-  libelleIntervenant,
-  nomsIndisponibles,
-} from "../lib/intervenants";
-import { estActivationLigne } from "../lib/ligne";
+  Badge,
+  Button,
+  DataTable,
+  DataTableCellLink,
+  DataTableColumnHeader,
+  DataTablePagination,
+  DataTableRowActions,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  DataTableViewOptions,
+  DatePicker,
+  EmptyState,
+  PageContainer,
+  PageHeader,
+  StatusBadge,
+  compte,
+  createDataTableColumnHelper,
+  dataTableActionsColumn,
+  ecrireDateIso,
+  formaterDateHeure,
+  lireDateIso,
+  useColumnPrefs,
+  useDataTable,
+  useDocumentTitle,
+  type DatePickerDetails,
+} from "@etic-insa/ui";
+import type { ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { DialogueCreationEtude } from "../components/etude/DialogueCreationEtude";
+import { FiltresReplies } from "../components/FiltresReplies";
+import { EntreeMenuExterne } from "../components/LienExterne";
+import { FiltreIntervenant } from "../components/documents/FiltreIntervenant";
+import { VideFiltres } from "../components/VideFiltres";
+import { useColonnesAffichees } from "../hooks/useColonnesAffichees";
+import { useDialogueNeuf } from "../hooks/useDialogueNeuf";
+import { useEtudes } from "../hooks/useEtudes";
+import { useParametresListe, usePageListe } from "../hooks/useParametresListe";
+import { useTriTableau } from "../hooks/useTriTableau";
+import { libelleIntervenant } from "../lib/intervenants";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
-import type { EtudeListe, ParamsEtudes, TriEtudes, TypeContrat } from "../types/api";
+import type {
+  EtudeListe,
+  ParamsEtudes,
+  TriEtudes,
+  TypeContrat,
+} from "../types/api";
 
-/** Colonnes triables affichées, parmi celles que le contrat accepte (`?tri=`). */
-const CLES_TRI: readonly TriEtudes[] = ["numero", "type_contrat"];
+/** Colonnes triables, telles que le contrat les accepte (`?tri=`) : ce sont aussi les
+ *  identifiants des colonnes du tableau. */
+const CLES_TRI: readonly TriEtudes[] = [
+  "numero",
+  "type_contrat",
+  "hubspot_deal_id",
+  "created_at",
+  "updated_at",
+];
 
 /** Une date de l'URL n'est envoyée que bien formée (`AAAA-MM-JJ`) : une valeur retouchée à
- *  la main reviendrait en 422, et le champ de date l'afficherait vide. */
+ *  la main reviendrait en 422. */
 const MOTIF_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 
 function dateUrl(valeur: string | null): string {
@@ -42,22 +68,106 @@ function dateUrl(valeur: string | null): string {
 const CLES_PERIODES = ["signature_du", "signature_au", "fin_etude_du", "fin_etude_au"] as const;
 type ClePeriode = (typeof CLES_PERIODES)[number];
 
+const UNITE = { singulier: "étude", pluriel: "études" };
+const AUCUNE: EtudeListe[] = [];
+
+const aide = createDataTableColumnHelper<EtudeListe>();
+
+function CelluleDate({ valeur }: { valeur: string }) {
+  return <span className="whitespace-nowrap">{formaterDateHeure(valeur)}</span>;
+}
+
+const COLONNES = aide.columns([
+  aide.accessor("numero", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Numéro" />,
+    meta: { libelle: "Numéro" },
+    enableHiding: false,
+    cell: ({ row }) => (
+      <DataTableCellLink href={`/etudes/${row.original.id}`} className="tabular-nums">
+        {row.original.numero}
+      </DataTableCellLink>
+    ),
+  }),
+  // Nom de la transaction sans son numéro, repris à chaque synchronisation.
+  aide.accessor("titre", {
+    header: "Titre",
+    enableSorting: false,
+    cell: ({ row }) => row.original.titre ?? <span className="text-muted-foreground">—</span>,
+  }),
+  aide.accessor("type_contrat", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Type" />,
+    meta: { libelle: "Type" },
+    // Une catégorie, pas un état (R7).
+    cell: ({ row }) => <Badge variant="outline">{row.original.type_contrat_libelle}</Badge>,
+  }),
+  // Ce qui demande d'ouvrir l'étude : rien pour une étude cohérente (§5.1.1).
+  aide.accessor("incoherences_ouvertes", {
+    id: "incoherences",
+    header: "Incohérences",
+    enableSorting: false,
+    cell: ({ row }) =>
+      row.original.incoherences_ouvertes > 0 ? (
+        <StatusBadge ton="warning">
+          {compte(row.original.incoherences_ouvertes, "ouverte")}
+        </StatusBadge>
+      ) : null,
+  }),
+  aide.accessor("hubspot_deal_id", {
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} libelle="Transaction HubSpot" />
+    ),
+    meta: { libelle: "Transaction HubSpot" },
+    cell: ({ row }) => <span className="font-mono text-xs">{row.original.hubspot_deal_id}</span>,
+  }),
+  aide.accessor("created_at", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Créée le" />,
+    meta: { libelle: "Créée le" },
+    cell: ({ row }) => <CelluleDate valeur={row.original.created_at} />,
+  }),
+  aide.accessor("updated_at", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Modifiée le" />,
+    meta: { libelle: "Modifiée le" },
+    cell: ({ row }) => <CelluleDate valeur={row.original.updated_at} />,
+  }),
+  dataTableActionsColumn<EtudeListe>({
+    actions: (etude) =>
+      etude.lien_hubspot ? (
+        <DataTableRowActions libelle={`Actions pour l'étude ${etude.numero}`}>
+          <EntreeMenuExterne href={etude.lien_hubspot}>Ouvrir dans HubSpot</EntreeMenuExterne>
+        </DataTableRowActions>
+      ) : null,
+    toujoursVisibles: true,
+  }),
+]);
+
+const COLONNES_REGLABLES = [
+  "titre",
+  "type_contrat",
+  "incoherences",
+  "hubspot_deal_id",
+  "created_at",
+  "updated_at",
+];
+// R8 — d'emblée, ce qui permet de reconnaître l'étude et de savoir s'il faut l'ouvrir.
+const VISIBLES_PAR_DEFAUT = ["titre", "type_contrat", "incoherences"];
+/** Sur téléphone : le numéro et le titre suffisent à choisir l'étude. */
+const GARDEES_MOBILE = ["titre"];
+
 /**
- * Études — une étude ↔ une transaction HubSpot (cahier §5.1, §5.1.1).
+ * Études — page d'accueil de l'admin : retrouver une étude (numéro, nom de la transaction) et
+ * l'ouvrir (cahier §5.1, §5.1.1). Recherche et type de contrat en vue ; intervenant et périodes
+ * repliés dans « Filtres » (R18). Filtres, tri et page vivent dans l'URL (R4).
  *
- * Trois types de contrat : convention d'étude (CE), convention cadre (CC) et
- * bon de commande (BC). Le filtre de type est un menu déroulant à choix
- * unique ; le paramètre `type_contrat` reste répétable côté API, la page n'en
- * envoie qu'un.
- *
- * Colonnes fixes : identifiant, type, titre et lien vers la transaction HubSpot.
- * Un clic sur une ligne ouvre l'étude ; le lien HubSpot garde sa cible propre.
+ * Le numéro de la ligne mène à la fiche, comme un clic sur la ligne ; le menu « … » ouvre la
+ * transaction dans HubSpot. Le filtre de type n'envoie qu'un `type_contrat`, que le contrat
+ * accepte répété.
  */
 export function EtudesPage() {
+  useDocumentTitle("Études | ETIC Docs");
   const liste = useParametresListe(CLES_TRI, { tri: "numero", sens: "desc", limit: 25 });
   const { params } = liste;
-  const [creationOuverte, setCreationOuverte] = useState(false);
   const naviguer = useNavigate();
+  const creation = useDialogueNeuf();
 
   const saisie = {
     type: (params.get("type_contrat") ?? "") as TypeContrat | "",
@@ -68,229 +178,180 @@ export function EtudesPage() {
     ) as Record<ClePeriode, string>,
   };
 
-  // Dates et intervenant portent sur le JSON d'étude, et s'appuient sur ses index : dates
-  // signées et de fin détenues par HubSpot, intervenant désigné par son identifiant de
-  // contact — choisi par son nom dans la liste, jamais saisi.
+  // Dates et intervenant portent sur le JSON d'étude : dates signées et de fin détenues par
+  // HubSpot, intervenant désigné par son identifiant de contact.
   const filtres: ParamsEtudes = {
-    recherche: saisie.recherche === "" ? undefined : saisie.recherche,
+    recherche: saisie.recherche || undefined,
     type_contrat: saisie.type === "" ? undefined : [saisie.type],
-    intervenant: saisie.intervenant === "" ? undefined : saisie.intervenant,
+    intervenant: saisie.intervenant || undefined,
     signature_du: saisie.periodes.signature_du || undefined,
     signature_au: saisie.periodes.signature_au || undefined,
     fin_etude_du: saisie.periodes.fin_etude_du || undefined,
     fin_etude_au: saisie.periodes.fin_etude_au || undefined,
-    tri: liste.tri,
-    sens: liste.sens,
-    limit: liste.limit,
-    offset: liste.offset,
+    ...liste.requete,
   };
+  // Une période compte pour un filtre, qu'elle ait une borne ou deux.
+  const filtresReplies = [
+    saisie.intervenant,
+    saisie.periodes.signature_du || saisie.periodes.signature_au,
+    saisie.periodes.fin_etude_du || saisie.periodes.fin_etude_au,
+  ].filter(Boolean).length;
+  const nombreFiltres = filtresReplies + [saisie.type, saisie.recherche].filter(Boolean).length;
+  // Une période inversée venue de l'adresse (lien retouché) ne peut rien trouver : le vide le
+  // dit, plutôt que d'accuser des données manquantes. La saisie, elle, la refuse.
+  const periodeInversee =
+    (saisie.periodes.signature_du !== "" &&
+      saisie.periodes.signature_au !== "" &&
+      saisie.periodes.signature_du > saisie.periodes.signature_au) ||
+    (saisie.periodes.fin_etude_du !== "" &&
+      saisie.periodes.fin_etude_au !== "" &&
+      saisie.periodes.fin_etude_du > saisie.periodes.fin_etude_au);
 
   const etudes = useEtudes(filtres);
-  useRecadrerPage(liste, etudes.isPlaceholderData ? undefined : etudes.data);
-  const intervenants = useIntervenants();
-  const optionsIntervenants = intervenants.data?.items ?? [];
-  // Un intervenant de l'URL absent de la liste (lien ancien, liste pas encore chargée ou
-  // indisponible) reste affiché : le menu ne doit pas dire « Tous » pendant qu'il filtre.
-  const intervenantHorsListe =
-    saisie.intervenant !== "" &&
-    !optionsIntervenants.some((i) => i.hubspot_contact_id === saisie.intervenant);
+  const page = usePageListe(liste, etudes, UNITE, { feminin: true });
+  const items = etudes.data?.items ?? AUCUNE;
 
-  function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, etude: EtudeListe) {
-    if (!estActivationLigne(evenement)) return;
-    naviguer(`/etudes/${etude.id}`);
+  const prefs = useColumnPrefs({
+    cle: "etudes:liste",
+    colonnes: COLONNES_REGLABLES,
+    visiblesParDefaut: VISIBLES_PAR_DEFAUT,
+    fixesEnTete: ["numero"],
+  });
+  const colonnes = useColonnesAffichees(prefs.optionsTableau, { gardeesMobile: GARDEES_MOBILE });
+
+  const table = useDataTable({
+    donnees: items,
+    colonnes: COLONNES,
+    idLigne: (etude) => String(etude.id),
+    ...useTriTableau(liste),
+    ...colonnes.options,
+  });
+
+  let vide: ReactNode;
+  if (nombreFiltres > 0) {
+    vide = (
+      <VideFiltres
+        titre="Aucune étude pour ces filtres"
+        description={
+          periodeInversee
+            ? "Une période de dates finit avant de commencer\xa0: corrigez-la dans « Filtres »."
+            : filtresReplies > 0
+              ? "Les filtres d'intervenant et de dates ne retiennent que les études qui portent ces informations."
+              : "Aucune étude ne correspond à la recherche et aux filtres choisis."
+        }
+        onReinitialiser={liste.reinitialiserFiltres}
+      />
+    );
+  } else {
+    vide = (
+      <EmptyState
+        titre="Aucune étude enregistrée"
+        description="Une étude se crée depuis la carte HubSpot de sa transaction, ou ici."
+        action={
+          <Button variant="outline" onClick={creation.ouvrir}>
+            Créer une étude
+          </Button>
+        }
+      />
+    );
   }
 
-  const filtresActifs =
-    saisie.recherche !== "" ||
-    saisie.type !== "" ||
-    saisie.intervenant !== "" ||
-    CLES_PERIODES.some((cle) => saisie.periodes[cle] !== "");
-
   return (
-    <>
+    <PageContainer>
       <PageHeader
         titre="Études"
-        description="Une étude ↔ une transaction HubSpot. Son identifiant est dérivé du nom et du type de contrat de la transaction — il n'est jamais saisi."
         actions={
-          <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
+          <Button variant="outline" onClick={creation.ouvrir}>
             Créer une étude
           </Button>
         }
       />
 
-      <OutilsListe
-        total={etudes.data?.total}
-        offset={liste.offset}
-        nombre={etudes.data?.items.length ?? 0}
-        limit={liste.limit}
-        onChangerLimit={liste.definirLimit}
-        filtres={
-          <ChampRecherche
-            liste={liste}
-            placeholder="Rechercher une étude…"
-            largeur="w-64"
-            filtresActifs={filtresActifs}
-          >
-            <div className="w-48">
-              <Field libelle="Type de contrat" invisible>
-                {(id) => (
-                  <Select
-                    id={id}
-                    value={saisie.type}
-                    onChange={(e) => liste.definirFiltre("type_contrat", e.target.value)}
-                  >
-                    <option value="">Tous les types</option>
-                    {TYPES_CONTRAT.map((type) => (
-                      <option key={type} value={type}>
-                        {libelleTypeContrat(type)}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-            </div>
-            <div className="w-56">
-              <Field libelle="Intervenant" invisible>
-                {(id) => (
-                  <Select
-                    id={id}
-                    value={saisie.intervenant}
-                    title={
-                      nomsIndisponibles(intervenants.data)
-                        ? "HubSpot n'a pas répondu : les intervenants sont listés sans leur nom."
-                        : undefined
-                    }
-                    onChange={(e) => liste.definirFiltre("intervenant", e.target.value)}
-                  >
-                    <option value="">Tous les intervenants</option>
-                    {optionsIntervenants.map((intervenant) => (
-                      <option
-                        key={intervenant.hubspot_contact_id}
-                        value={intervenant.hubspot_contact_id}
-                      >
-                        {libelleIntervenant(intervenant)} ({intervenant.nb_etudes})
-                      </option>
-                    ))}
-                    {intervenantHorsListe && (
-                      <option value={saisie.intervenant}>
-                        {libelleContactInconnu(saisie.intervenant)}
-                      </option>
-                    )}
-                  </Select>
-                )}
-              </Field>
-            </div>
-            <Periode
-              libelle="Signée"
-              du={saisie.periodes.signature_du}
-              au={saisie.periodes.signature_au}
-              onDu={(valeur) => liste.definirFiltre("signature_du", valeur)}
-              onAu={(valeur) => liste.definirFiltre("signature_au", valeur)}
-            />
-            <Periode
-              libelle="Fin d'étude"
-              du={saisie.periodes.fin_etude_du}
-              au={saisie.periodes.fin_etude_au}
-              onDu={(valeur) => liste.definirFiltre("fin_etude_du", valeur)}
-              onAu={(valeur) => liste.definirFiltre("fin_etude_au", valeur)}
-            />
-          </ChampRecherche>
-        }
-      />
-
-      <Card>
-        <EtatRequete
-          chargement={etudes.isPending}
-          erreur={etudes.error}
-          vide={(etudes.data?.items.length ?? 0) === 0}
-          onReessayer={() => void etudes.refetch()}
-          titreVide={filtresActifs ? "Aucune étude pour ces filtres" : "Aucune étude enregistrée"}
-          descriptionVide={
-            filtresActifs
-              ? "Les filtres de dates et d'intervenant ne retiennent que les études pour lesquelles ces informations sont connues."
-              : "Une étude se crée depuis la carte HubSpot de sa transaction, ou ici à partir de l'identifiant de la transaction."
-          }
-          lignesSquelette={6}
-        >
-          <Table>
-            <thead>
-              <tr>
-                <EnTeteTriable
-                  libelle="Identifiant"
-                  cle="numero"
-                  etat={liste}
-                  onTrier={liste.trierPar}
-                />
-                <EnTeteTriable
-                  libelle="Type"
-                  cle="type_contrat"
-                  etat={liste}
-                  onTrier={liste.trierPar}
-                />
-                <Th>Titre</Th>
-                <Th>Transaction</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {(etudes.data?.items ?? []).map((etude) => (
-                <Tr key={etude.id} onClick={(evenement) => ouvrir(evenement, etude)}>
-                  <Td className="font-mono font-medium text-ink">
-                    <span className="inline-flex items-center gap-1.5">
-                      {etude.numero}
-                      <SignalIncoherences nombre={etude.incoherences_ouvertes} />
+      <div className="flex flex-col gap-4">
+        <DataTableToolbar
+          recherche={{
+            valeur: liste.recherche,
+            onValeurChange: liste.saisirRecherche,
+            placeholder: "Numéro ou nom de l'étude…",
+            libelle: "Rechercher une étude",
+          }}
+          filtres={
+            <>
+              <DataTableSelectFilter
+                libelle="Type de contrat"
+                libelleTous="Tous les types"
+                valeur={saisie.type || null}
+                onValeurChange={(valeur) => liste.definirFiltre("type_contrat", valeur ?? "")}
+                options={TYPES_CONTRAT.map((type) => ({
+                  valeur: type,
+                  libelle: libelleTypeContrat(type),
+                }))}
+              />
+              <FiltresReplies actifs={filtresReplies}>
+                <FiltreIntervenant
+                  valeur={saisie.intervenant}
+                  onValeurChange={(valeur) => liste.definirFiltre("intervenant", valeur)}
+                  rendreOption={(connu) => (
+                    <span className="flex w-full justify-between gap-2">
+                      {libelleIntervenant(connu)}
+                      <span className="text-muted-foreground tabular-nums">
+                        {compte(connu.nb_etudes, "étude")}
+                      </span>
                     </span>
-                  </Td>
-                  <Td>
-                    <Badge ton={etude.type_contrat === "CE" ? "neutre" : "info"}>
-                      {etude.type_contrat_libelle}
-                    </Badge>
-                  </Td>
-                  {/* Nom de la transaction sans son identifiant, repris à chaque resynchronisation. */}
-                  <Td>{etude.titre ?? <span className="text-muted">—</span>}</Td>
-                  <Td className="whitespace-nowrap">
-                    {etude.lien_hubspot ? (
-                      <LienExterne href={etude.lien_hubspot}>HubSpot</LienExterne>
-                    ) : (
-                      <span className="text-muted">—</span>
-                    )}
-                  </Td>
-                </Tr>
-              ))}
-            </tbody>
-          </Table>
+                  )}
+                />
+                <Periode
+                  libelle="Signée"
+                  du={saisie.periodes.signature_du}
+                  au={saisie.periodes.signature_au}
+                  onDu={(valeur) => liste.definirFiltre("signature_du", valeur)}
+                  onAu={(valeur) => liste.definirFiltre("signature_au", valeur)}
+                />
+                <Periode
+                  libelle="Fin d'étude"
+                  du={saisie.periodes.fin_etude_du}
+                  au={saisie.periodes.fin_etude_au}
+                  onDu={(valeur) => liste.definirFiltre("fin_etude_du", valeur)}
+                  onAu={(valeur) => liste.definirFiltre("fin_etude_au", valeur)}
+                />
+              </FiltresReplies>
+            </>
+          }
+          filtresActifs={nombreFiltres}
+          onReinitialiser={liste.reinitialiserFiltres}
+          compteur={page.compteur}
+        >
+          {!colonnes.mobile && <DataTableViewOptions table={table} />}
+        </DataTableToolbar>
 
-          <Pagination
-            total={etudes.data?.total ?? 0}
-            limit={liste.limit}
-            offset={liste.offset}
-            onChangerOffset={liste.definirOffset}
-          />
-        </EtatRequete>
-      </Card>
+        <DataTable
+          table={table}
+          libelle="Études"
+          requete={etudes}
+          lignesChargement={Math.min(liste.limit, 10)}
+          vide={vide}
+          unite={UNITE}
+          onActiverLigne={(etude) => void naviguer(`/etudes/${etude.id}`)}
+        />
 
-      {creationOuverte && <ModaleCreation onFermer={() => setCreationOuverte(false)} />}
-    </>
+        {page.pagination && <DataTablePagination {...page.pagination} />}
+      </div>
+
+      {creation.monte && (
+        <DialogueCreationEtude
+          key={creation.cle}
+          ouvert={creation.ouvert}
+          onOuvertChange={creation.onOuvertChange}
+        />
+      )}
+    </PageContainer>
   );
 }
 
 /**
- * Pastille des incohérences ouvertes avec HubSpot (§5.1.1) : discrète, elle invite à ouvrir
- * l'étude, dont la fiche détaille les écarts. Rien n'est rendu pour une étude cohérente.
- */
-function SignalIncoherences({ nombre }: { nombre: number }) {
-  if (nombre === 0) return null;
-  const libelle =
-    nombre === 1 ? "1 incohérence non résolue" : `${nombre} incohérences non résolues`;
-  return (
-    <span role="img" aria-label={libelle} title={libelle} className="text-warn">
-      <IconeAlerte taille={13} />
-    </span>
-  );
-}
-
-/**
- * Période d'une date du JSON d'étude, bornes incluses. Une borne seule suffit (« signée
- * depuis le… »). Une période inversée est signalée : elle ne peut rien trouver.
+ * Période d'une date du JSON d'étude, bornes incluses ; une borne seule suffit (« signée
+ * depuis le… »). Chaque borne limite l'autre : une période inversée est refusée à la saisie,
+ * avec sa raison sous le champ.
  */
 function Periode({
   libelle,
@@ -305,104 +366,33 @@ function Periode({
   onDu: (valeur: string) => void;
   onAu: (valeur: string) => void;
 }) {
-  const inversee = du !== "" && au !== "" && du > au;
+  const debut = lireDateIso(du);
+  const fin = lireDateIso(au);
+  // Une saisie illisible ou hors bornes n'est pas envoyée : le champ dit pourquoi.
+  const poser =
+    (definir: (valeur: string) => void) =>
+    (date: Date | undefined, details: DatePickerDetails) => {
+      if (!details.invalide) definir(ecrireDateIso(date) ?? "");
+    };
   return (
-    <fieldset className="flex items-center gap-1.5">
-      <legend className="float-left mr-1 text-xs text-muted">{libelle}</legend>
-      <div className="w-36">
-        <Field libelle={`${libelle} du`} invisible>
-          {(id) => (
-            <Input
-              id={id}
-              type="date"
-              value={du}
-              max={au || undefined}
-              aria-invalid={inversee || undefined}
-              className={inversee ? "border-danger" : ""}
-              onChange={(e) => onDu(e.target.value)}
-            />
-          )}
-        </Field>
-      </div>
-      <span className="text-xs text-muted">au</span>
-      <div className="w-36">
-        <Field libelle={`${libelle} au`} invisible>
-          {(id) => (
-            <Input
-              id={id}
-              type="date"
-              value={au}
-              min={du || undefined}
-              aria-invalid={inversee || undefined}
-              className={inversee ? "border-danger" : ""}
-              title={inversee ? "La fin de la période précède son début." : undefined}
-              onChange={(e) => onAu(e.target.value)}
-            />
-          )}
-        </Field>
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-2 text-sm font-medium">{libelle}</legend>
+      <div className="grid grid-cols-2 gap-2">
+        <DatePicker
+          aria-label={`${libelle} du`}
+          placeholder="Du"
+          valeur={debut}
+          dateMax={fin}
+          onValeurChange={poser(onDu)}
+        />
+        <DatePicker
+          aria-label={`${libelle} au`}
+          placeholder="Au"
+          valeur={fin}
+          dateMin={debut}
+          onValeurChange={poser(onAu)}
+        />
       </div>
     </fieldset>
-  );
-}
-
-/**
- * Création d'une étude (§5.1.1). Seul l'identifiant de la transaction HubSpot
- * est demandé : le nom, le type de contrat et l'identifiant d'étude sont lus
- * dans HubSpot par le serveur. Pour un bon de commande, la convention cadre est
- * retrouvée — ou créée — dans la même opération.
- */
-function ModaleCreation({ onFermer }: { onFermer: () => void }) {
-  const [dealId, setDealId] = useState("");
-  const creation = useCreerEtude();
-  const naviguer = useNavigate();
-
-  function creer() {
-    creation.mutate(dealId.trim(), {
-      onSuccess: (etude) => {
-        onFermer();
-        naviguer(`/etudes/${etude.id}`);
-      },
-    });
-  }
-
-  return (
-    <Modal
-      titre="Créer une étude"
-      description="L'étude est rattachée à une transaction HubSpot existante. Son identifiant est dérivé du nom et du type de contrat de la transaction."
-      onFermer={onFermer}
-      actions={
-        <>
-          <Button variante="secondaire" onClick={onFermer}>
-            Annuler
-          </Button>
-          <Button
-            variante="primaire"
-            disabled={dealId.trim() === "" || creation.isPending}
-            onClick={creer}
-          >
-            {creation.isPending ? "Création…" : "Créer l'étude"}
-          </Button>
-        </>
-      }
-    >
-      <div className="grid gap-3">
-        <Field
-          libelle="Identifiant de la transaction HubSpot"
-          indice="Le nombre qui figure dans l'adresse de la fiche transaction (…/record/0-3/<identifiant>)."
-        >
-          {(id) => (
-            <Input
-              id={id}
-              value={dealId}
-              inputMode="numeric"
-              spellCheck={false}
-              className="font-mono"
-              onChange={(e) => setDealId(e.target.value)}
-            />
-          )}
-        </Field>
-        {creation.error && <ErrorState erreur={creation.error} compact />}
-      </div>
-    </Modal>
   );
 }

@@ -16,8 +16,10 @@
  *     l'état de l'analyse en boucle.
  */
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DepotPhasagePage } from "./DepotPhasagePage";
+import { NATURES_DEPOT } from "../lib/phasage";
+import { choisir, inactif, optionsDe, valeurAffichee } from "../test/controles";
 import { ANALYSE, rendrePageNue, reponseErreur, reponseJson, simulerApi } from "../test/rendu";
 
 // Forme d'un jeton émis : 43 caractères URL-safe (`_MOTIF_JETON` du backend). Une valeur d'une
@@ -62,13 +64,23 @@ function simulerDepot(
   return { appels, corps };
 }
 
+/** Le champ caché de la zone de dépôt (`FileDropZone`) : son choix se lit après coup. */
+function champFichier() {
+  return document.querySelector<HTMLInputElement>('input[type="file"]')!;
+}
+
+/** Le libellé d'une nature dans la liste « Nature du document ». */
+function libelleNature(nature: string) {
+  return NATURES_DEPOT.find((element) => element.valeur === nature)!.libelle;
+}
+
 /** Le formulaire n'apparaît qu'une fois le contexte de l'étude lu. */
 async function choisirFichier(fichier: File, nature: string | null = "phasage") {
-  fireEvent.change(await screen.findByLabelText("Document"), {
-    target: { files: [fichier] },
-  });
+  await screen.findByLabelText("Nature du document");
+  fireEvent.change(champFichier(), { target: { files: [fichier] } });
+  await screen.findByText(fichier.name);
   if (nature !== null) {
-    fireEvent.change(screen.getByLabelText("Nature du document"), { target: { value: nature } });
+    await choisir(screen.getByLabelText("Nature du document"), libelleNature(nature));
   }
 }
 
@@ -82,12 +94,25 @@ describe("page de dépôt du phasage", () => {
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
     await screen.findByRole("button", { name: "Déposer le document" });
+    // L'usage unique du lien se dit AVANT le dépôt.
+    expect(screen.getByText(/Ce lien ne sert qu'une fois/)).toBeTruthy();
 
     expect(appels.some((appel) => appel.url.includes("/auth/me"))).toBe(false);
     expect(document.querySelectorAll("a")).toHaveLength(0);
   });
 
   it("dépose le fichier avec le jeton et referme le parcours sur la carte", async () => {
+    // Faux minuteurs dès le rendu : une interrogation programmée après le dépôt le serait
+    // sur eux, et l'avance d'une minute ci-dessous la déclencherait.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await deposerEtVerifier();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  async function deposerEtVerifier() {
     const { appels, corps } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
@@ -111,9 +136,9 @@ describe("page de dépôt du phasage", () => {
 
     // Aucune interrogation en boucle : cette page ne suit pas l'analyse.
     const apresDepot = appels.length;
-    await new Promise((resoudre) => setTimeout(resoudre, 20));
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(appels.length).toBe(apresDepot);
-  });
+  }
 
   it("pré-remplit le contexte de l'étude, lu sans consommer le lien, et l'envoie", async () => {
     const { appels, corps } = simulerDepot(
@@ -202,19 +227,26 @@ describe("page de dépôt du phasage", () => {
     expect(screen.getByText(/ce lien est toujours valable/)).toBeTruthy();
   });
 
-  it("n'envoie rien pour un fichier qui n'est pas un PDF, et garde le lien valable", async () => {
+  it("refuse dès le choix un fichier qui n'est pas un PDF : rien n'est envoyé, le lien reste intact", async () => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    await choisirFichier(new File(["texte"], "phasage.docx", { type: "application/msword" }));
-    deposer();
+    await screen.findByLabelText("Nature du document");
+    fireEvent.change(champFichier(), {
+      target: { files: [new File(["texte"], "phasage.docx", { type: "application/msword" })] },
+    });
+    await choisir(screen.getByLabelText("Nature du document"), "Phasage technique");
 
-    await screen.findByText("Fichier non conforme");
-    expect(screen.getByText(/ce lien est toujours valable/)).toBeTruthy();
+    expect(await screen.findByText(/phasage\.docx\s*: type de fichier non accepté/)).toBeTruthy();
+    // Aucun fichier retenu : le dépôt reste verrouillé, et le lien n'est jamais présenté.
+    const bouton = screen.getByRole("button", { name: "Déposer le document" });
+    expect(inactif(bouton)).toBe(true);
+    deposer();
     expect(corps).toHaveLength(0);
+    expect(screen.queryByText(/consommé par cette tentative/)).toBeNull();
   });
 
-  it("n'envoie rien pour un fichier dont le contenu n'est pas un PDF", async () => {
+  it("n'envoie rien pour un fichier dont le contenu n'est pas un PDF, et garde le lien valable", async () => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
@@ -222,7 +254,12 @@ describe("page de dépôt du phasage", () => {
     deposer();
 
     await screen.findByText("Fichier non conforme");
+    expect(screen.getByText(/ce lien est toujours valable/)).toBeTruthy();
     expect(corps).toHaveLength(0);
+
+    // Un autre fichier efface le refus.
+    fireEvent.click(screen.getByRole("button", { name: "Changer de fichier" }));
+    expect(screen.queryByText("Fichier non conforme")).toBeNull();
   });
 
   it("dit qu'un lien expiré est perdu et où en redemander un", async () => {
@@ -235,6 +272,8 @@ describe("page de dépôt du phasage", () => {
     await screen.findByText("Lien expiré");
     expect(screen.getByText(/consommé par cette tentative/)).toBeTruthy();
     expect(screen.getByText(/rouvrez le dépôt depuis la carte/i)).toBeTruthy();
+    // Un nouvel essai serait refusé à coup sûr : le dépôt se verrouille.
+    expect(inactif(screen.getByRole("button", { name: "Déposer le document" }))).toBe(true);
     // Un 401 ne renvoie PAS vers le SSO : il n'y a pas de session à rouvrir ici.
     expect(screen.queryByText(/connexion/i)).toBeNull();
   });
@@ -293,6 +332,7 @@ describe("page de dépôt du phasage", () => {
 
     await screen.findByText("Serveur injoignable");
     expect(screen.queryByText(/consommé par cette tentative/)).toBeNull();
+    expect(inactif(screen.getByRole("button", { name: "Déposer le document" }))).toBe(false);
   });
 
   it("retire le jeton de l'adresse dès qu'il est lu, et s'en sert encore au dépôt", async () => {
@@ -313,10 +353,10 @@ describe("page de dépôt du phasage", () => {
   });
 
   it.each([
-    ["sa query string", `${CHEMIN}?userId=123&portalId=8632125&userEmail=a%40b.fr`],
-    ["un `?` encodé", `${CHEMIN}%3FuserId%3D123%26portalId%3D8632125`],
+    ["sa query string", `${CHEMIN}?userId=123&portalId=1000001&userEmail=a%40b.fr`],
+    ["un `?` encodé", `${CHEMIN}%3FuserId%3D123%26portalId%3D1000001`],
     ["un fragment encodé en entier", `/phasage/depot#jeton%3D${JETON}%3FuserId%3D123`],
-    ["un `&`", `${CHEMIN}&userId=123&portalId=8632125`],
+    ["un `&`", `${CHEMIN}&userId=123&portalId=1000001`],
     ["un chemin", `${CHEMIN}/userId/123`],
     ["un fragment mal encodé", `${CHEMIN}%E0%A4%A`],
   ])("lit le jeton en tête du fragment, quoi que HubSpot y accole : %s", async (_cas, chemin) => {
@@ -359,17 +399,16 @@ describe("nature du document déposé (PHA-08)", () => {
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
     await choisirFichier(pdf(), null);
-    const nature = screen.getByLabelText<HTMLSelectElement>("Nature du document");
-    expect(nature.value).toBe("");
-    const bouton = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Déposer le document",
-    });
-    expect(bouton.disabled).toBe(true);
+    const nature = screen.getByLabelText("Nature du document");
+    expect(valeurAffichee(nature)).toBe("Choisir…");
+    const bouton = screen.getByRole("button", { name: "Déposer le document" });
+    expect(inactif(bouton)).toBe(true);
     deposer();
     expect(corps).toHaveLength(0);
 
-    fireEvent.change(nature, { target: { value: "BC" } });
-    expect(bouton.disabled).toBe(false);
+    await choisir(nature, "Bon de commande");
+    expect(valeurAffichee(nature)).toBe("Bon de commande");
+    expect(inactif(bouton)).toBe(false);
   });
 
   it("ne propose que les natures que l'étude admet, lues avec le contexte", async () => {
@@ -377,12 +416,13 @@ describe("nature du document déposé (PHA-08)", () => {
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
     await choisirFichier(pdf(), null);
-    const options = Array.from(
-      screen.getByLabelText<HTMLSelectElement>("Nature du document").options,
-      (option) => option.value,
-    );
+    const options = await optionsDe(screen.getByLabelText("Nature du document"));
 
-    expect(options).toEqual(["", "phasage", "PC", "CE"]);
+    expect(options).toEqual([
+      "Phasage technique",
+      "Proposition commerciale",
+      "Convention d'étude",
+    ]);
   });
 
   it("joint la nature choisie au dépôt", async () => {

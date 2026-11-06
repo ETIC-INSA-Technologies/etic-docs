@@ -1,7 +1,14 @@
 /** Études et JSON d'étude (ARCHITECTURE.md §7 ; ADM-05, MET-06/07/08/09). */
 import type {
+  ContenuCorrigeable,
+  CorrectionContenu,
+  CorrectionContenuEcriture,
+  CorrectionEtude,
   Etude,
   EtudeCreation,
+  FenetreRetribution,
+  FraisEtude,
+  FraisSaisis,
   EtudeJson,
   EtudeJsonEcriture,
   EtudeJsonSimulationEcriture,
@@ -139,6 +146,62 @@ export function simulerEtudeJson(id: string, edition: EditionEtudeJson) {
 export function enregistrerEtudeJson(id: string, edition: EditionEtudeJson) {
   const corps: EtudeJsonEcriture = { ...edition, confirmation: true };
   return api.put<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/json`, corps);
+}
+
+/* -- Actions de la carte, depuis l'admin (ADM-06) ------------------------------------------- */
+
+const chemin = (id: string, suite: string) =>
+  `/api/v1/etudes/${encodeURIComponent(id)}/${suite}`;
+
+/** Dossier Drive de l'étude, cherché et jamais créé : `lien` vaut `null` avant le premier
+ *  dépôt. `502` si Drive ne répond pas. */
+export function getDossierDrive(id: string, signal?: AbortSignal) {
+  return api.get<{ lien: string | null }>(chemin(id, "dossier-drive"), { signal });
+}
+
+/** Frais de l'étude et leur règle effective. La lecture resynchronise (MET-10) : `502` /
+ *  `409` possibles. */
+export function lireFrais(id: string) {
+  return api.post<FraisEtude>(chemin(id, "frais/lecture"));
+}
+
+/** Fixe la règle de chaque frais (§15.39) et écrit les montants dans HubSpot. */
+export function fixerFrais(id: string, saisies: FraisSaisis) {
+  return api.put<FraisEtude>(chemin(id, "frais"), saisies);
+}
+
+/** Taux de rétribution des intervenants. La lecture resynchronise (MET-10). */
+export function lireRetribution(id: string) {
+  return api.post<FenetreRetribution>(chemin(id, "retribution/lecture"));
+}
+
+/** Confirme les taux cités (GEN-08) ; un taux inhabituel est accepté et signalé. */
+export function confirmerRetribution(
+  id: string,
+  taux: { hubspot_contact_id: string; taux_pourcent: number }[],
+) {
+  return api.put<FenetreRetribution>(chemin(id, "retribution"), { taux, confirmation: true });
+}
+
+/** Corrections d'incohérence proposées, une par transaction ; lues sans appel à HubSpot. */
+export function listerCorrections(id: string, signal?: AbortSignal) {
+  return api.get<CorrectionEtude[]>(chemin(id, "corrections"), { signal });
+}
+
+/** Applique la correction proposée pour la transaction `hubspotDealId`. */
+export function corrigerEtude(id: string, hubspotDealId: string) {
+  return api.post<Etude>(chemin(id, "corriger"), { hubspot_deal_id: hubspotDealId });
+}
+
+/** GEN-17 hors génération — phases, livrables et éléments client en vigueur, à corriger ;
+ *  `corrections: null` sans phase à corriger. Lecture en base seule. */
+export function lireContenuCorrigeable(id: string, signal?: AbortSignal) {
+  return api.get<ContenuCorrigeable>(chemin(id, "contenu/correction"), { signal });
+}
+
+/** Écrit la correction du contenu (JSON d'étude, et HubSpot pour les phases), confirmée. */
+export function corrigerContenu(id: string, corps: CorrectionContenuEcriture) {
+  return api.post<CorrectionContenu>(chemin(id, "contenu/correction"), corps);
 }
 
 /** MET-09 — refusée en 409 tant que l'étude est incohérente avec sa transaction. */

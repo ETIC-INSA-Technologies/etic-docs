@@ -27,7 +27,7 @@ import type { Me } from "../types/api";
  */
 const ROUTES_TABLEAU = ["/types-document", "/parametres", "/balises", "/prompts-ia"];
 
-function simulerApi(me: Me | null) {
+function simulerApi(me: Me | null, erreursOuvertes = 0) {
   const appels: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -44,7 +44,7 @@ function simulerApi(me: Me | null) {
       // Lien profond de la carte HubSpot : une vraie étude, pour que la page
       // se rende jusqu'au bout plutôt que sur un simulacre de liste.
       if (url.endsWith("/etudes/42/json")) return Promise.resolve(reponseJson(JSON_ETUDE));
-      // L'onglet « Phasage technique » lit l'état de l'analyse : une étude sans
+      // L'onglet « Analyse » lit l'état de l'analyse : une étude sans
       // analyse, ce qui n'est PAS une erreur (ADM-06).
       if (url.includes("/api/v1/phasage")) return Promise.resolve(reponseJson(ETAT_PHASAGE_VIDE));
       if (url.endsWith("/etudes/42")) return Promise.resolve(reponseJson(ETUDE));
@@ -54,6 +54,12 @@ function simulerApi(me: Me | null) {
       }
       if (url.includes("/balises/sources")) {
         return Promise.resolve(reponseJson({ provenances: [], sources: [], formats_propriete: [] }));
+      }
+      // Compteur de la navigation : les erreurs ouvertes, lues par leur total.
+      if (url.includes("/api/v1/erreurs")) {
+        return Promise.resolve(
+          reponseJson({ items: [], total: erreursOuvertes, limit: 1, offset: 0 }),
+        );
       }
       if (ROUTES_TABLEAU.some((chemin) => url.includes(chemin))) {
         return Promise.resolve(reponseJson([]));
@@ -102,24 +108,22 @@ describe("arborescence de routes", () => {
 
     expect(await screen.findByTestId("bouton-sso")).toBeDefined();
     // Aucun écran métier n'a été rendu.
-    expect(screen.queryByText("Explorateur de documents")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Documents" })).toBeNull();
   });
 
   it("dit pourquoi le SSO a échoué, d'après le seul code de l'URL (AUTH-01)", async () => {
     simulerApi(null);
     rendreA("/login?erreur=account_alumni");
 
-    expect((await screen.findByTestId("erreur-connexion")).textContent).toMatch(
-      /anciens membres/,
-    );
-    expect(screen.getByTestId("bouton-sso")).toBeDefined();
+    expect(await screen.findByText(/anciens membres/)).toBeDefined();
+    expect(await screen.findByTestId("bouton-sso")).toBeDefined();
   });
 
   it("rend l'explorateur avec un état vide explicite, jamais un écran blanc (ADM-01, NFR-06)", async () => {
     simulerApi(MEMBRE_MANAGE);
     rendreA("/documents");
 
-    expect(await screen.findByText("Explorateur de documents")).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Documents", level: 1 })).toBeDefined();
     expect(await screen.findByText("Aucun document référencé")).toBeDefined();
   });
 
@@ -127,7 +131,19 @@ describe("arborescence de routes", () => {
     simulerApi(MEMBRE_MANAGE);
     rendreA("/etudes/42");
 
-    expect(await screen.findByRole("tab", { name: "Contenu de l'étude" })).toBeDefined();
+    expect(await screen.findByRole("tab", { name: "Aperçu", selected: true })).toBeDefined();
+  });
+
+  it("sert chaque onglet de la fiche d'une étude à son adresse", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    rendreA("/etudes/42/phasage");
+    expect(await screen.findByRole("tab", { name: "Analyse", selected: true })).toBeDefined();
+  });
+
+  it("sert la génération d'un document d'une étude sur sa propre page", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    rendreA("/etudes/42/documents/nouveau");
+    expect(await screen.findByRole("heading", { name: "Nouveau document" })).toBeDefined();
   });
 
   it("sert la page de dépôt du phasage sans session, hors de l'admin (AUTH-09)", async () => {
@@ -150,9 +166,12 @@ describe("arborescence de routes", () => {
     // Le lien profond de la carte : un read qui le suit arrive sur son profil.
     rendreA("/etudes/42");
 
-    expect(await screen.findByText("Dominique Lecture")).toBeDefined();
-    expect(screen.getByText("lecture (eticdocs.read)")).toBeDefined();
-    expect(screen.getByText(/se consultent depuis la fiche transaction HubSpot/)).toBeDefined();
+    expect(
+      await screen.findByRole("heading", { name: "Pas d'accès à l'administration" }),
+    ).toBeDefined();
+    expect(screen.getByText("Dominique Lecture")).toBeDefined();
+    expect(screen.getByText("Lecture")).toBeDefined();
+    expect(screen.getByText(/se consultent depuis la carte ETIC Docs de la transaction/)).toBeDefined();
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(screen.queryByRole("button", { name: "Resynchroniser depuis HubSpot" })).toBeNull();
     // Aucune requête de données : seul le profil de session a été demandé.
@@ -164,8 +183,8 @@ describe("arborescence de routes", () => {
     rendreA("/etudes/42");
 
     expect(await screen.findByText("Alex Utilisation")).toBeDefined();
-    expect(screen.getByText("utilisation (eticdocs.write)")).toBeDefined();
-    expect(screen.getByText(/se créent, se resynchronisent et se consultent/)).toBeDefined();
+    expect(screen.getByText("Utilisation")).toBeDefined();
+    expect(screen.getByText(/se créent, se synchronisent et se consultent/)).toBeDefined();
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(appels.every((url) => url.includes("/auth/me"))).toBe(true);
   });
@@ -175,7 +194,7 @@ describe("arborescence de routes", () => {
     rendreA("/audit");
 
     expect(await screen.findByText("Aucun droit ETIC Docs n'est attribué à ce compte.")).toBeDefined();
-    expect(screen.queryByText(/fiche transaction HubSpot/)).toBeNull();
+    expect(screen.queryByText(/transaction HubSpot/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Se déconnecter" }));
 
     await waitFor(() => expect(appels.some((url) => url.includes("/auth/logout"))).toBe(true));
@@ -199,14 +218,13 @@ describe("arborescence de routes", () => {
     rendreA("/correspondance-hubspot");
 
     // L'ancienne adresse mène à la sous-page ; le menu ne garde que « Paramètres », actif.
-    expect(
-      await screen.findByRole("heading", { name: "Correspondance HubSpot" }),
-    ).toBeDefined();
+    // Un seul titre, celui des paramètres ; l'onglet nomme la sous-page.
+    expect(await screen.findByRole("heading", { level: 1, name: "Paramètres" })).toBeDefined();
     const sousPages = within(screen.getByRole("navigation", { name: "Paramètres" }));
     expect(sousPages.getAllByRole("link").map((lien) => lien.textContent)).toEqual([
       "Généraux",
       "Correspondance HubSpot",
-      "Prompts IA",
+      "Analyse IA",
     ]);
     expect(
       sousPages.getByRole("link", { name: "Correspondance HubSpot" }).getAttribute("aria-current"),
@@ -217,25 +235,70 @@ describe("arborescence de routes", () => {
       "page",
     );
 
-    fireEvent.click(sousPages.getByRole("link", { name: "Prompts IA" }));
-    expect(await screen.findByRole("heading", { name: "Prompts IA" })).toBeDefined();
+    fireEvent.click(sousPages.getByRole("link", { name: "Analyse IA" }));
+    expect(await screen.findByText("Aucun prompt réglable")).toBeDefined();
+    expect(
+      sousPages.getByRole("link", { name: "Analyse IA" }).getAttribute("aria-current"),
+    ).toBe("page");
   });
 
   it("garde la navigation visible sur une page consultée (la frontière n'a pas sauté)", async () => {
     simulerApi(MEMBRE_MANAGE);
     rendreA("/documents");
 
-    await waitFor(() => expect(screen.getByText("Journal d'audit")).toBeDefined());
+    const menu = within(await screen.findByRole("navigation", { name: "Navigation principale" }));
+    expect(menu.getByRole("link", { name: "Journal" })).toBeDefined();
+    expect(menu.getByRole("link", { name: "Documents" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("écrit le lien actif en accent foncé : l'orange seul n'atteint pas 4,5:1 sur son fond", async () => {
+  it("accueille sur les études, dans une navigation en trois sections", async () => {
     simulerApi(MEMBRE_MANAGE);
-    rendreA("/documents");
+    rendreA("/");
 
-    const actif = await screen.findByRole("link", { name: "Documents" });
-    expect(actif.getAttribute("aria-current")).toBe("page");
-    const classes = actif.className.split(/\s+/);
-    expect(classes).toContain("text-accent-fort");
-    expect(classes).not.toContain("text-accent");
+    const menu = within(await screen.findByRole("navigation", { name: "Navigation principale" }));
+    await waitFor(() =>
+      expect(menu.getByRole("link", { name: "Études" }).getAttribute("aria-current")).toBe("page"),
+    );
+    for (const section of ["Travail courant", "Configuration", "Suivi"]) {
+      expect(menu.getByText(section)).toBeDefined();
+    }
+    expect(menu.getAllByRole("link").map((lien) => lien.textContent)).toEqual([
+      "Études",
+      "Documents",
+      "Incohérences",
+      "Types de documents",
+      "Balises",
+      "Paramètres",
+      "Journal",
+      "Erreurs",
+    ]);
+  });
+
+  it("compte les erreurs ouvertes dans l'entrée du journal des erreurs", async () => {
+    const appels = simulerApi(MEMBRE_MANAGE, 4);
+    rendreA("/etudes");
+
+    const menu = within(await screen.findByRole("navigation", { name: "Navigation principale" }));
+    expect(await menu.findByRole("link", { name: "Erreurs (4)" })).toBeDefined();
+    expect(appels.some((url) => url.includes("/erreurs?traitee=false"))).toBe(true);
+  });
+
+  it("rend une adresse inconnue hors de la coquille, avec un retour à l'accueil", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    rendreA("/adresse-inconnue");
+
+    expect(await screen.findByRole("heading", { name: "Page introuvable" })).toBeDefined();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.getByRole("link", { name: "Retour à l'accueil" }).getAttribute("href")).toBe("/");
+  });
+
+  it("nomme le compte connecté dans la coquille", async () => {
+    simulerApi({ ...MEMBRE_MANAGE, nom_affichage: "Camille Trésorière", is_superadmin: true });
+    rendreA("/etudes");
+
+    expect(
+      await screen.findByRole("button", { name: "Camille Trésorière, menu du compte" }),
+    ).toBeDefined();
+    expect(screen.getByText("tresorier@etic-insa.com · Super administrateur")).toBeDefined();
   });
 });

@@ -35,14 +35,21 @@ def creer_engine(url: str) -> Engine:
     - `StaticPool` + `check_same_thread=False` : une base `:memory:` vit dans **sa** connexion.
       Avec le pool par defaut, chaque session ouvrirait une base vide differente, et `TestClient`
       (qui execute les endpoints dans un threadpool) verrait une base sans tables.
+    - Une base **fichier** (demo locale) garde le pool par defaut : une connexion unique partagee
+      par des requetes simultanees fait echouer SQLite (« API misuse ») puis tomber le processus.
     - `PRAGMA foreign_keys=ON` : SQLite ignore les cles etrangeres par defaut. Sans ce pragma,
       les tests passeraient sur des violations d'integrite que Postgres refuserait en production.
     """
     if url.startswith("sqlite"):
+        en_memoire = (
+            ":memory:" in url
+            or "mode=memory" in url
+            or url.rstrip("/").endswith(("sqlite:", "pysqlite:"))
+        )
         moteur = create_engine(
             url,
             connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
+            **({"poolclass": StaticPool} if en_memoire else {}),
         )
 
         @event.listens_for(moteur, "connect")

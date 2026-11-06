@@ -167,7 +167,9 @@ describe("liste des types de documents", () => {
     );
     const { router } = rendrePage(<TypesDocumentPage />, "/types-document");
 
-    const dossier = await screen.findByRole("link", { name: "Dossier des templates" });
+    const dossier = await screen.findByRole("link", {
+      name: "Dossier des templates (nouvel onglet)",
+    });
     expect(dossier.getAttribute("href")).toBe(DOSSIER_TEMPLATES);
     expect(dossier.getAttribute("target")).toBe("_blank");
     const [unique, parContrat] = await screen.findAllByText("Rattaché");
@@ -189,7 +191,7 @@ describe("liste des types de documents", () => {
     rendrePage(<TypesDocumentPage />, "/types-document");
 
     expect(await screen.findByText("CE")).toBeDefined();
-    expect(screen.queryByRole("link", { name: "Dossier des templates" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Dossier des templates/ })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -251,14 +253,19 @@ describe("liste des types de documents", () => {
     expect((await ouvrirMenu("CE")).getByRole("menuitem", { name: "Désarchiver" })).toBeDefined();
   });
 
-  it("marque un type de référence, qui s'archive mais ne se supprime pas", async () => {
+  it("dit l'origine d'un type à la demande ; un type de référence s'archive mais ne se supprime pas", async () => {
     simulerApi(MEMBRE_MANAGE, routes([{ ...CE, nature: "CE", reference: true }]));
     rendrePage(<TypesDocumentPage />, "/types-document");
 
-    expect(await screen.findByText("Référence")).toBeDefined();
+    // Presque tous les types sont de référence : pas de badge sur chaque ligne (R16).
+    await screen.findByText("Convention d'étude");
+    expect(screen.queryByText("Référence")).toBeNull();
     const menu = await ouvrirMenu("CE");
     expect(menu.getByRole("menuitem", { name: "Archiver" })).toBeDefined();
-    expect(menu.queryByRole("menuitem", { name: "Supprimer" })).toBeNull();
+    // Comme sur la page du type : visible, verrouillée, avec sa raison (R2).
+    const supprimer = menu.getByRole("menuitem", { name: /^Supprimer/ });
+    expect(supprimer.getAttribute("aria-disabled")).toBe("true");
+    expect(supprimer.textContent).toContain("ne se supprime pas");
   });
 
   it("supprime un type après confirmation", async () => {
@@ -266,11 +273,11 @@ describe("liste des types de documents", () => {
     rendrePage(<TypesDocumentPage />, "/types-document");
 
     fireEvent.click((await ouvrirMenu("CE")).getByRole("menuitem", { name: "Supprimer" }));
-    const boite = within(await screen.findByRole("dialog"));
-    expect(boite.getByText(/Supprimer le type CE/)).toBeDefined();
+    const boite = within(await screen.findByRole("alertdialog"));
+    expect(boite.getByText(/Le type CE — Convention d'étude/)).toBeDefined();
     fireEvent.click(boite.getByRole("button", { name: "Supprimer" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(
       simulation.appels.some(
         (appel) => appel.methode === "DELETE" && appel.url.endsWith("/types-document/1"),
@@ -292,11 +299,11 @@ describe("liste des types de documents", () => {
     rendrePage(<TypesDocumentPage />, "/types-document");
 
     fireEvent.click((await ouvrirMenu("CE")).getByRole("menuitem", { name: "Supprimer" }));
-    const boite = within(await screen.findByRole("dialog"));
+    const boite = within(await screen.findByRole("alertdialog"));
     fireEvent.click(boite.getByRole("button", { name: "Supprimer" }));
 
     expect(await boite.findByText(/Refus : conflict/)).toBeDefined();
-    expect(screen.getByRole("dialog")).toBeDefined();
+    expect(screen.getByRole("alertdialog")).toBeDefined();
   });
 });
 
@@ -308,8 +315,8 @@ describe("création d'un type", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Nouveau type" }));
     const modale = within(screen.getByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Code"), { target: { value: "ac" } });
-    fireEvent.change(modale.getByLabelText("Libellé"), { target: { value: "Accord cadre" } });
+    fireEvent.change(modale.getByLabelText(/^Code/), { target: { value: "ac" } });
+    fireEvent.change(modale.getByLabelText(/^Libellé/), { target: { value: "Accord cadre" } });
     fireEvent.click(modale.getByRole("radio", { name: /Reçoit des avenants/ }));
     fireEvent.click(modale.getByRole("button", { name: "Créer" }));
 
@@ -337,12 +344,16 @@ describe("création d'un type", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Nouveau type" }));
     const modale = within(screen.getByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Code"), { target: { value: "PC" } });
-    fireEvent.change(modale.getByLabelText("Libellé"), { target: { value: "Proposition" } });
+    fireEvent.change(modale.getByLabelText(/^Code/), { target: { value: "PC" } });
+    fireEvent.change(modale.getByLabelText(/^Libellé/), { target: { value: "Proposition" } });
     fireEvent.click(modale.getByRole("button", { name: "Créer" }));
 
-    // Le refus s'affiche sous le champ fautif, pas dans l'état d'erreur commun.
-    expect((await modale.findByRole("alert")).textContent).toBe("Refus : conflict.");
+    // Le refus s'affiche sous le champ fautif, pas dans un bandeau d'erreur commun.
+    expect(await modale.findByText("Refus : conflict.")).toBeDefined();
+    await waitFor(() =>
+      expect(modale.getByLabelText(/^Code/).getAttribute("aria-invalid")).toBe("true"),
+    );
+    expect(modale.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("dialog")).toBeDefined();
   });
 
@@ -353,17 +364,16 @@ describe("création d'un type", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Nouveau type" }));
     const modale = within(screen.getByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Code"), { target: { value: "AV" } });
-    fireEvent.change(modale.getByLabelText("Libellé"), { target: { value: "Avenant" } });
+    fireEvent.change(modale.getByLabelText(/^Code/), { target: { value: "AV" } });
+    fireEvent.change(modale.getByLabelText(/^Libellé/), { target: { value: "Avenant" } });
     fireEvent.click(modale.getByRole("radio", { name: /Est un avenant/ }));
 
     // Famille contractuelle : la CE est proposée, pas le RM (famille intervenant).
-    const grille = within(modale.getByRole("group", { name: "Avenant de" }));
+    const grille = within(modale.getByRole("group", { name: /^Avenant de/ }));
     expect(grille.queryByText("RM")).toBeNull();
     // Sans parent coché, rien ne se crée.
-    expect((modale.getByRole("button", { name: "Créer" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    const creer = modale.getByRole("button", { name: "Créer" }) as HTMLButtonElement;
+    expect(creer.disabled || creer.getAttribute("aria-disabled") === "true").toBe(true);
     fireEvent.click(grille.getByRole("checkbox"));
     fireEvent.click(modale.getByRole("button", { name: "Créer" }));
 

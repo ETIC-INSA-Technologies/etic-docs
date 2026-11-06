@@ -1,7 +1,7 @@
 /**
  * Prompts IA — textes envoyés à l'IA, réglables et rétablis un par un (ADM-04).
  */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { PromptsIaPage } from "./PromptsIaPage";
 import {
@@ -45,9 +45,46 @@ describe("prompts IA", () => {
     expect(await screen.findByRole("heading", { name: "Analyse du phasage" })).toBeDefined();
     expect(carte("Prompt système").queryByText("Modifié")).toBeNull();
     expect(carte("Consigne d'analyse").getByText("Modifié")).toBeDefined();
+    // « Rétablir le défaut » seulement pour un texte modifié : jamais inactif à l'écran.
+    expect(carte("Prompt système").queryByRole("button", { name: "Rétablir le défaut" })).toBeNull();
     expect(
-      carte("Prompt système").getByRole("button", { name: "Rétablir le défaut" }),
-    ).toHaveProperty("disabled", true);
+      carte("Consigne d'analyse").getByRole("button", { name: "Rétablir le défaut" }),
+    ).toHaveProperty("disabled", false);
+    // Un seul libellé par champ : le nom du prompt.
+    expect(screen.getByLabelText("Prompt système").tagName).toBe("TEXTAREA");
+    expect(screen.queryByLabelText("Texte")).toBeNull();
+  });
+
+  it("enregistre d'un seul geste chaque prompt modifié, et dit un refus sous son champ", async () => {
+    const corps: { url: string; corps: unknown }[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/prompts-ia",
+        (url, init) => {
+          if (init?.method !== "PUT") return reponseJson([SYSTEME, ANALYSE]);
+          corps.push({ url, corps: JSON.parse(String(init.body)) });
+          return url.endsWith(SYSTEME.cle)
+            ? reponseErreur("validation_error", 422, {
+                errors: [{ loc: ["body", "texte"], msg: "Texte trop long.", type: "x" }],
+              })
+            : reponseJson({ ...ANALYSE, valeur: "Analyse revue." });
+        },
+      ],
+    ]);
+    rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
+
+    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "Long." } });
+    fireEvent.change(screen.getByLabelText("Consigne d'analyse"), {
+      target: { value: "Analyse revue." },
+    });
+    expect(screen.getAllByRole("button", { name: "Enregistrer" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(corps).toHaveLength(2));
+    expect(await screen.findByText("Texte trop long.")).toBeDefined();
+    expect(screen.getByLabelText("Prompt système").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText("Consigne d'analyse").getAttribute("aria-invalid")).toBeNull();
   });
 
   it("enregistre le texte saisi d'un seul prompt", async () => {
@@ -65,11 +102,10 @@ describe("prompts IA", () => {
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
     await screen.findByRole("heading", { name: "Analyse du phasage" });
-    const systeme = carte("Prompt système");
-    const enregistrer = systeme.getByRole("button", { name: "Enregistrer" });
-    expect(enregistrer).toHaveProperty("disabled", true);
-    fireEvent.change(systeme.getByLabelText("Texte"), { target: { value: "Nouveau." } });
-    fireEvent.click(enregistrer);
+    // Rien de modifié : pas de barre d'enregistrement.
+    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "Nouveau." } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() =>
       expect(corps).toEqual([
@@ -84,10 +120,28 @@ describe("prompts IA", () => {
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
     await screen.findByRole("heading", { name: "Analyse du phasage" });
-    fireEvent.change(screen.getByLabelText("Texte"), { target: { value: "   " } });
+    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "   " } });
 
-    expect(screen.getByRole("alert").textContent).toBe("Le texte ne peut pas être vide.");
-    expect(screen.getByRole("button", { name: "Enregistrer" })).toHaveProperty("disabled", true);
+    expect(screen.getByText("Le texte ne peut pas être vide.")).toBeDefined();
+    expect(screen.getByLabelText("Prompt système").getAttribute("aria-invalid")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Enregistrer" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+  });
+
+  it("retient la navigation qui perdrait un prompt modifié", async () => {
+    simulerApi(MEMBRE_MANAGE, [["/api/v1/prompts-ia", () => reponseJson([SYSTEME])]]);
+    const { router } = rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
+
+    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "Autre." } });
+    await act(() => router.navigate("/parametres"));
+
+    const dialogue = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(dialogue.getByRole("button", { name: "Rester sur la page" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/parametres/prompts-ia");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Prompt système").value).toBe("Autre.");
   });
 
   it("rétablit le défaut après confirmation", async () => {
@@ -113,7 +167,7 @@ describe("prompts IA", () => {
     );
     await waitFor(() => expect(carte("Consigne d'analyse").queryByText("Modifié")).toBeNull());
     expect(
-      (carte("Consigne d'analyse").getByLabelText("Texte") as HTMLTextAreaElement).value,
+      (carte("Consigne d'analyse").getByLabelText("Consigne d'analyse") as HTMLTextAreaElement).value,
     ).toBe("Défaut analyse.");
   });
 
@@ -132,9 +186,12 @@ describe("prompts IA", () => {
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
     await screen.findByRole("heading", { name: "Analyse du phasage" });
-    fireEvent.change(screen.getByLabelText("Texte"), { target: { value: "Long." } });
+    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "Long." } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
-    expect((await screen.findByRole("alert")).textContent).toBe("Texte trop long.");
+    expect(await screen.findByText("Texte trop long.")).toBeDefined();
+    expect(screen.getByLabelText("Prompt système").getAttribute("aria-invalid")).toBe("true");
+    // Sous le champ seulement, sans bandeau ni code.
+    expect(screen.queryByText(/validation_error/)).toBeNull();
   });
 });

@@ -89,7 +89,7 @@ implémentation de l'une d'elles est une régression. Les règles métier sont d
 | `services/canal_intervenants.py` — canal Slack des intervenants (HUB-14) | **Réel + testé** (espace Slack et HubSpot simulés). Une action de carte : MET-10 comme toute action (`ACTION_CANAL_SLACK`, sans exception) ; le canal que désigne `slack_intervenant_id` est **repris, jamais remplacé** (le bot le rejoint ; introuvable — supprimé ou privé — ou archivé : `409` qui dit quoi faire) ; sinon un canal public `intervenant<identifiant>` est créé — **création jamais rejouée**, nom pris ou issue incertaine : le canal public de ce nom est cherché et repris —, puis son identifiant écrit dans la transaction, seul stockage (`502` qui le dit si HubSpot refuse : le clic suivant retrouve le canal par son nom). Invités : chef de projet (e-mail du propriétaire HubSpot) et intervenants du bloc Personnes (e-mail de la fiche contact), retrouvés par `users.lookupByEmail` ; un introuvable ou un refus d'invitation est rendu par son nom, jamais bloquant ; personne n'est retiré. Ni nom, ni e-mail, ni identifiant Slack de personne conservé, journalisé ou audité (MET-18) |
 | `services/notifications_slack.py` — notifications de la signature et alertes (INT-12, INT-13) | **Réel + testé** (Slack et HubSpot simulés). Notifications : appelé par `services/signature` une fois l'étape enregistrée — envoyé (ou envoi interrompu retrouvé), signé, refusé, expiré, échéance proche (balayage) ; jamais l'annulation. Alertes, dans le canal réglé `slack.canal_alertes` : refus d'accès (observateur de `integrations.base`), crédits de signature épuisés, dossier bloqué au balayage, notification refusée par Slack ; une même alerte au plus une fois par jour (mémoire du processus). Chaque message est une **tâche détachée**, qui lit dans sa propre session ce qu'il cite puis poste ; le bot rejoint un canal public au besoin. **Au mieux** : tout échec journalisé, message perdu, l'issue de la signature n'en dépend jamais (cahier §15.50, §15.51) |
 | `services/journal_erreurs.py` — journal des erreurs (ADM-07) | **Réel + testé** sur SQLite par vidage synchrone de la file ; le fil d'écriture et l'`INSERT … ON CONFLICT` sur PostgreSQL ne se constatent qu'en déploiement. Handler de la racine (§3.4), étiquettes domaine et service, regroupement par empreinte, marquage « traitée », purge à 90 jours (`DATABASE.md` §4.21) |
-| Front admin, carte HubSpot | **Réels** sur tous les parcours livrés — côté admin depuis la vue d'une étude (ADM-06) et la page de dépôt `/phasage/depot` (AUTH-09), côté carte par ses onglets. Frais, taux de rétribution, correction d'incohérence et dossier Drive ont leurs routes d'admin (§7), sans écran (`TODO(Lot 2 — ADM-06, §8.6)` dans `api/v1/etudes.py`). Tests vitest des deux ; la carte par l'exécuteur du SDK (`hubspot-card/README.md` § « Tests de la carte »). Le contrat de la carte est gardé par `tests/test_contrat_carte.py` : une route de carte servie doit être appelée, un champ servi doit être lu |
+| Front admin, carte HubSpot | **Réels** sur tous les parcours livrés — côté admin depuis la vue d'une étude (ADM-06) et la page de dépôt `/phasage/depot` (AUTH-09), côté carte par ses onglets. Frais, taux de rétribution, correction d'incohérence, correction du contenu et dossier Drive se font aussi depuis la fiche de l'étude (routes d'admin, §7). Tests vitest des deux ; la carte par l'exécuteur du SDK (`hubspot-card/README.md` § « Tests de la carte »). Le contrat de la carte est gardé par `tests/test_contrat_carte.py` : une route de carte servie doit être appelée, un champ servi doit être lu |
 
 ### 1.1 Convention de marquage
 
@@ -751,6 +751,7 @@ Un routeur par feature, avec son `prefix`/`tags`. Corps et réponses exacts : l'
 | `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | MET-09, MET-08, MET-15 |
 | `GET /api/v1/etudes/{id}/contexte` | `manage` | GEN-01, AUTH-07 |
 | `GET /api/v1/etudes/{id}/corrections` · `POST /api/v1/etudes/{id}/corriger` | `manage` | §5.1.1, ADM-06 — les corrections que la carte de chaque transaction concernée proposerait pour l'étude : la sienne (aligner l'étude ou ses montants) et chaque transaction sans étude qui revendique son identifiant (rattacher) ; lues dans les incohérences consignées, sans appel à HubSpot. `POST` reçoit la transaction (`hubspot_deal_id`), recalcule la correction et l'applique par les services de `POST /carte/corriger` ; rend l'étude. `409 conflict` si aucune correction de cette transaction ne fait suivre l'étude, ou si la transaction relue dérive l'identifiant d'une autre étude |
+| `GET /api/v1/etudes/{id}/contenu/correction` · `POST /api/v1/etudes/{id}/contenu/correction` | `manage` | GEN-17 hors génération, ADM-06 — depuis la fiche de l'étude, les listes à corriger (`corrections`, `null` sans phase) et l'écriture de `POST /carte/contenu/correction`, mêmes règles et mêmes refus ; rend les listes relues et les incohérences créées |
 | `POST /api/v1/etudes/{id}/frais/lecture` · `PUT /api/v1/etudes/{id}/frais` | `manage` | HUB-11, ADM-06 — service, refus et audit de `/carte/frais` ; la lecture est un `POST` : elle resynchronise (MET-10) |
 | `POST /api/v1/etudes/{id}/retribution/lecture` · `PUT /api/v1/etudes/{id}/retribution` | `manage` | GEN-08, HUB-12, ADM-06 — service, refus et audit de `/carte/retribution` ; la lecture est un `POST` : elle resynchronise (MET-10) |
 | `GET /api/v1/etudes/{id}/dossier-drive` | `manage` | INT-03, ADM-06 — comme `/carte/dossier-drive` : dossier cherché, jamais créé |
@@ -831,30 +832,57 @@ Middlewares (`main.py`, du plus interne au plus externe) :
 
 ## 8. Frontend admin (`docs.etic-insa.com`)
 
-React 19 + TypeScript + **Vite**, **Tailwind CSS**, **TanStack Query v5**, `react-router-dom` v7
-en **data router** (`createBrowserRouter`).
+React 19 + TypeScript + **Vite**, **Tailwind CSS 4**, **TanStack Query v5**, `react-router-dom` v7
+en **data router** (`createBrowserRouter`). L'interface est faite d'**`@etic-insa/ui`** (shadcn sur
+Base UI, icônes `lucide-react`, police Geist) et la session tenue par **`@etic-insa/auth`** : les
+bibliothèques communes des admins ETIC (dépôt `etic-packages`), en **version exacte** dans
+`frontend/package.json`, comme `etic-insa-auth` côté serveur (§5.1), dont `@etic-insa/auth` suit
+le contrat. Une montée de version est une modification relue. Lancement, tests et **principes
+d'interface** (R1 à R20, que suit toute page) : `frontend/README.md`.
 
+- **La bibliothèque d'abord.** Tout ce qui est générique vient d'`@etic-insa/ui` ; le métier reste
+  dans `src/components/`. Un composant générique qui manque, ou un défaut de la bibliothèque, se
+  règle dans `etic-packages` (dépôt public : ni code métier, ni nom de client, ni URL interne, ni
+  secret), jamais par une surcharge ici ; il n'est utilisable qu'une fois publié, car build, tests
+  et CI installent le paquet npm. En `npm run dev` seulement, le plugin `eticPackagesSources`
+  d'`@etic-insa/ui/vite` (`vite.config.ts`) sert à la place les sources du checkout local
+  d'`etic-packages`, `@etic-insa/auth` compris (`frontend/README.md` § « Développement »).
 - Arborescence de routes : `Root` (providers) → route publique `/login` (un échec du SSO y
   revient avec `?erreur=<code>`) →
-  `ProtectedRoute` → `AccesAdmin` → `Layout` → `PageBoundary` (ErrorBoundary remontée à chaque
-  changement de route : une page qui plante garde la navigation) → pages.
-- Pages : `/etudes`, `/etudes/:id` (JSON d'étude, phasage et génération — **lien profond de
-  HUB-05**, ADM-05, ADM-06), `/documents` (explorateur ADM-01), `/incoherences` (§5.1.1),
-  `/types-document` (ADM-03) et `/types-document/:id` (onglets Informations, Balises, Avenants),
+  `ProtectedRoute` → `AccesAdmin` → `Layout` (coquille `AppShell` d'`@etic-insa/ui` et son
+  `ErrorBoundary`, réinitialisé à chaque changement de route : une page qui plante garde la
+  navigation) → pages ; l'adresse inconnue sous `AccesAdmin`, hors de la coquille. Connexion,
+  profil, introuvable et attente de la session sont des écrans centrés de la bibliothèque, sans
+  coquille.
+- Pages : `/` mène à `/etudes` ; `/etudes/:id` (**lien profond de HUB-05**, ADM-05, ADM-06),
+  dont les onglets ont chacun leur adresse (`/etudes/:id/documents`, `/phasage`, `/json` ;
+  sans segment, l'aperçu), et `/etudes/:id/documents/nouveau` (génération, en étapes) ;
+  `/documents` (explorateur ADM-01), `/incoherences` (§5.1.1), `/types-document` (ADM-03) et
+  `/types-document/:id` (une page, un enregistrement : propriétés, template, avenants, balises),
   `/balises` (ADM-03, §15.15), `/parametres` (ADM-04) et ses sous-pages
   `/parametres/correspondance-hubspot` (§15.12 ; l'ancienne adresse `/correspondance-hubspot` y
   redirige) et `/parametres/prompts-ia` (§15.42), `/audit` (NFR-04), `/erreurs` (ADM-07 ; la
-  navigation affiche le nombre d'erreurs ouvertes). Plus `/phasage/depot` (AUTH-09), **hors** `ProtectedRoute` : la page de dépôt
-  n'a pas de session, son jeton fixe à lui seul l'étude et le membre ; elle lit d'abord le contexte
-  de l'étude pour pré-remplir son champ, sans consommer le lien. Seule page embarquable, dans
-  une fenêtre HubSpot (§5.2).
-- **Session côté navigateur : `@etic-insa/auth`** (`etic-packages`, version exacte dans
-  `package.json`, le même contrat que `etic_auth` côté serveur). `AuthProvider` (dans `Root`, sous
+  navigation affiche le nombre d'erreurs ouvertes). Plus `/phasage/depot` (AUTH-09), **hors**
+  `ProtectedRoute` : la page de dépôt n'a pas de session, son jeton fixe à lui seul l'étude et le
+  membre ; elle lit d'abord le contexte de l'étude pour pré-remplir son champ, sans consommer le
+  lien. Seule page embarquable, dans une fenêtre HubSpot (§5.2).
+- **Coquille** (`app/Layout.tsx`) : `AppShell` en trois sections de navigation (travail courant,
+  configuration, suivi), menu du compte (thème, déconnexion confirmée). Dans `Root`,
+  `LienProvider` donne le lien du routeur aux composants de la bibliothèque (ils naviguent sans
+  recharger la page) et `PorteeStockageLocal` range le stockage local (préférences de colonnes)
+  par membre.
+- **Thème** : celui du compte ETIC Members (`preferences.theme` : clair, sombre ou système),
+  commun à toute la suite. `useThemeApplique` (`Root`) l'applique et le mémorise ;
+  `theme-boot.js` d'`@etic-insa/ui`, copié dans `public/` par `npm run theme-boot` (avant `dev` et
+  `build`, ignoré par git) et chargé par `index.html` avant le bundle, le peint dès la première
+  image. La page de dépôt reste en clair, comme la fenêtre HubSpot qui l'affiche
+  (`public/theme-depot.js`, `RacineDepot`).
+- **Session côté navigateur : `@etic-insa/auth`**. `AuthProvider` (dans `Root`, sous
   le routeur) constate la session par `GET /api/v1/auth/me` et l'efface sur un 401 signalé ;
   `ProtectedRoute` est un `SessionRequise` à trois états (chargement, panne avec
   « Réessayer », absence de session → `/login` en mémorisant la page) ; `useAuth` donne `me`,
-  `aPermission`, `estSuperadmin`, `seConnecter`, `deconnecter` (et `theme`, `changerTheme`, que
-  l'interface n'emploie pas encore) ; `LoginPage` rédige l'échec du SSO par
+  `aPermission`, `estSuperadmin`, `seConnecter`, `deconnecter`, `theme` et `changerTheme`
+  (`PATCH /api/v1/auth/preferences`) ; `LoginPage` rédige l'échec du SSO par
   `lireErreurConnexion`.
 - **Client HTTP unique** `api/client.ts` : `creerClientHttp` de la bibliothèque,
   `credentials: "include"` ; toute requête qui n'aboutit pas lève `ErreurApi { status, code,
@@ -870,22 +898,42 @@ en **data router** (`createBrowserRouter`).
   une façade qui ré-exporte sous des noms métier. La CI régénère et exige `git diff --exit-code`,
   puis le build du front (`tsc -b`) compile contre ce fichier — un champ Pydantic renommé devient
   une erreur de compilation, pas un `undefined` au runtime.
-- État dégradé lisible partout (NFR-06) : composants `EmptyState` / `ErrorState` — jamais d'écran
-  vide, jamais de spinner infini.
-- **Charte (CHA-01)** : thème clair, moderne, sobre. Accent orange HubSpot `#FF7A59` défini en
-  **un point unique** — le thème Tailwind (`--color-accent`) ; aucune valeur `#FF7A59` en dur
-  ailleurs dans le code. Les **logos** (`src/assets/*.svg`) font exception : l'orange appartient à
-  leur dessin, pas au thème.
-- **Marques** : `components/Logo.tsx` est le point unique d'emploi des logos. `LogoEtic` (le logo
-  de l'association) n'apparaît que sur l'écran de connexion, avant d'entrer dans l'outil ;
-  `LogoEticDocs` partout où c'est l'application qui parle. L'onglet du navigateur porte le même
-  logo : `public/favicon.svg` est une copie à l'identique d'`assets/etic-docs.svg` — `index.html`
-  le référence en dur avant le bundle, hors de portée d'un import. Le logo de l'app HubSpot,
+- **Listes paginées portées par l'URL** : page, taille, tri, filtres et recherche sont des
+  paramètres d'adresse (`hooks/useParametresListe.ts`), si bien qu'une vue se partage, se
+  recharge et survit au retour arrière. Tout changement autre que la page ramène en première
+  page ; un tri inconnu de l'URL retombe sur le défaut au lieu de partir vers le serveur ; la
+  recherche n'est recopiée dans l'URL qu'après une pause de frappe. La page précédente reste
+  affichée jusqu'à l'arrivée de la suivante (`useListePaginee`).
+- **Tiroirs pilotés par l'URL** : le détail d'un objet secondaire s'ouvre dans un tiroir à droite
+  (`components/Tiroir.tsx`), adressé par un paramètre (`?document=12`, `hooks/useTiroirUrl.ts`) ;
+  un lien rouvre la même vue, et un objet introuvable ouvre le tiroir sur cet état au lieu d'être
+  ignoré.
+- **Garde de saisie** : une page dont le formulaire est modifié retient la navigation qui le
+  quitterait (`hooks/useGardeNavigation.ts` : `useBlocker`, qui n'existe que dans le data router,
+  et `UnsavedChangesDialog`) et la fermeture de l'onglet (`useUnsavedChangesWarning`) ; tiroirs et
+  dialogues retiennent aussi leur fermeture.
+- État dégradé lisible partout (NFR-06) : `EmptyState`, `ErrorBanner` et `QueryBoundary` de
+  `@etic-insa/ui`, sous un `ErrorBannerProvider masquerCode` à la racine (`Root`, `RacineDepot`)
+  qui masque le code technique des erreurs (`decrireErreurDocs`, `src/lib/erreurs.ts`) — jamais
+  d'écran vide, jamais de spinner infini.
+- **Charte (CHA-01)** : thèmes clair et sombre d'`@etic-insa/ui`, neutres de la bibliothèque, un
+  seul accent, l'orange HubSpot, posé en **un point unique** : `src/index.css`, seule feuille de
+  l'application, par le contrat d'accent de la bibliothèque (`--primary`,
+  `--primary-foreground`, `--primary-text`, `--ring`, en clair et en sombre). Les pages n'ont
+  aucune couleur en dur : jetons de la bibliothèque seulement. Les **logos** (`src/assets/*.svg`)
+  font exception : l'orange appartient à leur dessin, pas au thème. Critère vérifiable :
+  `frontend/README.md` § « Charte ».
+- **Marque** : `components/Logo.tsx` est le point unique d'emploi des logos. L'écran de connexion
+  porte celui de l'association (`LogoEtic`, comme celui d'ETIC Members) ; partout ailleurs, c'est
+  ETIC Docs qui parle (`LogoEticDocs` : colonne de navigation, page de profil).
+  L'onglet du navigateur porte le logo d'ETIC Docs : `public/favicon.svg` est une copie à
+  l'identique d'`assets/etic-docs.svg` — `index.html` le référence en dur avant le bundle, hors de
+  portée d'un import. Le logo de l'app HubSpot,
   `hubspot-card/src/app/logo-etic-docs.png`, en est le rendu 512 × 512 (HubSpot refuse le SVG).
   Retoucher le logo, c'est donc toucher aux **trois** fichiers.
 - **Cadrage : aucune marge dans le fichier.** Un `viewBox` épouse son dessin, la taille se règle
   en CSS. Les logos ETIC Docs sont mis au carré (l'onglet, les favoris et les tuiles d'écran
-  d'accueil en ont besoin), le logo ETIC, en paysage, cadré au plus près. Les dimensions
+  d'accueil en ont besoin). Les dimensions
   intrinsèques passées à `<img>` dans `Logo.tsx` suivent ces `viewBox` : changer l'un sans l'autre
   déforme le logo.
 
@@ -1006,8 +1054,9 @@ l'implémentation factice) et PHA-02 (extraction complète sans manque, extracti
 valeur inventée, résultat hors schéma rejeté), `/health`.
 
 **Frontend** — `vitest` sur les utilitaires, hooks et composants — environnement `node` pour la
-logique pure (`*.test.ts`), `jsdom` pour les composants et les rares utilitaires qui lisent le
-navigateur —, `oxlint`, `tsc -b`.
+logique pure (`*.test.ts`), `happy-dom` pour les composants et les rares utilitaires qui lisent le
+navigateur, avec les aides de test d'`@etic-insa/ui/test` (`src/test/setup.ts`) —, `oxlint`,
+`tsc -b`. Harnais et conventions : `frontend/README.md` § « Tests ».
 
 **Carte HubSpot** — `vitest` et l'exécuteur du SDK : `hubspot-card/README.md` § « Tests de la
 carte ».

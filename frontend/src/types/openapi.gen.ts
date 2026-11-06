@@ -1671,6 +1671,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/etudes/{etude_id}/contenu/correction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Phases, livrables et éléments client à corriger (GEN-17)
+         * @description Ce que « Corriger le contenu » pré-remplit : les trois listes du JSON d'étude en vigueur
+         *     et les intervenants entre qui répartir les JEH, comme `GET /carte/contenu` ; `null` sans
+         *     JSON d'étude ou sans phase à corriger. Lecture en base seule.
+         */
+        get: operations["lire_correction_contenu_api_v1_etudes__etude_id__contenu_correction_get"];
+        put?: never;
+        /**
+         * Corrige les phases, les livrables et les éléments client en vigueur (GEN-17)
+         * @description La correction de la fenêtre de génération, sans document à générer, comme
+         *     `POST /carte/contenu/correction` : les listes corrigées sont écrites dans le JSON d'étude —
+         *     et, pour les phases, lignes et montants dans HubSpot (MET-19) —, journalisées
+         *     (`json.correction`), puis relues avec les incohérences créées, annoncées (MET-17).
+         *
+         *     Refus : `422` sur `confirmation`, `liste_non_corrigee` (aucune liste, ou étude sans phase),
+         *     `nombre_de_phases`, `json_schema_invalid` ; `409 correction_incoherente` (répartition qui
+         *     omet un intervenant, rien d'écrit) ; `502` / `409` de MET-10, un phasage incohérent seul
+         *     excepté ; `502` si HubSpot refuse l'écriture.
+         */
+        post: operations["corriger_contenu_api_v1_etudes__etude_id__contenu_correction_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/etudes/{etude_id}/contexte": {
         parameters: {
             query?: never;
@@ -3657,6 +3691,15 @@ export interface components {
             totaux: components["schemas"]["TotauxCarteOut"];
         };
         /**
+         * ContenuCorrigeableOut
+         * @description Ce que « Corriger le contenu » de la fiche d'étude pré-remplit (GEN-17) : les trois
+         *     listes en vigueur et les intervenants entre qui répartir les JEH ; `null` sans phase à
+         *     corriger (pas de JSON d'étude, aucune phase).
+         */
+        ContenuCorrigeableOut: {
+            corrections: components["schemas"]["CorrectionsContenuOut"] | null;
+        };
+        /**
          * ContenuEtudeCarteOut
          * @description Contenu **en vigueur** de l'étude — onglet « Contenu » de la carte.
          *
@@ -3757,6 +3800,33 @@ export interface components {
          */
         CorrectionContenuCarteOut: {
             contenu: components["schemas"]["ContenuCarteOut"] | null;
+            corrections: components["schemas"]["CorrectionsContenuOut"] | null;
+            /** Incoherences Creees */
+            incoherences_creees: components["schemas"]["IncoherencePrevue"][];
+        };
+        /**
+         * CorrectionContenuIn
+         * @description Corps de « Corriger le contenu » (GEN-17) : les listes corrigées — formes de la fenêtre
+         *     de génération — et la confirmation de l'avertissement.
+         */
+        CorrectionContenuIn: {
+            /**
+             * Confirmation
+             * @default false
+             */
+            confirmation: boolean;
+            /** Elements Client */
+            elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
+            /** Livrables */
+            livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+        };
+        /**
+         * CorrectionContenuOut
+         * @description Les listes relues après la correction, et les incohérences qu'elle a créées (MET-17).
+         */
+        CorrectionContenuOut: {
             corrections: components["schemas"]["CorrectionsContenuOut"] | null;
             /** Incoherences Creees */
             incoherences_creees: components["schemas"]["IncoherencePrevue"][];
@@ -13476,6 +13546,182 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lire_correction_contenu_api_v1_etudes__etude_id__contenu_correction_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant technique de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContenuCorrigeableOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corriger_contenu_api_v1_etudes__etude_id__contenu_correction_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant technique de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionContenuIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionContenuOut"];
+                };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
             401: {

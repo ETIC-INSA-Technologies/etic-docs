@@ -15,7 +15,9 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { EtudeDetailPage } from "./EtudeDetailPage";
+import { coche, inactif } from "../test/controles";
 import {
+  ANALYSE,
   ETAT_PHASAGE_VIDE,
   ETUDE,
   JSON_ETUDE,
@@ -25,6 +27,15 @@ import {
   reponseJson,
   simulerApi,
 } from "../test/rendu";
+
+/** Le patron de la route de la fiche : ses onglets ont chacun leur adresse. */
+const MOTIF = "etudes/:id/:onglet?";
+
+/** La fiche de l'étude 42, dans un routeur qui connaît aussi la liste (où la suppression et
+ *  une navigation retenue mènent). */
+function rendrePageEtude(chemin = "/etudes/42") {
+  return rendrePage(<EtudeDetailPage />, chemin, MOTIF);
+}
 
 /** Corps d'une écriture, tel que le serveur le reçoit (`EtudeJsonEditionIn`). */
 interface Ecriture {
@@ -46,11 +57,34 @@ function simulerEtude({
   lecture = () => JSON_ETUDE,
   resynchronisation,
   suppression = () => new Response(null, { status: 204 }),
+  phasage = ETAT_PHASAGE_VIDE,
+  corrections = [],
+  correction = () => reponseJson(ETUDE),
+  dossierDrive = () => reponseJson({ lien: null }),
+  fraisLus = () => reponseJson(FRAIS),
+  fraisFixes = () => reponseJson(FRAIS),
+  tauxLus = () => reponseJson(fenetreTaux(55)),
+  tauxConfirmes = () => reponseJson(fenetreTaux(55)),
+  contenu = null,
+  contenuCorrige = () => reponseJson({ corrections: contenu, incoherences_creees: [] }),
 }: {
+  /** Ce que « Corriger » de l'Aperçu pré-remplit ; `null` : rien à corriger. */
+  contenu?: unknown;
+  contenuCorrige?: () => Response;
+  corrections?: unknown[];
+  correction?: () => Response;
+  dossierDrive?: () => Response;
+  fraisLus?: () => Response;
+  fraisFixes?: () => Response;
+  tauxLus?: () => Response;
+  tauxConfirmes?: () => Response;
+  /** État du phasage servi à la fiche (« À traiter », onglet Phasage). */
+  phasage?: unknown;
   simulation?: (corps: Ecriture) => Response;
   ecriture?: (corps: Ecriture) => Response;
   incoherences?: unknown[];
-  /** JSON servi par chaque `GET /json` : une fonction, pour le faire changer en cours de test. */
+  /** JSON servi par chaque `GET /json` : une fonction, pour le faire changer en cours de test ;
+   *  une `Response` est servie telle quelle (un 404 : l'étude n'a pas encore de JSON). */
   lecture?: () => unknown;
   resynchronisation?: () => Response;
   /** Réponse à `DELETE /etudes/42`, selon son URL (paramètre `confirmation`). */
@@ -58,6 +92,10 @@ function simulerEtude({
 } = {}) {
   const ecritures: Ecriture[] = [];
   const simulations: Ecriture[] = [];
+  const correctionsAppliquees: unknown[] = [];
+  const fraisEcrits: unknown[] = [];
+  const tauxEcrits: unknown[] = [];
+  const contenusCorriges: unknown[] = [];
 
   const appels = simulerApi(MEMBRE_MANAGE, [
     [
@@ -87,7 +125,10 @@ function simulerEtude({
     [
       "/json",
       (_url, init) => {
-        if (init?.method !== "PUT") return reponseJson(lecture());
+        if (init?.method !== "PUT") {
+          const lu = lecture();
+          return lu instanceof Response ? lu : reponseJson(lu);
+        }
         const corps = JSON.parse(String(init.body)) as Ecriture;
         ecritures.push(corps);
         return ecriture ? ecriture(corps) : reponseJson(JSON_ETUDE);
@@ -95,7 +136,32 @@ function simulerEtude({
     ],
     // Onglet « Phasage technique » (ADM-06) : l'étude n'a pas d'analyse, ce qui
     // est le cas de départ et non une erreur.
-    ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
+    ["/api/v1/phasage", () => reponseJson(phasage)],
+    // Actions de la carte depuis l'admin (ADM-06), déclarées avant `/api/v1/etudes/42`.
+    [
+      "/contenu/correction",
+      (_url, init) => {
+        if (init?.method !== "POST") return reponseJson({ corrections: contenu });
+        contenusCorriges.push(JSON.parse(String(init.body)) as unknown);
+        return contenuCorrige();
+      },
+    ],
+    ["/corrections", () => reponseJson(corrections)],
+    ["/corriger", (_url, init) => {
+      correctionsAppliquees.push(JSON.parse(String(init?.body)) as unknown);
+      return correction();
+    }],
+    ["/dossier-drive", () => dossierDrive()],
+    ["/frais/lecture", () => fraisLus()],
+    ["/frais", (_url, init) => {
+      fraisEcrits.push(JSON.parse(String(init?.body)) as unknown);
+      return fraisFixes();
+    }],
+    ["/retribution/lecture", () => tauxLus()],
+    ["/retribution", (_url, init) => {
+      tauxEcrits.push(JSON.parse(String(init?.body)) as unknown);
+      return tauxConfirmes();
+    }],
     [
       "/api/v1/etudes/42",
       (url, init) => (init?.method === "DELETE" ? suppression(url) : reponseJson(ETUDE)),
@@ -105,7 +171,44 @@ function simulerEtude({
     ["/api/v1/types-document", () => reponseJson([])],
   ]);
 
-  return { appels, ecritures, simulations };
+  return {
+    appels,
+    ecritures,
+    simulations,
+    correctionsAppliquees,
+    fraisEcrits,
+    tauxEcrits,
+    contenusCorriges,
+  };
+}
+
+/** Frais servis : 1 000 € sans frais tirés du phasage, règles par défaut (15 % et 3 %). */
+const FRAIS = {
+  prix_sans_frais: 1000,
+  source_prix_sans_frais: "phasage",
+  montant_transaction: 1000,
+  regles_enregistrees: false,
+  frais_gestion: {
+    montant: null,
+    pourcentage_defaut: 15,
+    regle: { mode: "pourcentage", valeur: 15, provenance: "defaut" },
+  },
+  eco_participation: {
+    montant: null,
+    pourcentage_defaut: 3,
+    regle: { mode: "pourcentage", valeur: 3, provenance: "defaut" },
+  },
+};
+
+/** Taux servis pour l'intervenant CONTACT-1, aux seuils usuels de 50 à 60 %. */
+function fenetreTaux(taux: number | null, inhabituel = false) {
+  return {
+    etude_id: 42,
+    message_inhabituel: "Un taux hors de 50 à 60 % est inhabituel : vérifiez-le.",
+    seuil_usuel_min_pourcent: 50,
+    seuil_usuel_max_pourcent: 60,
+    taux: [{ hubspot_contact_id: "CONTACT-1", taux_pourcent: taux, nb_jeh: 4, inhabituel }],
+  };
 }
 
 /** L'éditeur vit dans l'onglet « JSON d'étude », masqué à l'ouverture de la page. */
@@ -121,8 +224,9 @@ async function saisir(payload: unknown) {
   return editeur;
 }
 
+/** Premier temps : la vérification, qui ne fait que simuler (« Enregistrer » serait faux). */
 function enregistrer() {
-  fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Vérifier les modifications" }));
 }
 
 async function confirmer() {
@@ -130,6 +234,29 @@ async function confirmer() {
 }
 
 describe("contenu d'une étude", () => {
+  it("n'affiche qu'un chiffre quand le montant et le prix total des phases concordent", async () => {
+    const json = {
+      ...JSON_ETUDE,
+      payload: {
+        ...JSON_ETUDE.payload,
+        transaction: { montant: 3600 },
+        totaux: { prix_total: 3600, nb_jeh_total: 10 },
+      },
+    };
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
+      ["/json", () => reponseJson(json)],
+      ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+      ["/api/v1/types-document", () => reponseJson([])],
+    ]);
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
+
+    const montant = await screen.findByText("Montant de la transaction");
+    expect(montant.parentElement?.textContent).toMatch(/Concorde avec le prix total des phases/);
+    expect(screen.queryByText("Prix total des phases")).toBeNull();
+    expect(screen.queryByText("Nombre de phases")).toBeNull();
+  });
+
   it("affiche le montant de la transaction à côté du prix total calculé", async () => {
     // Cas de l'étude 3732 : aucune phase saisie, donc un prix total calculé à
     // 0 €, alors que la transaction HubSpot porte 13 790 €.
@@ -152,7 +279,7 @@ describe("contenu d'une étude", () => {
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
     ]);
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const montant = await screen.findByText("Montant de la transaction");
     expect(montant.parentElement?.textContent).toMatch(/13\s790/);
@@ -181,7 +308,7 @@ describe("contenu d'une étude", () => {
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
     ]);
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const frais = await screen.findByText("Frais de gestion facturés");
     expect(frais.parentElement?.textContent).toMatch(/200,00\s*€/);
@@ -241,7 +368,7 @@ describe("contenu d'une étude", () => {
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
     ]);
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     // L'intervenant est nommé depuis HubSpot, sous sa phase comme dans « Personnes ».
     await waitFor(() => expect(screen.getAllByText(/Camille Martin/)).toHaveLength(2));
@@ -256,7 +383,7 @@ describe("contenu d'une étude", () => {
     // Blocs alimentés par l'analyse du phasage, qui n'a pas encore eu lieu :
     // l'étude n'est pas en défaut, et rien ne doit le laisser croire.
     simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     expect(await screen.findByText("Phases")).toBeDefined();
     expect(screen.queryByText("Analyse appliquée")).toBeNull();
@@ -273,11 +400,83 @@ describe("contenu d'une étude", () => {
       fraicheur: { ...JSON_ETUDE.fraicheur, sync_at: null, age_secondes: null, perimee: true },
     };
     simulerEtude({ lecture: () => json });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
-    const derniere = await screen.findByText("Dernière synchronisation");
-    expect(derniere.parentElement?.textContent).toContain("Jamais synchronisée");
-    expect(screen.getByText("Périmée")).toBeDefined();
+    // Dans l'en-tête, un état de fraîcheur en avertissement, comme « Périmée » : jamais « À
+    // jour », et pas de « Synchronisée il y a… ».
+    expect(await screen.findByText("Jamais synchronisée")).toBeDefined();
+    expect(screen.queryByText("À jour")).toBeNull();
+    expect(screen.queryByText(/Synchronisée il y a/)).toBeNull();
+  });
+});
+
+describe("étude sans JSON d'étude", () => {
+  const SANS_JSON = () => reponseErreur("not_found", 404, { etude_id: 42 });
+
+  it("dit ce qui manque et mène au dépôt du phasage, sans bandeau d'erreur", async () => {
+    simulerEtude({ lecture: SANS_JSON });
+    rendrePageEtude();
+
+    // L'onglet JSON, monté mais masqué, porte le même état : on lit l'onglet affiché.
+    const apercu = await screen.findByRole("tabpanel");
+    expect(await within(apercu).findByText("Pas encore de JSON d'étude")).toBeTruthy();
+    // Un 404 attendu n'est pas une panne : ni bandeau, ni « Réessayer », ni code technique.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Réessayer" })).toBeNull();
+    expect(screen.queryByText(/not_found/)).toBeNull();
+    const lien = await within(apercu).findByRole("link", { name: "Déposer un document" });
+    expect(lien.getAttribute("href")).toBe("/etudes/42/phasage");
+
+    // L'onglet JSON d'étude dit la même chose, au lieu d'un éditeur vide.
+    fireEvent.click(screen.getByRole("tab", { name: "JSON d'étude" }));
+    const onglet = await screen.findByRole("tabpanel", { name: "JSON d'étude" });
+    expect(within(onglet).getByText("Pas encore de JSON d'étude")).toBeTruthy();
+    expect(within(onglet).queryByRole("textbox")).toBeNull();
+  });
+
+  it("propose de synchroniser une convention cadre, qui n'a pas de phasage", async () => {
+    let json: () => unknown = SANS_JSON;
+    simulerEtude({
+      lecture: () => json(),
+      phasage: { ...ETAT_PHASAGE_VIDE, phasage_attendu: false },
+      resynchronisation: () => {
+        json = () => JSON_ETUDE;
+        return reponseJson(JSON_ETUDE);
+      },
+    });
+    rendrePageEtude();
+
+    const apercu = await screen.findByRole("tabpanel");
+    expect(
+      await within(apercu).findByText("Il se remplit à la synchronisation avec HubSpot."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Déposer un document" })).toBeNull();
+    fireEvent.click(await within(apercu).findByRole("button", { name: "Synchroniser" }));
+    await waitFor(() => expect(screen.queryByText("Pas encore de JSON d'étude")).toBeNull());
+  });
+});
+
+describe("erreurs sans code technique", () => {
+  it("montre le message d'un refus, jamais son code", async () => {
+    simulerEtude({
+      resynchronisation: () =>
+        reponseJson(
+          {
+            error: {
+              code: "external_service_unavailable",
+              message: "HubSpot ne répond pas.",
+              details: {},
+            },
+          },
+          503,
+        ),
+    });
+    rendrePageEtude();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Synchroniser" }));
+    const bandeau = await screen.findByRole("alert");
+    expect(bandeau.textContent).toContain("HubSpot ne répond pas.");
+    expect(bandeau.textContent).not.toContain("external_service_unavailable");
   });
 });
 
@@ -286,7 +485,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
 
   it("n'enregistre rien tant que la modification n'est pas confirmée", async () => {
     const { appels, ecritures, simulations } = simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir(CORRIGE);
     enregistrer();
@@ -331,7 +530,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
           sources_indisponibles: [],
         }),
     });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir(CORRIGE);
     enregistrer();
@@ -341,7 +540,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     expect(screen.getByText("1 900,00 €")).toBeDefined();
     expect(screen.getByText("1 805,00 €")).toBeDefined();
     expect(screen.getByText("Resynchronisez l'étude pour reprendre HubSpot.")).toBeDefined();
-    expect(screen.getByText("Cette modification créera une incohérence :")).toBeDefined();
+    expect(screen.getByText("Cette modification créera 1 incohérence :")).toBeDefined();
 
     // Annoncée, jamais bloquante : l'administrateur tranche.
     const confirmation = screen.getByRole("button", {
@@ -364,7 +563,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
           sources_indisponibles: ["hubspot"],
         }),
     });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir(CORRIGE);
     enregistrer();
@@ -380,7 +579,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
 
   it("dit qu'aucune incohérence n'est créée quand le contrôle a bien eu lieu", async () => {
     simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir(CORRIGE);
     enregistrer();
@@ -403,7 +602,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
           sources_indisponibles: [],
         }),
     });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir({
       ...JSON_ETUDE.payload,
@@ -417,7 +616,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
   it("périme l'annonce dès que la saisie change", async () => {
     // Sans cela, on confirmerait un texte différent de celui qui a été annoncé.
     const { ecritures } = simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const editeur = await saisir(CORRIGE);
     enregistrer();
@@ -430,9 +629,9 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     });
 
     expect(screen.queryByRole("button", { name: "Confirmer l'enregistrement" })).toBeNull();
-    expect(
-      (screen.getByRole("button", { name: "Enregistrer" }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    expect(inactif(screen.getByRole("button", { name: "Vérifier les modifications" }))).toBe(
+      false,
+    );
     expect(ecritures).toHaveLength(0);
   });
 
@@ -449,7 +648,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
           ],
         }),
     });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir({ ...JSON_ETUDE.payload, phases: [] });
     enregistrer();
@@ -464,7 +663,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
 
   it("refuse localement un texte qui n'est même pas du JSON", async () => {
     const { appels } = simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const editeur = await ouvrirEditeur();
     fireEvent.change(editeur, { target: { value: "{ pas du json" } });
@@ -494,7 +693,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     // donc un `type_contrat` saisi ici est ignoré. Sans ce retour, l'écriture
     // réussit, la saisie disparaît, et l'édition passe pour cassée.
     simulerEtude({ ecriture: reponseEnregistrement });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir({
       ...JSON_ETUDE.payload,
@@ -511,7 +710,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     // `"objectifs": null` ne change rien, et le signaler ferait crier au loup à
     // chaque enregistrement.
     simulerEtude({ ecriture: reponseEnregistrement });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir({ ...JSON_ETUDE.payload, synthese: { description: "Refonte du site" } });
     enregistrer();
@@ -523,14 +722,41 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
 
   it("conserve une saisie non enregistrée quand on change d'onglet", async () => {
     simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
-
+    const { router } = rendrePageEtude();
     fireEvent.change(await ouvrirEditeur(), { target: { value: "{}" } });
-    fireEvent.click(screen.getByRole("tab", { name: "Contenu de l'étude" }));
-    expect(screen.queryByRole("textbox", { name: "JSON d'étude" })).toBeNull();
+    // Changer d'onglet change d'adresse, sans quitter la fiche : rien n'est retenu.
+    fireEvent.click(screen.getByRole("tab", { name: "Aperçu" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes/42"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Aperçu", selected: true })).toBeDefined();
 
     const editeur = (await ouvrirEditeur()) as HTMLTextAreaElement;
+    expect(router.state.location.pathname).toBe("/etudes/42/json");
     expect(editeur.value).toBe("{}");
+  });
+
+  it("retient une navigation qui quitterait la fiche avec une saisie non enregistrée", async () => {
+    simulerEtude();
+    const { router } = rendrePageEtude();
+
+    fireEvent.change(await ouvrirEditeur(), { target: { value: "{}" } });
+    void router.navigate("/etudes");
+
+    // La garde demande : rester garde la saisie et l'adresse.
+    const garde = await screen.findByRole("alertdialog");
+    fireEvent.click(within(garde).getByRole("button", { name: /Rester/ }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/etudes/42/json");
+    expect((screen.getByRole("textbox", { name: "JSON d'étude" }) as HTMLTextAreaElement).value).toBe(
+      "{}",
+    );
+
+    // Quitter, la seconde fois, laisse partir.
+    void router.navigate("/etudes");
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: /Quitter/ }),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes"));
   });
 });
 
@@ -551,7 +777,7 @@ describe("verrou optimiste de l'édition", () => {
 
   it("renvoie la version lue, telle quelle, à la simulation et à l'enregistrement", async () => {
     const { simulations, ecritures } = simulerEtude({ lecture: () => LU });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir(CORRIGE);
     enregistrer();
@@ -565,7 +791,7 @@ describe("verrou optimiste de l'édition", () => {
   it("propose de recharger quand le serveur refuse une simulation périmée", async () => {
     let lu: unknown = LU;
     const { simulations } = simulerEtude({ lecture: () => lu, simulation: conflit });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const editeur = (await saisir(CORRIGE)) as HTMLTextAreaElement;
     lu = ECRIT_DEPUIS;
@@ -587,7 +813,7 @@ describe("verrou optimiste de l'édition", () => {
 
   it("dit le refus d'un enregistrement périmé au lieu d'une erreur générique", async () => {
     simulerEtude({ lecture: () => LU, ecriture: conflit });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     await saisir(CORRIGE);
     enregistrer();
@@ -609,17 +835,17 @@ describe("verrou optimiste de l'édition", () => {
         return reponseJson(ECRIT_DEPUIS);
       },
     });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const editeur = (await saisir(CORRIGE)) as HTMLTextAreaElement;
-    fireEvent.click(screen.getByRole("button", { name: "Resynchroniser depuis HubSpot" }));
+    fireEvent.click(screen.getByRole("button", { name: "Synchroniser" }));
 
     expect(await screen.findByText(/modifié depuis le début de votre saisie/)).toBeDefined();
     // La saisie reste là, mais ne part plus.
     expect(editeur.value).toBe(JSON.stringify(CORRIGE));
-    expect(
-      (screen.getByRole("button", { name: "Enregistrer" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect(inactif(screen.getByRole("button", { name: "Vérifier les modifications" }))).toBe(
+      true,
+    );
     expect(simulations).toHaveLength(0);
   });
 });
@@ -644,9 +870,18 @@ describe("incohérences sur la page d'une étude", () => {
         },
       ],
     });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
-    expect(await screen.findByText("Étude incohérente avec sa transaction HubSpot")).toBeDefined();
+    // Un seul bloc « À traiter », avec la nature de l'incohérence. Le lien de la transaction,
+    // où se corrige l'écart, n'est qu'une fois sur la page : dans l'en-tête (R16).
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    expect(within(aTraiter).getByText("Transaction renommée")).toBeDefined();
+    expect(within(aTraiter).queryByRole("link")).toBeNull();
+    expect(
+      screen
+        .getAllByRole("link")
+        .filter((lien) => lien.getAttribute("href") === ETUDE.lien_hubspot),
+    ).toHaveLength(1);
     expect(screen.getByText(/Corrigez le nom de la transaction dans HubSpot/)).toBeDefined();
     // L'écart se lit côte à côte : HubSpot à gauche, ETIC Docs à droite.
     const entetes = screen.getAllByRole("columnheader").map((cellule) => cellule.textContent);
@@ -656,8 +891,33 @@ describe("incohérences sur la page d'une étude", () => {
     expect(valeurs).toEqual(["0422", "0421"]);
     // La resynchronisation est ce qui lève l'incohérence une fois HubSpot corrigé :
     // l'écran ne doit pas la bloquer.
-    const resync = screen.getByRole("button", { name: "Resynchroniser depuis HubSpot" });
-    expect((resync as HTMLButtonElement).disabled).toBe(false);
+    const resync = screen.getByRole("button", { name: "Synchroniser" });
+    expect(inactif(resync)).toBe(false);
+  });
+
+  it("dit dans « À traiter » une analyse du phasage qui attend, avec le lien vers l'onglet", async () => {
+    simulerEtude({
+      phasage: {
+        ...ETAT_PHASAGE_VIDE,
+        analyse: { ...ANALYSE, etat: "en_attente", etat_libelle: "En attente" },
+      },
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    expect(within(aTraiter).getByText("Analyse : en attente")).toBeDefined();
+    expect(within(aTraiter).getByRole("link", { name: /Ouvrir l'analyse/ })).toHaveProperty(
+      "href",
+      expect.stringContaining("/etudes/42/phasage"),
+    );
+  });
+
+  it("n'affiche pas de bloc « À traiter » quand rien n'attend", async () => {
+    simulerEtude();
+    rendrePageEtude();
+
+    expect(await screen.findByText("Phases")).toBeDefined();
+    expect(screen.queryByText("À traiter")).toBeNull();
   });
 
   it("avertit d'une vérification des montants impossible, sans bandeau d'incohérence (§15.37)", async () => {
@@ -669,31 +929,70 @@ describe("incohérences sur la page d'une étude", () => {
         verification_montants: { message },
       }),
     });
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     expect(await screen.findByText(message)).toBeDefined();
     expect(screen.getByText("Montants non vérifiés")).toBeDefined();
-    expect(screen.queryByText("Étude incohérente avec sa transaction HubSpot")).toBeNull();
+    // Un avertissement dans « À traiter », pas une incohérence.
+    expect(screen.queryByRole("table")).toBeNull();
   });
 });
 
 describe("en-tête et suppression d'une étude", () => {
   /** Ouvre la confirmation depuis l'en-tête. */
+  /** Supprimer est rare et destructif : dans « Plus d'actions » de l'en-tête. */
   async function demanderSuppression() {
-    fireEvent.click(await screen.findByRole("button", { name: "Supprimer" }));
-    return within(screen.getByRole("dialog", { name: "Supprimer l'étude" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Plus d'actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Supprimer l'étude" }));
+    return within(await screen.findByRole("alertdialog", { name: "Supprimer l'étude" }));
   }
 
   it("affiche le titre de l'étude à côté de son identifiant", async () => {
     simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
-    expect(await screen.findByRole("heading", { name: "Étude 0421 — Site vitrine" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "0421 — Site vitrine" })).toBeDefined();
+  });
+
+  it("dit l'étude introuvable une seule fois, avec un retour à la liste", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/etudes/42", () => reponseErreur("not_found", 404)],
+    ]);
+    rendrePageEtude();
+
+    expect(await screen.findByText(/Étude introuvable/)).toBeDefined();
+    expect(screen.getAllByText(/introuvable/i)).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /Retour aux études/ })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Synchroniser" })).toBeNull();
+  });
+
+  it("ouvre l'onglet que l'adresse désigne, et ramène une adresse inconnue à l'aperçu", async () => {
+    simulerEtude();
+    const { router } = rendrePageEtude("/etudes/42/json");
+
+    expect(await screen.findByRole("textbox", { name: "JSON d'étude" })).toBeDefined();
+    expect(screen.getByRole("tab", { name: "JSON d'étude", selected: true })).toBeDefined();
+
+    await router.navigate("/etudes/42/inconnu");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes/42"));
+    // L'aperçu n'a qu'une adresse.
+    await router.navigate("/etudes/42/apercu");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes/42"));
+  });
+
+  it("mène « Nouveau document » à la page de génération", async () => {
+    simulerEtude();
+    rendrePageEtude();
+
+    expect(await screen.findByRole("link", { name: "Nouveau document" })).toHaveProperty(
+      "href",
+      expect.stringContaining("/etudes/42/documents/nouveau"),
+    );
   });
 
   it("ne supprime rien sans confirmation, puis revient à la liste", async () => {
     const { appels } = simulerEtude();
-    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const modale = await demanderSuppression();
     expect(appels.appels.some((a) => a.methode === "DELETE")).toBe(false);
@@ -709,11 +1008,11 @@ describe("en-tête et suppression d'une étude", () => {
 
   it("met le dossier Drive à la corbeille quand l'administrateur le demande", async () => {
     const { appels } = simulerEtude();
-    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const modale = await demanderSuppression();
     const caseDrive = modale.getByRole("checkbox", { name: /dossier Drive/ });
-    expect((caseDrive as HTMLInputElement).checked).toBe(false);
+    expect(coche(caseDrive)).toBe(false);
     fireEvent.click(caseDrive);
     fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
 
@@ -722,9 +1021,21 @@ describe("en-tête et suppression d'une étude", () => {
     expect(suppression?.url).toContain("corbeille_drive=true");
   });
 
+  it("revient à la liste après suppression, sans retenir une saisie du JSON devenue sans objet", async () => {
+    simulerEtude();
+    const { router } = rendrePageEtude();
+
+    fireEvent.change(await ouvrirEditeur(), { target: { value: "{}" } });
+    const modale = await demanderSuppression();
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes"));
+    expect(screen.queryByText(/Quitter la fiche perdra/)).toBeNull();
+  });
+
   it("annule sans rien envoyer", async () => {
     const { appels } = simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const modale = await demanderSuppression();
     fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
@@ -745,7 +1056,7 @@ describe("en-tête et suppression d'une étude", () => {
               documents: 3,
             }),
     });
-    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const modale = await demanderSuppression();
     fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
@@ -764,7 +1075,7 @@ describe("en-tête et suppression d'une étude", () => {
     simulerEtude({
       suppression: () => reponseErreur("conflict", 409, { bons_de_commande: ["04211"] }),
     });
-    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const modale = await demanderSuppression();
     fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
@@ -772,5 +1083,495 @@ describe("en-tête et suppression d'une étude", () => {
     expect(await modale.findByText(/Refus : conflict/)).toBeDefined();
     expect(modale.queryByRole("button", { name: "Supprimer quand même" })).toBeNull();
     expect(router.state.location.pathname).toBe("/etudes/42");
+  });
+});
+
+describe("dossier Drive de l'étude (ADM-06)", () => {
+  it("met le lien du dossier dans l'en-tête quand il existe", async () => {
+    simulerEtude({
+      dossierDrive: () => reponseJson({ lien: "https://drive.google.com/drive/folders/d-42" }),
+    });
+    rendrePageEtude();
+
+    expect(await screen.findByRole("link", { name: /Dossier Drive/ })).toHaveProperty(
+      "href",
+      "https://drive.google.com/drive/folders/d-42",
+    );
+  });
+
+  it("n'affiche rien quand le dossier n'existe pas encore, ni quand Drive ne répond pas", async () => {
+    for (const reponse of [
+      () => reponseJson({ lien: null }),
+      () => reponseErreur("external_service_unavailable", 502),
+    ]) {
+      const { appels, unmount } = (() => {
+        const simulation = simulerEtude({ dossierDrive: reponse });
+        return { ...simulation, ...rendrePageEtude() };
+      })();
+      expect(await screen.findByText("Phases")).toBeDefined();
+      await waitFor(() =>
+        expect(appels.appels.some(({ url }) => url.includes("/dossier-drive"))).toBe(true),
+      );
+      expect(screen.queryByRole("link", { name: /Dossier Drive/ })).toBeNull();
+      expect(screen.queryByText(/external_service_unavailable/)).toBeNull();
+      // Cherché, jamais créé : seule la lecture part.
+      expect(
+        appels.appels.filter(({ url }) => url.includes("/dossier-drive")).map((a) => a.methode),
+      ).toEqual(["GET"]);
+      unmount();
+    }
+  });
+});
+
+describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () => {
+  const RENOMMEE = {
+    id: 1,
+    nature: "numero_divergent",
+    nature_libelle: "Transaction renommée",
+    hubspot_deal_id: "DEAL-0421",
+    etude_id: 42,
+    etude_numero: "0421",
+    comparaison: [],
+    message: "Le nom de la transaction donne 0422.",
+    details: {},
+    detectee_at: "2026-09-13T10:00:00Z",
+    verifiee_at: "2026-09-13T10:00:00Z",
+    levee_at: null,
+  };
+  const PROPOSEE = { hubspot_deal_id: "DEAL-0421", libelle: "Renuméroter l'étude en 0422" };
+
+  async function demanderCorrection() {
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    fireEvent.click(await within(aTraiter).findByRole("button", { name: "Aligner sur HubSpot" }));
+    return within(await screen.findByRole("alertdialog", { name: "Aligner sur HubSpot" }));
+  }
+
+  it("dit l'effet de la correction et l'applique après confirmation", async () => {
+    const simulation = simulerEtude({ incoherences: [RENOMMEE], corrections: [PROPOSEE] });
+    rendrePageEtude();
+
+    const dialogue = await demanderCorrection();
+    expect(dialogue.getByText("Renuméroter l'étude en 0422")).toBeDefined();
+    expect(simulation.correctionsAppliquees).toEqual([]);
+
+    fireEvent.click(dialogue.getByRole("button", { name: "Aligner sur HubSpot" }));
+
+    expect(await screen.findByText("Correction appliquée.")).toBeDefined();
+    expect(simulation.correctionsAppliquees).toEqual([{ hubspot_deal_id: "DEAL-0421" }]);
+  });
+
+  it("n'envoie rien quand on annule", async () => {
+    const simulation = simulerEtude({ incoherences: [RENOMMEE], corrections: [PROPOSEE] });
+    rendrePageEtude();
+
+    const dialogue = await demanderCorrection();
+    fireEvent.click(dialogue.getByRole("button", { name: "Annuler" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(simulation.correctionsAppliquees).toEqual([]);
+  });
+
+  it("affiche le refus dans la confirmation, sans son code", async () => {
+    simulerEtude({
+      incoherences: [RENOMMEE],
+      corrections: [PROPOSEE],
+      correction: () =>
+        reponseJson(
+          { error: { code: "conflict", message: "L'étude est déjà alignée.", details: {} } },
+          409,
+        ),
+    });
+    rendrePageEtude();
+
+    const dialogue = await demanderCorrection();
+    fireEvent.click(dialogue.getByRole("button", { name: "Aligner sur HubSpot" }));
+
+    expect(await dialogue.findByText("L'étude est déjà alignée.")).toBeDefined();
+    expect(dialogue.queryByText("conflict")).toBeNull();
+    expect(screen.queryByText("Correction appliquée.")).toBeNull();
+  });
+
+  it("ne propose rien quand le serveur n'a pas de correction", async () => {
+    simulerEtude({ incoherences: [RENOMMEE] });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    expect(within(aTraiter).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("correction du contenu sans analyse (GEN-17 depuis l'admin)", () => {
+  const CONTENU = {
+    phases: [
+      {
+        numero: 1,
+        titre: "Réalisation",
+        description: null,
+        offerte: false,
+        optionnelle: false,
+        nb_jeh: 10,
+        semaine_debut: null,
+        semaine_fin: null,
+        intervenants: [{ hubspot_contact_id: "101", nb_jeh: 10 }],
+      },
+    ],
+    livrables: [{ id: "liv-1", nom: "Site", phase: null }],
+    elements_client: [],
+    intervenants: ["101"],
+  };
+  const TITRE_EDITEUR = "Corriger phases, livrables et éléments client";
+
+  async function ouvrirCorrection() {
+    fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
+    const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
+    return within(titre.closest("[data-slot=card]") as HTMLElement);
+  }
+
+  it("retient le départ de la fiche pendant une correction modifiée, pas un changement d'onglet", async () => {
+    simulerEtude({ contenu: CONTENU });
+    const { router } = rendrePageEtude();
+
+    const editeur = await ouvrirCorrection();
+    fireEvent.change(editeur.getAllByRole("textbox")[0], { target: { value: "Cadrage revu" } });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Documents/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes/42/documents"));
+    expect(screen.queryByText(/Quitter la fiche perdra/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("link", { name: "Études" }));
+    expect(
+      await screen.findByText(/Quitter la fiche perdra les modifications de la correction/),
+    ).toBeDefined();
+    expect(router.state.location.pathname).toBe("/etudes/42/documents");
+  });
+
+  it("corrige phases et livrables depuis l'Aperçu, confirmé, puis l'annonce", async () => {
+    const simulation = simulerEtude({ contenu: CONTENU });
+    rendrePageEtude();
+
+    const editeur = await ouvrirCorrection();
+    // À la place du tableau des phases et des livrables qu'elle corrige.
+    expect(screen.queryByRole("button", { name: "Corriger" })).toBeNull();
+    fireEvent.click(editeur.getByRole("button", { name: "Enregistrer la correction" }));
+
+    expect(await screen.findByText("Correction enregistrée.")).toBeDefined();
+    expect(simulation.contenusCorriges).toHaveLength(1);
+    expect(simulation.contenusCorriges[0]).toMatchObject({
+      confirmation: true,
+      livrables: [{ id: "liv-1", nom: "Site" }],
+    });
+    expect(screen.queryByRole("heading", { name: TITRE_EDITEUR })).toBeNull();
+  });
+
+  it("annonce les incohérences que la correction crée", async () => {
+    simulerEtude({
+      contenu: CONTENU,
+      contenuCorrige: () =>
+        reponseJson({
+          corrections: CONTENU,
+          incoherences_creees: [
+            {
+              nature: "phasage_incoherent",
+              nature_libelle: "Phasage incohérent",
+              comparaison: [],
+              message: "La répartition ne tombe pas juste.",
+              constats: [],
+            },
+          ],
+        }),
+    });
+    rendrePageEtude();
+
+    const editeur = await ouvrirCorrection();
+    fireEvent.click(editeur.getByRole("button", { name: "Enregistrer la correction" }));
+
+    expect(
+      await screen.findByText(
+        "Correction enregistrée. Elle crée 1 incohérence, à traiter ci-dessus.",
+      ),
+    ).toBeDefined();
+  });
+
+  it("garde l'éditeur ouvert sur un refus, sans code", async () => {
+    simulerEtude({
+      contenu: CONTENU,
+      contenuCorrige: () =>
+        reponseJson(
+          {
+            error: {
+              code: "unprocessable",
+              message: "Le nombre de phases a changé.",
+              details: {},
+            },
+          },
+          422,
+        ),
+    });
+    rendrePageEtude();
+
+    const editeur = await ouvrirCorrection();
+    fireEvent.click(editeur.getByRole("button", { name: "Enregistrer la correction" }));
+
+    expect(await editeur.findByText("Le nombre de phases a changé.")).toBeDefined();
+    expect(editeur.queryByText("unprocessable")).toBeNull();
+    expect(screen.queryByText("Correction enregistrée.")).toBeNull();
+  });
+
+  it("n'envoie rien quand on annule", async () => {
+    const simulation = simulerEtude({ contenu: CONTENU });
+    rendrePageEtude();
+
+    const editeur = await ouvrirCorrection();
+    fireEvent.click(editeur.getByRole("button", { name: "Annuler" }));
+    expect(await screen.findByRole("button", { name: "Corriger" })).toBeDefined();
+    expect(simulation.contenusCorriges).toEqual([]);
+  });
+
+  it("ne propose pas « Corriger » à une étude sans phase", async () => {
+    simulerEtude();
+    rendrePageEtude();
+
+    await screen.findByRole("heading", { name: "Phases" });
+    expect(screen.queryByRole("button", { name: "Corriger" })).toBeNull();
+  });
+});
+
+describe("frais de l'étude (HUB-11 depuis l'admin)", () => {
+  async function ouvrirFrais() {
+    fireEvent.click(await screen.findByRole("button", { name: "Fixer les frais" }));
+    return within(await screen.findByRole("dialog", { name: "Fixer les frais" }));
+  }
+
+  it("montre ce qui sera écrit, puis l'écrit dans HubSpot", async () => {
+    const simulation = simulerEtude({
+      fraisFixes: () => reponseJson({ ...FRAIS, montant_transaction: 1219.52 }),
+    });
+    rendrePageEtude();
+
+    const dialogue = await ouvrirFrais();
+    // La saisie part des règles par défaut, et dit ce que chaque frais vaudra.
+    const gestion = await dialogue.findByRole("spinbutton", { name: /Frais de gestion/ });
+    expect((gestion as HTMLInputElement).value).toBe("15");
+    expect(dialogue.getByText(/Soit 182,93\s€/)).toBeDefined();
+    expect(dialogue.getByText(/Défaut des Paramètres \(15 %\)/)).toBeDefined();
+    const recap = within(dialogue.getByRole("region", { name: "Ce qui sera écrit dans HubSpot" }));
+    expect(recap.getByText("Montant total").parentElement?.textContent).toMatch(/1\s219,52/);
+    expect(simulation.fraisEcrits).toEqual([]);
+
+    fireEvent.click(dialogue.getByRole("button", { name: "Écrire dans HubSpot" }));
+
+    expect(await screen.findByText(/Frais écrits dans HubSpot/)).toBeDefined();
+    expect(simulation.fraisEcrits).toEqual([
+      {
+        frais_gestion: { mode: "pourcentage", valeur: 15 },
+        eco_participation: { mode: "pourcentage", valeur: 3 },
+      },
+    ]);
+  });
+
+  it("convertit la valeur quand on change d'unité, sans changer le montant", async () => {
+    simulerEtude();
+    rendrePageEtude();
+
+    const dialogue = await ouvrirFrais();
+    await dialogue.findByRole("spinbutton", { name: /Frais de gestion/ });
+    fireEvent.click(dialogue.getAllByRole("button", { name: "€" })[0]);
+
+    const gestion = dialogue.getByRole("spinbutton", { name: /Frais de gestion/ });
+    expect((gestion as HTMLInputElement).value).toBe("182.93");
+  });
+
+  it("verrouille l'écriture quand rien ne change ce qui est enregistré", async () => {
+    const enregistres = {
+      ...FRAIS,
+      montant_transaction: 1219.52,
+      regles_enregistrees: true,
+      frais_gestion: {
+        ...FRAIS.frais_gestion,
+        montant: 182.93,
+        regle: { mode: "pourcentage", valeur: 15, provenance: "enregistree" },
+      },
+      eco_participation: {
+        ...FRAIS.eco_participation,
+        montant: 36.59,
+        regle: { mode: "pourcentage", valeur: 3, provenance: "enregistree" },
+      },
+    };
+    simulerEtude({ fraisLus: () => reponseJson(enregistres) });
+    rendrePageEtude();
+
+    const dialogue = await ouvrirFrais();
+    await dialogue.findByRole("spinbutton", { name: /Frais de gestion/ });
+    expect(inactif(dialogue.getByRole("button", { name: "Écrire dans HubSpot" }))).toBe(true);
+    // Une règle enregistrée ne dit plus d'où elle vient.
+    expect(dialogue.queryByText(/Défaut des Paramètres/)).toBeNull();
+  });
+
+  it("garde le dialogue ouvert sur un refus de HubSpot, sans code", async () => {
+    simulerEtude({
+      fraisFixes: () =>
+        reponseJson(
+          {
+            error: {
+              code: "external_service_unavailable",
+              message: "HubSpot a refusé l'écriture.",
+              details: {},
+            },
+          },
+          502,
+        ),
+    });
+    rendrePageEtude();
+
+    const dialogue = await ouvrirFrais();
+    await dialogue.findByRole("spinbutton", { name: /Frais de gestion/ });
+    fireEvent.click(dialogue.getByRole("button", { name: "Écrire dans HubSpot" }));
+
+    expect(await dialogue.findByText("HubSpot a refusé l'écriture.")).toBeDefined();
+    expect(dialogue.queryByText(/external_service_unavailable/)).toBeNull();
+    expect(screen.queryByText(/Frais écrits dans HubSpot/)).toBeNull();
+  });
+
+  it("propose « Réessayer » quand la lecture échoue", async () => {
+    let lectures = 0;
+    simulerEtude({
+      fraisLus: () => {
+        lectures += 1;
+        return lectures === 1
+          ? reponseErreur("external_service_unavailable", 502)
+          : reponseJson(FRAIS);
+      },
+    });
+    rendrePageEtude();
+
+    const dialogue = await ouvrirFrais();
+    fireEvent.click(await dialogue.findByRole("button", { name: /Réessayer/ }));
+
+    expect(await dialogue.findByRole("spinbutton", { name: /Frais de gestion/ })).toBeDefined();
+  });
+
+  it("demande avant d'abandonner une saisie modifiée", async () => {
+    simulerEtude();
+    rendrePageEtude();
+
+    const dialogue = await ouvrirFrais();
+    const gestion = await dialogue.findByRole("spinbutton", { name: /Frais de gestion/ });
+    fireEvent.change(gestion, { target: { value: "12" } });
+    fireEvent.click(dialogue.getByRole("button", { name: "Annuler" }));
+
+    expect(await dialogue.findByText("Abandonner la saisie ?")).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Fixer les frais" })).toBeDefined();
+  });
+
+  it("garde encore la saisie après une première écriture réussie", async () => {
+    simulerEtude();
+    rendrePageEtude();
+
+    const premier = await ouvrirFrais();
+    await premier.findByRole("spinbutton", { name: /Frais de gestion/ });
+    fireEvent.click(premier.getByRole("button", { name: "Écrire dans HubSpot" }));
+    expect(await screen.findByText(/Frais écrits dans HubSpot/)).toBeDefined();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const second = await ouvrirFrais();
+    fireEvent.change(await second.findByRole("spinbutton", { name: /Frais de gestion/ }), {
+      target: { value: "12" },
+    });
+    fireEvent.click(second.getByRole("button", { name: "Annuler" }));
+
+    expect(await second.findByText("Abandonner la saisie ?")).toBeDefined();
+  });
+});
+
+describe("taux de rétribution (HUB-12 depuis l'admin)", () => {
+  const AVEC_INTERVENANT = () => ({
+    ...JSON_ETUDE,
+    payload: {
+      ...JSON_ETUDE.payload,
+      personnes: {
+        intervenants: [{ hubspot_contact_id: "CONTACT-1", taux_retribution: 0.55 }],
+        clients: [],
+      },
+    },
+  });
+
+  async function ouvrirTaux() {
+    fireEvent.click(await screen.findByRole("button", { name: "Fixer les taux" }));
+    return within(await screen.findByRole("dialog", { name: "Fixer les taux" }));
+  }
+
+  it("ne propose pas de fixer les taux d'une étude sans intervenant", async () => {
+    simulerEtude();
+    rendrePageEtude();
+
+    expect(await screen.findByRole("button", { name: "Fixer les frais" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Fixer les taux" })).toBeNull();
+  });
+
+  it("accepte un taux inhabituel en le signalant, et n'envoie que les taux modifiés", async () => {
+    const simulation = simulerEtude({
+      lecture: AVEC_INTERVENANT,
+      tauxConfirmes: () => reponseJson(fenetreTaux(45, true)),
+    });
+    rendrePageEtude();
+
+    const dialogue = await ouvrirTaux();
+    const champ = await dialogue.findByRole("spinbutton", { name: /CONTACT-1/ });
+    expect((champ as HTMLInputElement).value).toBe("55");
+    expect(inactif(dialogue.getByRole("button", { name: "Enregistrer les taux" }))).toBe(true);
+
+    fireEvent.change(champ, { target: { value: "45" } });
+    expect(await dialogue.findByText(/Taux inhabituel/)).toBeDefined();
+    expect(dialogue.getByText(/Un taux hors de 50 à 60 %/)).toBeDefined();
+    fireEvent.click(dialogue.getByRole("button", { name: "Enregistrer les taux" }));
+
+    expect(await screen.findByText(/Taux enregistrés\. Taux inhabituel/)).toBeDefined();
+    expect(simulation.tauxEcrits).toEqual([
+      { taux: [{ hubspot_contact_id: "CONTACT-1", taux_pourcent: 45 }], confirmation: true },
+    ]);
+  });
+
+  it("refuse sur place un taux qui n'est pas un pourcentage entier de 0 à 100", async () => {
+    const simulation = simulerEtude({ lecture: AVEC_INTERVENANT });
+    rendrePageEtude();
+
+    const dialogue = await ouvrirTaux();
+    const champ = await dialogue.findByRole("spinbutton", { name: /CONTACT-1/ });
+    const enregistrer = () => dialogue.getByRole("button", { name: "Enregistrer les taux" });
+    for (const valeur of ["150", "-3", "12.5"]) {
+      fireEvent.change(champ, { target: { value: valeur } });
+      expect(inactif(enregistrer())).toBe(true);
+    }
+    fireEvent.change(champ, { target: { value: "60" } });
+    expect(inactif(enregistrer())).toBe(false);
+    expect(simulation.tauxEcrits).toEqual([]);
+  });
+
+  it("garde le dialogue ouvert sur un refus, sans code", async () => {
+    simulerEtude({
+      lecture: AVEC_INTERVENANT,
+      tauxConfirmes: () =>
+        reponseJson(
+          {
+            error: {
+              code: "intervenant_hors_etude",
+              message: "Ce contact n'est pas intervenant de l'étude.",
+              details: {},
+            },
+          },
+          422,
+        ),
+    });
+    rendrePageEtude();
+
+    const dialogue = await ouvrirTaux();
+    fireEvent.change(await dialogue.findByRole("spinbutton", { name: /CONTACT-1/ }), {
+      target: { value: "58" },
+    });
+    fireEvent.click(dialogue.getByRole("button", { name: "Enregistrer les taux" }));
+
+    expect(await dialogue.findByText("Ce contact n'est pas intervenant de l'étude.")).toBeDefined();
+    expect(dialogue.queryByText(/intervenant_hors_etude/)).toBeNull();
+    expect(screen.queryByText(/Taux enregistrés/)).toBeNull();
   });
 });

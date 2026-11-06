@@ -13,6 +13,7 @@ import { DocumentsPage } from "./pages/DocumentsPage";
 import { ErreursPage } from "./pages/ErreursPage";
 import { EtudeDetailPage } from "./pages/EtudeDetailPage";
 import { EtudesPage } from "./pages/EtudesPage";
+import { NouveauDocumentPage } from "./pages/NouveauDocumentPage";
 import { IncoherencesPage } from "./pages/IncoherencesPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
@@ -27,12 +28,13 @@ import { TypesDocumentPage } from "./pages/TypesDocumentPage";
  * (`createBrowserRouter`, et non `<BrowserRouter>`) et réutilisé tel quel par le
  * test de l'arborescence — une route ajoutée ici y est donc couverte.
  * Ce n'est pas un détail de style : `useBlocker` (retenue d'une navigation qui
- * quitterait un formulaire modifié, cf. `useBlocageNavigation`) n'existe que
+ * quitterait un formulaire modifié, avec `UnsavedChangesDialog`) n'existe que
  * dans le data router. Voir ARCHITECTURE.md §8.
  *
  * Arborescence imposée par le contrat :
  *   Root (providers) → routes publiques → ProtectedRoute → AccesAdmin →
- *   Layout → PageBoundary (dans le Layout) → pages.
+ *   Layout (coquille et `ErrorBoundary` de la page) → pages ; l'adresse
+ *   inconnue sous `AccesAdmin`, hors de la coquille.
  *
  * `AccesAdmin` rend la page de profil à tout membre sans `eticdocs.manage`
  * (AUTH-08) : aucune page ci-dessous n'a donc de variante lecture seule.
@@ -77,13 +79,18 @@ export const routes: RouteObject[] = [
               {
                 element: <Layout />,
                 children: [
-                  { index: true, element: <Navigate to="/documents" replace /> },
+                  // Accueil : les études, d'où partent dépannage et recherche.
+                  { index: true, element: <Navigate to="/etudes" replace /> },
                   { path: "documents", element: <DocumentsPage /> },
                   { path: "etudes", element: <EtudesPage /> },
                   // HUB-05 — cible du lien profond de la carte HubSpot
                   // (`ADMIN_BASE_URL/etudes/{id}`). Chemin CONTRACTUEL : le
-                  // renommer casse la carte. Voir ARCHITECTURE.md §9.
-                  { path: "etudes/:id", element: <EtudeDetailPage /> },
+                  // renommer casse la carte. Voir ARCHITECTURE.md §9. Les onglets de la
+                  // fiche ont chacun leur adresse (`/etudes/:id/documents`, `/phasage`,
+                  // `/json`) ; sans segment, l'aperçu.
+                  { path: "etudes/:id/:onglet?", element: <EtudeDetailPage /> },
+                  // Génération d'un document : une tâche en étapes, sur sa propre page.
+                  { path: "etudes/:id/documents/nouveau", element: <NouveauDocumentPage /> },
                   { path: "incoherences", element: <IncoherencesPage /> },
                   { path: "types-document", element: <TypesDocumentPage /> },
                   { path: "types-document/:id", element: <TypeDocumentPage /> },
@@ -104,9 +111,12 @@ export const routes: RouteObject[] = [
                   },
                   { path: "audit", element: <AuditPage /> },
                   { path: "erreurs", element: <ErreursPage /> },
-                  { path: "*", element: <NotFoundPage /> },
                 ],
               },
+              /* -- Adresse inconnue : écran à part, hors de la coquille. Sous les
+               *    barrières, comme le reste : sans session, la connexion ; sans
+               *    `eticdocs.manage`, le profil. -- */
+              { path: "*", element: <NotFoundPage /> },
             ],
           },
         ],

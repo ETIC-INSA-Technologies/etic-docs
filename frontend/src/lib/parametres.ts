@@ -60,8 +60,10 @@ export const CLE_PRIX_JEH_DEFAUT = "montant.prix_jeh_defaut";
 export const CLE_SIGNATURE_VALIDITE_JOURS = "signature.validite_jours";
 export const CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS = "signature.rappel_expiration_jours";
 export const CLE_SLACK_CANAL_ALERTES = "slack.canal_alertes";
+export const CLE_SEUIL_FRAICHEUR_HEURES = "seuil.fraicheur_heures";
 
 export const CLES_REGLAGES: readonly string[] = [
+  CLE_SEUIL_FRAICHEUR_HEURES,
   CLE_SIGNATURE_ADRESSE_PRESIDENT,
   CLE_POURCENTAGE_FRAIS_GESTION,
   CLE_POURCENTAGE_ECO_PARTICIPATION,
@@ -107,7 +109,7 @@ export function dureeRecetteValide(semaines: number): boolean {
 }
 
 /** Copie de `_entier_entre` : un entier de 1 à `maximum`. */
-function entierEntre(nombre: number, maximum: number): boolean {
+export function entierEntre(nombre: number, maximum: number): boolean {
   return Number.isInteger(nombre) && nombre >= 1 && nombre <= maximum;
 }
 
@@ -124,6 +126,11 @@ export function signatureValiditeValide(jours: number): boolean {
 /** Copie de `rappel_expiration_valide` : un entier de 1 à 30. */
 export function signatureRappelValide(jours: number): boolean {
   return entierEntre(jours, SIGNATURE_RAPPEL_MAX_JOURS);
+}
+
+/** Copie de `seuil_heures_valide` : un nombre d'heures strictement positif. */
+export function seuilFraicheurValide(heures: number): boolean {
+  return Number.isFinite(heures) && heures > 0;
 }
 
 /** Copie de `_MOTIF_CANAL_SLACK` : identifiant de canal (`C0123ABCD`) ; vide, les alertes sont coupées. */

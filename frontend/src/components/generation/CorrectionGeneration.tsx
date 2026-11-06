@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCorrigerAvantGeneration } from "../../hooks/useGeneration";
 import { useSaisieSignalee } from "../../hooks/useSaisies";
+import { capitaliser } from "../../lib/format";
 import { refusRepartitionASaisir } from "../../lib/generation";
 import type {
   ApercuGeneration,
@@ -9,9 +10,10 @@ import type {
   DemandePhases,
   IncoherencePrevue,
 } from "../../types/api";
-import { Button } from "../Button";
+import { Alert, AlertDescription, Button, compte } from "@etic-insa/ui";
 import { EditeurCorrections } from "../corrections/EditeurCorrections";
-import { EcartIncoherence } from "../EcartIncoherence";
+import { IntervenantsAjoutes } from "../corrections/IntervenantsAjoutes";
+import { ListeIncoherencesPrevues } from "../etude/ListeIncoherencesPrevues";
 
 /**
  * GEN-17 — la fenêtre de correction des phases, des livrables et des éléments client, dans
@@ -55,7 +57,6 @@ export function CorrectionGeneration({
   // Ouverte, la correction retient « Générer » : la saisie serait perdue sans un mot.
   useSaisieSignalee("correction", ouverte);
   const intervenants = phases?.intervenants ?? [];
-  const ajoutes = intervenants.filter((contact) => !intervenantsOuverture.includes(contact));
 
   const listes = [
     phases ? "Phases" : null,
@@ -76,15 +77,16 @@ export function CorrectionGeneration({
   const optionsPhases = livrables?.phases ?? elementsClient?.phases ?? [];
 
   return (
-    <div className="rounded-lg border border-line px-4 py-3">
+    <div className="rounded-lg border px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-ink">
-          <span className="font-semibold">{titre}</span>
-          <span className="ml-2 text-muted">{resume}</span>
+        <p className="text-sm">
+          <span className="font-medium">{titre}</span>
+          <span className="ml-2 text-muted-foreground">{resume}</span>
         </p>
         {!ouverte && (
           <Button
-            taille="sm"
+            size="sm"
+            variant="outline"
             disabled={occupe}
             onClick={() => {
               correction.reset();
@@ -101,13 +103,11 @@ export function CorrectionGeneration({
 
       {ouverte && (
         <div className="mt-3">
-          {ajoutes.length > 0 && (
-            <p role="status" className="mb-3 text-sm text-warn">
-              {ajoutes.length === 1
-                ? "Un intervenant a été ajouté à la transaction : saisissez sa part des JEH."
-                : "Des intervenants ont été ajoutés à la transaction : saisissez leur part des JEH."}
-            </p>
-          )}
+          <IntervenantsAjoutes
+            intervenants={intervenants}
+            ouverture={intervenantsOuverture}
+            className="mb-3"
+          />
           <EditeurCorrections
             phases={phases?.phases ?? null}
             livrables={livrables?.livrables ?? null}
@@ -150,18 +150,10 @@ export function CorrectionGeneration({
   );
 }
 
-function compte(nombre: number, singulier: string, pluriel: string): string {
-  return `${nombre} ${nombre > 1 ? pluriel : singulier}`;
-}
-
 /** « Phases, livrables et éléments client ». */
 function enumerer(listes: readonly string[]): string {
   if (listes.length < 2) return listes.join("");
   return `${listes.slice(0, -1).join(", ")} et ${listes[listes.length - 1]}`;
-}
-
-function capitaliser(texte: string): string {
-  return texte.charAt(0).toUpperCase() + texte.slice(1);
 }
 
 /** Ce que la correction enregistrée a créé : des incohérences annoncées. Si elles refusent la
@@ -169,26 +161,19 @@ function capitaliser(texte: string): string {
 function Annonce({ incoherences }: { incoherences: IncoherencePrevue[] }) {
   if (incoherences.length === 0) {
     return (
-      <p role="status" className="mt-2 text-sm text-ok">
-        Correction enregistrée.
-      </p>
+      <Alert variant="success" className="mt-3">
+        <AlertDescription>Correction enregistrée.</AlertDescription>
+      </Alert>
     );
   }
   return (
-    <div role="status" className="mt-2 rounded-md border border-warn/30 bg-warn/5 px-3 py-2">
-      <p className="text-sm text-ink">
-        {incoherences.length === 1
-          ? "Correction enregistrée. Elle crée une incohérence :"
-          : `Correction enregistrée. Elle crée ${incoherences.length} incohérences :`}
-      </p>
-      <ul className="mt-2 space-y-3">
-        {incoherences.map((incoherence, index) => (
-          <li key={`${incoherence.nature_libelle}-${index}`}>
-            <p className="text-sm font-medium text-ink">{incoherence.nature_libelle}</p>
-            <EcartIncoherence comparaison={incoherence.comparaison} message={incoherence.message} />
-          </li>
-        ))}
-      </ul>
-    </div>
+    <Alert variant="warning" role="status" className="mt-3">
+      <AlertDescription>
+        <p>
+          {`Correction enregistrée. Elle crée ${compte(incoherences.length, "incohérence")}\xa0:`}
+        </p>
+        <ListeIncoherencesPrevues incoherences={incoherences} className="mt-2" />
+      </AlertDescription>
+    </Alert>
   );
 }

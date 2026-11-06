@@ -1,6 +1,6 @@
 import { NATURES_DEPOT } from "../../lib/phasage";
 import type { NatureSource } from "../../types/api";
-import { Field, Select } from "../Field";
+import { ChampChoix } from "../ChampChoix";
 
 /**
  * Nature du fichier déposé : phasage technique, proposition commerciale, convention d'étude ou
@@ -23,22 +23,14 @@ export function ChampNature({
     ? NATURES_DEPOT.filter((nature) => admises.includes(nature.valeur))
     : NATURES_DEPOT;
   return (
-    <Field libelle="Nature du document">
-      {(id) => (
-        <Select
-          id={id}
-          value={valeur}
-          disabled={desactive}
-          onChange={(e) => onChange(e.target.value as NatureSource | "")}
-        >
-          <option value="">Choisir…</option>
-          {proposees.map((nature) => (
-            <option key={nature.valeur} value={nature.valeur}>
-              {nature.libelle}
-            </option>
-          ))}
-        </Select>
-      )}
-    </Field>
+    <ChampChoix
+      libelle="Nature du document"
+      className="max-w-sm"
+      valeur={valeur || null}
+      options={proposees}
+      desactive={desactive}
+      placeholder="Choisir…"
+      onChange={onChange}
+    />
   );
 }

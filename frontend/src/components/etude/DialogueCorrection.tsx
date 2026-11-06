@@ -1,0 +1,50 @@
+import { ConfirmDialog } from "@etic-insa/ui";
+import { useCorriger } from "../../hooks/useActionsEtude";
+import type { CorrectionEtude, Etude } from "../../types/api";
+
+/**
+ * Confirmation d'une correction d'incohérence (ADM-06, §5.1.1) : le libellé rédigé par le serveur
+ * dit ce qui change, la phrase dessous où cela s'écrit. Le serveur recalcule la correction au
+ * moment de l'appliquer : déjà faite ou devenue impossible, il la refuse, et le refus s'affiche
+ * dans le dialogue.
+ */
+export function DialogueCorrection({
+  etude,
+  correction,
+  titre,
+  ouvert,
+  onOuvertChange,
+  onReussite,
+}: {
+  etude: Etude;
+  correction: CorrectionEtude;
+  titre: string;
+  ouvert: boolean;
+  onOuvertChange: (ouvert: boolean) => void;
+  onReussite: (message: string) => void;
+}) {
+  const corriger = useCorriger(String(etude.id));
+  const autreTransaction = correction.hubspot_deal_id !== etude.hubspot_deal_id;
+
+  return (
+    <ConfirmDialog
+      ouvert={ouvert}
+      onOuvertChange={onOuvertChange}
+      titre={titre}
+      description={correction.libelle}
+      destructif={false}
+      taille="md"
+      libelleConfirmer={titre}
+      onConfirmer={async () => {
+        await corriger.mutateAsync(correction.hubspot_deal_id);
+        onReussite("Correction appliquée.");
+      }}
+    >
+      <p className="text-sm text-muted-foreground">
+        {autreTransaction
+          ? `L'étude suivra désormais la transaction HubSpot ${correction.hubspot_deal_id}, puis sera synchronisée avec elle.`
+          : "La correction est revérifiée au moment de l'appliquer, puis l'étude est synchronisée avec sa transaction."}
+      </p>
+    </ConfirmDialog>
+  );
+}

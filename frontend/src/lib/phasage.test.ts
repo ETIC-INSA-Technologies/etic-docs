@@ -42,8 +42,11 @@ describe("manques", () => {
 
 describe("présentation d'un état", () => {
   it("donne un ton à chaque état", () => {
-    expect(tonEtatAnalyse("prete")).toBe("accent");
-    expect(tonEtatAnalyse("appliquee")).toBe("ok");
-    expect(tonEtatAnalyse("abandonnee")).toBe("neutre");
+    // Les tons de R7 : un état, une couleur, partout.
+    expect(tonEtatAnalyse("prete")).toBe("info");
+    expect(tonEtatAnalyse("en_attente")).toBe("warning");
+    expect(tonEtatAnalyse("appliquee")).toBe("success");
+    expect(tonEtatAnalyse("abandonnee")).toBe("neutral");
+    expect(tonEtatAnalyse("echouee")).toBe("destructive");
   });
 });

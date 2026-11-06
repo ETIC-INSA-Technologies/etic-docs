@@ -47,6 +47,18 @@ export type Etude = S["EtudeOut"];
 /** Ligne de la liste des études : l'étude et son nombre d'incohérences ouvertes. */
 export type EtudeListe = S["EtudeListeOut"];
 export type EtudeJson = S["EtudeJsonOut"];
+/** Frais de gestion et éco-participation : montants, règle effective de chacun (§15.39) et
+ *  base de leur calcul. */
+export type FraisEtude = S["FraisOut"];
+export type LigneFrais = S["LigneFraisOut"];
+export type SaisieFrais = S["SaisieFraisIn"];
+export type FraisSaisis = S["FraisIn"];
+export type ModeFrais = SaisieFrais["mode"];
+/** Taux de rétribution des intervenants, avec les seuils usuels servis par le serveur. */
+export type FenetreRetribution = S["FenetreRetributionOut"];
+export type TauxRetribution = S["TauxRetributionOut"];
+/** Correction d'incohérence proposée pour une transaction (§5.1.1), libellé rédigé. */
+export type CorrectionEtude = S["CorrectionEtudeOut"];
 /** Schéma normatif versionné du JSON d'étude (MET-07), en version 6 : intervenants des
  *  phases, JEH par intervenant, taux de rétribution, bloc Phasage, identité complète, bloc
  *  `sync` absent tant qu'aucune synchronisation HubSpot n'a eu lieu. */
@@ -149,6 +161,11 @@ export type CorrectionGenerationEcriture = S["CorrectionGenerationIn"];
 /** Réponse de l'enregistrement d'une correction : l'aperçu recalculé et les incohérences
  *  créées, annoncées (MET-17). */
 export type CorrectionGeneration = S["CorrectionGenerationOut"];
+/** GEN-17 hors génération — ce que « Corriger le contenu » de la fiche pré-remplit, `null`
+ *  sans phase à corriger ; son écriture, et sa réponse (listes relues, incohérences créées). */
+export type ContenuCorrigeable = S["ContenuCorrigeableOut"];
+export type CorrectionContenuEcriture = S["CorrectionContenuIn"];
+export type CorrectionContenu = S["CorrectionContenuOut"];
 /** Acompte d'une PC, CE ou BC (GEN-18) : il s'enregistre à part, avant la génération. */
 export type DemandeAcompte = S["DemandeAcompteOut"];
 /** Corps de l'enregistrement de l'acompte : la cible de l'aperçu, plus le choix. */

@@ -5,6 +5,9 @@
 # dossier-ci.
 lerna-debug.log*
 
+# Script de thème d'@etic-insa/ui, copié par `npm run theme-boot` (predev, prebuild).
+public/theme-boot.js
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -11,10 +11,13 @@
  *   • un type choisi puis changé jette l'aperçu : on ne génère jamais autre chose que ce
  *     qui a été vérifié.
  */
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { GenerationEtude } from "./GenerationEtude";
+import { DocumentsEtude } from "./etude/DocumentsEtude";
+import { choisir, coche, inactif, optionsDe, valeurAffichee } from "../test/controles";
 import {
+  ETUDE,
   MEMBRE_MANAGE,
   rendrePage,
   reponseErreur,
@@ -185,12 +188,15 @@ function rendre(routesUtilisees: Route[] = routes()) {
   return simulation;
 }
 
+/** Le libellé d'un type dans la liste des types. */
+function libelleType(typeDocument: TypeDocument) {
+  return `${typeDocument.code_affiche} — ${typeDocument.libelle}`;
+}
+
 /** Choisit un type puis lance la vérification, comme l'écran l'impose. */
-async function verifier(codeEtLibelle: string) {
-  fireEvent.change(await screen.findByLabelText("Type de document"), {
-    target: { value: codeEtLibelle },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Vérifier avant de générer" }));
+async function verifier(typeChoisi: TypeDocument) {
+  await choisir(await screen.findByLabelText("Type de document"), libelleType(typeChoisi));
+  fireEvent.click(screen.getByRole("button", { name: "Vérifier" }));
 }
 
 function corpsEnvoye(init: RequestInit | undefined): Record<string, unknown> {
@@ -200,14 +206,46 @@ function corpsEnvoye(init: RequestInit | undefined): Record<string, unknown> {
 describe("choix du document à générer", () => {
   it("ne propose que les types non archivés dotés d'un template (GEN-03)", async () => {
     rendre();
-    const select = (await screen.findByLabelText("Type de document")) as HTMLSelectElement;
+    const select = await screen.findByLabelText("Type de document");
 
-    const libelles = [...select.options].map((option) => option.text);
+    const libelles = await optionsDe(select);
     expect(libelles).toContain("CE — Convention d'étude");
     // Un type sans template n'a rien à copier : le serveur refuserait la génération.
     expect(libelles.every((libelle) => !libelle.startsWith("FA"))).toBe(true);
     // Un avenant ne se génère que depuis son document d'origine.
     expect(libelles.every((libelle) => !libelle.startsWith("AV"))).toBe(true);
+  });
+
+  it("garde le type de l'adresse, sauf s'il n'est pas générable", async () => {
+    simulerApi(MEMBRE_MANAGE, routes());
+    rendrePage(<GenerationEtude etudeId="42" />, `/etudes/42/documents/nouveau?type=${TYPE_CE.id}`);
+    const select = await screen.findByLabelText("Type de document");
+    await waitFor(() => expect(valeurAffichee(select)).toBe(libelleType(TYPE_CE)));
+  });
+
+  it("ne vérifie pas un type de l'adresse que la liste ne propose pas", async () => {
+    const corps: Record<string, unknown>[] = [];
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({
+        simulation: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(apercu());
+        },
+      }),
+    );
+    rendrePage(
+      <GenerationEtude etudeId="42" />,
+      `/etudes/42/documents/nouveau?type=${TYPE_SANS_TEMPLATE.id}`,
+    );
+
+    const select = await screen.findByLabelText("Type de document");
+    // Aucun type n'est retenu : le déclencheur garde son invite.
+    expect(valeurAffichee(select)).toBe("Choisir un type…");
+    const verifierBouton = screen.getByRole("button", { name: "Vérifier" });
+    expect(inactif(verifierBouton)).toBe(true);
+    fireEvent.click(verifierBouton);
+    expect(corps).toHaveLength(0);
   });
 
   it("demande l'intervenant parce que l'aperçu le demande, et lui seul (MET-16)", async () => {
@@ -223,28 +261,22 @@ describe("choix du document à générer", () => {
         },
       }),
     );
-    await verifier(String(TYPE_RM.id));
+    await verifier(TYPE_RM);
 
     // Rien n'est demandé avant l'aperçu : c'est le serveur qui décide.
     expect(corps[0]).toEqual({ etude_id: 42, type_document_id: TYPE_RM.id });
-    const intervenant = (await screen.findByLabelText(
-      "Intervenant de l'étude",
-    )) as HTMLSelectElement;
+    const intervenant = await screen.findByLabelText("Intervenant de l'étude");
     // Les intervenants que le serveur propose, nommés depuis HubSpot — le nom arrive avec la
     // réponse du CRM, jamais d'une liste stockée ici (MET-18).
-    await waitFor(() =>
-      expect([...intervenant.options].map((option) => option.text)).toEqual([
-        "Choisir un intervenant…",
-        "Camille Martin",
-        "Paul Durand",
-      ]),
+    await waitFor(async () =>
+      expect(await optionsDe(intervenant)).toEqual(["Camille Martin", "Paul Durand"]),
     );
     expect(screen.getByText("Choix à faire ci-dessous")).toBeDefined();
     const bouton = screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
-    expect(bouton.disabled).toBe(true);
+    expect(inactif(bouton)).toBe(true);
 
     // Répondre relance la vérification sur la cible complétée.
-    fireEvent.change(intervenant, { target: { value: "101" } });
+    await choisir(intervenant, "Camille Martin");
     await waitFor(() => expect(corps).toHaveLength(2));
     // La cible servie par l'aperçu, complétée de la réponse.
     expect(corps[1]).toEqual({
@@ -256,8 +288,7 @@ describe("choix du document à générer", () => {
     });
     await waitFor(() =>
       expect(
-        (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement)
-          .disabled,
+        inactif(screen.getByRole("button", { name: "Générer le document" })),
       ).toBe(false),
     );
   });
@@ -272,7 +303,7 @@ describe("choix du document à générer", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     expect(await screen.findByRole("button", { name: "Générer le document" })).toBeDefined();
     expect(screen.queryByLabelText("Intervenant de l'étude")).toBeNull();
@@ -304,15 +335,11 @@ describe("choix du document à générer", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
-    const livrable = (await screen.findByLabelText("Livrable")) as HTMLSelectElement;
-    expect([...livrable.options].map((option) => option.text)).toEqual([
-      "Choisir un livrable…",
-      "L1 · Maquettes",
-      "L2 · Site",
-    ]);
-    fireEvent.change(livrable, { target: { value: "aaaa0002" } });
+    const livrable = await screen.findByLabelText("Livrable");
+    expect(await optionsDe(livrable)).toEqual(["L1 · Maquettes", "L2 · Site"]);
+    await choisir(livrable, "L2 · Site");
     await waitFor(() => expect(corps).toHaveLength(2));
     expect(corps[1]).toEqual({
       etude_id: 42,
@@ -325,12 +352,10 @@ describe("choix du document à générer", () => {
 
   it("jette l'aperçu dès que le type change : on ne génère pas autre chose", async () => {
     rendre();
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     expect(await screen.findByRole("button", { name: "Générer le document" })).toBeDefined();
-    fireEvent.change(screen.getByLabelText("Type de document"), {
-      target: { value: String(TYPE_AVENANT.id) },
-    });
+    await choisir(screen.getByLabelText("Type de document"), libelleType(TYPE_PC));
     expect(screen.queryByRole("button", { name: "Générer le document" })).toBeNull();
   });
 });
@@ -368,12 +393,12 @@ describe("type de client (GEN-14)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     const particulier = (await screen.findByRole("radio", {
       name: "Particulier",
     })) as HTMLInputElement;
-    expect(particulier.checked).toBe(true);
+    expect(coche(particulier)).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: "Entreprise" }));
 
     await waitFor(() => expect(corps).toHaveLength(1));
@@ -388,7 +413,7 @@ describe("type de client (GEN-14)", () => {
     // L'aperçu rendu par l'enregistrement remplace l'affiché : le SIRET manque désormais.
     expect(await screen.findByText(/Aucune entreprise n'est associée/)).toBeDefined();
     expect(
-      (screen.getByRole("radio", { name: "Entreprise" }) as HTMLInputElement).checked,
+      coche(screen.getByRole("radio", { name: "Entreprise" })),
     ).toBe(true);
   });
 });
@@ -420,7 +445,7 @@ describe("synthèse d'une convention cadre (GEN-20)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     expect(await screen.findByText(CONSIGNE)).toBeDefined();
     const enregistrer = screen.getByRole("button", { name: "Enregistrer" });
@@ -494,14 +519,14 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     const interrupteur = (await screen.findByRole("switch", { name: "Acompte" })) as HTMLInputElement;
-    expect(interrupteur.checked).toBe(true);
+    expect(coche(interrupteur)).toBe(true);
     const champ = screen.getByLabelText("Pourcentage du montant total HT") as HTMLInputElement;
     expect(champ.value).toBe("30");
     expect(
-      (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement).disabled,
+      inactif(screen.getByRole("button", { name: "Générer le document" })),
     ).toBe(true);
 
     fireEvent.change(champ, { target: { value: "40" } });
@@ -522,8 +547,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
     expect(screen.getByText(/Acompte : 5\s200,00\s€ HT/)).toBeDefined();
     await waitFor(() =>
       expect(
-        (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement)
-          .disabled,
+        inactif(screen.getByRole("button", { name: "Générer le document" })),
       ).toBe(false),
     );
   });
@@ -539,7 +563,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     fireEvent.click(await screen.findByRole("switch", { name: "Acompte" }));
     expect(screen.queryByLabelText("Pourcentage du montant total HT")).toBeNull();
@@ -566,7 +590,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
       target: { value: String(pourcentage) },
@@ -590,7 +614,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
           },
         }),
       );
-      await verifier(String(TYPE_CE.id));
+      await verifier(TYPE_CE);
 
       const champ = (await screen.findByLabelText(
         "Pourcentage du montant total HT",
@@ -616,7 +640,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
       target: { value: "25" },
@@ -654,7 +678,7 @@ describe("données manquantes (GEN-04)", () => {
 
   it("les liste avec leur provenance et la phrase du serveur, sans rien reformuler", async () => {
     rendre(routes({ simulation: () => reponseJson(MANQUANTES) }));
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     expect(await screen.findByText("HubSpot")).toBeDefined();
     expect(screen.getByText("Phasage technique")).toBeDefined();
@@ -669,12 +693,12 @@ describe("données manquantes (GEN-04)", () => {
 
   it("met la génération hors de portée tant qu'il en reste une", async () => {
     rendre(routes({ simulation: () => reponseJson(MANQUANTES) }));
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     const bouton = (await screen.findByRole("button", {
       name: "Générer le document",
     })) as HTMLButtonElement;
-    expect(bouton.disabled).toBe(true);
+    expect(inactif(bouton)).toBe(true);
   });
 
   it("affiche de la même façon un refus survenu après la vérification", async () => {
@@ -698,7 +722,7 @@ describe("données manquantes (GEN-04)", () => {
           }),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
 
     expect(await screen.findByText("Taux de rétribution")).toBeDefined();
@@ -721,13 +745,13 @@ describe("données manquantes (GEN-04)", () => {
           }),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
     fireEvent.click(await screen.findByRole("button", { name: "Relancer la vérification" }));
 
     await waitFor(() => expect(screen.queryByText(/La génération a été refusée/)).toBeNull());
     const bouton = screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
-    expect(bouton.disabled).toBe(false);
+    expect(inactif(bouton)).toBe(false);
   });
 
   it("revérifie sur un refus de confirmation : la demande vient du serveur (GEN-06)", async () => {
@@ -769,14 +793,14 @@ describe("données manquantes (GEN-04)", () => {
           }),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
 
     await waitFor(() => expect(simulations).toHaveLength(2));
     expect(simulations[1]).toEqual({ etude_id: 42, ...apercu().cible });
     expect(await screen.findByRole("checkbox", { name: /Régénérer quand même/ })).toBeDefined();
     expect(
-      (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement).disabled,
+      inactif(screen.getByRole("button", { name: "Générer le document" })),
     ).toBe(true);
   });
 
@@ -796,7 +820,7 @@ describe("données manquantes (GEN-04)", () => {
         generation: () => reponseErreur("conflict", 409, { raison }),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
 
     await waitFor(() => expect(simulations).toHaveLength(2));
@@ -827,7 +851,7 @@ describe("régénération (GEN-06)", () => {
           ),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     expect(
       await screen.findByText(
@@ -879,7 +903,7 @@ describe("régénération (GEN-06)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     expect(
       await screen.findByText(
@@ -893,9 +917,9 @@ describe("régénération (GEN-06)", () => {
 
     // Passer outre est le second choix : il faut le cocher, et il porte la confirmation.
     const generer = screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
-    expect(generer.disabled).toBe(true);
+    expect(inactif(generer)).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: /Régénérer quand même/ }));
-    expect(generer.disabled).toBe(false);
+    expect(inactif(generer)).toBe(false);
     fireEvent.click(generer);
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]).toEqual({
@@ -942,7 +966,7 @@ describe("régénération (GEN-06)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     fireEvent.click(await screen.findByRole("button", { name: /générer plutôt un avenant/i }));
     // L'avenant part rattaché au document signé que la régénération aurait conservé.
@@ -1028,10 +1052,8 @@ describe("régénération (GEN-06)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_RM.id));
-    fireEvent.change(await screen.findByLabelText("Intervenant de l'étude"), {
-      target: { value: "101" },
-    });
+    await verifier(TYPE_RM);
+    await choisir(await screen.findByLabelText("Intervenant de l'étude"), "Camille Martin");
     await waitFor(() => expect(corps).toHaveLength(2));
 
     fireEvent.click(await screen.findByRole("button", { name: /générer plutôt un avenant/i }));
@@ -1087,8 +1109,38 @@ describe("documents de l'étude et avenants (§5.3)", () => {
     ];
   }
 
+  /** L'onglet « Documents » de la fiche de l'étude 42, à l'adresse `recherche`. */
+  function rendreDocuments(
+    routesUtilisees: Route[],
+    { recherche = "", importOuvert = false } = {},
+  ) {
+    simulerApi(MEMBRE_MANAGE, routesUtilisees);
+    return rendrePage(
+      <DocumentsEtude
+        etude={ETUDE}
+        actif
+        demandesImport={importOuvert ? 1 : 0}
+      />,
+      `/etudes/42/documents${recherche}`,
+      "etudes/:id/:onglet?",
+    );
+  }
+
+  /** Le tiroir ouvert, une fois son titre affiché. */
+  async function tiroirDe(titre: string) {
+    const tiroir = within(await screen.findByRole("dialog"));
+    expect(await tiroir.findByRole("heading", { name: titre })).toBeDefined();
+    return tiroir;
+  }
+
+  /** Ouvre le menu « … » d'un document et rend ses entrées. */
+  async function menuDe(nomFichier: string) {
+    fireEvent.click(await screen.findByRole("button", { name: `Actions pour ${nomFichier}` }));
+    return (await screen.findAllByRole("menuitem")).map((entree) => entree.textContent);
+  }
+
   it("range les avenants sous leur document d'origine, avec leur rang", async () => {
-    rendre(routesDocuments());
+    rendreDocuments(routesDocuments());
     await screen.findByText("0421_AV1.gdoc");
 
     const lignes = screen.getAllByRole("row").slice(1);
@@ -1100,21 +1152,95 @@ describe("documents de l'étude et avenants (§5.3)", () => {
     ]);
   });
 
-  it("« + » n'apparaît que sur un document qui peut recevoir un avenant", async () => {
-    rendre(routesDocuments());
-    await screen.findByText("0421_AV1.gdoc");
+  it("dit l'échec de lecture des documents au lieu d'un avenant introuvable", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/documents?", () => reponseErreur("internal_error", 500)],
+      ...routes(),
+    ]);
+    rendrePage(
+      <GenerationEtude etudeId="42" />,
+      `/etudes/42/documents/nouveau?avenant-de=7&type=${TYPE_AVENANT.id}`,
+    );
 
-    expect(screen.getByLabelText("Actions sur 0421_CE.gdoc")).toBeDefined();
-    expect(screen.queryByLabelText("Actions sur 0421_PC.gdoc")).toBeNull();
-    expect(screen.queryByLabelText("Actions sur 0421_AV1.gdoc")).toBeNull();
+    // Une panne serveur est réessayée une fois avant d'être dite.
+    expect(await screen.findByRole("button", { name: "Réessayer" })).toBeDefined();
+    expect(screen.queryByText(/document d'origine est introuvable/)).toBeNull();
   });
 
-  it("« Faire un avenant » vérifie aussitôt l'avenant rattaché au document", async () => {
-    const corps: Record<string, unknown>[] = [];
-    rendre(routesDocuments(corps));
+  it("ouvre le détail du document que l'adresse désigne (retour de la génération)", async () => {
+    rendreDocuments(routesDocuments(), { recherche: "?document=7" });
 
-    fireEvent.click(await screen.findByLabelText("Actions sur 0421_CE.gdoc"));
-    fireEvent.click(screen.getByRole("button", { name: "Faire un avenant" }));
+    const tiroir = await tiroirDe("0421_CE.gdoc");
+    // Ses avenants y sont listés, chacun ouvrable à son tour.
+    expect(tiroir.getByRole("button", { name: "0421_AV1.gdoc" })).toBeDefined();
+  });
+
+  it("ouvre le tiroir d'un clic sur la ligne, l'adresse le désigne, Échap le ferme", async () => {
+    const { router } = rendreDocuments(routesDocuments());
+    await screen.findByText("0421_PC.gdoc");
+
+    const ligne = screen.getAllByRole("row").find((r) => r.textContent?.includes("0421_PC.gdoc"));
+    fireEvent.click(within(ligne!).getByText("PC"));
+    await waitFor(() => expect(router.state.location.search).toBe("?document=3"));
+    await tiroirDe("0421_PC.gdoc");
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+  });
+
+  it("ouvre le tiroir par « Voir le détail » du menu de la ligne", async () => {
+    const { router } = rendreDocuments(routesDocuments());
+
+    await menuDe("0421_AV2.gdoc");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Voir le détail" }));
+    await waitFor(() => expect(router.state.location.search).toBe("?document=11"));
+    await tiroirDe("0421_AV2.gdoc");
+  });
+
+  it("dit introuvable un document de l'adresse qui n'est pas de l'étude", async () => {
+    rendreDocuments(routesDocuments(), { recherche: "?document=999" });
+
+    await tiroirDe("Document introuvable");
+  });
+
+  it("importe dans l'étude, préremplie", async () => {
+    rendreDocuments(routesDocuments(), { importOuvert: true });
+
+    const dialogue = within(await screen.findByRole("dialog"));
+    expect((dialogue.getByRole("combobox", { name: "Étude" }) as HTMLInputElement).value).toBe(
+      "0421 — Site vitrine",
+    );
+  });
+
+  it("« Faire un avenant » n'est offert que sur un document qui peut en recevoir un", async () => {
+    rendreDocuments(routesDocuments());
+    await screen.findByText("0421_AV1.gdoc");
+
+    expect(await menuDe("0421_CE.gdoc")).toContain("Faire un avenant");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(await menuDe("0421_PC.gdoc")).not.toContain("Faire un avenant");
+  });
+
+  it("« Faire un avenant » mène à la génération de l'avenant rattaché au document", async () => {
+    const { router } = rendreDocuments(routesDocuments());
+
+    await menuDe("0421_CE.gdoc");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Faire un avenant" }));
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/etudes/42/documents/nouveau"),
+    );
+    expect(router.state.location.search).toBe(`?avenant-de=7&type=${TYPE_AVENANT.id}`);
+  });
+
+  it("l'avenant demandé par l'adresse se vérifie aussitôt, sur son document d'origine", async () => {
+    const corps: Record<string, unknown>[] = [];
+    simulerApi(MEMBRE_MANAGE, routesDocuments(corps));
+    rendrePage(
+      <GenerationEtude etudeId="42" />,
+      `/etudes/42/documents/nouveau?avenant-de=7&type=${TYPE_AVENANT.id}`,
+    );
 
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]).toEqual({
@@ -1147,14 +1273,14 @@ describe("documents de l'étude et avenants (§5.3)", () => {
           offset: 0,
         }),
     ];
-    rendre(routesPlusieurs);
+    const { router } = rendreDocuments(routesPlusieurs);
 
-    fireEvent.click(await screen.findByLabelText("Actions sur 0421_CE.gdoc"));
-    expect(screen.getByRole("button", { name: "Faire un avenant" })).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Faire un avenant exceptionnel" }));
+    expect(await menuDe("0421_CE.gdoc")).toEqual(
+      expect.arrayContaining(["Faire un avenant", "Faire un avenant exceptionnel"]),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Faire un avenant exceptionnel" }));
 
-    await waitFor(() => expect(corps).toHaveLength(1));
-    expect(corps[0]).toMatchObject({ type_document_id: 20, document_parent_id: 7 });
+    await waitFor(() => expect(router.state.location.search).toBe("?avenant-de=7&type=20"));
   });
 });
 
@@ -1171,7 +1297,7 @@ describe("document généré et export PDF (GEN-03, GEN-05)", () => {
           ),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
 
     // Le document est référencé au statut « Brouillon », avec son lien Drive.
@@ -1185,18 +1311,26 @@ describe("document généré et export PDF (GEN-03, GEN-05)", () => {
 
     const pdf = (await screen.findByRole("link", { name: /ouvrir le pdf/i })) as HTMLAnchorElement;
     expect(pdf.href).toBe("https://drive.google.com/open?id=drive-pdf");
-    // Un document corrigé à la main se réexporte : le bouton reste disponible.
-    expect(screen.getByRole("button", { name: "Réexporter en PDF" })).toBeDefined();
+    // Un document corrigé à la main se réexporte : le bouton reste disponible, et son aide dit
+    // qu'il remplace le PDF précédent.
+    const exporter = screen.getByRole("button", { name: "Exporter en PDF" });
+    fireEvent.focus(exporter);
+    expect(await screen.findByText("Remplace le PDF précédent.")).toBeDefined();
   });
 
   it("retire l'aperçu une fois le document généré : un second clic ne le remplace pas", async () => {
     rendre();
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
 
     expect(await screen.findByText("Document généré")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Générer le document" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Vérifier avant de générer" })).toBeDefined();
+    // Le résultat ramène aux documents de l'étude, le nouveau désigné ; ou repart d'un choix.
+    expect(
+      screen.getByRole("link", { name: "Voir dans les documents de l'étude" }),
+    ).toHaveProperty("href", expect.stringContaining("/etudes/42/documents?document=9"));
+    fireEvent.click(screen.getByRole("button", { name: "Générer un autre document" }));
+    expect(await screen.findByRole("button", { name: "Vérifier" })).toBeDefined();
   });
 
   it("nomme la diapositive à reprendre, export compris (GEN-12)", async () => {
@@ -1212,7 +1346,7 @@ describe("document généré et export PDF (GEN-03, GEN-05)", () => {
           ),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
 
     expect(await screen.findByText(message)).toBeDefined();
@@ -1227,7 +1361,7 @@ describe("document généré et export PDF (GEN-03, GEN-05)", () => {
         pdf: () => reponseErreur("conflict", 409, { raison: "document_absent_du_drive" }),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
     fireEvent.click(await screen.findByRole("button", { name: "Exporter en PDF" }));
 
@@ -1298,7 +1432,7 @@ describe("correction des phases et des livrables (GEN-17)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_PC.id));
+    await verifier(TYPE_PC);
 
     fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
     expect(screen.getByText("Enregistrer modifie le JSON d'étude.")).toBeDefined();
@@ -1325,7 +1459,7 @@ describe("correction des phases et des livrables (GEN-17)", () => {
     ).toBeDefined();
     expect(screen.queryByText(/donnée.* à compléter/)).toBeNull();
     expect(
-      (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement).disabled,
+      inactif(screen.getByRole("button", { name: "Générer le document" })),
     ).toBe(true);
   });
 
@@ -1355,7 +1489,7 @@ describe("correction des phases et des livrables (GEN-17)", () => {
           }),
       }),
     );
-    await verifier(String(TYPE_PC.id));
+    await verifier(TYPE_PC);
 
     fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
     expect(screen.queryByText("Répartition des JEH")).toBeNull();
@@ -1387,7 +1521,7 @@ describe("correction des phases et des livrables (GEN-17)", () => {
         correction: () => reponseErreur("conflict", 409, { raison: "etude_incoherente" }),
       }),
     );
-    await verifier(String(TYPE_PC.id));
+    await verifier(TYPE_PC);
 
     fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer la correction" }));
@@ -1433,7 +1567,7 @@ describe("correction des phases et des livrables (GEN-17)", () => {
         },
       }),
     );
-    await verifier(String(TYPE_PC.id));
+    await verifier(TYPE_PC);
 
     expect(await screen.findByText("Phases, livrables et éléments client")).toBeDefined();
     expect(screen.getByText("1 phase, 1 livrable, 1 élément client")).toBeDefined();
@@ -1460,7 +1594,7 @@ describe("saisies non enregistrées et actions en vol", () => {
   const boutonGenerer = () =>
     screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
   const boutonVerifier = () =>
-    screen.getByRole("button", { name: "Vérifier à nouveau" }) as HTMLButtonElement;
+    screen.getByRole("button", { name: "Vérifier" }) as HTMLButtonElement;
 
   const apercuTypeClient = (typeClient: "particulier" | "entreprise") =>
     apercu({ demandes: [{ sorte: "type_client", type_client: typeClient, enregistre: true }] });
@@ -1499,32 +1633,32 @@ describe("saisies non enregistrées et actions en vol", () => {
         typeClient: tenue.route,
       }),
     );
-    await verifier(String(TYPE_CE.id));
-    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
+    await verifier(TYPE_CE);
+    await waitFor(() => expect(inactif(boutonGenerer())).toBe(false));
 
     fireEvent.click(screen.getByRole("radio", { name: "Particulier" }));
-    await waitFor(() => expect(boutonGenerer().disabled).toBe(true));
-    expect(boutonVerifier().disabled).toBe(true);
+    await waitFor(() => expect(inactif(boutonGenerer())).toBe(true));
+    expect(inactif(boutonVerifier())).toBe(true);
 
     tenue.liberer(reponseJson(apercuTypeClient("particulier")));
-    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
-    expect(boutonVerifier().disabled).toBe(false);
+    await waitFor(() => expect(inactif(boutonGenerer())).toBe(false));
+    expect(inactif(boutonVerifier())).toBe(false);
   });
 
   it("gèle « Vérifier à nouveau » pendant l'enregistrement de l'acompte", async () => {
     const tenue = reponseTenue();
     rendre(routes({ simulation: () => reponseJson(apercuAcompte(30)), acompte: tenue.route }));
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
       target: { value: "40" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
-    await waitFor(() => expect(boutonVerifier().disabled).toBe(true));
+    await waitFor(() => expect(inactif(boutonVerifier())).toBe(true));
 
     tenue.liberer(reponseJson(apercuAcompte(40)));
-    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
-    expect(boutonVerifier().disabled).toBe(false);
+    await waitFor(() => expect(inactif(boutonGenerer())).toBe(false));
+    expect(inactif(boutonVerifier())).toBe(false);
   });
 
   it("après un refus, le type de client revient à la valeur enregistrée", async () => {
@@ -1534,26 +1668,26 @@ describe("saisies non enregistrées et actions en vol", () => {
         typeClient: () => reponseErreur("hubspot_unavailable", 502),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     fireEvent.click(await screen.findByRole("radio", { name: "Particulier" }));
     await screen.findByRole("alert");
-    expect((screen.getByRole("radio", { name: "Entreprise" }) as HTMLInputElement).checked).toBe(
+    expect(coche(screen.getByRole("radio", { name: "Entreprise" }))).toBe(
       true,
     );
-    expect((screen.getByRole("radio", { name: "Particulier" }) as HTMLInputElement).checked).toBe(
+    expect(coche(screen.getByRole("radio", { name: "Particulier" }))).toBe(
       false,
     );
   });
 
   it("refuse de générer tant qu'un acompte modifié n'est pas enregistré", async () => {
     rendre(routes({ simulation: () => reponseJson(apercuAcompte(30)) }));
-    await verifier(String(TYPE_CE.id));
-    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
+    await verifier(TYPE_CE);
+    await waitFor(() => expect(inactif(boutonGenerer())).toBe(false));
 
     const champ = screen.getByLabelText("Pourcentage du montant total HT");
     fireEvent.change(champ, { target: { value: "40" } });
-    expect(boutonGenerer().disabled).toBe(true);
+    expect(inactif(boutonGenerer())).toBe(true);
     expect(screen.getByText("Enregistrez d'abord vos modifications.")).toBeDefined();
 
     // Un pourcentage hors bornes dit pourquoi « Enregistrer » ne répond pas.
@@ -1574,21 +1708,21 @@ describe("saisies non enregistrées et actions en vol", () => {
 
     // Revenir à la valeur enregistrée lève le motif.
     fireEvent.change(champ, { target: { value: "30" } });
-    expect(boutonGenerer().disabled).toBe(false);
+    expect(inactif(boutonGenerer())).toBe(false);
     expect(screen.queryByText("Enregistrez d'abord vos modifications.")).toBeNull();
   });
 
   it("refuse de générer tant qu'une correction est ouverte", async () => {
     rendre(routes({ simulation: () => reponseJson(apercuLivrables()) }));
-    await verifier(String(TYPE_CE.id));
-    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
+    await verifier(TYPE_CE);
+    await waitFor(() => expect(inactif(boutonGenerer())).toBe(false));
 
     fireEvent.click(screen.getByRole("button", { name: "Corriger" }));
-    expect(boutonGenerer().disabled).toBe(true);
+    expect(inactif(boutonGenerer())).toBe(true);
     expect(screen.getByText("Enregistrez d'abord vos modifications.")).toBeDefined();
 
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
-    expect(boutonGenerer().disabled).toBe(false);
+    expect(inactif(boutonGenerer())).toBe(false);
   });
 
   it("l'accord de régénération ne survit pas à une nouvelle vérification", async () => {
@@ -1613,17 +1747,16 @@ describe("saisies non enregistrées et actions en vol", () => {
           ),
       }),
     );
-    await verifier(String(TYPE_CE.id));
+    await verifier(TYPE_CE);
 
     fireEvent.click(await screen.findByRole("checkbox", { name: /Régénérer quand même/ }));
-    expect(boutonGenerer().disabled).toBe(false);
+    expect(inactif(boutonGenerer())).toBe(false);
     fireEvent.click(boutonVerifier());
     await waitFor(() =>
       expect(
-        (screen.getByRole("checkbox", { name: /Régénérer quand même/ }) as HTMLInputElement)
-          .checked,
+        coche(screen.getByRole("checkbox", { name: /Régénérer quand même/ })),
       ).toBe(false),
     );
-    expect(boutonGenerer().disabled).toBe(true);
+    expect(inactif(boutonGenerer())).toBe(true);
   });
 });

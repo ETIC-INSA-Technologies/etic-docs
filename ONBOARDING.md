@@ -144,7 +144,7 @@ Pour que Claude Code puisse le lire, clone-le à côté du dépôt, puis crée
 Le moment de vérité :
 
 ```bash
-scripts/demo-locale.sh start     # l'admin avec des données fictives, sans PostgreSQL ni SSO
+scripts/demo-locale.sh start     # l'admin avec des données fictives, sans PostgreSQL, faux SSO
 scripts/demo-locale.sh stop
 scripts/verifier.sh              # rejoue la CI ; la première fois, ça prend un moment
 ```

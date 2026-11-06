@@ -1,202 +1,498 @@
-import { Link, useParams } from "react-router-dom";
-import { Badge } from "../components/Badge";
-import { Button } from "../components/Button";
-import { EcartIncoherence } from "../components/EcartIncoherence";
-import { ErrorState } from "../components/ErrorState";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
+import { usePrefetchQuery } from "@tanstack/react-query";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  Button,
+  ButtonLink,
+  DetailHeader,
+  EmptyState,
+  ErrorBanner,
+  PageContainer,
+  QueryBoundary,
+  SkeletonCard,
+  SkeletonPage,
+  StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Toggletip,
+  formaterAnciennete,
+  formaterDate,
+  formaterDateHeure,
+  useDocumentTitle,
+} from "@etic-insa/ui";
+import {
+  ArrowLeftIcon,
+  ExternalLinkIcon,
+  FileJsonIcon,
+  FilePlusIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react";
+import { LienRouteur } from "../app/LienRouteur";
+import { ApercuEtude } from "../components/etude/ApercuEtude";
+import { ATraiter } from "../components/etude/ATraiter";
+import { GardeFiche } from "../components/etude/GardeFiche";
+import { DocumentsEtude } from "../components/etude/DocumentsEtude";
 import { EditeurJsonEtude } from "../components/etude/EditeurJsonEtude";
-import { OngletContenu } from "../components/etude/OngletContenu";
 import { SuppressionEtude } from "../components/etude/SuppressionEtude";
-import { GenerationEtude } from "../components/GenerationEtude";
 import { PhasageEtude } from "../components/PhasageEtude";
-import { EtatRequete } from "../components/EtatRequete";
-import { Onglets } from "../components/Onglets";
-import { PageHeader } from "../components/PageHeader";
-import { useEtude, useEtudeJson, useResynchroniserEtude } from "../hooks/useEtudes";
-import { formaterDateHeure } from "../lib/format";
-import { nomEtude, numeroConventionCadre } from "../lib/etudes";
-import { useIncoherences } from "../hooks/useIncoherences";
+import {
+  optionsContenuCorrigeable,
+  useCorrections,
+  useDossierDrive,
+} from "../hooks/useActionsEtude";
+import {
+  optionsIntervenants,
+  useEtude,
+  useEtudeJson,
+  useResynchroniserEtude,
+} from "../hooks/useEtudes";
+import { optionsIncoherences, useIncoherences } from "../hooks/useIncoherences";
+import { optionsEtatPhasage, useEtatPhasage } from "../hooks/usePhasage";
+import { analyseAttendUneDecision } from "../lib/phasage";
+import { titreCorrectionHubspot } from "../lib/erreurs";
+import {
+  type OngletEtude as Onglet,
+  adresseNouveauDocument,
+  adresseOnglet,
+  estOngletEtude as estOnglet,
+  nomEtude,
+  numeroConventionCadre,
+} from "../lib/etudes";
+import type { Etude, EtudeJson } from "../types/api";
+
 
 /**
- * ADM-05 — Consultation et édition contrôlée du JSON d'étude.
+ * Fiche d'une étude (ADM-05, ADM-06).
  *
- * ⚠️ CETTE ROUTE EST LA CIBLE DU LIEN PROFOND DE LA CARTE HUBSPOT (HUB-05) :
- * `ADMIN_BASE_URL/etudes/{id}`. Son chemin est un CONTRAT partagé avec
- * `hubspot-card/` et le backend (`ADMIN_BASE_URL`) — ne pas le renommer sans
- * mettre à jour ARCHITECTURE.md §9 et la carte dans le même commit.
+ * ⚠️ `/etudes/{id}` EST LA CIBLE DU LIEN PROFOND DE LA CARTE HUBSPOT (HUB-05) :
+ * `ADMIN_BASE_URL/etudes/{id}`. Son chemin est un CONTRAT partagé avec `hubspot-card/` et
+ * le backend (`ADMIN_BASE_URL`) — ne pas le renommer sans mettre à jour ARCHITECTURE.md §9
+ * et la carte dans le même commit.
  *
- * Deux onglets : la lecture (chiffres clés, phases, synthèse, colonne de
- * synchronisation et de personnes) et l'éditeur JSON, tenu à l'écart de la
- * lecture pour ne pas l'allonger de vingt lignes de texte brut.
+ * L'en-tête dit l'état (type, fraîcheur et sa synchronisation), un seul bloc « À traiter »
+ * réunit ce qui demande une action, puis quatre onglets adressables. « Nouveau document »
+ * est l'action principale ; importer et supprimer passent dans « Plus d'actions ».
  */
 export function EtudeDetailPage() {
-  const { id = "" } = useParams();
+  const { id = "", onglet: segment } = useParams();
+  const onglet = segment ?? "apercu";
   const etude = useEtude(id);
+  // L'identifiant tel que l'étude le porte, dès qu'elle est lue : celui des clés de la fiche.
+  const lectures = useLecturesFiche(etude.data ? String(etude.data.id) : id);
+
+  // L'aperçu n'a qu'une adresse, `/etudes/:id` (celle de la carte) ; un segment inconnu y ramène.
+  if (!estOnglet(onglet) || segment === "apercu") {
+    return <Navigate to={`/etudes/${id}`} replace />;
+  }
+
+  if (!etude.data) {
+    return (
+      <PageContainer>
+        <QueryBoundary
+          requete={etude}
+          squelette={<SkeletonPage />}
+          introuvable="Étude introuvable&nbsp;: elle a peut-être été supprimée."
+        >
+          {() => null}
+        </QueryBoundary>
+        {etude.isLoading ? null : (
+          <div>
+            <ButtonLink variant="outline" href="/etudes">
+              <ArrowLeftIcon data-icon="inline-start" />
+              Retour aux études
+            </ButtonLink>
+          </div>
+        )}
+      </PageContainer>
+    );
+  }
+
+  // Une clé par étude : passer d'une étude à une autre (déjà en cache) repart d'une fiche
+  // neuve, sans la saisie ni les dialogues de la précédente.
+  return <FicheEtude key={etude.data.id} etude={etude.data} onglet={onglet} {...lectures} />;
+}
+
+/** Les incohérences ouvertes de l'étude, que « À traiter » liste. */
+const filtresIncoherences = (etudeId: number) => ({ etude: etudeId, ouvertes_seulement: true });
+
+/**
+ * Ce que la fiche lit dès son premier rendu, lancé avec l'étude et non un aller-retour après
+ * elle : chaque clé ne dépend que de l'identifiant. La fiche est l'écran d'arrivée de la carte
+ * HubSpot.
+ *
+ * Le JSON (souvent absent : 404) et le dossier Drive (Drive muet : 502) sont observés ici et
+ * passés à la fiche : un second observateur, monté avec elle, relirait une lecture en échec.
+ * Le reste n'est que lancé, la fiche s'y abonne : les incohérences gardent la page précédente
+ * pendant un changement de filtre (`useListePaginee`), qu'une étude ne doit pas montrer de la
+ * précédente ; l'état du phasage s'interroge à cadence, une fois.
+ */
+function useLecturesFiche(id: string) {
   const json = useEtudeJson(id);
+  const dossierDrive = useDossierDrive(id);
+  usePrefetchQuery(optionsIncoherences(filtresIncoherences(Number(id))));
+  usePrefetchQuery(optionsEtatPhasage(id));
+  // Ce que l'Aperçu lit à son tour, une fois le JSON arrivé.
+  usePrefetchQuery(optionsIntervenants());
+  usePrefetchQuery(optionsContenuCorrigeable(id));
+  return { json, dossierDrive };
+}
+
+function FicheEtude({
+  etude,
+  onglet,
+  json,
+  dossierDrive,
+}: { etude: Etude; onglet: Onglet } & ReturnType<typeof useLecturesFiche>) {
+  const id = String(etude.id);
+  useDocumentTitle(`${nomEtude(etude)} | ETIC Docs`);
+  const naviguer = useNavigate();
   const resync = useResynchroniserEtude(id);
+  const incoherences = useIncoherences(filtresIncoherences(etude.id));
+  // Lu ici et non seulement dans l'onglet : l'interrogation d'une analyse en cours continue
+  // quel que soit l'onglet affiché, et « À traiter » dit quand elle attend une décision.
+  const phasage = useEtatPhasage(id);
+  // Sans incohérence ouverte, rien à corriger : une liste restée en cache ne s'affiche pas.
+  const aCorriger = (incoherences.data?.items.length ?? 0) > 0;
+  const corrections = useCorrections(id, aCorriger);
+  const [suppressionOuverte, setSuppressionOuverte] = useState(false);
+  // Chaque demande d'import de l'en-tête ouvre l'import de l'onglet Documents.
+  const [demandesImport, setDemandesImport] = useState(0);
+  // L'éditeur du JSON n'est monté qu'à la première ouverture de son onglet, puis le reste.
+  const [jsonOuvert, setJsonOuvert] = useState(onglet === "json");
+  if (onglet === "json" && !jsonOuvert) setJsonOuvert(true);
+  // Le retour d'un geste qui écrit (synchroniser, frais, taux, correction) : une annonce, pas un
+  // état ; elle s'efface d'elle-même (R10).
+  // Un objet neuf par annonce : la même phrase deux fois de suite relance la minuterie.
+  const [annonce, setAnnonce] = useState<{ message: string } | null>(null);
+  useEffect(() => {
+    if (!annonce) return;
+    const minuterie = setTimeout(() => setAnnonce(null), 8000);
+    return () => clearTimeout(minuterie);
+  }, [annonce]);
+  const { reset: oublierRefusSynchro } = resync;
+  const annoncer = useCallback(
+    (message: string) => {
+      // Un refus de synchronisation plus ancien ne masque pas le retour du dernier geste.
+      oublierRefusSynchro();
+      setAnnonce({ message });
+    },
+    [oublierRefusSynchro],
+  );
+  const synchroniser = () =>
+    resync.mutate(undefined, {
+      onSuccess: () =>
+        annoncer("Synchronisation effectuée\xa0: montants, dates et personnes sont à jour."),
+    });
+
+  const analyse = phasage.data?.analyse;
+  const phasageAttend = analyse != null && analyseAttendUneDecision(analyse.etat);
+  // L'étude existe (la fiche est affichée) : un 404 sur son JSON dit qu'elle n'en a pas encore,
+  // pas une panne. Aperçu et JSON d'étude disent alors comment le remplir.
+  const sansJson = (
+    <SansJsonEtude
+      etudeId={id}
+      phasageAttendu={phasage.data?.phasage_attendu}
+      synchronisationEnCours={resync.isPending}
+      onSynchroniser={synchroniser}
+    />
+  );
 
   return (
-    // La hauteur de l'écran, moins le `p-6` de `<main>` (Layout) : l'onglet JSON s'étire
-    // dessous sans faire défiler la page. Pas sous `lg`, où la navigation passe au-dessus.
-    <div className="flex flex-col lg:min-h-[calc(100vh-3rem)]">
-      <p className="mb-2 text-sm">
-        <Link to="/etudes">← Toutes les études</Link>
-      </p>
-      <PageHeader
-        // Le titre est celui du JSON (`etude.titre`), que le serveur y recopie de l'étude.
-        titre={etude.data ? `Étude ${nomEtude(etude.data)}` : "Étude"}
-        badge={etude.data && <Badge>{etude.data.type_contrat_libelle}</Badge>}
-        description={
-          etude.data ? (
+    <GardeFiche etudeId={id}>
+    <PageContainer>
+      <div className="flex flex-col gap-3">
+        {/* Le fil s'arrête à la liste : le titre, juste dessous, nomme déjà l'étude (R16). Le
+            `chemin` de `DetailHeader` y ajouterait le titre en entier. */}
+        <Breadcrumb>
+          <BreadcrumbList>
+            <BreadcrumbItem>
+              <BreadcrumbLink render={<LienRouteur href="/etudes" />}>Études</BreadcrumbLink>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        <DetailHeader
+          titre={nomEtude(etude)}
+          badges={
             <>
-              {etude.data.convention_cadre_id ? (
-                <>
-                  Rattachée à la{" "}
-                  <Link to={`/etudes/${etude.data.convention_cadre_id}`}>
-                    convention cadre {numeroConventionCadre(etude.data.numero)}
-                  </Link>{" "}
-                  ·{" "}
-                </>
-              ) : null}
-              Transaction HubSpot <code>{etude.data.hubspot_deal_id}</code> · créée le{" "}
-              {formaterDateHeure(etude.data.created_at)}
+              <Badge variant="outline">{etude.type_contrat_libelle}</Badge>
+              {json.data && <BadgeFraicheur json={json.data} />}
             </>
-          ) : null
-        }
-        actions={
-          <>
-            {/* MET-09 — pas de blocage côté écran quand une incohérence est ouverte :
-                c'est justement la resynchronisation qui la lève une fois la
-                transaction corrigée dans HubSpot. */}
-            <Button
-              variante="primaire"
-              taille="sm"
-              occupe={resync.isPending}
-              onClick={() => resync.mutate()}
-            >
-              Resynchroniser depuis HubSpot
-            </Button>
-            {etude.data && <SuppressionEtude etude={etude.data} />}
-          </>
-        }
-      />
+          }
+          meta={
+            <MetaEtude etude={etude} json={json.data} dossierDrive={dossierDrive.data ?? null} />
+          }
+          actions={
+            <>
+              {/* MET-09 — jamais bloquée par une incohérence : c'est justement la
+                  synchronisation qui la lève une fois la transaction corrigée dans HubSpot. */}
+              <Button variant="outline" enCours={resync.isPending} onClick={synchroniser}>
+                <RefreshCwIcon data-icon="inline-start" />
+                Synchroniser
+              </Button>
+              {/* Une action principale par écran (R1) : les onglets Analyse et JSON
+                  ont la leur (déposer, confirmer, vérifier) ; « Nouveau document » y passe au
+                  second plan. */}
+              <ButtonLink
+                href={adresseNouveauDocument(id)}
+                variant={onglet === "phasage" || onglet === "json" ? "outline" : "default"}
+              >
+                <FilePlusIcon data-icon="inline-start" />
+                Nouveau document
+              </ButtonLink>
+            </>
+          }
+          actionsSecondaires={[
+            // L'onglet Documents porte « Importer » dans sa barre : pas deux fois sur la vue
+            // (R16).
+            ...(onglet === "documents"
+              ? []
+              : [
+                  {
+                    libelle: "Importer un document",
+                    icone: UploadIcon,
+                    onChoisir: () => {
+                      setDemandesImport((n) => n + 1);
+                      naviguer(adresseOnglet(id, "documents"));
+                    },
+                  },
+                ]),
+            {
+              libelle: "Supprimer l'étude",
+              icone: Trash2Icon,
+              destructif: true,
+              onChoisir: () => setSuppressionOuverte(true),
+            },
+          ]}
+        />
+      </div>
 
-      {etude.error && (
-        <div className="mb-4">
-          <ErrorState erreur={etude.error} onReessayer={() => void etude.refetch()} />
-        </div>
-      )}
-
-      {/* Un renommage de la transaction revient en conflit explicite (le numéro
-          n'est jamais réattribué automatiquement) et s'affiche tel quel. Le retour
-          vit hors des onglets pour rester visible depuis l'un comme l'autre ; ce
-          que la resynchronisation laisse intact est rappelé sous « Synchronisation ». */}
-      {resync.error ? (
-        <div className="mb-4">
-          <ErrorState erreur={resync.error} compact />
-        </div>
-      ) : resync.isSuccess ? (
-        <p className="mb-4 text-sm text-ok">
-          Synchronisation effectuée : montants, dates et personnes sont à jour.
-        </p>
+      {/* Un renommage de la transaction revient en refus explicite (le numéro n'est jamais
+          réattribué automatiquement) : son titre dit que la correction se fait dans HubSpot. */}
+      {resync.isError ? (
+        <ErrorBanner erreur={resync.error} titre={titreCorrectionHubspot(resync.error)} />
+      ) : annonce ? (
+        <Alert variant="success">
+          <AlertDescription>{annonce.message}</AlertDescription>
+        </Alert>
       ) : null}
 
-      <IncoherencesEtude id={id} />
-      {json.data?.verification_montants && (
-        <VerificationMontants message={json.data.verification_montants.message} />
-      )}
+      <ATraiter
+        etude={etude}
+        incoherences={incoherences.data?.items ?? []}
+        corrections={aCorriger ? (corrections.data ?? []) : []}
+        onReussite={annoncer}
+        verificationMontants={json.data?.verification_montants?.message ?? null}
+        analyse={analyse}
+      />
 
-      <EtatRequete
-        chargement={json.isPending}
-        erreur={json.error}
-        onReessayer={() => void json.refetch()}
-        lignesSquelette={5}
+      <Tabs
+        value={onglet}
+        onValueChange={(valeur) => naviguer(adresseOnglet(id, valeur as Onglet))}
       >
-        {json.data && (
-          <Onglets
-            libelle="Vues de l'étude"
-            onglets={[
-              { libelle: "Contenu de l'étude", contenu: <OngletContenu json={json.data} /> },
-              // ADM-06 — dépôt et suivi du phasage, les mêmes actions que la carte.
-              // Monté même masqué : l'interrogation de l'état d'une analyse en
-              // cours continue pendant qu'on lit le JSON de l'onglet voisin.
-              { libelle: "Analyse", contenu: <PhasageEtude etudeId={id} /> },
-              // ADM-06 — documents de l'étude avec leurs avenants, génération, export PDF.
-              // Ce que la génération demande (intervenant, livrable) vient de son aperçu.
-              // Les documents ne sont lus qu'à l'affichage de l'onglet.
-              {
-                libelle: "Documents",
-                contenu: (actif) => (
-                  <GenerationEtude
-                    etudeId={id}
-                    actif={actif}
-                    // Le type de contrat de l'étude elle-même, celui que le serveur lit pour
-                    // choisir le template — pas sa copie dans le JSON.
-                    typeContrat={etude.data?.type_contrat}
-                  />
-                ),
-              },
-              // Monté même masqué : la retenue de navigation reste armée.
-              {
-                libelle: "JSON d'étude",
-                remplit: true,
-                contenu: (
-                  <EditeurJsonEtude
-                    id={id}
-                    json={json.data}
-                    onRecharger={() => void json.refetch()}
-                  />
-                ),
-              },
-            ]}
+        {/* Pas de conteneur défilant : le soulignement de l'onglet actif dépasse sous la
+            liste et y ferait naître une barre de défilement ; au téléphone, la liste de la
+            bibliothèque passe à la ligne. */}
+        <TabsList variant="line" aria-label="Vues de l'étude">
+          <TabsTrigger value="apercu">Aperçu</TabsTrigger>
+          <TabsTrigger value="documents">Documents</TabsTrigger>
+          <TabsTrigger value="phasage">
+            Analyse
+            {phasageAttend && (
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="json">JSON d'étude</TabsTrigger>
+        </TabsList>
+
+        {/* Une fois montés, les quatre le restent, masqués (`keepMounted`) : une saisie
+            (correction du contenu, JSON, contexte, répartition) survit au changement d'onglet,
+            et la retenue de navigation du JSON reste armée. Un contenu qui lit des données ou
+            coûte à rendre attend d'être affiché une première fois (`actif` de l'onglet
+            Documents ; l'éditeur du JSON, qui sérialise tout le JSON à chaque relecture). */}
+        <TabsContent value="apercu" keepMounted className="pt-4">
+          <QueryBoundary requete={json} squelette={<SkeletonCard />} introuvable={sansJson}>
+            {(donnees) => <ApercuEtude etudeId={id} json={donnees} onReussite={annoncer} />}
+          </QueryBoundary>
+        </TabsContent>
+
+        <TabsContent value="documents" keepMounted className="pt-4">
+          <DocumentsEtude
+            etude={etude}
+            actif={onglet === "documents"}
+            demandesImport={demandesImport}
           />
+        </TabsContent>
+
+        <TabsContent value="phasage" keepMounted className="pt-4">
+          <PhasageEtude etudeId={id} />
+        </TabsContent>
+
+        <TabsContent value="json" keepMounted className="pt-4">
+          {jsonOuvert && (
+            <QueryBoundary requete={json} squelette={<SkeletonCard />} introuvable={sansJson}>
+              {(donnees) => (
+                <EditeurJsonEtude id={id} json={donnees} onRecharger={() => void json.refetch()} />
+              )}
+            </QueryBoundary>
+          )}
+        </TabsContent>
+      </Tabs>
+
+      <SuppressionEtude
+        etude={etude}
+        ouvert={suppressionOuverte}
+        onOuvertChange={setSuppressionOuverte}
+      />
+    </PageContainer>
+    </GardeFiche>
+  );
+}
+
+/** Une étude sans JSON d'étude : ce qui le remplit, et le geste qui y mène — déposer le phasage
+ *  technique, ou synchroniser une convention cadre, qui n'a pas de phasage. Tant que l'état du
+ *  phasage n'est pas connu (`undefined`), aucun geste n'est proposé plutôt qu'un faux. */
+function SansJsonEtude({
+  etudeId,
+  phasageAttendu,
+  synchronisationEnCours,
+  onSynchroniser,
+}: {
+  etudeId: string;
+  phasageAttendu: boolean | undefined;
+  synchronisationEnCours: boolean;
+  onSynchroniser: () => void;
+}) {
+  return (
+    <EmptyState
+      icone={FileJsonIcon}
+      titre="Pas encore de JSON d'étude"
+      description={
+        phasageAttendu === false
+          ? "Il se remplit à la synchronisation avec HubSpot."
+          : "Il se remplit à la synchronisation avec HubSpot et à l'application d'une analyse."
+      }
+      action={
+        phasageAttendu === undefined ? undefined : phasageAttendu ? (
+          <ButtonLink variant="outline" href={adresseOnglet(etudeId, "phasage")}>
+            Déposer un document
+          </ButtonLink>
+        ) : (
+          <Button variant="outline" enCours={synchronisationEnCours} onClick={onSynchroniser}>
+            Synchroniser
+          </Button>
+        )
+      }
+    />
+  );
+}
+
+/** MET-08 — fraîcheur du JSON d'étude, calculée par le serveur (seuil configurable). Un JSON
+ *  jamais synchronisé est tenu pour périmé. */
+function BadgeFraicheur({ json }: { json: EtudeJson }) {
+  if (!json.fraicheur.sync_at) return <StatusBadge ton="warning">Jamais synchronisée</StatusBadge>;
+  // À jour, rien à signaler : « Synchronisée il y a… », sous le titre, suffit (R5).
+  return json.fraicheur.perimee ? <StatusBadge ton="warning">Périmée</StatusBadge> : null;
+}
+
+/** Un élément de la ligne sous le titre, précédé d'un point. Le point est hors du lien (il ne
+ *  se souligne pas au survol) ; celui d'un élément en début de rangée tombe dans la marge
+ *  négative de `MetaEtude`, masquée : une rangée ne commence jamais par un point. */
+function ElementMeta({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center before:w-4 before:shrink-0 before:text-center before:content-['·']">
+      {children}
+    </span>
+  );
+}
+
+/** Lien de la ligne sous le titre : discret, du ton de la ligne, souligné au survol ; une
+ *  flèche sortante pour ce qui s'ouvre ailleurs (HubSpot, Drive). */
+function LienMeta({
+  href,
+  externe = false,
+  children,
+}: {
+  href: string;
+  externe?: boolean;
+  children: ReactNode;
+}) {
+  const classes =
+    "inline-flex items-center gap-1 rounded-sm underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
+  return externe ? (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={classes}>
+      {children}
+      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+    </a>
+  ) : (
+    <LienRouteur href={href} className={classes}>
+      {children}
+    </LienRouteur>
+  );
+}
+
+/** Ligne discrète sous le titre, séparée par des points : convention cadre d'un bon de
+ *  commande, transaction, dossier Drive, puis les dates (synchronisation, création). Tout y
+ *  est du même ton : les liens s'y distinguent au survol, pas par la couleur d'accent. */
+function MetaEtude({
+  etude,
+  json,
+  dossierDrive,
+}: {
+  etude: Etude;
+  json: EtudeJson | undefined;
+  /** Lien du dossier Drive ; `null` tant qu'il n'existe pas, ou que Drive ne répond pas. */
+  dossierDrive: string | null;
+}) {
+  const syncAt = json?.fraicheur.sync_at;
+  return (
+    // `overflow-hidden` masque le point de tête de chaque rangée, logé dans la marge négative
+    // `-ml-4` ; le retrait `p-1 -m-1` laisse la place à l'anneau de focus des liens.
+    <span className="-m-1 block overflow-hidden p-1">
+      <span className="-ml-4 flex flex-wrap items-center gap-y-1">
+      {etude.convention_cadre_id ? (
+        <ElementMeta>
+          <LienMeta href={`/etudes/${etude.convention_cadre_id}`}>
+            Convention cadre {numeroConventionCadre(etude.numero)}
+          </LienMeta>
+        </ElementMeta>
+      ) : null}
+      <ElementMeta>
+        {etude.lien_hubspot ? (
+          <LienMeta href={etude.lien_hubspot} externe>
+            Transaction HubSpot
+          </LienMeta>
+        ) : (
+          `Transaction HubSpot ${etude.hubspot_deal_id}`
         )}
-      </EtatRequete>
-    </div>
-  );
-}
-
-/* -- Vérification des montants impossible (§15.37) ------------------------- */
-
-/**
- * Ce que HubSpot ne renseigne pas pour qu'un contrôle des montants compare. Un
- * avertissement, pas une incohérence : il ne bloque rien et disparaît dès que les
- * valeurs sont dans HubSpot. Le message vient du serveur, avec le JSON d'étude.
- */
-function VerificationMontants({ message }: { message: string }) {
-  return (
-    <div role="status" className="mb-4 rounded-lg border border-warn/30 bg-warn/5 px-4 py-3">
-      <p className="text-sm font-semibold text-warn">Montants non vérifiés</p>
-      <p className="mt-1 text-sm text-ink">{message}</p>
-    </div>
-  );
-}
-
-/* -- Incohérences avec la transaction (§5.1.1) ----------------------------- */
-
-/**
- * Bandeau des incohérences OUVERTES de l'étude — y compris celles qu'une édition
- * confirmée vient de créer (§5.1.1). Aucune action ici : chacune se lève d'elle-même
- * quand sa cause disparaît, que la correction ait lieu dans HubSpot ou dans
- * l'éditeur de JSON.
- */
-function IncoherencesEtude({ id }: { id: string }) {
-  const incoherences = useIncoherences({ etude: Number(id), ouvertes_seulement: true });
-  const ouvertes = incoherences.data?.items ?? [];
-  if (ouvertes.length === 0) return null;
-
-  return (
-    <div role="alert" className="mb-4 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">
-      <p className="text-sm font-semibold text-danger">
-        Étude incohérente avec sa transaction HubSpot
-      </p>
-      <ul className="mt-2 space-y-3">
-        {ouvertes.map((incoherence) => (
-          <li key={incoherence.id}>
-            <p className="text-sm font-medium text-ink">{incoherence.nature_libelle}</p>
-            <EcartIncoherence comparaison={incoherence.comparaison} message={incoherence.message} />
-          </li>
-        ))}
-      </ul>
-    </div>
+      </ElementMeta>
+      {dossierDrive ? (
+        <ElementMeta>
+          <LienMeta href={dossierDrive} externe>
+            Dossier Drive
+          </LienMeta>
+        </ElementMeta>
+      ) : null}
+      {/* Jamais synchronisée : le badge de l'en-tête le dit déjà. */}
+      {syncAt ? (
+        <ElementMeta>
+          <Toggletip explication={`Dernière synchronisation le ${formaterDateHeure(syncAt)}`}>
+            Synchronisée {formaterAnciennete(syncAt, { arrondie: true })}
+          </Toggletip>
+        </ElementMeta>
+      ) : null}
+      <ElementMeta>Créée le {formaterDate(etude.created_at)}</ElementMeta>
+      </span>
+    </span>
   );
 }

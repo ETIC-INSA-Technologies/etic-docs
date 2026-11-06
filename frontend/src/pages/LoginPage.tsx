@@ -1,75 +1,76 @@
 import { lireErreurConnexion, useAuth } from "@etic-insa/auth";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CenteredScreen,
+  ErrorBanner,
+  Loading,
+  useDocumentTitle,
+} from "@etic-insa/ui";
 import { Navigate, useLocation } from "react-router-dom";
-import { Button } from "../components/Button";
-import { ErrorState } from "../components/ErrorState";
 import { LogoEtic } from "../components/Logo";
-import { Skeleton } from "../components/Skeleton";
 
 /**
- * Écran de connexion — SSO ETIC Members exclusivement (§4.2, AUTH-01).
+ * Écran de connexion — SSO ETIC Members exclusivement (§4.2, AUTH-01), sur le modèle de la
+ * page de connexion d'ETIC Members.
  *
  * Il n'y a ni champ mot de passe, ni compte local, ni « mot de passe oublié » :
  * ETIC Members est l'unique source de vérité des identités. Ne rien ajouter ici
  * qui ressemble à une authentification locale.
  *
  * Un échec du SSO revient ici avec `?erreur=<code>` (backend `etic_auth`) : seul
- * le code transite par l'URL, le texte est rédigé par `lireErreurConnexion`.
- * Après une déconnexion, l'écran attend le clic : relancer le SSO tout seul
+ * le code transite par l'URL, le texte est rédigé par `lireErreurConnexion`, et seul ce texte
+ * s'affiche. Après une déconnexion, l'écran attend le clic : relancer le SSO tout seul
  * reconnecterait aussitôt, la session ETIC Members étant toujours ouverte.
  */
 export function LoginPage() {
   const { me, chargement, erreur, rafraichir, seConnecter } = useAuth();
   const location = useLocation();
-  const retour = (location.state as { retour?: string } | null)?.retour ?? "/documents";
+  const retour = (location.state as { retour?: string } | null)?.retour ?? "/";
   const echec = lireErreurConnexion(location.search);
+  useDocumentTitle("Connexion | ETIC Docs");
 
-  if (chargement) {
-    return (
-      <div className="mx-auto max-w-md p-8">
-        <Skeleton lignes={3} />
-      </div>
-    );
-  }
-
-  // Déjà connecté : on ne laisse pas traîner un écran de login inutile.
+  // Déjà connecté : on ne laisse pas traîner un écran de connexion inutile.
   if (me) return <Navigate to={retour} replace />;
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-6">
-      <div className="w-full max-w-md rounded-lg border border-line bg-surface p-8">
-        {/* Seul écran où c'est l'ASSOCIATION qui accueille, pas l'outil : on arrive ici
-            sans session, souvent depuis un lien, et le logo d'ETIC situe la maison avant
-            l'application. Ailleurs, c'est le logo d'ETIC Docs qui parle. */}
-        <div className="flex flex-col items-center gap-4 text-center">
-          <LogoEtic className="h-12 w-auto" />
-          <h1 className="text-lg font-semibold text-ink">ETIC Docs — Administration</h1>
-        </div>
-
-        {echec && (
-          <p
-            role="alert"
-            className="mt-4 rounded-md border border-warn/30 bg-warn/5 px-3 py-2 text-sm text-ink"
-            data-testid="erreur-connexion"
-          >
-            {echec.message}
-          </p>
-        )}
-
-        {erreur && (
-          <div className="mt-4">
-            <ErrorState erreur={erreur} onReessayer={rafraichir} compact />
+    <CenteredScreen>
+      <Card className="w-full max-w-md gap-6 [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]">
+        <CardHeader>
+          {/* On arrive ici sans session, souvent depuis un lien : le logo de l'association
+              situe la maison avant l'application. Large, il équilibre en haut à droite le
+              bloc de titre, comme sur la connexion d'ETIC Members. */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <h1 className="text-2xl font-semibold tracking-tight">ETIC Docs</h1>
+              <CardDescription>Interface d'administration</CardDescription>
+            </div>
+            <LogoEtic className="h-10 w-auto shrink-0" />
           </div>
-        )}
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
+          <ErrorBanner erreur={echec?.message} />
+          <ErrorBanner erreur={erreur} onReessayer={rafraichir} />
 
-        <Button
-          variante="primaire"
-          className="mt-6 w-full"
-          onClick={() => seConnecter(retour)}
-          data-testid="bouton-sso"
-        >
-          Se connecter avec ETIC Members
-        </Button>
-      </div>
-    </div>
+          {chargement ? (
+            // Pas de bouton tant que la session n'est pas constatée : il ferait repartir vers
+            // ETIC Members une personne déjà connectée.
+            <Loading libelle="Vérification de la session…" />
+          ) : (
+            <Button
+              size="lg"
+              className="h-11 w-full text-base"
+              onClick={() => seConnecter(retour)}
+              data-testid="bouton-sso"
+            >
+              Se connecter avec ETIC Members
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+    </CenteredScreen>
   );
 }

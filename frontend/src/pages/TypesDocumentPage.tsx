@@ -1,33 +1,47 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  DataTableCellLink,
+  DataTableColumnHeader,
+  DataTableRowActions,
+  DataTableToolbar,
+  DataTableViewOptions,
+  DropdownMenuAction,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  EmptyState,
+  ErrorBanner,
+  PageContainer,
+  PageHeader,
+  StatusBadge,
+  correspondance,
+  createDataTableColumnHelper,
+  dataTableActionsColumn,
+  formaterDateHeure,
+  useColumnPrefs,
+  useDataTable,
+  useDocumentTitle,
+} from "@etic-insa/ui";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { Badge } from "../components/Badge";
-import { Button } from "../components/Button";
-import { Card } from "../components/Card";
-import { ChampRecherche } from "../components/ChampRecherche";
-import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
-import { EnTeteTriable } from "../components/EnTeteTriable";
-import { ErrorState } from "../components/ErrorState";
-import { EtatRequete } from "../components/EtatRequete";
-import { MenuActions } from "../components/MenuActions";
-import { OutilsListe } from "../components/OutilsListe";
-import { PageHeader } from "../components/PageHeader";
-import { SelecteurColonnes } from "../components/SelecteurColonnes";
-import { Table, Td, Th, Tr } from "../components/Table";
-import { BadgeReference } from "../components/typesDocument/BadgeReference";
 import { CelluleTemplate } from "../components/typesDocument/CelluleTemplate";
+import { DialogueCreationType } from "../components/typesDocument/DialogueCreationType";
 import { LienDossierTemplates } from "../components/typesDocument/LienDossierTemplates";
-import { ModaleCreationType } from "../components/typesDocument/ModaleCreationType";
-import { ModaleSuppressionType } from "../components/typesDocument/ModaleSuppressionType";
-import { useColonnes, type Colonne } from "../hooks/useColonnes";
+import { useColonnesAffichees } from "../hooks/useColonnesAffichees";
 import { useParametresListe } from "../hooks/useParametresListe";
-import { useModifierTypeDocument, useTypesDocument } from "../hooks/useTypesDocument";
-import { formaterDateHeure } from "../lib/format";
-import { estActivationLigne } from "../lib/ligne";
-import { correspondance } from "../lib/recherche";
-import { actionsType, roleAvenants } from "../lib/typesDocument";
+import { useTriTableau } from "../hooks/useTriTableau";
+import { useDialogueNeuf } from "../hooks/useDialogueNeuf";
+import {
+  useModifierTypeDocument,
+  useSupprimerTypeDocument,
+  useTypesDocument,
+} from "../hooks/useTypesDocument";
+import { roleAvenants } from "../lib/typesDocument";
 import type { TypeDocument } from "../types/api";
 
-/** Clés de tri, côté navigateur — chacune désigne une valeur comparable du type. */
+/** Clés de tri, côté navigateur — chacune désigne une valeur comparable du type, et la
+ *  colonne du même identifiant. */
 const CLES_TRI = ["code", "libelle", "famille", "role_destinataire", "balises", "updated_at"] as const;
 type TriTypes = (typeof CLES_TRI)[number];
 
@@ -40,223 +54,319 @@ const VALEUR_TRI: Record<TriTypes, (type: TypeDocument) => string | number> = {
   updated_at: (type) => type.updated_at,
 };
 
-/** Place d'un type parmi les avenants, en clair : « Reçoit », « Avenant de CE, CC », rien. */
-function CelluleAvenants({
-  type,
-  codeParId,
-}: {
-  type: TypeDocument;
+const UNITE = { singulier: "type", pluriel: "types" };
+const AUCUN: TypeDocument[] = [];
+
+/** Ce que les cellules lisent de la page : codes des types, gestes de la ligne. */
+const ContexteListe = createContext<{
   codeParId: ReadonlyMap<number, string>;
-}) {
+  archivageEnCours: boolean;
+  basculerArchive: (type: TypeDocument) => void;
+  supprimer: (type: TypeDocument) => void;
+} | null>(null);
+
+function useContexteListe() {
+  const contexte = useContext(ContexteListe);
+  if (!contexte) throw new Error("Cellule de la liste des types hors de sa page.");
+  return contexte;
+}
+
+/** Place d'un type parmi les avenants, en clair : « Reçoit », « Avenant de CE, CC », rien. */
+function CelluleAvenants({ type }: { type: TypeDocument }) {
+  const { codeParId } = useContexteListe();
   const role = roleAvenants(type);
   if (role === "recoit") return <span>Reçoit</span>;
-  if (role === "aucun") return <span className="text-muted">—</span>;
+  if (role === "aucun") return <span className="text-muted-foreground">—</span>;
   return (
     <span>
-      Avenant de{" "}
-      <span className="font-mono text-xs">
-        {type.types_parents_ids.map((id) => codeParId.get(id) ?? "?").join(", ")}
-      </span>
+      Avenant de {type.types_parents_ids.map((id) => codeParId.get(id) ?? "?").join(", ")}
     </span>
   );
 }
 
-/** Colonnes facultatives — le code, lui, est toujours là. */
-const colonnes = (codeParId: ReadonlyMap<number, string>): Colonne<TypeDocument, TriTypes>[] => [
-  {
-    cle: "libelle",
-    libelle: "Libellé",
-    tri: "libelle",
-    rendu: (type) => (
-      <span className="flex items-center gap-2">
-        <span className={type.archive ? "text-muted" : undefined}>{type.libelle}</span>
-        <BadgeReference type={type} />
-        {type.archive && <Badge>Archivé</Badge>}
+/** Menu « … » d'une ligne : archiver ou désarchiver, supprimer. Un type de référence
+ *  s'archive mais ne se supprime pas : l'entrée reste visible, verrouillée, avec sa raison. */
+function ActionsLigne({ type }: { type: TypeDocument }) {
+  const { archivageEnCours, basculerArchive, supprimer } = useContexteListe();
+  return (
+    <DataTableRowActions libelle={`Actions sur le type ${type.code_affiche}`}>
+      <DropdownMenuItem disabled={archivageEnCours} onClick={() => basculerArchive(type)}>
+        {type.archive ? "Désarchiver" : "Archiver"}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuAction
+        libelle="Supprimer"
+        destructif
+        verrou={
+          type.reference ? "Type de référence : il s'archive, mais ne se supprime pas." : undefined
+        }
+        onChoisir={() => supprimer(type)}
+      />
+    </DataTableRowActions>
+  );
+}
+
+const aide = createDataTableColumnHelper<TypeDocument>();
+
+const COLONNES = aide.columns([
+  aide.accessor("code", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Code" />,
+    meta: { libelle: "Code" },
+    enableHiding: false,
+    cell: ({ row }) => (
+      <DataTableCellLink href={`/types-document/${row.original.id}`} className="font-mono">
+        {row.original.code_affiche}
+      </DataTableCellLink>
+    ),
+  }),
+  aide.accessor("libelle", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Libellé" />,
+    meta: { libelle: "Libellé" },
+    cell: ({ row }) => (
+      <span className="flex flex-wrap items-center gap-2">
+        <span className={row.original.archive ? "text-muted-foreground" : undefined}>
+          {row.original.libelle}
+        </span>
+        {row.original.archive && <StatusBadge ton="neutral">Archivé</StatusBadge>}
       </span>
     ),
-  },
-  { cle: "template", libelle: "Template", rendu: (type) => <CelluleTemplate type={type} /> },
-  {
-    cle: "balises",
-    libelle: "Balises",
-    tri: "balises",
-    rendu: (type) =>
-      type.balises_ids.length > 0 ? (
-        type.balises_ids.length
+  }),
+  // Presque tous les types sont de référence : un badge sur chaque ligne ne distinguerait
+  // rien. L'origine est une colonne à la demande ; le menu « … » dit déjà pourquoi un type de
+  // référence ne se supprime pas.
+  aide.accessor("reference", {
+    id: "origine",
+    header: "Origine",
+    enableSorting: false,
+    cell: ({ row }) => (row.original.reference ? "Référence" : "Personnalisé"),
+  }),
+  aide.display({
+    id: "template",
+    header: "Template",
+    cell: ({ row }) => <CelluleTemplate type={row.original} />,
+  }),
+  aide.accessor((type) => type.balises_ids.length, {
+    id: "balises",
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} libelle="Balises" className="justify-end" />
+    ),
+    meta: { libelle: "Balises", className: "text-right" },
+    cell: ({ row }) =>
+      row.original.balises_ids.length > 0 ? (
+        <span className="tabular-nums">{row.original.balises_ids.length}</span>
       ) : (
-        <span className="text-muted">—</span>
+        <span className="text-muted-foreground">—</span>
       ),
-    classe: "tabular-nums",
-  },
-  {
-    cle: "avenants",
-    libelle: "Avenants",
-    rendu: (type) => <CelluleAvenants type={type} codeParId={codeParId} />,
-  },
-  { cle: "famille", libelle: "Famille", tri: "famille", rendu: (type) => type.famille_libelle },
-  {
-    cle: "role_destinataire",
-    libelle: "Destinataire",
-    tri: "role_destinataire",
-    // Rôle MÉTIER : le nom interne HubSpot n'apparaît jamais côté front.
-    rendu: (type) => type.role_destinataire_libelle,
-  },
-  {
-    cle: "updated_at",
-    libelle: "Modifié le",
-    tri: "updated_at",
-    rendu: (type) => formaterDateHeure(type.updated_at),
-    classe: "whitespace-nowrap text-muted",
-  },
-];
+  }),
+  aide.display({
+    id: "avenants",
+    header: "Avenants",
+    cell: ({ row }) => <CelluleAvenants type={row.original} />,
+  }),
+  aide.accessor("famille_libelle", {
+    id: "famille",
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Famille" />,
+    meta: { libelle: "Famille" },
+  }),
+  // Rôle MÉTIER : le nom interne HubSpot n'apparaît jamais côté front.
+  aide.accessor("role_destinataire_libelle", {
+    id: "role_destinataire",
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Destinataire" />,
+    meta: { libelle: "Destinataire" },
+  }),
+  aide.accessor("updated_at", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Modifié le" />,
+    meta: { libelle: "Modifié le" },
+    cell: ({ row }) => (
+      <span className="whitespace-nowrap">{formaterDateHeure(row.original.updated_at)}</span>
+    ),
+  }),
+  dataTableActionsColumn<TypeDocument>({
+    actions: (type) => <ActionsLigne type={type} />,
+    toujoursVisibles: true,
+  }),
+]);
 
+const COLONNES_REGLABLES = [
+  "libelle",
+  "origine",
+  "template",
+  "balises",
+  "avenants",
+  "famille",
+  "role_destinataire",
+  "updated_at",
+];
 /** Par défaut, le minimum : ce qu'on cherche d'un coup d'œil — un template, des balises. */
 const VISIBLES_PAR_DEFAUT = ["libelle", "template", "balises"];
+const GARDEES_MOBILE = ["libelle"];
 
 /**
- * Référentiel des types de documents : une liste à parcourir et à chercher. Un clic sur une
- * ligne ouvre la page du type, où tout se règle — informations, avenants, balises. Les actions
- * secondaires (archiver, supprimer) sont regroupées dans un menu par ligne.
+ * Référentiel des types de documents : une liste à parcourir et à chercher. Le code d'une
+ * ligne (ou un clic sur la ligne) ouvre la page du type, où tout se règle ; archiver et
+ * supprimer sont dans son menu « … ».
  *
  * Le référentiel n'est pas paginé (quelques dizaines de types) : tri et recherche se font côté
- * navigateur. Archivés compris : un archivage doit rester réversible depuis l'interface.
+ * navigateur, et vivent dans l'URL. Archivés compris : un archivage doit rester réversible
+ * depuis l'interface.
  */
 export function TypesDocumentPage() {
+  useDocumentTitle("Types de documents | ETIC Docs");
   const naviguer = useNavigate();
   const types = useTypesDocument();
   const archivage = useModifierTypeDocument();
+  const suppression = useSupprimerTypeDocument();
   const liste = useParametresListe(CLES_TRI, { tri: "code", sens: "asc" });
-  const recherche = liste.params.get("recherche") ?? "";
-  const [creationOuverte, setCreationOuverte] = useState(false);
+  const rechercheUrl = liste.params.get("recherche") ?? "";
+  const creation = useDialogueNeuf();
   const [aSupprimer, setASupprimer] = useState<TypeDocument | null>(null);
 
-  const toutesColonnes = useMemo(
-    () => colonnes(new Map((types.data ?? []).map((type) => [type.id, type.code]))),
-    [types.data],
-  );
-  const { colonnesActives, selecteur } = useColonnes(
-    "types-document-2",
-    toutesColonnes,
-    VISIBLES_PAR_DEFAUT,
+  const tous = types.data ?? AUCUN;
+  const lignes = useMemo(() => {
+    const correspond = correspondance(rechercheUrl);
+    const valeur = VALEUR_TRI[liste.tri];
+    const sens = liste.sens === "asc" ? 1 : -1;
+    return tous
+      .filter((type) =>
+        correspond(type.code, type.code_affiche, type.libelle, type.famille_libelle),
+      )
+      .sort((a, b) => {
+        const va = valeur(a);
+        const vb = valeur(b);
+        const ordre =
+          typeof va === "number" && typeof vb === "number"
+            ? va - vb
+            : String(va).localeCompare(String(vb), "fr-FR");
+        return sens * ordre || a.code.localeCompare(b.code, "fr-FR");
+      });
+  }, [tous, rechercheUrl, liste.tri, liste.sens]);
+
+  const prefs = useColumnPrefs({
+    cle: "types-document:liste",
+    colonnes: COLONNES_REGLABLES,
+    visiblesParDefaut: VISIBLES_PAR_DEFAUT,
+    fixesEnTete: ["code"],
+  });
+  // Sur téléphone, le code et le libellé suffisent à choisir le type.
+  const colonnes = useColonnesAffichees(prefs.optionsTableau, { gardeesMobile: GARDEES_MOBILE });
+  const table = useDataTable({
+    donnees: lignes,
+    colonnes: COLONNES,
+    idLigne: (type) => String(type.id),
+    ...useTriTableau(liste),
+    ...colonnes.options,
+  });
+
+  const { mutate: modifier, isPending: archivageEnCours } = archivage;
+  const contexte = useMemo(
+    () => ({
+      codeParId: new Map(tous.map((type) => [type.id, type.code_affiche])),
+      archivageEnCours,
+      basculerArchive: (type: TypeDocument) =>
+        modifier({ id: type.id, corps: { archive: !type.archive } }),
+      supprimer: setASupprimer,
+    }),
+    [tous, archivageEnCours, modifier],
   );
 
-  const valeur = VALEUR_TRI[liste.tri];
-  const sens = liste.sens === "asc" ? 1 : -1;
-  const correspond = correspondance(recherche);
-  const lignes = (types.data ?? [])
-    .filter((type) =>
-      correspond(type.code, type.code_affiche, type.libelle, type.famille_libelle),
-    )
-    .sort((a, b) => {
-      const va = valeur(a);
-      const vb = valeur(b);
-      const ordre =
-        typeof va === "number" && typeof vb === "number"
-          ? va - vb
-          : String(va).localeCompare(String(vb), "fr-FR");
-      return sens * ordre || a.code.localeCompare(b.code, "fr-FR");
-    });
-
-  function ouvrir(type: TypeDocument, evenement: MouseEvent<HTMLTableRowElement>) {
-    if (estActivationLigne(evenement)) naviguer(`/types-document/${type.id}`);
+  let vide: ReactNode;
+  if (rechercheUrl !== "") {
+    vide = (
+      <EmptyState
+        titre="Aucun type pour cette recherche"
+        description="Aucun code, libellé ou famille ne contient ce texte."
+        action={
+          <Button variant="outline" onClick={() => liste.saisirRecherche("")}>
+            Effacer la recherche
+          </Button>
+        }
+      />
+    );
+  } else {
+    vide = (
+      <EmptyState
+        titre="Aucun type de document"
+        action={
+          <Button variant="outline" onClick={creation.ouvrir}>
+            Nouveau type
+          </Button>
+        }
+      />
+    );
   }
 
   return (
-    <>
+    <PageContainer>
       <PageHeader
         titre="Types de documents"
         actions={
           <>
-            <LienDossierTemplates className="h-10 px-2 text-sm font-medium" />
-            <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
-              Nouveau type
-            </Button>
+            <LienDossierTemplates />
+            <Button onClick={creation.ouvrir}>Nouveau type</Button>
           </>
         }
       />
 
-      <OutilsListe
-        total={types.data ? lignes.length : undefined}
-        nombre={lignes.length}
-        sansPagination
-        filtres={
-          <ChampRecherche
-            liste={liste}
-            placeholder="Rechercher un type…"
-            filtresActifs={recherche !== ""}
-          />
-        }
-      >
-        <SelecteurColonnes {...selecteur} />
-      </OutilsListe>
+      <div className="flex flex-col gap-4">
+        <ErrorBanner erreur={archivage.error} />
 
-      {archivage.error && (
-        <div className="mb-3">
-          <ErrorState erreur={archivage.error} compact />
-        </div>
-      )}
-
-      <Card>
-        <EtatRequete
-          chargement={types.isPending}
-          erreur={types.error}
-          vide={lignes.length === 0}
-          onReessayer={() => void types.refetch()}
-          titreVide={recherche !== "" ? "Aucun type pour cette recherche" : "Aucun type"}
-          descriptionVide={
-            recherche !== ""
-              ? "Aucun code, libellé ou famille ne contient ce texte."
-              : "Créez le premier type de document."
+        <DataTableToolbar
+          recherche={{
+            valeur: liste.recherche,
+            onValeurChange: liste.saisirRecherche,
+            placeholder: "Code ou libellé…",
+            libelle: "Rechercher un type",
+          }}
+          compteur={
+            types.data
+              ? { total: lignes.length, decalage: 0, nombre: lignes.length, unite: UNITE }
+              : undefined
           }
-          lignesSquelette={6}
         >
-          <Table>
-            <thead>
-              <tr>
-                <EnTeteTriable libelle="Code" cle="code" etat={liste} onTrier={liste.trierPar} />
-                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
-                <Th className="w-12">
-                  <span className="sr-only">Actions</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
-              {lignes.map((type) => (
-                <Tr key={type.id} onClick={(evenement) => ouvrir(type, evenement)}>
-                  <Td className="font-mono font-medium text-ink">{type.code_affiche}</Td>
-                  <CellulesColonnes colonnes={colonnesActives} ligne={type} />
-                  <Td className="text-right">
-                    <MenuActions
-                      libelle={`Actions sur le type ${type.code_affiche}`}
-                      actions={[
-                        {
-                          libelle: "Ouvrir",
-                          onChoisir: () => naviguer(`/types-document/${type.id}`),
-                        },
-                        ...actionsType(type, {
-                          archivageEnCours: archivage.isPending,
-                          basculerArchive: () =>
-                            archivage.mutate({ id: type.id, corps: { archive: !type.archive } }),
-                          supprimer: () => setASupprimer(type),
-                        }),
-                      ]}
-                    />
-                  </Td>
-                </Tr>
-              ))}
-            </tbody>
-          </Table>
-        </EtatRequete>
-      </Card>
+          {!colonnes.mobile && <DataTableViewOptions table={table} />}
+        </DataTableToolbar>
 
-      {creationOuverte && <ModaleCreationType onFermer={() => setCreationOuverte(false)} />}
-      {aSupprimer && (
-        <ModaleSuppressionType
-          key={aSupprimer.id}
-          type={aSupprimer}
-          onFermer={() => setASupprimer(null)}
+        <ContexteListe.Provider value={contexte}>
+          <DataTable
+            table={table}
+            libelle="Types de documents"
+            requete={types}
+            lignesChargement={6}
+            vide={vide}
+            unite={UNITE}
+            onActiverLigne={(type) => void naviguer(`/types-document/${type.id}`)}
+          />
+        </ContexteListe.Provider>
+      </div>
+
+      {creation.monte && (
+        <DialogueCreationType
+          key={creation.cle}
+          ouvert={creation.ouvert}
+          onOuvertChange={creation.onOuvertChange}
         />
       )}
-    </>
+
+      <ConfirmDialog
+        ouvert={aSupprimer !== null}
+        onOuvertChange={(ouvert) => {
+          if (!ouvert) setASupprimer(null);
+        }}
+        titre="Supprimer le type"
+        description={
+          aSupprimer
+            ? `Le type ${aSupprimer.code_affiche} — ${aSupprimer.libelle} sera supprimé définitivement.`
+            : undefined
+        }
+        libelleConfirmer="Supprimer"
+        onConfirmer={async () => {
+          if (aSupprimer) await suppression.mutateAsync(aSupprimer.id);
+        }}
+      >
+        <p className="text-sm text-muted-foreground">
+          Ses balises et son template restent disponibles.
+        </p>
+      </ConfirmDialog>
+    </PageContainer>
   );
 }

@@ -11,7 +11,6 @@
  * recopient celles du backend MOT POUR MOT — `backend/tests/test_libelles.py`
  * lit ce fichier et échoue au moindre écart de clé ou de texte.
  */
-import type { TonBadge } from "../components/Badge";
 import type {
   DomaineErreur,
   FamilleDocument,
@@ -32,19 +31,8 @@ const LIBELLES_STATUT: Record<StatutDocument, string> = {
 /** Les valeurs, dans l'ordre de leurs libellés : le `Record` impose d'en déclarer chacune. */
 export const STATUTS_DOCUMENT = Object.keys(LIBELLES_STATUT) as StatutDocument[];
 
-const TONS_STATUT: Record<StatutDocument, TonBadge> = {
-  brouillon: "neutre",
-  envoye: "info",
-  signe: "ok",
-};
-
 export function libelleStatut(statut: StatutDocument): string {
   return LIBELLES_STATUT[statut];
-}
-
-/** Couleur du badge d'un statut : affaire de rendu, elle reste locale. */
-export function tonStatut(statut: StatutDocument): TonBadge {
-  return TONS_STATUT[statut];
 }
 
 const LIBELLES_FAMILLE: Record<FamilleDocument, string> = {
@@ -121,6 +109,64 @@ export const FORMATS_BALISE = Object.keys(LIBELLES_FORMAT) as FormatBalise[];
 export function libelleFormat(format: FormatBalise): string {
   return LIBELLES_FORMAT[format];
 }
+
+/**
+ * Actions du journal (NFR-04) : les options du filtre « Action », qui se choisit par son
+ * libellé et part sous son code exact (`GET /audit?action=`). Une ligne du journal, elle,
+ * s'affiche avec l'`action_libelle` du serveur.
+ */
+const LIBELLES_ACTION_AUDIT: Record<string, string> = {
+  "document.import": "Import de document",
+  "document.statut": "Changement de statut",
+  "document.generation": "Génération de document",
+  "document.export_pdf": "Export PDF d'un document",
+  "document.livrable": "Rattachement d'un document à un livrable",
+  "document.suppression": "Suppression d'un document",
+  "retribution.confirmation": "Confirmation des taux de rétribution",
+  "frais.fixation": "Frais de l'étude fixés dans HubSpot",
+  "acompte.confirmation": "Acompte enregistré",
+  "type_client.confirmation": "Type de client enregistré",
+  "synthese_cc.confirmation": "Synthèse de la convention cadre enregistrée",
+  "json.edition": "Édition du JSON d'étude",
+  "json.resynchronisation": "Resynchronisation du JSON",
+  "json.correction": "Correction des phases et des livrables",
+  "json.correction_hubspot": "Phases corrigées écrites dans HubSpot",
+  "type.modification": "Modification du référentiel",
+  "type.suppression": "Suppression d'un type de document",
+  "balise.creation": "Création d'une balise",
+  "balise.modification": "Modification d'une balise",
+  "balise.suppression": "Suppression d'une balise",
+  "compte.liage": "Liage de compte",
+  "parametre.modification": "Modification de paramètre",
+  "etude.creation": "Création d'étude",
+  "etude.alignement_hubspot": "Alignement de l'étude sur HubSpot",
+  "transaction.alignement_montants": "Montants de l'analyse reportés dans HubSpot",
+  "etude.rattachement": "Rattachement à une transaction",
+  "etude.suppression": "Suppression d'étude",
+  "incoherence.detection": "Incohérence détectée",
+  "incoherence.levee": "Incohérence levée",
+  "phasage.depot": "Dépôt d'un document à analyser",
+  "phasage.analyse": "Analyse d'un document",
+  "phasage.contexte": "Contexte complémentaire d'analyse",
+  "phasage.reverification": "Revérification d'une analyse",
+  "phasage.repartition": "Répartition des JEH d'une analyse",
+  "phasage.correction": "Correction d'une analyse avant application",
+  "phasage.application": "Application d'une analyse",
+  "phasage.montants": "Montants de l'analyse écrits dans HubSpot",
+  "phasage.abandon": "Abandon d'une analyse",
+  "document.signature_envoi": "Envoi en signature électronique",
+  "document.signature_annulation": "Annulation d'un envoi en signature",
+  "document.signature_relance": "Relance des signataires",
+  "document.signature_signe": "Document signé électroniquement",
+  "document.signature_echec": "Signature refusée, expirée ou annulée",
+  "slack.canal_intervenants": "Canal Slack des intervenants",
+};
+
+/** Les actions du journal, dans l'ordre du vocabulaire du serveur. */
+export const ACTIONS_AUDIT = Object.entries(LIBELLES_ACTION_AUDIT).map(([action, libelle]) => ({
+  action,
+  libelle,
+}));
 
 /** Filtres du journal des erreurs (ADM-07) : gravité, domaine et service d'une erreur. */
 const LIBELLES_NIVEAU_ERREUR: Record<NiveauErreur, string> = {

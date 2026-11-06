@@ -1,10 +1,11 @@
 /**
  * Journal des erreurs : les ouvertes par défaut, étiquetées par domaine et service,
- * filtrables, marquées traitées une à une ou en masse.
+ * filtrables, détaillées dans un tiroir, marquées traitées une à une ou en masse.
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ErreursPage } from "./ErreursPage";
+import { appuyer, choisir } from "../test/controles";
 import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 
 const ERREUR_SLACK = {
@@ -48,11 +49,20 @@ const ERREUR_SERVEUR = {
 
 const PAGE = { items: [ERREUR_SLACK, ERREUR_SERVEUR], total: 2, limit: 50, offset: 0 };
 
+/** L'API simulée, et les corps des marquages envoyés. */
 function simuler() {
-  return simulerApi(MEMBRE_MANAGE, [
-    ["/api/v1/erreurs/traitement", () => reponseJson({ traitees: 1 })],
+  const traitements: unknown[] = [];
+  const simulation = simulerApi(MEMBRE_MANAGE, [
+    [
+      "/api/v1/erreurs/traitement",
+      (_url, init) => {
+        traitements.push(JSON.parse(String(init?.body)));
+        return reponseJson({ traitees: 1 });
+      },
+    ],
     ["/api/v1/erreurs", () => reponseJson(PAGE)],
   ]);
+  return { ...simulation, traitements };
 }
 
 describe("journal des erreurs", () => {
@@ -65,28 +75,36 @@ describe("journal des erreurs", () => {
     expect(within(ligne).getAllByText("Slack")).toHaveLength(2);
     expect(within(ligne).getByText("Avertissement")).toBeDefined();
     expect(within(ligne).getByText("3")).toBeDefined();
+    // Toutes ouvertes : la colonne État ne dirait rien.
+    expect(screen.queryByRole("columnheader", { name: "État" })).toBeNull();
   });
 
-  it("déplie le contexte et la trace de la dernière occurrence", async () => {
+  it("ouvre le contexte et la trace de la dernière occurrence dans un tiroir", async () => {
     simuler();
-    rendrePage(<ErreursPage />, "/erreurs");
+    const { router } = rendrePage(<ErreursPage />, "/erreurs");
 
     fireEvent.click((await screen.findByText("unhandled_exception")).closest("tr")!);
-    expect(screen.getByText(/ValueError: x/)).toBeDefined();
-    expect(screen.getByText("Aucun contexte.")).toBeDefined();
+    await waitFor(() => expect(router.state.location.search).toBe("?erreur=8"));
+    const tiroir = within(await screen.findByRole("dialog"));
+    expect(tiroir.getByText(/ValueError: x/)).toBeDefined();
+    expect(tiroir.getByText("Aucun contexte.")).toBeDefined();
+    // L'origine dans le code ne sert qu'au dépannage : repliée.
+    expect(tiroir.queryByText(/app\.core\.errors/)).toBeNull();
+    fireEvent.click(tiroir.getByRole("button", { name: "Détails techniques" }));
+    expect(tiroir.getByText(/app\.core\.errors/)).toBeDefined();
   });
 
   it("filtre par domaine et par état, dans l'URL et la requête", async () => {
     const simulation = simuler();
-    rendrePage(<ErreursPage />, "/erreurs");
+    const { router } = rendrePage(<ErreursPage />, "/erreurs");
     await screen.findByText("notification Slack non envoyée");
 
-    fireEvent.change(screen.getByLabelText("Domaine"), { target: { value: "slack" } });
+    await choisir(screen.getByRole("combobox", { name: "Domaine" }), "Slack");
     await waitFor(() =>
       expect(simulation.appels.some((a) => a.url.includes("domaine=slack"))).toBe(true),
     );
 
-    fireEvent.change(screen.getByLabelText("État"), { target: { value: "toutes" } });
+    await choisir(screen.getByRole("combobox", { name: "État" }), "Toutes");
     await waitFor(() =>
       expect(
         simulation.appels.some(
@@ -94,21 +112,34 @@ describe("journal des erreurs", () => {
         ),
       ).toBe(true),
     );
+    expect(router.state.location.search).toContain("etat=toutes");
+    expect(await screen.findByRole("columnheader", { name: "État" })).toBeDefined();
   });
 
-  it("marque une erreur traitée depuis sa ligne", async () => {
+  it("marque une erreur traitée depuis le menu de sa ligne", async () => {
     const simulation = simuler();
     rendrePage(<ErreursPage />, "/erreurs");
 
-    const ligne = (await screen.findByText("notification Slack non envoyée")).closest("tr")!;
-    fireEvent.click(within(ligne).getByRole("button", { name: "Marquer traitée" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Actions pour « notification Slack non envoyée »",
+      }),
+    );
+    appuyer(await screen.findByRole("menuitem", { name: "Marquer traitée" }));
 
-    await waitFor(() => {
-      const appel = simulation.appels.find(
-        (a) => a.url.includes("/erreurs/traitement") && a.methode === "POST",
-      );
-      expect(appel).toBeDefined();
-    });
+    await waitFor(() => expect(simulation.traitements).toEqual([{ ids: [7] }]));
+  });
+
+  it("marque une erreur traitée depuis son tiroir", async () => {
+    const simulation = simuler();
+    rendrePage(<ErreursPage />, "/erreurs?erreur=7");
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    fireEvent.click(await tiroir.findByRole("button", { name: "Marquer traitée" }));
+
+    await waitFor(() => expect(simulation.traitements).toEqual([{ ids: [7] }]));
+    // Traitée : le bouton quitte le tiroir.
+    await waitFor(() => expect(tiroir.queryByRole("button", { name: "Marquer traitée" })).toBeNull());
   });
 
   it("marque toutes les ouvertes du filtre après confirmation", async () => {
@@ -117,14 +148,14 @@ describe("journal des erreurs", () => {
     await screen.findByText("notification Slack non envoyée");
 
     fireEvent.click(screen.getByRole("button", { name: "Tout marquer traité" }));
-    expect(screen.getByText("Marquer traitées les 2 erreurs ouvertes de la liste ?")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Marquer traité" }));
+    const dialogue = within(await screen.findByRole("alertdialog"));
+    expect(
+      dialogue.getByText(/Les 2 erreurs ouvertes de la liste seront marquées traitées/),
+    ).toBeDefined();
+    fireEvent.click(dialogue.getByRole("button", { name: "Marquer traité" }));
 
-    await waitFor(() =>
-      expect(
-        simulation.appels.some((a) => a.url.includes("/erreurs/traitement") && a.methode === "POST"),
-      ).toBe(true),
-    );
+    await waitFor(() => expect(simulation.traitements).toHaveLength(1));
+    expect(simulation.traitements[0]).toMatchObject({ service: "slack" });
   });
 
   it("ne propose pas le marquage en masse sur les traitées", async () => {

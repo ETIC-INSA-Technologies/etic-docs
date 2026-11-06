@@ -1,255 +1,306 @@
-import { useState } from "react";
-import { Button } from "../components/Button";
-import { Card, CardBody } from "../components/Card";
-import { ChampRecherche } from "../components/ChampRecherche";
-import { EmptyState } from "../components/EmptyState";
-import { EtatRequete } from "../components/EtatRequete";
-import { Field, Select } from "../components/Field";
-import { MenuActions } from "../components/MenuActions";
-import { OutilsListe } from "../components/OutilsListe";
-import { PageHeader } from "../components/PageHeader";
-import { Table, Td, Th, Tr } from "../components/Table";
-import { Cle, SectionBalises } from "../components/balises/ListeBalises";
-import { ModaleBalise } from "../components/balises/ModaleBalise";
-import { ModaleSuppressionBalise } from "../components/balises/ModaleSuppressionBalise";
+import { createContext, useContext, useMemo, useState } from "react";
+import {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  DataTableCellLink,
+  DataTableRowActions,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  EmptyState,
+  PageContainer,
+  PageHeader,
+  UnsavedChangesDialog,
+  createDataTableColumnHelper,
+  dataTableActionsColumn,
+  useDataTable,
+  useDocumentTitle,
+} from "@etic-insa/ui";
 import { ResumeSource } from "../components/balises/SourceBalise";
-import { useBalises, useSourcesBalises } from "../hooks/useBalises";
-import { useLibelleDonnee } from "../hooks/useLibellesBalises";
+import { TiroirBalise } from "../components/balises/TiroirBalise";
+import { BadgesTypes, typesDe, useTypesParId } from "../components/balises/TypesBalise";
+import { useTiroirBalise } from "../components/balises/useTiroirBalise";
+import { PARAM_BALISE } from "../components/typesDocument/SectionBalises";
+import { VideFiltres } from "../components/VideFiltres";
+import { useBalises, useSourcesBalises, useSupprimerBalise } from "../hooks/useBalises";
+import { useLibellesBalises, type LibellesBalises } from "../hooks/useLibellesBalises";
 import { useParametresListe } from "../hooks/useParametresListe";
-import { useTypesDocument } from "../hooks/useTypesDocument";
 import { filtrerBalises } from "../lib/balises";
-import { estActivationLigne } from "../lib/ligne";
-import type { Balise, ProvenanceBalise } from "../types/api";
+import type { Balise, ProvenanceBalise, TypeDocument } from "../types/api";
 
 /** La liste est triée par clé, et seulement ainsi : le serveur la sert dans cet ordre. */
 const CLES_TRI = ["cle"] as const;
 
-/** Modale ouverte : création, modification ou suppression d'une balise. */
-type Ouverte =
-  | { mode: "creation" }
-  | { mode: "modification"; balise: Balise }
-  | { mode: "suppression"; balise: Balise };
+/** Filtre « Emploi » : les balises qu'aucun type n'emploie ne remplissent aucun document. */
+const EMPLOIS = [
+  { valeur: "aucun", libelle: "Employées par aucun type" },
+  { valeur: "employee", libelle: "Employées par un type" },
+];
+
+const UNITE = { singulier: "balise", pluriel: "balises" };
+
+/** Ce que les cellules lisent de la page, une fois pour toute la liste : les colonnes sont
+ *  déclarées hors du composant. */
+const ContexteListe = createContext<{
+  /** Paramètres de l'URL de la liste, que le lien d'une balise garde. */
+  params: URLSearchParams;
+  libelles: LibellesBalises;
+  types: ReadonlyMap<number, TypeDocument>;
+  onModifier: (balise: Balise) => void;
+  onSupprimer: (balise: Balise) => void;
+} | null>(null);
+
+function useContexteListe() {
+  const contexte = useContext(ContexteListe);
+  if (!contexte) throw new Error("Cellule de la liste des balises hors de sa page.");
+  return contexte;
+}
+
+function CelluleTypes({ balise }: { balise: Balise }) {
+  const { types } = useContexteListe();
+  // Par les identifiants, servis avec la balise : le tiret ne paraît pas le temps que la liste
+  // des types arrive.
+  if (balise.types_document_ids.length === 0) {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  return <BadgesTypes types={typesDe(balise, types)} />;
+}
+
+/** Le titre de la ligne : un lien vers le tiroir de la balise, filtres de la liste gardés. */
+function CelluleCle({ balise }: { balise: Balise }) {
+  const suivants = new URLSearchParams(useContexteListe().params);
+  suivants.set(PARAM_BALISE, String(balise.id));
+  return (
+    <DataTableCellLink href={`?${suivants.toString()}`} className="font-mono">
+      {`{{${balise.cle}}}`}
+    </DataTableCellLink>
+  );
+}
+
+function CelluleDonnee({ balise }: { balise: Balise }) {
+  return <ResumeSource balise={balise} libelles={useContexteListe().libelles} />;
+}
+
+function ActionsBalise({ balise }: { balise: Balise }) {
+  const { onModifier, onSupprimer } = useContexteListe();
+  return (
+    <DataTableRowActions libelle={`Actions pour {{${balise.cle}}}`}>
+      <DropdownMenuItem onClick={() => onModifier(balise)}>
+        Modifier
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem variant="destructive" onClick={() => onSupprimer(balise)}>
+        Supprimer
+      </DropdownMenuItem>
+    </DataTableRowActions>
+  );
+}
+
+const aide = createDataTableColumnHelper<Balise>();
+
+const COLONNES = aide.columns([
+  aide.accessor("cle", {
+    header: "Balise",
+    cell: ({ row }) => <CelluleCle balise={row.original} />,
+  }),
+  aide.display({
+    id: "donnee",
+    header: "Donnée",
+    cell: ({ row }) => <CelluleDonnee balise={row.original} />,
+  }),
+  // Au téléphone, la liste ne garde que la balise et sa donnée : le format et les types se
+  // lisent dans le tiroir.
+  aide.accessor("format_libelle", { header: "Format", meta: { className: "max-sm:hidden" } }),
+  aide.display({
+    id: "types",
+    header: "Types",
+    meta: { className: "max-sm:hidden" },
+    cell: ({ row }) => <CelluleTypes balise={row.original} />,
+  }),
+  dataTableActionsColumn<Balise>({
+    toujoursVisibles: true,
+    actions: (balise) => <ActionsBalise balise={balise} />,
+  }),
+]);
 
 /**
  * Référentiel des balises (ADM-03, §15.15) : chaque balise se définit ici une fois — clé,
- * donnée, format — puis se rattache aux types qui l'emploient, depuis leur page.
+ * donnée, format — puis se rattache aux types qui l'emploient, depuis leur page. Une balise
+ * s'ouvre dans un tiroir, dont l'adresse est dans l'URL (`?balise=12`, `?balise=nouvelle`).
  *
  * Rien n'est semé : chaque Junior-Entreprise crée les siennes contre son propre portail. La
  * liste est servie d'un bloc (quelques centaines au plus) et filtrée dans le navigateur.
  */
 export function BalisesPage() {
+  useDocumentTitle("Balises | ETIC Docs");
   const balises = useBalises();
   const sources = useSourcesBalises();
-  const types = useTypesDocument();
-  const toutes = balises.data ?? [];
-  const libelleDonnee = useLibelleDonnee(toutes);
-  // Recherche et provenance dans l'URL, comme toute liste : partageables, gardées au retour.
-  const liste = useParametresListe(CLES_TRI, { tri: "cle", sens: "asc" });
-  const recherche = liste.params.get("recherche") ?? "";
-  const provenance = (liste.params.get("provenance") || null) as ProvenanceBalise | null;
-  const [ouverte, setOuverte] = useState<Ouverte | null>(null);
+  const toutes = useMemo(() => balises.data ?? [], [balises.data]);
+  const libelles = useLibellesBalises(toutes);
 
-  // Types archivés compris : une balise peut rester employée par un type qui ne sert plus.
-  const codeType = new Map((types.data ?? []).map((type) => [type.id, type.code]));
-  const codesTypes = (balise: Balise) =>
-    balise.types_document_ids
-      .map((id) => codeType.get(id))
-      .filter((code): code is string => code !== undefined)
-      .sort((a, b) => a.localeCompare(b));
+  // Recherche et filtres dans l'URL, comme toute liste : partageables, gardés au retour.
+  const liste = useParametresListe(CLES_TRI, { tri: "cle", sens: "asc", vue: [PARAM_BALISE] });
+  const { params } = liste;
+  const provenance = (params.get("provenance") || null) as ProvenanceBalise | null;
+  const emploi = params.get("emploi") || null;
+  const rechercheUrl = params.get("recherche") ?? "";
+  const nombreFiltres = [rechercheUrl, provenance, emploi].filter(Boolean).length;
 
-  const visibles =filtrerBalises(toutes, { recherche, provenance }, libelleDonnee);
-  const filtresActifs = recherche.trim() !== "" || provenance !== null;
-
-  const creer = (
-    <Button variante="primaire" onClick={() => setOuverte({ mode: "creation" })}>
-      Nouvelle balise
-    </Button>
+  const visibles = useMemo(
+    () =>
+      filtrerBalises(toutes, { recherche: rechercheUrl, provenance }, libelles.donnee).filter(
+        (balise) => {
+          if (emploi === "aucun") return balise.types_document_ids.length === 0;
+          if (emploi === "employee") return balise.types_document_ids.length > 0;
+          return true;
+        },
+      ),
+    [toutes, rechercheUrl, provenance, emploi, libelles],
   );
 
+  const typesParId = useTypesParId();
+
+  /* -- Suppression ------------------------------------------------------------------------- */
+  const suppression = useSupprimerBalise();
+  const [aSupprimer, setASupprimer] = useState<Balise | null>(null);
+
+  /* -- Tiroir, par l'URL ------------------------------------------------------------------- */
+  const tiroir = useTiroirBalise(balises);
+  const { ouvrir } = tiroir;
+
+  const contexte = useMemo(
+    () => ({ params, libelles, types: typesParId, onModifier: ouvrir, onSupprimer: setASupprimer }),
+    [params, libelles, typesParId, ouvrir],
+  );
+  const table = useDataTable({
+    donnees: visibles,
+    colonnes: COLONNES,
+    idLigne: (balise) => String(balise.id),
+  });
+
+  const vide =
+    toutes.length === 0 ? (
+      <EmptyState
+        titre="Aucune balise"
+        description="Une balise affiche une donnée de l'étude dans un template."
+        action={<Button onClick={() => tiroir.creer()}>Nouvelle balise</Button>}
+      />
+    ) : (
+      <VideFiltres
+        titre="Aucune balise ne correspond"
+        onReinitialiser={liste.reinitialiserFiltres}
+      />
+    );
+
   return (
-    <>
-      <PageHeader titre="Balises" actions={creer} />
+    <PageContainer>
+      <PageHeader
+        titre="Balises"
+        className="min-h-9"
+        actions={
+          toutes.length > 0 ? (
+            <Button onClick={() => tiroir.creer()}>Nouvelle balise</Button>
+          ) : undefined
+        }
+      />
 
-      <EtatRequete
-        chargement={balises.isPending}
-        erreur={balises.error}
-        onReessayer={() => void balises.refetch()}
-        vide={toutes.length === 0}
-        titreVide="Aucune balise"
-        actionVide={creer}
-        lignesSquelette={8}
-      >
-        <EmployeesParAucunType
-          balises={toutes}
-          onSupprimer={(balise) => setOuverte({ mode: "suppression", balise })}
-        />
-
-        <OutilsListe
-          sansPagination
-          total={visibles.length}
-          nombre={visibles.length}
+      <div className="flex flex-col gap-4">
+        <DataTableToolbar
+          recherche={{
+            valeur: liste.recherche,
+            onValeurChange: liste.saisirRecherche,
+            placeholder: "Clé, donnée, nom interne",
+            libelle: "Rechercher une balise",
+          }}
           filtres={
-            <ChampRecherche
-              liste={liste}
-              largeur="w-64"
-              placeholder="Clé, donnée, nom interne"
-              filtresActifs={filtresActifs}
-            >
-              <div className="w-52">
-                <Field libelle="Provenance" invisible>
-                  {(id) => (
-                    <Select
-                      id={id}
-                      value={provenance ?? ""}
-                      onChange={(e) => liste.definirFiltre("provenance", e.target.value)}
-                    >
-                      <option value="">Toutes les provenances</option>
-                      {(sources.data?.provenances ?? []).map((element) => (
-                        <option key={element.cle} value={element.cle}>
-                          {element.libelle}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
-              </div>
-            </ChampRecherche>
+            <>
+              <DataTableSelectFilter
+                libelle="Provenance"
+                libelleTous="Toutes les provenances"
+                valeur={provenance}
+                onValeurChange={(valeur) => liste.definirFiltre("provenance", valeur ?? "")}
+                options={(sources.data?.provenances ?? []).map((element) => ({
+                  valeur: element.cle,
+                  libelle: element.libelle,
+                }))}
+              />
+              <DataTableSelectFilter
+                libelle="Emploi"
+                libelleTous="Tous les emplois"
+                valeur={emploi}
+                onValeurChange={(valeur) => liste.definirFiltre("emploi", valeur ?? "")}
+                options={EMPLOIS}
+              />
+            </>
+          }
+          filtresActifs={nombreFiltres}
+          onReinitialiser={liste.reinitialiserFiltres}
+          compteur={
+            balises.data
+              ? {
+                  total: visibles.length,
+                  decalage: 0,
+                  nombre: visibles.length,
+                  unite: UNITE,
+                  feminin: true,
+                }
+              : undefined
           }
         />
 
-        {visibles.length === 0 ? (
-          <EmptyState titre="Aucune balise ne correspond" />
-        ) : (
-          <Card>
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Clé</Th>
-                  <Th>Donnée</Th>
-                  <Th>Format</Th>
-                  <Th>Types</Th>
-                  <Th>
-                    <span className="sr-only">Actions</span>
-                  </Th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibles.map((balise) => (
-                  <LigneBalise
-                    key={balise.id}
-                    balise={balise}
-                    codesTypes={codesTypes(balise)}
-                    onModifier={() => setOuverte({ mode: "modification", balise })}
-                    onSupprimer={() => setOuverte({ mode: "suppression", balise })}
-                  />
-                ))}
-              </tbody>
-            </Table>
-          </Card>
-        )}
-      </EtatRequete>
+        <ContexteListe.Provider value={contexte}>
+          <DataTable
+            table={table}
+            libelle="Balises"
+            requete={balises}
+            lignesChargement={8}
+            vide={vide}
+            unite={UNITE}
+            feminin
+            onActiverLigne={ouvrir}
+          />
+        </ContexteListe.Provider>
+      </div>
 
-      {ouverte?.mode === "creation" && <ModaleBalise balise={null} onFermer={() => setOuverte(null)} />}
-      {ouverte?.mode === "modification" && (
-        <ModaleBalise
-          key={ouverte.balise.id}
-          balise={ouverte.balise}
-          onFermer={() => setOuverte(null)}
-        />
-      )}
-      {ouverte?.mode === "suppression" && (
-        <ModaleSuppressionBalise
-          balise={ouverte.balise}
-          codesTypes={codesTypes(ouverte.balise)}
-          onFermer={() => setOuverte(null)}
-        />
-      )}
-    </>
-  );
-}
+      <TiroirBalise
+        ouverture={tiroir.ouverture}
+        onModification={tiroir.onModification}
+        onFermer={tiroir.fermer}
+      />
 
-/**
- * Les balises qu'aucun type n'emploie : elles ne remplissent aucun document. Nommées en tête de
- * page, quels que soient les filtres, comme la comparaison au template nomme celles qu'aucun
- * template n'écrit ; elles restent aussi dans la liste.
- */
-function EmployeesParAucunType({
-  balises,
-  onSupprimer,
-}: {
-  balises: Balise[];
-  onSupprimer: (balise: Balise) => void;
-}) {
-  const inutilisees = balises.filter((balise) => balise.types_document_ids.length === 0);
-  if (inutilisees.length === 0) return null;
-  return (
-    <Card className="mb-4">
-      <CardBody>
-        <SectionBalises titre={`Employées par aucun type (${inutilisees.length})`}>
-          {inutilisees.map((balise) => (
-            <li key={balise.id} className="flex items-center justify-between gap-3 px-3 py-1.5">
-              <Cle cle={balise.cle} />
-              <Button taille="sm" variante="discret" onClick={() => onSupprimer(balise)}>
-                Supprimer
-              </Button>
-            </li>
-          ))}
-        </SectionBalises>
-      </CardBody>
-    </Card>
-  );
-}
+      <ConfirmDialog
+        ouvert={aSupprimer !== null}
+        onOuvertChange={(ouvert) => {
+          if (!ouvert) setASupprimer(null);
+        }}
+        titre="Supprimer la balise"
+        description={
+          aSupprimer ? (
+            <>
+              La balise <span className="font-mono">{`{{${aSupprimer.cle}}}`}</span> sera
+              supprimée.
+              {aSupprimer.types_document_ids.length > 0 &&
+                ` Elle sera retirée de ${typesDe(aSupprimer, typesParId)
+                  .map((type) => type.code_affiche)
+                  .join(", ")}.`}
+            </>
+          ) : (
+            ""
+          )
+        }
+        libelleConfirmer="Supprimer"
+        destructif
+        onConfirmer={async () => {
+          if (aSupprimer) await suppression.mutateAsync(aSupprimer.id);
+        }}
+      />
 
-function LigneBalise({
-  balise,
-  codesTypes,
-  onModifier,
-  onSupprimer,
-}: {
-  balise: Balise;
-  codesTypes: string[];
-  onModifier: () => void;
-  onSupprimer: () => void;
-}) {
-  return (
-    <Tr
-      onClick={(evenement) => {
-        if (estActivationLigne(evenement)) onModifier();
-      }}
-    >
-      <Td className="font-mono text-sm whitespace-nowrap">{`{{${balise.cle}}}`}</Td>
-      <Td className="max-w-md">
-        <ResumeSource balise={balise} />
-      </Td>
-      <Td className="whitespace-nowrap text-muted">{balise.format_libelle}</Td>
-      <Td>
-        {/* Par les identifiants, servis avec la balise : les codes attendent la liste des types,
-            et le tiret ne doit pas paraître le temps qu'elle arrive. */}
-        {balise.types_document_ids.length === 0 ? (
-          // Nommée en tête de page (`EmployeesParAucunType`).
-          <span className="text-muted">—</span>
-        ) : (
-          <span className="flex flex-wrap gap-1">
-            {codesTypes.map((code) => (
-              <span
-                key={code}
-                className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-xs text-ink"
-              >
-                {code}
-              </span>
-            ))}
-          </span>
-        )}
-      </Td>
-      <Td className="w-12 text-right">
-        <MenuActions
-          libelle={`Actions sur la balise ${balise.cle}`}
-          actions={[
-            { libelle: "Modifier", onChoisir: onModifier },
-            { libelle: "Supprimer", onChoisir: onSupprimer, danger: true },
-          ]}
-        />
-      </Td>
-    </Tr>
+      <UnsavedChangesDialog
+        blocage={tiroir.blocage}
+        description="La balise n'est pas enregistrée. Si vous quittez, la saisie sera perdue."
+      />
+    </PageContainer>
   );
 }

@@ -5,10 +5,20 @@ import {
   libelleRole,
 } from "../../lib/libelles";
 import type { FamilleDocument, RoleDestinataire } from "../../types/api";
-import { Field, Select } from "../Field";
+import { ChampChoix } from "../ChampChoix";
 
-/** Famille et destinataire par défaut d'un type, côte à côte — à la création comme sur la page
- *  du type. Le destinataire est un rôle MÉTIER : le nom interne HubSpot ne sort jamais ici. */
+const OPTIONS_FAMILLE = FAMILLES_DOCUMENT.map((valeur) => ({
+  valeur,
+  libelle: libelleFamille(valeur),
+}));
+const OPTIONS_ROLE = ROLES_DESTINATAIRE.map((valeur) => ({
+  valeur,
+  libelle: libelleRole(valeur),
+}));
+
+/** Famille et destinataire par défaut d'un type, à la création comme sur la page du type ; la
+ *  grille qui les place est celle de l'écran. Le destinataire est un rôle MÉTIER : le nom
+ *  interne HubSpot ne sort jamais ici. */
 export function ChampsFamilleDestinataire({
   famille,
   role,
@@ -26,38 +36,22 @@ export function ChampsFamilleDestinataire({
   familleFigee?: boolean;
 }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <Field libelle="Famille" erreur={erreurFamille}>
-        {(id) => (
-          <Select
-            id={id}
-            value={famille}
-            disabled={familleFigee}
-            onChange={(e) => onFamille(e.target.value as FamilleDocument)}
-          >
-            {FAMILLES_DOCUMENT.map((valeur) => (
-              <option key={valeur} value={valeur}>
-                {libelleFamille(valeur)}
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
-      <Field libelle="Destinataire par défaut">
-        {(id) => (
-          <Select
-            id={id}
-            value={role}
-            onChange={(e) => onRole(e.target.value as RoleDestinataire)}
-          >
-            {ROLES_DESTINATAIRE.map((valeur) => (
-              <option key={valeur} value={valeur}>
-                {libelleRole(valeur)}
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
-    </div>
+    <>
+      <ChampChoix
+        libelle="Famille"
+        erreur={erreurFamille}
+        description={familleFigee ? "Fixée par la nature du type de référence." : undefined}
+        options={OPTIONS_FAMILLE}
+        valeur={famille}
+        desactive={familleFigee}
+        onChange={onFamille}
+      />
+      <ChampChoix
+        libelle="Destinataire par défaut"
+        options={OPTIONS_ROLE}
+        valeur={role}
+        onChange={onRole}
+      />
+    </>
   );
 }

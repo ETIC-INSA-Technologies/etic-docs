@@ -1,5 +1,9 @@
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { eticPackagesSources } from "@etic-insa/ui/vite";
+import { searchForWorkspaceRoot } from "vite";
 // `vitest/config` réexporte `defineConfig` de Vite en acceptant la clé `test` :
 // une seule configuration pour le bundler et pour les tests.
 import { configDefaults, defineConfig } from "vitest/config";
@@ -14,7 +18,15 @@ const testsLogiqueNavigateur = ["src/api/client.test.ts"];
 const backendDev = process.env.VITE_DEV_API_PROXY ?? "http://127.0.0.1:8000";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    // En développement seulement (`vite`, hors vitest) : les sources locales d'etic-packages
+    // (`@etic-insa/ui` et `@etic-insa/auth`) à la place des paquets installés, une seule copie
+    // de react-query pour que l'`AuthProvider` des sources voie le `QueryClient` de
+    // l'application. Build, tests et CI : toujours les paquets installés.
+    eticPackagesSources({ auth: true, dedupe: ["@tanstack/react-query"] }),
+    tailwindcss(),
+    react(),
+  ],
   server: {
     port: 5173,
     proxy: {
@@ -22,6 +34,15 @@ export default defineConfig({
       // proxy Vite, le navigateur voit une origine unique, donc pas de cookie tiers.
       "/api": { target: backendDev, changeOrigin: true },
       "/health": { target: backendDev, changeOrigin: true },
+    },
+    fs: {
+      // Dans un worktree, node_modules est un lien vers celui du checkout principal
+      // (scripts/preparer-worktree.sh) : Vite suit le lien et refuserait (403) les fichiers
+      // servis depuis là, les polices @fontsource en premier.
+      allow: [
+        searchForWorkspaceRoot(process.cwd()),
+        realpathSync(fileURLToPath(new URL("./node_modules", import.meta.url))),
+      ],
     },
   },
   build: {
@@ -35,11 +56,14 @@ export default defineConfig({
     restoreMocks: true,
     unstubGlobals: true,
     // Par défaut, un worker par thread logique moins un (15 sur le poste de Lino), chacun
-    // avec son jsdom (~250 Mo) : ce pic a suffi à saturer la VM WSL. Mesuré : 8 workers,
-    // 6 à 7 s et 2 Go ; 4 workers, 8 s et 1,1 Go. Quatre au plus. Seule cette clé compte :
-    // les projets (`extends: true`) la reprennent, `--maxWorkers` en ligne de commande non.
+    // avec son DOM : ce pic a suffi à saturer la VM WSL. Quatre au plus. Seule cette clé
+    // compte : les projets (`extends: true`) la reprennent, `--maxWorkers` en ligne de
+    // commande non.
     maxWorkers: 4,
-    // Deux projets pour deux environnements : jsdom ne sert qu'aux composants
+    // Le barrel d'@etic-insa/ui tire des milliers de modules, que Node relirait pour chaque
+    // fichier de test isolé : pré-bundlé une fois, mis en cache sous node_modules/.vite.
+    deps: { optimizer: { client: { enabled: true, include: ["@etic-insa/ui"] } } },
+    // Deux projets pour deux environnements : le DOM ne sert qu'aux composants
     // (`.test.tsx`) ; la logique pure (`.test.ts`) tourne sous `node`, sans payer
     // l'installation d'un DOM. `extends: true` reprend le reste de cette configuration.
     projects: [
@@ -56,7 +80,10 @@ export default defineConfig({
         extends: true,
         test: {
           name: "composants",
-          environment: "jsdom",
+          // happy-dom plutôt que jsdom, comme ETIC Members : moins fidèle au navigateur (la
+          // mise en page se contrôle au navigateur, pas ici), mais bien plus rapide à créer :
+          // suite complète, avec @etic-insa/ui pré-bundlé, 29 s sous jsdom, 12,6 s ici.
+          environment: "happy-dom",
           include: ["src/**/*.test.tsx", ...testsLogiqueNavigateur],
           setupFiles: ["./src/test/setup.ts"],
         },

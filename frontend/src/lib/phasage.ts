@@ -10,7 +10,7 @@
  * sans `etat_libelle`.
  */
 import { TAILLE_MAX_PHASAGE_LIBELLE, TAILLE_MAX_PHASAGE_OCTETS } from "../api/phasage";
-import type { TonBadge } from "../components/Badge";
+import type { StatusTon } from "@etic-insa/ui";
 import type { EtatAnalyse, ManquePhasage, NatureSource } from "../types/api";
 
 /* -- Manques ------------------------------------------------------------ */
@@ -53,22 +53,28 @@ export const NATURES_DEPOT: readonly { valeur: NatureSource; libelle: string }[]
 
 /**
  * Couleur du badge d'un état — affaire de RENDU, donc locale (même parti pris
- * que `tonStatut`). Le texte affiché, lui, reste `etat_libelle`. La table est
- * exhaustive : un état ajouté côté serveur ne compile plus tant qu'il n'a pas
- * de couleur.
+ * que les tons de `components/documents/presentation.ts`). Le texte affiché, lui,
+ * reste `etat_libelle`. La table est exhaustive : un état ajouté côté serveur ne
+ * compile plus tant qu'il n'a pas de couleur.
  */
-const TONS_ETAT: Record<EtatAnalyse, TonBadge> = {
+const TONS_ETAT: Record<EtatAnalyse, StatusTon> = {
   en_cours: "info",
-  incomplete: "warn",
-  en_attente: "warn",
-  prete: "accent",
-  appliquee: "ok",
-  abandonnee: "neutre",
-  echouee: "warn",
+  incomplete: "warning",
+  en_attente: "warning",
+  prete: "info",
+  appliquee: "success",
+  abandonnee: "neutral",
+  echouee: "destructive",
 };
 
-export function tonEtatAnalyse(etat: EtatAnalyse): TonBadge {
+export function tonEtatAnalyse(etat: EtatAnalyse): StatusTon {
   return TONS_ETAT[etat];
+}
+
+/** États où l'analyse attend une décision de l'utilisateur (compléter, lever l'attente,
+ *  confirmer) : ce que la fiche signale dans « À traiter ». */
+export function analyseAttendUneDecision(etat: EtatAnalyse): boolean {
+  return etat === "incomplete" || etat === "en_attente" || etat === "prete";
 }
 
 /** États où l'utilisateur a la main, et où les trois issues de l'attente ont un sens. */

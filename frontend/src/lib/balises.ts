@@ -18,8 +18,35 @@ import type {
   ProvenanceBalise,
   SourceBalise,
 } from "../types/api";
+import { correspondance } from "@etic-insa/ui";
+import { capitaliser } from "./format";
 import { FORMATS_BALISE } from "./libelles";
-import { correspondance } from "./recherche";
+
+/* -- Tiroir d'une balise, par l'URL ---------------------------------------------- */
+
+/** Ce qu'ouvre le tiroir : une balise à modifier, une création (clé proposée, ou vide), ou
+ *  une balise de l'URL encore en lecture (`undefined`) ou introuvable (`null`). */
+export type OuvertureBalise = { balise: Balise } | { cle: string } | { absente: null | undefined };
+
+/** Valeur de `?balise=` qui ouvre le tiroir sur une création. */
+export const NOUVELLE_BALISE = "nouvelle";
+
+/**
+ * Ce qu'ouvre `?balise=`, comme les autres tiroirs pilotés par l'URL (`useTiroirUrl`) : un
+ * identifiant que le référentiel lu ne connaît pas, ou un référentiel en échec, ouvre le
+ * tiroir sur « introuvable » au lieu de l'ignorer. `null` : tiroir fermé.
+ */
+export function lireOuvertureBalise(
+  parametre: string | null,
+  cleCreation: string,
+  referentiel: { data?: readonly Balise[]; isSuccess: boolean; isError: boolean },
+): OuvertureBalise | null {
+  if (parametre === null) return null;
+  if (parametre === NOUVELLE_BALISE) return { cle: cleCreation };
+  const balise = referentiel.data?.find((candidate) => String(candidate.id) === parametre);
+  if (balise) return { balise };
+  return { absente: referentiel.isSuccess || referentiel.isError ? null : undefined };
+}
 
 /* -- Clé ----------------------------------------------------------------------- */
 
@@ -199,8 +226,7 @@ export function sourcesDeProvenance(
 export function sansProvenance(libelle: string, libelleProvenance: string): string {
   const prefixe = `${libelleProvenance} — `;
   if (libelleProvenance === "" || !libelle.startsWith(prefixe)) return libelle;
-  const reste = libelle.slice(prefixe.length);
-  return reste.charAt(0).toLocaleUpperCase("fr-FR") + reste.slice(1);
+  return capitaliser(libelle.slice(prefixe.length));
 }
 
 /** Propriétés du portail dont le libellé ou le nom interne contient la recherche. */

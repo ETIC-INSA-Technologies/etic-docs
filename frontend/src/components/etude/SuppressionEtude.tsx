@@ -1,12 +1,18 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ErreurApi } from "@etic-insa/auth";
+import {
+  Checkbox,
+  ConfirmDialog,
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+} from "@etic-insa/ui";
 import { useSupprimerEtude } from "../../hooks/useEtudes";
 import { confirmationRequise } from "../../lib/erreurs";
-import { nomEtude } from "../../lib/etudes";
+import { ETAT_ETUDE_SUPPRIMEE, nomEtude } from "../../lib/etudes";
 import type { Etude } from "../../types/api";
-import { Button } from "../Button";
-import { ModaleConfirmation } from "../ModaleConfirmation";
 
 /**
  * Nombre de documents d'un refus qui n'attend qu'une confirmation, `null` pour tout autre
@@ -25,44 +31,52 @@ function documentsAConfirmer(erreur: unknown): number | null {
  * Suppression de l'étude d'ETIC Docs, en deux temps comme dans ETIC Members : une première
  * demande, puis, si l'étude référence des documents, la question reformulée avec leur
  * nombre et « Supprimer quand même ». L'administrateur choisit si le dossier Drive de
- * l'étude part à la corbeille avec elle.
+ * l'étude part à la corbeille avec elle. Ouverte depuis « Plus d'actions » de la fiche.
  */
-export function SuppressionEtude({ etude }: { etude: Etude }) {
-  const [ouverte, setOuverte] = useState(false);
-
-  return (
-    <>
-      <Button variante="danger" taille="sm" onClick={() => setOuverte(true)}>
-        Supprimer
-      </Button>
-      {ouverte && <ModaleSuppression etude={etude} onFermer={() => setOuverte(false)} />}
-    </>
-  );
-}
-
-function ModaleSuppression({ etude, onFermer }: { etude: Etude; onFermer: () => void }) {
+export function SuppressionEtude({
+  etude,
+  ouvert,
+  onOuvertChange,
+}: {
+  etude: Etude;
+  ouvert: boolean;
+  onOuvertChange: (ouvert: boolean) => void;
+}) {
   const suppression = useSupprimerEtude(String(etude.id));
   const naviguer = useNavigate();
-  // Gardé hors de la mutation : la relance remet son erreur à zéro, la question ne doit
-  // pas revenir à sa première forme pendant qu'elle part.
   const [documents, setDocuments] = useState<number | null>(null);
   // Décochée par défaut : jeter des fichiers est un choix explicite, jamais une valeur reçue.
   const [corbeilleDrive, setCorbeilleDrive] = useState(false);
 
-  function confirmer() {
-    suppression.mutate(
-      { confirmation: documents !== null, corbeilleDrive },
-      {
-        onSuccess: () => naviguer("/etudes", { replace: true }),
-        onError: (erreur) => setDocuments((courant) => documentsAConfirmer(erreur) ?? courant),
-      },
-    );
+  function changerOuverture(valeur: boolean) {
+    if (!valeur) {
+      // Refermée : la prochaine ouverture repart de la première question.
+      setDocuments(null);
+      setCorbeilleDrive(false);
+    }
+    onOuvertChange(valeur);
+  }
+
+  async function confirmer() {
+    try {
+      await suppression.mutateAsync({ confirmation: documents !== null, corbeilleDrive });
+    } catch (erreur) {
+      const nombre = documentsAConfirmer(erreur);
+      // Un refus ferme s'affiche dans la boîte ; la confirmation demandée change la question.
+      if (documents !== null || nombre === null) throw erreur;
+      setDocuments(nombre);
+      return false;
+    }
+    naviguer("/etudes", { replace: true, state: ETAT_ETUDE_SUPPRIMEE });
   }
 
   return (
-    <ModaleConfirmation
+    <ConfirmDialog
+      ouvert={ouvert}
+      onOuvertChange={changerOuverture}
       titre="Supprimer l'étude"
-      message={
+      taille="md"
+      description={
         documents !== null ? (
           <>
             L'étude {nomEtude(etude)} référence{" "}
@@ -78,32 +92,32 @@ function ModaleSuppression({ etude, onFermer }: { etude: Etude; onFermer: () => 
           </>
         )
       }
-      details={
-        <>
-          <p className="text-muted">
-            Son JSON, ses analyses de phasage et ses incohérences sont supprimés. La transaction
-            HubSpot n'est pas modifiée : l'étude pourra être recréée depuis sa carte.
-          </p>
-          <label className="flex items-start gap-2 select-none">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={corbeilleDrive}
-              disabled={suppression.isPending}
-              onChange={(e) => setCorbeilleDrive(e.target.checked)}
-            />
-            <span>
-              Mettre aussi à la corbeille le dossier Drive de l'étude et tous ses fichiers
-              <span className="block text-muted">Récupérable depuis la corbeille du Drive pendant 30 jours.</span>
-            </span>
-          </label>
-        </>
-      }
       libelleConfirmer={documents !== null ? "Supprimer quand même" : "Supprimer"}
-      erreur={documentsAConfirmer(suppression.error) === null ? suppression.error : null}
-      occupe={suppression.isPending}
       onConfirmer={confirmer}
-      onAnnuler={onFermer}
-    />
+    >
+      <div className="flex flex-col gap-4 text-sm">
+        <p className="text-muted-foreground">
+          Son JSON, ses analyses de phasage et ses incohérences sont supprimés. La transaction
+          HubSpot n'est pas modifiée : l'étude pourra être recréée depuis sa carte.
+        </p>
+        <Field orientation="horizontal">
+          <Checkbox
+            id="suppression-corbeille-drive"
+            checked={corbeilleDrive}
+            disabled={suppression.isPending}
+            onCheckedChange={(coche) => setCorbeilleDrive(coche === true)}
+            aria-describedby="suppression-corbeille-drive-aide"
+          />
+          <FieldContent>
+            <FieldLabel htmlFor="suppression-corbeille-drive">
+              Mettre aussi à la corbeille le dossier Drive de l'étude et tous ses fichiers
+            </FieldLabel>
+            <FieldDescription id="suppression-corbeille-drive-aide">
+              Récupérable depuis la corbeille du Drive pendant 30 jours.
+            </FieldDescription>
+          </FieldContent>
+        </Field>
+      </div>
+    </ConfirmDialog>
   );
 }

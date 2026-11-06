@@ -1,15 +1,14 @@
 /**
  * Référentiel des balises — ADM-03, décision §15.15.
  *
- * L'écran où chaque Junior-Entreprise crée ses balises contre son propre portail : la source
- * se choisit en deux temps (provenance, puis donnée), le format la suit, les refus du serveur
- * s'affichent sous le champ qu'ils visent. La liste ne lit le portail que pour les provenances
- * qu'elle emploie.
+ * L'écran où chaque Junior-Entreprise crée ses balises contre son propre portail : la liste,
+ * filtrable dans l'URL, ne lit le portail que pour les provenances qu'elle emploie ; une balise
+ * se crée et se modifie dans le tiroir partagé avec la page d'un type (`TiroirBalise`, dont le
+ * formulaire est aussi éprouvé par `TypeDocumentPage.test.tsx`).
  */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import { BalisesPage } from "./BalisesPage";
-import { ModaleBalise } from "../components/balises/ModaleBalise";
 import {
   MEMBRE_MANAGE,
   rendrePage,
@@ -85,33 +84,11 @@ const SOURCES = {
       formats_admis_element: [],
       format_defaut_element: null,
     },
-    {
-      chemin: "phases[].prix_phase",
-      libelle: "Prix de la phase (toutes les lignes)",
-      provenance: "phasage",
-      origine: "phasage",
-      origine_libelle: "Phasage technique",
-      format_defaut: "liste",
-      formats_admis: ["liste"],
-      liste: true,
-      intervenant: false,
-      indexable: true,
-      formats_admis_element: ["texte", "montant"],
-      format_defaut_element: "montant",
-    },
   ],
   formats_propriete: ["texte", "montant", "date"],
 } satisfies SourcesBalises;
 
 const PROPRIETES = [
-  {
-    nom: "date_de_naissance",
-    libelle: "Date de naissance",
-    groupe: "contactinformation",
-    type: "date",
-    format_conseille: "date",
-    liste_de_choix: false,
-  },
   {
     nom: "firstname",
     libelle: "Prénom",
@@ -123,8 +100,8 @@ const PROPRIETES = [
 ] satisfies ProprieteHubSpot[];
 
 const TYPES = [
-  { id: 1, code: "CE", libelle: "Convention d'étude" },
-  { id: 2, code: "AV", libelle: "Avenant" },
+  { id: 1, code: "CE", code_affiche: "CE", libelle: "Convention d'étude" },
+  { id: 2, code: "AV", code_affiche: "AV", libelle: "Avenant" },
 ] as TypeDocument[];
 
 type Routeur = (url: string, init?: RequestInit) => Response;
@@ -158,79 +135,87 @@ function simuler({
   return { ...simulation, corps };
 }
 
-function refusChampCle(): Response {
-  return reponseErreur("validation_error", 422, {
-    errors: [
-      {
-        loc: ["body", "cle"],
-        type: "cle_deja_prise",
-        msg: "Une balise porte déjà la clé « date_signature ».",
-      },
-    ],
-  });
-}
-
-async function ouvrirCreation() {
-  fireEvent.click(await screen.findByRole("button", { name: "Nouvelle balise" }));
-  const modale = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
-  await modale.findByLabelText("Clé");
-  return modale;
-}
-
-/** La liste elle-même : une balise employée par aucun type est aussi nommée en tête de page. */
-async function dansLaListe() {
+/** Le tableau des balises. */
+async function tableau() {
   return within(await screen.findByRole("table"));
 }
 
+/** La ligne d'une balise, une fois la liste chargée. */
+async function ligne(cle: string) {
+  const table = await tableau();
+  return within((await table.findByText(`{{${cle}}}`)).closest("tr")!);
+}
+
+/** Appuie comme un pointeur : les options des listes de la bibliothèque l'attendent. */
+function appuyer(element: HTMLElement) {
+  fireEvent.pointerDown(element);
+  fireEvent.mouseDown(element);
+  fireEvent.pointerUp(element);
+  fireEvent.mouseUp(element);
+  fireEvent.click(element);
+}
+
+/** Choisit une option d'un filtre (`Select`) : ouvrir, puis appuyer sur l'option. */
+async function choisir(liste: HTMLElement, option: string | RegExp) {
+  fireEvent.click(liste);
+  appuyer(await screen.findByRole("option", { name: option }));
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+}
+
 describe("liste des balises", () => {
-  it("montre clé, donnée, format et types", async () => {
+  it("montre clé, donnée, format et types, ceux-ci en liens vers leur page", async () => {
     simuler();
     rendrePage(<BalisesPage />, "/balises");
 
-    const ligne = (await screen.findByText("{{date_signature}}")).closest("tr")!;
-    expect(within(ligne).getByText("Transaction")).toBeDefined();
-    expect(within(ligne).getByText("Date de signature")).toBeDefined();
-    expect(within(ligne).getByText("Date")).toBeDefined();
-    // Codes triés, résolus depuis le référentiel des types.
+    const signature = await ligne("date_signature");
+    expect(signature.getByText("Transaction")).toBeDefined();
+    expect(signature.getByText("Date de signature")).toBeDefined();
+    expect(signature.getByText("Date")).toBeDefined();
+    // Codes triés, résolus depuis le référentiel des types, chacun un lien vers son type.
     await waitFor(() =>
-      expect(within(ligne).getAllByText(/^(AV|CE)$/).map((e) => e.textContent)).toEqual(["AV", "CE"]),
+      expect(signature.getAllByRole("link", { name: /^(AV|CE)$/ }).map((e) => e.textContent)).toEqual([
+        "AV",
+        "CE",
+      ]),
+    );
+    expect(signature.getByRole("link", { name: "CE" }).getAttribute("href")).toBe(
+      "/types-document/1",
     );
 
-    const autre = (await dansLaListe()).getByText("{{prenom_client}}").closest("tr")!;
-    // Aucun type ne l'emploie : elle ne remplit rien. La liste la garde, sans code de type, et la
-    // nomme en tête de page, avec de quoi la supprimer.
-    expect(within(autre).getByText("—")).toBeDefined();
-    const bandeau = within(
-      screen.getByRole("heading", { name: "Employées par aucun type (1)" }).closest("section")!,
-    );
-    expect(bandeau.getByText("{{prenom_client}}")).toBeDefined();
-    expect(bandeau.queryByText("{{date_signature}}")).toBeNull();
-    fireEvent.click(bandeau.getByRole("button", { name: "Supprimer" }));
-    expect(await screen.findByRole("dialog")).toBeDefined();
-    expect(within(autre).queryByText(/propriété HubSpot/)).toBeNull();
+    // Aucun type ne l'emploie : elle ne remplit rien, la ligne le dit d'un tiret.
+    const client = await ligne("prenom_client");
+    expect(client.getByText("—")).toBeDefined();
+    expect(client.queryByText(/propriété HubSpot/)).toBeNull();
+  });
+
+  it("isole les balises qu'aucun type n'emploie, par un filtre de l'URL", async () => {
+    simuler();
+    const { router } = rendrePage(<BalisesPage />, "/balises");
+    await ligne("date_signature");
+
+    await choisir(screen.getByRole("combobox", { name: "Emploi" }), "Employées par aucun type");
+
+    await waitFor(() => expect(screen.queryByText("{{date_signature}}")).toBeNull());
+    expect((await tableau()).getByText("{{prenom_client}}")).toBeDefined();
+    expect(router.state.location.search).toContain("emploi=aucun");
   });
 
   it("nomme la propriété par son libellé HubSpot, lu une fois par provenance employée", async () => {
     const simulation = simuler();
     rendrePage(<BalisesPage />, "/balises");
 
-    const ligne = (await dansLaListe()).getByText("{{prenom_client}}").closest("tr")!;
-    expect(await within(ligne).findByText("Prénom")).toBeDefined();
+    const client = await ligne("prenom_client");
+    expect(await client.findByText("Prénom")).toBeDefined();
     // Seule la provenance d'une propriété du portail est lue — pas « transaction ».
     const lectures = simulation.appels.filter((appel) => appel.url.includes("proprietes-hubspot"));
     expect(lectures.map((appel) => appel.url.split("/").pop())).toEqual(["client"]);
 
-    // La modale reprend la même lecture, sans la refaire.
-    fireEvent.click(ligne);
-    const modale = within(await screen.findByRole("dialog"));
-    await modale.findByRole("button", { name: "Donnée : Prénom (firstname)" });
-    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
-    expect(simulation.appels.filter((appel) => appel.url.includes("proprietes-hubspot"))).toHaveLength(1);
-
     // La recherche porte sur ce que la ligne affiche.
-    fireEvent.change(screen.getByLabelText("Rechercher"), { target: { value: "prénom" } });
+    fireEvent.change(screen.getByLabelText("Rechercher une balise"), {
+      target: { value: "prénom" },
+    });
     await waitFor(() => expect(screen.queryByText("{{date_signature}}")).toBeNull());
-    expect((await dansLaListe()).getByText("{{prenom_client}}")).toBeDefined();
+    expect((await tableau()).getByText("{{prenom_client}}")).toBeDefined();
   });
 
   it("garde le nom interne, sans alerte, quand HubSpot ne répond pas", async () => {
@@ -239,34 +224,34 @@ describe("liste des balises", () => {
     });
     rendrePage(<BalisesPage />, "/balises");
 
-    const ligne = (await dansLaListe()).getByText("{{prenom_client}}").closest("tr")!;
+    const client = await ligne("prenom_client");
     await waitFor(() =>
       expect(simulation.appels.some((appel) => appel.url.includes("proprietes-hubspot"))).toBe(true),
     );
-    expect(within(ligne).getByText("firstname")).toBeDefined();
+    expect(client.getByText("firstname")).toBeDefined();
     expect(screen.queryByText("HubSpot ne répond pas.")).toBeNull();
   });
 
   it("filtre par clé, nom interne et provenance, et le dit quand rien ne correspond", async () => {
     simuler();
     rendrePage(<BalisesPage />, "/balises");
-    await screen.findByText("{{date_signature}}");
+    await ligne("date_signature");
 
     // La recherche est recopiée dans l'URL après une pause de frappe, comme sur toute liste.
-    const recherche = screen.getByLabelText("Rechercher");
+    const recherche = screen.getByLabelText("Rechercher une balise");
     fireEvent.change(recherche, { target: { value: "firstname" } });
     await waitFor(() => expect(screen.queryByText("{{date_signature}}")).toBeNull());
-    expect((await dansLaListe()).getByText("{{prenom_client}}")).toBeDefined();
+    expect((await tableau()).getByText("{{prenom_client}}")).toBeDefined();
 
     fireEvent.change(recherche, { target: { value: "" } });
-    fireEvent.change(screen.getByLabelText("Provenance"), { target: { value: "transaction" } });
+    await choisir(screen.getByRole("combobox", { name: "Provenance" }), "Transaction");
     expect(await screen.findByText("{{date_signature}}")).toBeDefined();
-    expect((await dansLaListe()).queryByText("{{prenom_client}}")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("{{prenom_client}}")).toBeNull());
 
     fireEvent.change(recherche, { target: { value: "introuvable" } });
     expect(await screen.findByText("Aucune balise ne correspond")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser" }));
-    expect((await dansLaListe()).getByText("{{prenom_client}}")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser les filtres" }));
+    expect((await tableau()).getByText("{{prenom_client}}")).toBeDefined();
   });
 
   it("propose de créer la première balise quand il n'y en a aucune", async () => {
@@ -274,43 +259,62 @@ describe("liste des balises", () => {
     rendrePage(<BalisesPage />, "/balises");
 
     expect(await screen.findByText("Aucune balise")).toBeDefined();
-    expect(screen.getAllByRole("button", { name: "Nouvelle balise" })).toHaveLength(2);
+    // Un seul bouton, celui de l'état vide.
+    expect(screen.getAllByRole("button", { name: "Nouvelle balise" })).toHaveLength(1);
   });
 
   it("ouvre la balise d'un clic sur la ligne, pas d'un clic sur son menu", async () => {
     simuler();
+    const { router } = rendrePage(<BalisesPage />, "/balises");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Actions pour {{date_signature}}" }));
+    expect(await screen.findByRole("menuitem", { name: "Modifier" })).toBeDefined();
+    expect(screen.queryByRole("dialog", { name: /Balise/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    // Le titre de la ligne est un lien vers le tiroir.
+    const lien = (await ligne("date_signature")).getByRole("link", { name: "{{date_signature}}" });
+    expect(lien.getAttribute("href")).toBe("/balises?balise=1");
+    fireEvent.click(lien);
+
+    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{date_signature}}" }));
+    expect(router.state.location.search).toBe("?balise=1");
+    const cle = await tiroir.findByLabelText<HTMLInputElement>(/^Clé/);
+    expect(cle.value).toBe("date_signature");
+    // Le focus va au premier champ, pas à la croix.
+    await waitFor(() => expect(document.activeElement).toBe(cle));
+    // Sans titre de section partiel.
+    expect(tiroir.queryByText("Clé et description")).toBeNull();
+    // Les types se lisent aussi dans le tiroir : la liste les tait au téléphone.
+    expect(await tiroir.findByRole("link", { name: "CE" })).toBeDefined();
+  });
+
+  it("tait au téléphone le format et les types, qui restent dans le tiroir", async () => {
+    simuler();
     rendrePage(<BalisesPage />, "/balises");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Actions sur la balise date_signature" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Modifier" })).toBeDefined();
-
-    fireEvent.click(screen.getByText("{{date_signature}}").closest("tr")!);
-    const modale = within(await screen.findByRole("dialog", { name: "Balise {{date_signature}}" }));
-    expect((await modale.findByLabelText("Clé") as HTMLInputElement).value).toBe("date_signature");
-    expect((modale.getByLabelText("Provenance") as HTMLSelectElement).value).toBe("transaction");
-    // La donnée retenue est nommée, liste repliée ; le bouton la rouvre sur elle.
-    const donnee = modale.getByRole("button", { name: "Donnée : Date de signature" });
-    expect(donnee.getAttribute("aria-expanded")).toBe("false");
-    expect(modale.queryByRole("listbox")).toBeNull();
-    fireEvent.click(donnee);
-    const choisie = within(modale.getByRole("listbox", { name: "Donnée" })).getByRole("option", {
-      selected: true,
-    });
-    expect(choisie.textContent).toBe("Date de signature");
+    const table = await tableau();
+    for (const colonne of ["Format", "Types"]) {
+      expect(table.getByRole("columnheader", { name: colonne }).className).toContain(
+        "max-sm:hidden",
+      );
+    }
+    expect(table.getByRole("columnheader", { name: "Donnée" }).className).not.toContain(
+      "max-sm:hidden",
+    );
   });
 
   it("nomme les types dont la balise sera retirée avant de la supprimer", async () => {
     const simulation = simuler();
     rendrePage(<BalisesPage />, "/balises");
-    await screen.findByText("CE");
+    await (await ligne("date_signature")).findByRole("link", { name: "CE" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Actions sur la balise date_signature" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Supprimer" }));
-    const modale = within(screen.getByRole("dialog", { name: "Supprimer la balise" }));
-    expect(modale.getByText(/Elle sera retirée de AV, CE\./)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Actions pour {{date_signature}}" }));
+    appuyer(await screen.findByRole("menuitem", { name: "Supprimer" }));
+    const confirmation = within(await screen.findByRole("alertdialog"));
+    expect(confirmation.getByText(/Elle sera retirée de AV, CE\./)).toBeDefined();
 
-    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+    fireEvent.click(confirmation.getByRole("button", { name: "Supprimer" }));
     await waitFor(() =>
       expect(
         simulation.appels.some(
@@ -318,207 +322,79 @@ describe("liste des balises", () => {
         ),
       ).toBe(true),
     );
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 });
 
-describe("création d'une balise", () => {
-  it("rend le focus au bouton qui a ouvert la modale quand elle se ferme", async () => {
-    simuler();
-    rendrePage(<BalisesPage />, "/balises");
-    const ouvrir = await screen.findByRole("button", { name: "Nouvelle balise" });
-    ouvrir.focus();
-    fireEvent.click(ouvrir);
-    const modale = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
-    expect(document.activeElement).not.toBe(ouvrir);
+describe("tiroir d'une balise", () => {
+  it("crée une balise depuis « Nouvelle balise », à son adresse", async () => {
+    const { corps } = simuler();
+    const { router } = rendrePage(<BalisesPage />, "/balises");
 
-    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(ouvrir);
-
-    // Ouverte depuis un menu : le focus revient à son bouton, l'élément de menu a disparu.
-    const menu = screen.getByRole("button", { name: "Actions sur la balise date_signature" });
-    fireEvent.click(menu);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Modifier" }));
-    fireEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("button", { name: "Annuler" }),
-    );
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(menu);
-  });
-
-  it("crée une balise sur une propriété du portail, au format qu'elle conseille", async () => {
-    const simulation = simuler();
-    rendrePage(<BalisesPage />, "/balises");
-    const modale = await ouvrirCreation();
-    const creer = modale.getByRole("button", { name: "Créer" }) as HTMLButtonElement;
-    expect(creer.disabled).toBe(true);
-
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: "{{naissance_client}}" } });
-    fireEvent.change(modale.getByLabelText("Provenance"), { target: { value: "client" } });
-    const liste = within(modale.getByRole("listbox", { name: "Donnée" }));
-    // Données préparées de la provenance, puis propriétés du portail.
-    expect(liste.getByRole("option", { name: "Prénom et nom" })).toBeDefined();
-    await liste.findByRole("option", { name: /firstname/ });
-
-    fireEvent.change(modale.getByRole("searchbox", { name: "Donnée" }), { target: { value: "naiss" } });
-    expect(liste.queryByRole("option", { name: /firstname/ })).toBeNull();
-    fireEvent.click(liste.getByRole("option", { name: /date_de_naissance/ }));
-
-    expect((modale.getByLabelText("Format") as HTMLSelectElement).value).toBe("date");
-    expect(creer.disabled).toBe(false);
-    fireEvent.click(creer);
-
-    await waitFor(() => expect(simulation.corps).toHaveLength(1));
-    expect(simulation.corps[0]).toEqual({
-      cle: "naissance_client",
-      description: null,
-      source: "hubspot.client.date_de_naissance",
-      format: "date",
+    fireEvent.click(await screen.findByRole("button", { name: "Nouvelle balise" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
+    expect(router.state.location.search).toBe("?balise=nouvelle");
+    const cle = await tiroir.findByLabelText<HTMLInputElement>(/^Clé/);
+    // Ni une clé qui existe déjà en texte indicatif, ni le focus sur la croix.
+    expect(cle.placeholder).toBe("");
+    await waitFor(() => expect(document.activeElement).toBe(cle));
+    fireEvent.change(cle, {
+      target: { value: "{{date_contrat}}" },
     });
+    await choisir(tiroir.getByRole("combobox", { name: /^Provenance/ }), "Transaction");
+    fireEvent.input(tiroir.getByRole("combobox", { name: /^Donnée/ }), {
+      target: { value: "signature" },
+      inputType: "insertText",
+    });
+    fireEvent.click(await screen.findByRole("option", { name: "Date de signature" }));
+    fireEvent.click(tiroir.getByRole("button", { name: "Créer" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({ cle: "date_contrat", source: "dates.signature" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("replie la liste sur la donnée choisie, la rouvre d'un clic et la referme sur Échap", async () => {
+  it("dit introuvable une balise inconnue de l'adresse, et la ferme en gardant les filtres", async () => {
     simuler();
-    rendrePage(<BalisesPage />, "/balises");
-    const modale = await ouvrirCreation();
+    const { router } = rendrePage(<BalisesPage />, "/balises?provenance=transaction&balise=999");
 
-    fireEvent.change(modale.getByLabelText("Provenance"), { target: { value: "client" } });
-    await modale.findByRole("option", { name: /date_de_naissance/ });
-    fireEvent.click(modale.getByRole("option", { name: /date_de_naissance/ }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Balise introuvable" }));
+    expect(tiroir.queryByLabelText(/^Clé/)).toBeNull();
+    fireEvent.click(tiroir.getByRole("button", { name: "Fermer" }));
 
-    expect(modale.queryByRole("listbox")).toBeNull();
-    const donnee = modale.getByRole("button", { name: /^Donnée : / });
-    expect(donnee.textContent).toContain("date_de_naissance");
-    expect(document.activeElement).toBe(donnee);
-
-    fireEvent.click(donnee);
-    const recherche = modale.getByRole("searchbox", { name: "Rechercher une autre donnée" });
-    expect(document.activeElement).toBe(recherche);
-    const liste = within(modale.getByRole("listbox", { name: "Donnée" }));
-    expect(liste.getByRole("option", { selected: true }).textContent).toContain("date_de_naissance");
-
-    fireEvent.keyDown(recherche, { key: "Escape" });
-    expect(modale.queryByRole("listbox")).toBeNull();
-    expect(screen.getByRole("dialog")).toBeDefined();
+    await waitFor(() => expect(router.state.location.search).toBe("?provenance=transaction"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("replie un groupe de données d'un clic sur son titre, que la recherche rouvre", async () => {
-    simuler();
-    rendrePage(<BalisesPage />, "/balises");
-    const modale = await ouvrirCreation();
-
-    fireEvent.change(modale.getByLabelText("Provenance"), { target: { value: "client" } });
-    await modale.findByRole("option", { name: /firstname/ });
-    const preparees = modale.getByRole("button", { name: /^Données préparées/ });
-    expect(preparees.getAttribute("aria-expanded")).toBe("true");
-
-    fireEvent.click(preparees);
-    expect(preparees.getAttribute("aria-expanded")).toBe("false");
-    expect(modale.queryByRole("option", { name: "Prénom et nom" })).toBeNull();
-    expect(modale.getByRole("option", { name: /firstname/ })).toBeDefined();
-
-    fireEvent.change(modale.getByRole("searchbox", { name: "Donnée" }), { target: { value: "nom" } });
-    expect(modale.getByRole("option", { name: "Prénom et nom" })).toBeDefined();
-  });
-
-  it("compose le rang d'une donnée de liste et prend le format d'un élément", async () => {
-    // Aucune propriété du portail dans la liste : rien ne lit HubSpot avant la modale.
-    const simulation = simuler({ balises: [DATE_SIGNATURE] });
-    rendrePage(<BalisesPage />, "/balises");
-    const modale = await ouvrirCreation();
-
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: "prix_phase_2" } });
-    fireEvent.change(modale.getByLabelText("Provenance"), { target: { value: "phasage" } });
-    fireEvent.click(modale.getByRole("option", { name: "Prix de la phase (toutes les lignes)" }));
-    expect((modale.getByLabelText("Format") as HTMLSelectElement).value).toBe("liste");
-
-    fireEvent.change(modale.getByLabelText("Rang"), { target: { value: "2" } });
-    expect((modale.getByLabelText("Format") as HTMLSelectElement).value).toBe("montant");
-    fireEvent.click(modale.getByRole("button", { name: "Créer" }));
-
-    await waitFor(() => expect(simulation.corps).toHaveLength(1));
-    expect(simulation.corps[0]).toMatchObject({ source: "phases[2].prix_phase", format: "montant" });
-    // Une provenance qui n'est pas un objet HubSpot ne lit pas le portail.
-    expect(simulation.appels.some((appel) => appel.url.includes("proprietes-hubspot"))).toBe(false);
-  });
-
-  it("laisse saisir le nom interne quand HubSpot ne répond pas", async () => {
-    const simulation = simuler({
-      proprietes: () => reponseErreur("external_service_unavailable", 502, { service: "hubspot" }),
-    });
-    rendrePage(<BalisesPage />, "/balises");
-    const modale = await ouvrirCreation();
-
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: "code_client" } });
-    fireEvent.change(modale.getByLabelText("Provenance"), { target: { value: "client" } });
-    expect(await modale.findByText("HubSpot ne répond pas.")).toBeDefined();
-    // Les données préparées restent proposées.
-    expect(modale.getByRole("option", { name: "Prénom et nom" })).toBeDefined();
-
-    fireEvent.change(modale.getByLabelText("Nom interne de la propriété"), {
-      target: { value: "code_client_erp" },
-    });
-    fireEvent.click(modale.getByRole("button", { name: "Créer" }));
-
-    await waitFor(() => expect(simulation.corps).toHaveLength(1));
-    expect(simulation.corps[0]).toMatchObject({ source: "hubspot.client.code_client_erp" });
-  });
-
-  it("affiche le refus du serveur sous la clé", async () => {
-    simuler({ ecriture: refusChampCle });
-    rendrePage(<BalisesPage />, "/balises");
-    const modale = await ouvrirCreation();
-
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: "date_signature" } });
-    fireEvent.change(modale.getByLabelText("Provenance"), { target: { value: "transaction" } });
-    fireEvent.click(modale.getByRole("option", { name: "Date de signature" }));
-    fireEvent.click(modale.getByRole("button", { name: "Créer" }));
-
-    const refus = await modale.findByText("Une balise porte déjà la clé « date_signature ».");
-    expect(refus.getAttribute("role")).toBe("alert");
-    expect(modale.getByLabelText("Clé").getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByRole("dialog")).toBeDefined();
-  });
-});
-
-describe("modification d'une balise", () => {
-  it("affiche en bandeau le refus de la faire passer à l'intervenant (409)", async () => {
+  it("affiche dans le tiroir le refus de la faire passer à l'intervenant (409), sans code", async () => {
     simuler({
       ecriture: () =>
         reponseErreur("conflict", 409, { raison: "balise_employee_hors_famille", types: ["CE"] }),
     });
-    rendrePage(<BalisesPage />, "/balises");
+    rendrePage(<BalisesPage />, "/balises?balise=1");
 
-    fireEvent.click((await screen.findByText("{{date_signature}}")).closest("tr")!);
-    const modale = within(await screen.findByRole("dialog"));
-    await modale.findByLabelText("Clé");
-    fireEvent.click(modale.getByRole("button", { name: "Enregistrer" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{date_signature}}" }));
+    fireEvent.change(await tiroir.findByLabelText("Description"), { target: { value: "Date" } });
+    fireEvent.click(tiroir.getByRole("button", { name: "Enregistrer" }));
 
-    expect(await modale.findByText("Refus : conflict.")).toBeDefined();
-    expect(modale.getByLabelText("Clé").getAttribute("aria-invalid")).toBeNull();
+    expect(await tiroir.findByText("Refus : conflict.")).toBeDefined();
+    expect(tiroir.getByLabelText(/^Clé/).getAttribute("aria-invalid")).toBeNull();
   });
-});
 
-describe("modale ouverte depuis un template", () => {
-  it("propose la clé trouvée et rend la balise créée", async () => {
+  it("retient la navigation qui perdrait la saisie du tiroir", async () => {
     simuler();
-    const enregistree = vi.fn();
-    const fermer = vi.fn();
-    rendrePage(
-      <ModaleBalise balise={null} cleInitiale="date_fin" onFermer={fermer} onEnregistree={enregistree} />,
-      "/types-document/1",
-    );
+    const { router } = rendrePage(<BalisesPage />, "/balises?balise=1");
 
-    const cle = (await screen.findByLabelText("Clé")) as HTMLInputElement;
-    expect(cle.value).toBe("date_fin");
-    fireEvent.change(screen.getByLabelText("Provenance"), { target: { value: "transaction" } });
-    fireEvent.click(screen.getByRole("option", { name: "Date de signature" }));
-    fireEvent.click(screen.getByRole("button", { name: "Créer" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{date_signature}}" }));
+    fireEvent.change(await tiroir.findByLabelText("Description"), {
+      target: { value: "Brouillon" },
+    });
+    await act(() => router.navigate("/types-document"));
 
-    await waitFor(() => expect(enregistree).toHaveBeenCalledTimes(1));
-    expect(enregistree.mock.calls[0]?.[0]).toMatchObject({ cle: "date_fin", source: "dates.signature" });
-    expect(fermer).toHaveBeenCalled();
+    const dialogue = within(await screen.findByRole("alertdialog"));
+    expect(dialogue.getByText(/La balise n'est pas enregistrée/)).toBeDefined();
+    fireEvent.click(dialogue.getByRole("button", { name: "Rester sur la page" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/balises");
   });
 });
