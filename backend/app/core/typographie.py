@@ -18,6 +18,7 @@ changerait le texte de documents déjà générés.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
@@ -42,6 +43,13 @@ def entre_guillemets(texte: str) -> str:
 
     Les écrans de l'admin et de la carte, eux, gardent leurs propres conventions."""
     return f"{GUILLEMET}{texte}{GUILLEMET}"
+
+
+def enumeration(termes: Sequence[str]) -> str:
+    """« A », « A et B », « A, B et C » : la liste d'une phrase française ; vide sans terme."""
+    if len(termes) < 2:
+        return "".join(termes)
+    return f"{', '.join(termes[:-1])} et {termes[-1]}"
 
 
 def nombre_francais(valeur: float, *, decimales: int) -> str:

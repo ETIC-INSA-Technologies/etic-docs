@@ -206,8 +206,8 @@ const TIMEOUT_MS = 15_000;
  * l'utilisateur le sache. 90 s laissent la marge de NFR-10 sous le plafond de 120 s du SDK.
  *
  * Le prennent les routes de la generation (simulation et saisies de sa fenetre comprises),
- * l'export PDF, l'envoi en signature, qui exporte le PDF, et l'analyse d'un document de l'étude,
- * qui l'exporte aussi.
+ * l'export PDF, l'envoi en signature, qui exporte le PDF, l'analyse d'un document de l'étude,
+ * qui l'exporte aussi, et l'application d'une analyse, qui écrit lignes et montants dans HubSpot.
  */
 const TIMEOUT_GENERATION_MS = 90_000;
 
@@ -554,13 +554,13 @@ export function repartirPhasage(
 }
 
 /**
- * Correction de l'aperçu d'une analyse prête, avant confirmation (PHA-06, GEN-17) : phases (et la
- * répartition de leurs JEH) ou livrables. Rien n'est écrit au JSON d'étude ; une correction que la
- * transaction contredit est refusée (409), l'analyse restant prête.
+ * Correction de l'aperçu d'une analyse, avant confirmation (PHA-06, PHA-10) : phases (et la
+ * répartition de leurs JEH), livrables, éléments client ou synthèse. Rien n'est écrit au JSON
+ * d'étude ; une correction que la transaction contredit est refusée (409), l'analyse restant prête.
  */
 export function corrigerPhasage(
   hubspotDealId: string,
-  corrections: CorrectionsEnvoyees,
+  corrections: CorrectionAnalyseEnvoyee,
 ): Promise<AnalysePhasage> {
   return appeler<AnalysePhasage>('/phasage/corriger', {
     methode: 'POST',
@@ -569,6 +569,7 @@ export function corrigerPhasage(
       phases: corrections.phases,
       livrables: corrections.livrables,
       elements_client: corrections.elements_client,
+      synthese: corrections.synthese,
     },
   });
 }
@@ -601,6 +602,8 @@ export function appliquerPhasage(
 ): Promise<AnalysePhasage> {
   return appeler<AnalysePhasage>('/phasage/appliquer', {
     methode: 'POST',
+    // Lignes et montants écrits dans HubSpot, puis resynchronisation (PHA-06).
+    timeout: TIMEOUT_GENERATION_MS,
     corps: { hubspot_deal_id: hubspotDealId },
   });
 }
@@ -753,6 +756,20 @@ export interface CorrectionsEnvoyees {
   phases?: PhaseCorrigee[];
   livrables?: LivrableCorrige[];
   elements_client?: ElementClientCorrige[];
+}
+
+/** Synthèse corrigée dans l'aperçu d'une analyse (`SyntheseCorrigeeIn`, PHA-10) : remplacée en
+ * entier, un champ `null` l'efface. */
+export interface SyntheseCorrigee {
+  description: string | null;
+  objectifs: string | null;
+  limites: string | null;
+}
+
+/** Ce que l'aperçu d'une analyse renvoie (`CorrectionAnalyseIn`) : les listes de l'éditeur, ou
+ * la synthèse, que seule l'analyse corrige. */
+export interface CorrectionAnalyseEnvoyee extends CorrectionsEnvoyees {
+  synthese?: SyntheseCorrigee;
 }
 
 /**

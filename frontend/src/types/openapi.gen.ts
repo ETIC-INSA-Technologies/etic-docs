@@ -2528,8 +2528,8 @@ export interface paths {
          *
          *     Les phases se corrigent à leur place, avec la répartition de leurs JEH quand la transaction
          *     a plusieurs intervenants ; les livrables et les éléments à fournir par le client sont
-         *     remplacés dans leur nouvel ordre, ces derniers avec leurs phases. Rien n'est écrit au JSON
-         *     d'étude : la confirmation reste celle de PHA-06.
+         *     remplacés dans leur nouvel ordre, ces derniers avec leurs phases ; la synthèse est remplacée
+         *     en entier (PHA-10). Rien n'est écrit au JSON d'étude : la confirmation reste celle de PHA-06.
          *
          *     Refus, sans rien enregistrer : `409 analyse_non_prete` ; `422` sur `phases` (nombre changé,
          *     phase qui ne tombe pas juste) ; `409 correction_incoherente` si la transaction contredit la
@@ -3132,6 +3132,8 @@ export interface components {
          *     Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
          */
         ApercuCarteOut: {
+            /** Avertissement Phases Gratuites */
+            avertissement_phases_gratuites?: string | null;
             changements?: components["schemas"]["ChangementsOut"] | null;
             /** Elements Client */
             elements_client: components["schemas"]["ElementClientCarteOut"][];
@@ -3217,10 +3219,14 @@ export interface components {
          *     totaux. Les intervenants n'y sont que des identifiants de contact : l'écran les nomme comme
          *     partout ailleurs, depuis HubSpot (MET-18). Rien n'est écrit tant que l'utilisateur n'a pas
          *     confirmé. `changements` dit ce qui change par rapport au JSON en vigueur et à HubSpot.
+         *     `avertissement_phases_gratuites` : les phases à 0 non offertes, à marquer offertes si elles
+         *     sont gratuites (GEN-16).
          */
         ApercuOut: {
+            /** Avertissement Phases Gratuites */
+            avertissement_phases_gratuites: string | null;
             changements: components["schemas"]["ChangementsOut"] | null;
-            json_etude: components["schemas"]["EtudeJsonV6"];
+            json_etude: components["schemas"]["EtudeJsonV7"];
         };
         /**
          * ApercuSignatureOut
@@ -3645,7 +3651,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "phase" | "livrable" | "element_client" | "synthese";
+            type: "phase" | "livrable" | "element_client" | "synthese" | "autre";
         };
         /**
          * CleTemplateOut
@@ -3783,6 +3789,21 @@ export interface components {
         ContexteIn: {
             /** Contexte */
             contexte: string;
+        };
+        /**
+         * CorrectionAnalyseIn
+         * @description Ce que l'éditeur de l'aperçu d'une analyse renvoie : les listes de la fenêtre de
+         *     génération, et la synthèse, que seule l'analyse corrige (PHA-10) — omise, elle n'est pas
+         *     touchée.
+         */
+        CorrectionAnalyseIn: {
+            /** Elements Client */
+            elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
+            /** Livrables */
+            livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+            synthese?: components["schemas"]["SyntheseCorrigeeIn"] | null;
         };
         /**
          * CorrectionContenuCarteIn
@@ -3953,8 +3974,8 @@ export interface components {
         };
         /**
          * CorrectionPhasageCarteIn
-         * @description Corps de « corriger » l'aperçu d'une analyse prête depuis la carte (PHA-06, GEN-17) : la
-         *     transaction, et les phases ou les livrables corrigés — la forme de l'admin.
+         * @description Corps de « corriger » l'aperçu d'une analyse depuis la carte (PHA-06, PHA-10) : la
+         *     transaction, et les listes ou la synthèse corrigées — la forme de l'admin.
          */
         CorrectionPhasageCarteIn: {
             /** Elements Client */
@@ -3965,6 +3986,7 @@ export interface components {
             livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
             /** Phases */
             phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+            synthese?: components["schemas"]["SyntheseCorrigeeIn"] | null;
         };
         /**
          * CorrectionsContenuOut
@@ -3981,19 +4003,6 @@ export interface components {
             livrables: components["schemas"]["LivrableACorrigerOut"][];
             /** Phases */
             phases: components["schemas"]["PhaseACorrigerOut"][];
-        };
-        /**
-         * CorrectionsIn
-         * @description Ce que l'éditeur renvoie : les phases, les livrables, les éléments à fournir par le
-         *     client, ou plusieurs d'entre eux — une liste omise n'est pas touchée.
-         */
-        CorrectionsIn: {
-            /** Elements Client */
-            elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
-            /** Livrables */
-            livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
-            /** Phases */
-            phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
         };
         /**
          * CorrespondanceHubSpotIn
@@ -4991,7 +5000,7 @@ export interface components {
          *
          *     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
          *     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-         *     détails métier (MET-07). Le typer en `EtudeJsonV6` ferait rejeter la requête par
+         *     détails métier (MET-07). Le typer en `EtudeJsonV7` ferait rejeter la requête par
          *     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
          *     l'utilisateur du message explicite exigé par MET-07.
          *
@@ -5019,7 +5028,7 @@ export interface components {
          * EtudeJsonOut
          * @description JSON d'étude servi par l'API (ADM-05).
          *
-         *     `payload` est typé `EtudeJsonV6` — pas `dict` — pour que le front reçoive la structure
+         *     `payload` est typé `EtudeJsonV7` — pas `dict` — pour que le front reçoive la structure
          *     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
          *     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
          *     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -5028,7 +5037,7 @@ export interface components {
             /** Etude Id */
             etude_id: number;
             fraicheur: components["schemas"]["FraicheurOut"];
-            payload: components["schemas"]["EtudeJsonV6"];
+            payload: components["schemas"]["EtudeJsonV7"];
             /** Schema Version */
             schema_version: number;
             /**
@@ -5039,10 +5048,10 @@ export interface components {
             verification_montants?: components["schemas"]["VerificationMontantsOut"] | null;
         };
         /**
-         * EtudeJsonV6
-         * @description JSON d'étude, version 6 — source de vérité de suivi de l'étude (cahier §5.4).
+         * EtudeJsonV7
+         * @description JSON d'étude, version 7 — source de vérité de suivi de l'étude (cahier §5.4).
          */
-        EtudeJsonV6: {
+        EtudeJsonV7: {
             acompte?: components["schemas"]["Acompte"] | null;
             dates?: components["schemas"]["Dates"];
             /** Elements Client */
@@ -5059,10 +5068,10 @@ export interface components {
             regles_frais?: components["schemas"]["ReglesFrais"] | null;
             /**
              * Schema Version
-             * @default 6
+             * @default 7
              * @constant
              */
-            schema_version: 6;
+            schema_version: 7;
             sync?: components["schemas"]["SyncMeta"] | null;
             synthese?: components["schemas"]["Synthese"];
             totaux?: components["schemas"]["Totaux"];
@@ -6365,16 +6374,10 @@ export interface components {
              * @default false
              */
             optionnelle: boolean;
-            /**
-             * Prix Jeh
-             * @default 0
-             */
-            prix_jeh: number;
-            /**
-             * Prix Phase
-             * @default 0
-             */
-            prix_phase: number;
+            /** Prix Jeh */
+            prix_jeh?: number | null;
+            /** Prix Phase */
+            prix_phase?: number | null;
             /** Semaine Debut */
             semaine_debut?: number | null;
             /** Semaine Fin */
@@ -6434,9 +6437,9 @@ export interface components {
             /** Optionnelle */
             optionnelle: boolean;
             /** Prix Jeh */
-            prix_jeh: number;
+            prix_jeh: number | null;
             /** Prix Phase */
-            prix_phase: number;
+            prix_phase: number | null;
             /** Semaine Debut */
             semaine_debut: number | null;
             /** Semaine Fin */
@@ -6908,7 +6911,7 @@ export interface components {
         SimulationEditionJsonOut: {
             /** Incoherences Prevues */
             incoherences_prevues?: components["schemas"]["IncoherencePrevue"][];
-            payload: components["schemas"]["EtudeJsonV6"];
+            payload: components["schemas"]["EtudeJsonV7"];
             /** Sources Indisponibles */
             sources_indisponibles?: string[];
         };
@@ -7085,6 +7088,20 @@ export interface components {
             /** Type Document Id */
             type_document_id: number;
         };
+        /**
+         * SyntheseCorrigeeIn
+         * @description La synthèse corrigée dans l'aperçu d'une analyse (PHA-10) — le bloc `synthese` du JSON
+         *     d'étude —, remplacée en entier : un champ vide ou omis l'efface, et reste un manque
+         *     facultatif.
+         */
+        SyntheseCorrigeeIn: {
+            /** Description */
+            description?: string | null;
+            /** Limites */
+            limites?: string | null;
+            /** Objectifs */
+            objectifs?: string | null;
+        };
         /** SyntheseResultatOut */
         SyntheseResultatOut: {
             /** Description */
@@ -7181,7 +7198,7 @@ export interface components {
              * Prix Total
              * @default 0
              */
-            prix_total: number;
+            prix_total: number | null;
         };
         /**
          * TotauxCarteOut
@@ -7193,7 +7210,7 @@ export interface components {
             /** Nb Jeh Total */
             nb_jeh_total: number;
             /** Prix Total */
-            prix_total: number;
+            prix_total: number | null;
         };
         /**
          * TraitementErreursIn
@@ -16542,7 +16559,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CorrectionsIn"];
+                "application/json": components["schemas"]["CorrectionAnalyseIn"];
             };
         };
         responses: {

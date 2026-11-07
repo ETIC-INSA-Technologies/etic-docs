@@ -10,6 +10,8 @@ import {
   MultiSelect,
   NumberInput,
   Select,
+  StepperInput,
+  Text,
 } from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -118,6 +120,21 @@ describe('blocs repliables de l’éditeur de corrections', () => {
     const rendu = rendre({ defaut: 450, phases: [1] }, onEnregistrer);
     rendu.find(LoadingButton).trigger('onClick');
     expect(onEnregistrer.mock.calls[0][0].phases[0].prix_jeh).toBeNull();
+  });
+
+  it('propose de passer en « Offerte » une phase mise à 0 JEH (GEN-16)', async () => {
+    const rendu = rendre();
+    const conseil = () => rendu.maybeFind(Text, { testId: 'phase-1-gratuite' });
+    // Offerte, la phase à 0 JEH ne dit rien ; facturée, elle propose de l'être.
+    rendu
+      .find(Select, { label: 'Statut' })
+      .trigger('onChange', 'facturee' as never);
+    rendu.find(StepperInput, { label: 'JEH' }).trigger('onChange', 0 as never);
+    await rendu.waitFor(() => expect(conseil()).not.toBeNull());
+    rendu
+      .find(Select, { label: 'Statut' })
+      .trigger('onChange', 'offerte' as never);
+    await rendu.waitFor(() => expect(conseil()).toBeNull());
   });
 
   it('signale et ouvre un livrable rattaché à aucune phase (GEN-16)', () => {

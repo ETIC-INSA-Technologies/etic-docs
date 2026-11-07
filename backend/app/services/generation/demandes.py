@@ -44,8 +44,8 @@ from dataclasses import dataclass
 from app.core import natures
 from app.core.constants import TYPES_AVEC_PHASAGE
 from app.models import Balise, TypeDocument
-from app.schemas.etude_json import EtudeJsonV6
-from app.schemas.etude_json.v6 import ElementClient, Livrable, Phase
+from app.schemas.etude_json import EtudeJsonV7
+from app.schemas.etude_json.v7 import ElementClient, Livrable, Phase
 from app.services import acompte, type_client
 from app.services.acompte import MontantsAcompte
 from app.services.rendus.marqueurs import AnalyseDocs, AnalysePresentation
@@ -199,7 +199,7 @@ Demande = (
 )
 
 
-def options_livrables(modele: EtudeJsonV6) -> tuple[OptionLivrable, ...]:
+def options_livrables(modele: EtudeJsonV7) -> tuple[OptionLivrable, ...]:
     """Les livrables du JSON qui portent un identifiant, numérotés par leur position."""
     return tuple(
         OptionLivrable(id=lu.livrable.id, numero=f"L{lu.numero}", nom=lu.livrable.nom)
@@ -211,7 +211,7 @@ def options_livrables(modele: EtudeJsonV6) -> tuple[OptionLivrable, ...]:
 def designations(
     type_document: TypeDocument,
     *,
-    modele: EtudeJsonV6,
+    modele: EtudeJsonV7,
     hubspot_contact_id: str | None,
     intervenant_du_parent: bool,
     livrable_id: str | None,
@@ -236,7 +236,7 @@ def designations(
     return ()
 
 
-def intervenants_a_repartir(modele: EtudeJsonV6) -> tuple[str, ...]:
+def intervenants_a_repartir(modele: EtudeJsonV7) -> tuple[str, ...]:
     """Intervenants de l'étude, puis ceux que ses phases citent sans qu'ils le soient plus."""
     connus = [intervenant.hubspot_contact_id for intervenant in modele.personnes.intervenants]
     for phase in modele.phases:
@@ -256,7 +256,7 @@ def listes_demandees(type_document: TypeDocument, *, a_des_phases: bool) -> tupl
     return listes
 
 
-def corrections(type_document: TypeDocument, *, modele: EtudeJsonV6) -> tuple[Demande, ...]:
+def corrections(type_document: TypeDocument, *, modele: EtudeJsonV7) -> tuple[Demande, ...]:
     """Les listes que la génération du type fait corriger, d'après sa **nature** (GEN-17) —
     pré-remplies du JSON d'étude. Rien pour un type libre.
 
@@ -287,7 +287,7 @@ def corrections(type_document: TypeDocument, *, modele: EtudeJsonV6) -> tuple[De
 
 
 def demande_acompte(
-    type_document: TypeDocument, *, modele: EtudeJsonV6, pourcentage_defaut: float
+    type_document: TypeDocument, *, modele: EtudeJsonV7, pourcentage_defaut: float
 ) -> tuple[Demande, ...]:
     """La fenêtre d'acompte (GEN-18), si la nature du type la demande — la PC, la CE et le BC,
     qui lisent et écrivent le même bloc `acompte` : un choix fait à l'une pré-remplit l'autre.
@@ -328,7 +328,7 @@ def type_client_demande(
 
 
 def demande_type_client(
-    modele: EtudeJsonV6,
+    modele: EtudeJsonV7,
     *,
     rendus: AnalyseDocs | AnalysePresentation | None,
     balises: Iterable[Balise],
@@ -360,7 +360,7 @@ def synthese_cc_demandee(
 
 
 def demande_synthese_cc(
-    modele: EtudeJsonV6,
+    modele: EtudeJsonV7,
     *,
     type_contrat: str,
     cles_template: Iterable[str],

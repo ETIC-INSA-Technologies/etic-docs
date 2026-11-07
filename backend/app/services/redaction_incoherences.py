@@ -55,7 +55,7 @@ from app.core.constants import (
     PROPRIETE_PRIX_TOTAL,
 )
 from app.core.errors import CODE_INVALID_CONTRACT_TYPE
-from app.core.typographie import INSECABLE, montant_francais
+from app.core.typographie import INSECABLE, enumeration, montant_francais
 from app.schemas.etude import VerificationMontantsOut
 from app.schemas.incoherence import LigneComparaison
 from app.services import roles_hubspot
@@ -135,11 +135,6 @@ def _propriete(nom: str) -> str:
     return f"« {libelles.libelle(libelles.PROPRIETES_HUBSPOT, nom)} »"
 
 
-def _et(elements: list[str]) -> str:
-    """`a`, `a et b`, `a, b et c`."""
-    return elements[0] if len(elements) == 1 else f"{', '.join(elements[:-1])} et {elements[-1]}"
-
-
 def _phrase(texte: str) -> str:
     """Majuscule initiale et point final, sans toucher au reste."""
     return f"{texte[:1].upper()}{texte[1:].rstrip('.')}."
@@ -217,7 +212,7 @@ def _sans_valeurs(libelles_champs: list[str]) -> list[str]:
     donc une phrase plutôt qu'une ligne de tirets."""
     if not libelles_champs:
         return []
-    return [_phrase(f"diffère aussi de HubSpot : {_et(libelles_champs)}")]
+    return [_phrase(f"diffère aussi de HubSpot : {enumeration(libelles_champs)}")]
 
 
 def _json_divergent(details: Mapping[str, Any]) -> Redaction:
@@ -334,7 +329,7 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
         # Le phasage fait foi (§15.39) : un écart est une saisie à la main dans HubSpot, que la
         # carte répare en y écrivant les montants et les lignes du phasage (`montants_hubspot`).
         actions.append(
-            f"réécrivez {_et(a_corriger)} de la transaction depuis la carte (« Écrire dans "
+            f"réécrivez {enumeration(a_corriger)} de la transaction depuis la carte (« Écrire dans "
             "HubSpot »)"
         )
     if CONTROLE_INTERVENANT_NON_ASSOCIE in controles:
@@ -365,7 +360,7 @@ def _lignes_phases(paire: Mapping[str, Any]) -> list[str]:
     if sans_ligne:
         sujet = "La phase" if len(sans_ligne) == 1 else "Les phases"
         verbe = "n'a pas" if len(sans_ligne) == 1 else "n'ont pas"
-        phrases.append(f"{sujet} {_et(sans_ligne)} {verbe} de ligne dans la transaction.")
+        phrases.append(f"{sujet} {enumeration(sans_ligne)} {verbe} de ligne dans la transaction.")
     lignes = [
         f"« {ligne.get('nom') or SANS_OBJET} »"
         + (f" (phase {ligne['numero']})" if ligne.get("numero") is not None else "")
@@ -379,7 +374,7 @@ def _lignes_phases(paire: Mapping[str, Any]) -> list[str]:
             if len(lignes) == 1
             else "ne sont reliées à aucune phase : antérieures au phasage, en double ou illisibles."
         )
-        phrases.append(f"{sujet} {_et(lignes)} {fin}")
+        phrases.append(f"{sujet} {enumeration(lignes)} {fin}")
     return phrases
 
 
@@ -455,7 +450,8 @@ def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
             for champ, texte in _COMPOSANTES_MONTANT.items()
         ]
         constats.append(
-            f"Le montant de la transaction devrait valoir {termes[0]}, plus {_et(termes[1:])}."
+            f"Le montant de la transaction devrait valoir {termes[0]}, "
+            f"plus {enumeration(termes[1:])}."
         )
     lignes = _valeurs(details, CONTROLE_MONTANT_LIGNES)
     if lignes:
@@ -510,7 +506,7 @@ def verification_montants(manques: Sequence[str]) -> VerificationMontantsOut | N
     feminin = all(f for f, _ in accords)
     pluriel = len(manques) > 1 or accords[0][1]
     accord = "renseigné" + ("e" if feminin else "") + ("s" if pluriel else "")
-    liste = _et([_valeur_absente(valeur) for valeur in manques])
+    liste = enumeration([_valeur_absente(valeur) for valeur in manques])
     return VerificationMontantsOut(
         message=f"Vérification des montants impossible : {liste} non {accord} dans HubSpot."
     )
@@ -531,7 +527,7 @@ def _livrables_sans_phase(livrables: object) -> str:
     if len(cites) == 1:
         return f"Le livrable {cites[0]} n'est rattaché à aucune phase de l'étude."
     if cites:
-        return f"Les livrables {_et(cites)} ne sont rattachés à aucune phase de l'étude."
+        return f"Les livrables {enumeration(cites)} ne sont rattachés à aucune phase de l'étude."
     return "Des livrables ne sont rattachés à aucune phase de l'étude."
 
 
@@ -547,8 +543,8 @@ def _elements_client_sans_phase(elements: object) -> str:
         )
     if noms:
         return (
-            f"Les éléments à fournir par le client {_et(noms)} ne sont rattachés à aucune phase "
-            "de l'étude."
+            f"Les éléments à fournir par le client {enumeration(noms)} ne sont rattachés à aucune "
+            "phase de l'étude."
         )
     return "Des éléments à fournir par le client ne sont rattachés à aucune phase de l'étude."
 
@@ -572,7 +568,7 @@ def _livrables_a_rattacher(details: Mapping[str, Any]) -> Redaction:
                 constats.append(f"Le livrable du document {noms[0]} n'est plus dans l'étude.")
             elif noms:
                 constats.append(
-                    f"Les livrables des documents {_et(noms)} ne sont plus dans l'étude."
+                    f"Les livrables des documents {enumeration(noms)} ne sont plus dans l'étude."
                 )
             else:
                 constats.append("Le livrable d'un document n'est plus dans l'étude.")
@@ -681,7 +677,7 @@ def rediger_prix_jeh_defaut(prix_jeh: float, phases: Sequence[int]) -> str:
     """L'avertissement d'une analyse dont des phases ont reçu le prix du JEH par défaut (PHA-04,
     ADM-04) : le prix et les phases, nommées par leur numéro. Non bloquant : il dit d'où vient
     le prix, que l'aperçu corrige phase par phase."""
-    numeros = _et([str(numero) for numero in phases])
+    numeros = enumeration([str(numero) for numero in phases])
     cible = f"aux phases {numeros}" if len(phases) > 1 else f"à la phase {numeros}"
     prix = montant_francais(prix_jeh)
     return (

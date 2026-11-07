@@ -50,6 +50,7 @@ import {
   entierOuNul,
   erreursLivrable,
   nonRattache,
+  conseilPhase,
   erreursPhase,
   montantOuNul,
   nouveauLivrable,
@@ -491,6 +492,7 @@ function PhaseEditee({
   const erreurs = erreursPhase(phase);
   const reste = resteARepartir(phase, intervenants);
   const nom = `phase-${phase.numero}`;
+  const conseil = conseilPhase(phase);
   const statut = OPTIONS_STATUT_PHASE.find(
     (option) => option.value === phase.statut,
   );
@@ -597,6 +599,11 @@ function PhaseEditee({
           }}
         />
       </Flex>
+      {conseil ? (
+        <Text variant="microcopy" testId={`${nom}-gratuite`}>
+          {conseil}
+        </Text>
+      ) : null}
       {intervenants.length >= 2 ? (
         <Flex direction="row" gap="small" wrap="wrap">
           {intervenants.map((contact) => (

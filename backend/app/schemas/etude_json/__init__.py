@@ -70,14 +70,14 @@ from typing import Any, Final
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import CODE_JSON_SCHEMA_INVALID, AppError
-from app.schemas.etude_json.v6 import (
+from app.schemas.etude_json.v7 import (
     MOTIF_ID_LIVRABLE,
     SCHEMA_VERSION,
     Acompte,
     DateISO,
     Dates,
     ElementClient,
-    EtudeJsonV6,
+    EtudeJsonV7,
     EtudeRef,
     Intervenant,
     IntervenantPhase,
@@ -106,7 +106,7 @@ SCHEMA_VERSION_COURANTE: Final[int] = SCHEMA_VERSION
 
 #: Versions **relisibles** — la courante, et elle seule. Une ligne dans une version remplacée
 #: est refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
-SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV6}
+SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV7}
 
 #: Nombre maximal d'erreurs de validation détaillées renvoyées au client. Au-delà, la liste
 #: n'aide plus personne et alourdit la réponse.
@@ -147,7 +147,7 @@ def _assainir_erreurs(exc: ValidationError) -> list[dict[str, str]]:
     return details
 
 
-def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV6:
+def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV7:
     """Valide un JSON d'étude et retourne le modèle **avec ses champs recalculés**.
 
     C'est LE point de passage obligé de toute écriture (DATA-01 : aucune écriture ne peut
@@ -187,7 +187,7 @@ def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> 
     return valide  # type: ignore[return-value]
 
 
-def payload_normalise(modele: EtudeJsonV6) -> dict[str, Any]:
+def payload_normalise(modele: EtudeJsonV7) -> dict[str, Any]:
     """Forme JSON persistable : dates en `AAAA-MM-JJ`, horodatages ISO 8601.
 
     `mode="json"` n'est pas cosmétique : c'est lui qui garantit que les dates arrivent en
@@ -208,7 +208,7 @@ __all__ = [
     "DateISO",
     "Dates",
     "ElementClient",
-    "EtudeJsonV6",
+    "EtudeJsonV7",
     "EtudeRef",
     "Intervenant",
     "IntervenantPhase",

@@ -610,7 +610,7 @@ def _phase(nb_jeh: int, *repartition: tuple[str, int]) -> dict[str, Any]:
         "numero": 1,
         "titre": "Cadrage",
         "nb_jeh": nb_jeh,
-        "prix_jeh": 0.0,
+        "prix_jeh": 450.0,
         "intervenants": [
             {"hubspot_contact_id": contact, "nb_jeh": jeh} for contact, jeh in repartition
         ],

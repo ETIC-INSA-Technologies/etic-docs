@@ -40,8 +40,8 @@ from app.core.constants import (
     CONTROLE_LIGNES_PHASES,
     CONTROLE_MONTANT_LIGNES,
 )
-from app.schemas.etude_json import EtudeJsonV6, arrondir_montant
-from app.schemas.etude_json.v6 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
+from app.schemas.etude_json import EtudeJsonV7, arrondir_montant
+from app.schemas.etude_json.v7 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
 
 #: Champ du reflet (`LigneTransaction`) → propriété de la ligne dans HubSpot, sous son nom
 #: canonique (`integrations/hubspot.PROPRIETES_LIGNE`).
@@ -235,7 +235,8 @@ def valeurs_de_la_ligne(ligne: Mapping[str, Any]) -> dict[str, Any] | None:
         "titre": nom[:LONGUEUR_MAX_COURTE],
         "description": description[:LONGUEUR_MAX_TEXTE] if description else None,
         "nb_jeh": nb_jeh,
-        "prix_jeh": arrondir_montant(max(prix, 0.0)) if isinstance(prix, (int, float)) else 0.0,
+        # Une ligne sans prix ne dit pas une phase gratuite : son prix n'est pas connu (GEN-16).
+        "prix_jeh": arrondir_montant(max(prix, 0.0)) if isinstance(prix, (int, float)) else None,
         "offerte": (ligne.get("remise") or 0.0) >= REMISE_OFFERTE - _EPSILON,
         "semaine_debut": debut if planifiee else None,
         "semaine_fin": debut + duree - 1 if planifiee else None,  # type: ignore[operator]
@@ -396,7 +397,7 @@ class LigneCible:
     ligne_id: str | None = None
 
 
-def cibles(modele: EtudeJsonV6, frais: Mapping[str, float | None]) -> list[LigneCible]:
+def cibles(modele: EtudeJsonV7, frais: Mapping[str, float | None]) -> list[LigneCible]:
     """Les lignes que la transaction doit porter (§15.41) : une par phase non optionnelle, dans
     l'ordre des numéros, puis une par frais connu (`frais` : montant par clé, `None` quand la
     transaction ne porte pas ce frais — sa ligne n'est alors pas tenue).

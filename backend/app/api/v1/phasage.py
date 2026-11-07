@@ -36,7 +36,7 @@ from app.core.db import SessionDb
 from app.core.errors import forbidden
 from app.integrations.drive import client_drive_partage
 from app.models import AnalysePhasage
-from app.schemas.corrections import CorrectionsIn
+from app.schemas.corrections import CorrectionAnalyseIn
 from app.schemas.phasage import (
     AnalyseOut,
     ContexteDepotOut,
@@ -364,14 +364,14 @@ async def corriger(
     principal: Gestion,
     request: Request,
     etude_id: IdEtude,
-    corps: Annotated[CorrectionsIn, Body()],
+    corps: Annotated[CorrectionAnalyseIn, Body()],
 ) -> AnalyseOut:
     """Corrige le résultat de l'analyse prête — l'aperçu servi en retour est recalculé.
 
     Les phases se corrigent à leur place, avec la répartition de leurs JEH quand la transaction
     a plusieurs intervenants ; les livrables et les éléments à fournir par le client sont
-    remplacés dans leur nouvel ordre, ces derniers avec leurs phases. Rien n'est écrit au JSON
-    d'étude : la confirmation reste celle de PHA-06.
+    remplacés dans leur nouvel ordre, ces derniers avec leurs phases ; la synthèse est remplacée
+    en entier (PHA-10). Rien n'est écrit au JSON d'étude : la confirmation reste celle de PHA-06.
 
     Refus, sans rien enregistrer : `409 analyse_non_prete` ; `422` sur `phases` (nombre changé,
     phase qui ne tombe pas juste) ; `409 correction_incoherente` si la transaction contredit la

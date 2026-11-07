@@ -80,7 +80,9 @@ def _refus(payload: dict[str, Any]) -> list[dict[str, str]]:
 # --- Calculs (MET-06, GEN-16, §15.17) -------------------------------------------------------
 
 
-def test_gen16_une_phase_offerte_compte_dans_les_jeh_pas_dans_le_prix() -> None:
+def test_gen16_une_phase_offerte_compte_dans_les_jeh_pas_dans_le_prix_ni_la_retribution() -> None:
+    """Une phase offerte est réalisée — ses JEH comptent — mais ni facturée ni rétribuée : ses
+    JEH n'entrent pas dans les JEH par intervenant (GEN-16)."""
     modele = _modele(
         phases=[
             _phase(1, 10, intervenants=[{"hubspot_contact_id": "C-2", "nb_jeh": 10}]),
@@ -93,7 +95,7 @@ def test_gen16_une_phase_offerte_compte_dans_les_jeh_pas_dans_le_prix() -> None:
     assert modele.totaux.nb_jeh_total == 15
     assert modele.totaux.nb_jeh_factures == 10
     assert [(j.hubspot_contact_id, j.nb_jeh) for j in modele.totaux.jeh_par_intervenant] == [
-        ("C-2", 15)
+        ("C-2", 10)
     ]
 
 
@@ -129,7 +131,6 @@ def test_gen16_phases_facturee_offerte_et_optionnelle_ensemble() -> None:
     assert modele.totaux.nb_jeh_factures == 10
     assert {j.hubspot_contact_id: j.nb_jeh for j in modele.totaux.jeh_par_intervenant} == {
         "C-2": 10,
-        "C-3": 3,
     }
 
 
@@ -436,6 +437,58 @@ def test_gen16_la_coherence_ne_porte_que_sur_les_phases_facturees() -> None:
 
     proprietes["nombre_de_jeh"] = "13"
     assert list(coherence_json.controles_phasage_en_echec(charge, proprietes, [])) == ["total_jeh"]
+
+
+def test_gen16_une_phase_a_0_jeh_vaut_0_et_un_prix_vide_n_est_pas_connu() -> None:
+    """Une phase à 0 JEH vaut 0 quel que soit son prix ; un prix vide n'est pas connu : la phase
+    et le prix total ne le sont pas non plus. Une phase à 0 non offerte est gratuite (GEN-16)."""
+    modele = _modele(
+        phases=[
+            _phase(1, 10),
+            _phase(2, 0, prix_jeh=None),
+            _phase(3, 2, prix_jeh=0.0),
+            _phase(4, 0, offerte=True),
+        ]
+    )
+
+    assert [phase.prix_phase for phase in modele.phases] == [1000.0, 0.0, 0.0, 0.0]
+    assert modele.totaux.prix_total == 1000.0
+    assert [phase.gratuite for phase in modele.phases] == [False, True, True, False]
+
+    # Une optionnelle à 0 s'imprime « OFFERT » sans avertissement : elle ne peut être offerte.
+    # Seule, elle ne réalise rien : les totaux ne sont pas renseignés.
+    option = _modele(phases=[_phase(1, 0, optionnelle=True)])
+    assert (option.phases[0].imprimee_offerte, option.phases[0].gratuite) == (True, False)
+    assert option.phases_realisees is False
+
+    # 0 = offert : une phase à 0 € n'est pas rétribuée, comme une offerte.
+    a_zero = _modele(
+        phases=[
+            _phase(1, 10, intervenants=[{"hubspot_contact_id": "C-2", "nb_jeh": 10}]),
+            _phase(2, 4, prix_jeh=0.0, intervenants=[{"hubspot_contact_id": "C-2", "nb_jeh": 4}]),
+        ]
+    )
+    assert [(j.hubspot_contact_id, j.nb_jeh) for j in a_zero.totaux.jeh_par_intervenant] == [
+        ("C-2", 10)
+    ]
+
+    sans_prix = _modele(phases=[_phase(1, 10), _phase(2, 3, prix_jeh=None)])
+    assert sans_prix.phases[1].prix_phase is None
+    assert sans_prix.totaux.prix_total is None
+
+
+def test_gen16_une_phase_a_0_jeh_s_enregistre_sans_incoherence(
+    client, entetes_manage, etude_synchronisee, db
+) -> None:
+    """Une phase à 0 JEH n'est plus interdite : l'édition l'écrit sans ouvrir d'incohérence."""
+
+    def a_zero(payload: dict[str, Any]) -> dict[str, Any]:
+        phases = _phases_coherentes()
+        phases[1]["nb_jeh"] = 0
+        return {**payload, "phases": phases}
+
+    assert _editer(client, entetes_manage, etude_synchronisee.id, a_zero).status_code == 200
+    assert incoherences.ouvertes_pour_transaction(db, "DEAL-0421") == []
 
 
 def test_met20_un_livrable_a_rattacher_ne_refuse_aucune_action(db: Session, make_etude) -> None:

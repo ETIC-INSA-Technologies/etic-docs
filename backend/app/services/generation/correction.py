@@ -70,7 +70,7 @@ from app.schemas.corrections import (
     PhaseACorrigerOut,
     PhaseCorrigeeIn,
 )
-from app.schemas.etude_json import EtudeJsonV6
+from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.generation import CorrectionGenerationOut
 from app.services import (
     analyse_phasage,
@@ -265,7 +265,7 @@ async def _ecrire(
     return correction
 
 
-def _contenu_corrigeable(etude: Etude, modele: EtudeJsonV6) -> bool:
+def _contenu_corrigeable(etude: Etude, modele: EtudeJsonV7) -> bool:
     """Vrai si l'onglet « Contenu » corrige l'étude : elle a un phasage (pas une CC) et des
     phases — comme la fenêtre de génération, la correction ne crée pas de phase."""
     return analyse_phasage.attend_un_phasage(etude) and bool(modele.phases)
@@ -283,7 +283,7 @@ def _corrigeable_en_base(db: Session, etude: Etude) -> bool:
     return analyse_phasage.attend_un_phasage(etude) and _a_des_phases_en_base(db, etude)
 
 
-def corrections_contenu(etude: Etude, modele: EtudeJsonV6) -> CorrectionsContenuOut | None:
+def corrections_contenu(etude: Etude, modele: EtudeJsonV7) -> CorrectionsContenuOut | None:
     """Ce que « Corriger » de l'onglet « Contenu » pré-remplit : les trois listes du JSON et les
     intervenants à répartir ; `None` si rien n'est à corriger (`_contenu_corrigeable`)."""
     if not _contenu_corrigeable(etude, modele):
@@ -304,11 +304,11 @@ class ContenuACorriger:
     servent l'onglet « Contenu » de la carte et « Corriger le contenu » de l'admin, à la lecture
     comme après une correction."""
 
-    modele: EtudeJsonV6
+    modele: EtudeJsonV7
     corrections: CorrectionsContenuOut | None
 
 
-def contenu_de(etude: Etude, modele: EtudeJsonV6) -> ContenuACorriger:
+def contenu_de(etude: Etude, modele: EtudeJsonV7) -> ContenuACorriger:
     """`ContenuACorriger` d'un modèle déjà lu — celui qu'une correction vient d'écrire."""
     return ContenuACorriger(modele=modele, corrections=corrections_contenu(etude, modele))
 
@@ -418,7 +418,7 @@ async def enregistrer(
 
     async def ecrire(
         type_document: TypeDocument, hubspot: HubSpotClient
-    ) -> tuple[EtudeJson, EtudeJsonV6]:
+    ) -> tuple[EtudeJson, EtudeJsonV7]:
         correction = await _ecrire(
             db,
             hubspot,

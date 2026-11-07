@@ -16,13 +16,13 @@ import type {
   AnalysePhasage,
   ContexteDepot,
   ContexteEcriture,
-  CorrectionsEcriture,
+  CorrectionAnalyseEcriture,
   EtatPhasage,
   JetonDepotEcriture,
   LancementDocumentEcriture,
   RepartitionEcriture,
 } from "../types/api";
-import { api } from "./client";
+import { api, DELAI_LONG } from "./client";
 
 /**
  * Taille maximale d'un phasage. Miroir de la borne du serveur
@@ -52,7 +52,7 @@ export const TAILLE_MAX_CONTEXTE = 4000;
  * l'écran doit la dire.
  */
 export function deposerAvecJeton(formulaire: FormData) {
-  return api.post<AnalysePhasage>("/api/v1/phasage/depot", formulaire);
+  return api.post<AnalysePhasage>("/api/v1/phasage/depot", formulaire, DELAI_LONG);
 }
 
 /**
@@ -74,7 +74,7 @@ export function lireContexteDepot(jeton: string, signal?: AbortSignal) {
  * une étude qui a déjà une analyse ouverte revient en 409 `analyse_deja_ouverte`.
  */
 export function deposerDepuisAdmin(formulaire: FormData) {
-  return api.post<AnalysePhasage>("/api/v1/phasage", formulaire);
+  return api.post<AnalysePhasage>("/api/v1/phasage", formulaire, DELAI_LONG);
 }
 
 /**
@@ -86,6 +86,7 @@ export function lancerDepuisDocument(etudeId: string, corps: LancementDocumentEc
   return api.post<AnalysePhasage>(
     `/api/v1/phasage/${encodeURIComponent(etudeId)}/document`,
     corps,
+    DELAI_LONG,
   );
 }
 
@@ -111,10 +112,10 @@ export function repartirPhasage(etudeId: string, phases: RepartitionEcriture["ph
   );
 }
 
-/** PHA-06, GEN-17 — corrige les phases (et leur répartition des JEH) ou les livrables d'une
- *  analyse prête, avant confirmation. Rien n'est écrit au JSON d'étude ; refus en 409
- *  `correction_incoherente` si la transaction contredit la correction. */
-export function corrigerPhasage(etudeId: string, corps: CorrectionsEcriture) {
+/** PHA-06, PHA-10 — corrige les phases (et leur répartition des JEH), les livrables, les
+ *  éléments client ou la synthèse d'une analyse, avant confirmation. Rien n'est écrit au JSON
+ *  d'étude ; refus en 409 `correction_incoherente` si la transaction contredit la correction. */
+export function corrigerPhasage(etudeId: string, corps: CorrectionAnalyseEcriture) {
   return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/corriger`, corps);
 }
 
@@ -131,7 +132,11 @@ export function completerPhasage(etudeId: string, contexte: string) {
 /** PHA-06 — la confirmation : écrit les blocs de provenance phasage du JSON
  *  d'étude. Refusée en 409 si un écart est apparu depuis l'aperçu. */
 export function appliquerPhasage(etudeId: string) {
-  return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/appliquer`);
+  return api.post<AnalysePhasage>(
+    `/api/v1/phasage/${encodeURIComponent(etudeId)}/appliquer`,
+    undefined,
+    DELAI_LONG,
+  );
 }
 
 /** Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une.

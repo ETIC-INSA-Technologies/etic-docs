@@ -2,7 +2,8 @@
  * « À compléter » (PHA-10) : ce que l'analyse n'a pas pu établir. Une ligne par manque, nommée par
  * son élément (« Phase 2 — nombre de JEH »), les bloquants d'abord ; les facultatifs, repliés en
  * une ligne. Chaque ligne ouvre l'éditeur de la fenêtre de génération **sur ce seul élément** :
- * jamais le formulaire entier.
+ * jamais le formulaire entier. La synthèse, que la fenêtre ne porte pas, a le sien
+ * (`CorrectionSynthese`).
  *
  * Le serveur classe les manques et dit quel élément chacun ouvre ; la carte ne fait que les
  * présenter. Une correction enregistrée renvoie l'analyse : le parent donne la version pour clé,
@@ -12,7 +13,10 @@
 import { Accordion, Button, Flex, Text } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
-import type { CorrectionsEnvoyees } from '../../api/client.ts';
+import type {
+  CorrectionAnalyseEnvoyee,
+  SyntheseCorrigee,
+} from '../../api/client.ts';
 import type { AnalysePhasage, ManquePhasage } from '../../api/types.ts';
 import type {
   ElementClientServi,
@@ -24,6 +28,7 @@ import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
 import { phasesDuResultat } from '../../phasage.ts';
 import { EditeurCorrections } from '../corrections/EditeurCorrections.tsx';
 import { Section } from '../Section.tsx';
+import { CorrectionSynthese } from './CorrectionSynthese.tsx';
 
 /** « 3 facultatifs » : le libellé du repli, repris dans le compte. */
 function libelleFacultatifs(nombre: number): string {
@@ -44,6 +49,7 @@ interface ElementsCorrigeables {
   phases: readonly PhaseServie[];
   livrables: readonly LivrableServi[];
   elementsClient: readonly ElementClientServi[];
+  synthese: SyntheseCorrigee;
 }
 
 /** Ce que l'éditeur corrige : le résultat d'une analyse incomplète, l'aperçu d'une prête. */
@@ -53,6 +59,7 @@ function elementsDe(analyse: AnalysePhasage): ElementsCorrigeables | null {
       phases: phasesDuResultat(analyse.resultat, analyse.repartition),
       livrables: analyse.resultat.livrables,
       elementsClient: analyse.resultat.elements_client,
+      synthese: analyse.resultat.synthese,
     };
   }
   if (analyse.apercu !== null) {
@@ -60,6 +67,7 @@ function elementsDe(analyse: AnalysePhasage): ElementsCorrigeables | null {
       phases: analyse.apercu.phases,
       livrables: analyse.apercu.livrables,
       elementsClient: analyse.apercu.elements_client,
+      synthese: analyse.apercu.synthese,
     };
   }
   return null;
@@ -110,7 +118,7 @@ interface ProprietesACompleter {
   /** Droit d'écriture et analyse ouverte : sans, les lignes se lisent sans bouton. */
   ecriture: boolean;
   actionEnCours: ActionPhasage | null;
-  onCorriger: (corrections: CorrectionsEnvoyees) => void;
+  onCorriger: (corrections: CorrectionAnalyseEnvoyee) => void;
 }
 
 export function ACompleter({
@@ -136,9 +144,8 @@ export function ACompleter({
     <LigneManque
       key={`${manque.champ}-${manque.cible.rang ?? 'liste'}`}
       manque={manque}
-      // La synthèse n'a pas d'éditeur : elle se dit, sans bouton.
       completable={
-        ecriture && elements !== null && manque.cible.type !== 'synthese'
+        ecriture && elements !== null && manque.cible.type !== 'autre'
       }
       occupe={occupe}
       onCompleter={() => {
@@ -164,34 +171,48 @@ export function ACompleter({
           </Flex>
         </Accordion>
       ) : null}
-      {choisi && cible && cible.type !== 'synthese' && elements ? (
+      {choisi && cible && cible.type !== 'autre' && elements ? (
         <Flex direction="column" gap="small">
           <Text format={{ fontWeight: 'demibold' }}>
             {choisi.element_libelle}
           </Text>
-          <EditeurCorrections
-            phases={elements.phases}
-            livrables={elements.livrables}
-            elementsClient={elements.elementsClient}
-            optionsPhases={[]}
-            intervenants={analyse.repartition?.intervenants ?? []}
-            nomsIntervenants={nomsIntervenants}
-            repartitionStricte
-            phasesModulables
-            prixJeh={{
-              defaut: analyse.prix_jeh_defaut?.prix_jeh ?? null,
-              phases: analyse.prix_jeh_defaut?.phases ?? [],
-            }}
-            cible={{ type: cible.type, rang: cible.rang }}
-            avertissement="Rien n’est appliqué à l’étude avant la confirmation."
-            libelleEnregistrer="Enregistrer"
-            enregistrement={actionEnCours === 'correction'}
-            occupe={occupe}
-            onEnregistrer={onCorriger}
-            onAnnuler={() => {
-              setChoisi(null);
-            }}
-          />
+          {cible.type === 'synthese' ? (
+            <CorrectionSynthese
+              synthese={elements.synthese}
+              enregistrement={actionEnCours === 'correction'}
+              occupe={occupe}
+              onEnregistrer={(synthese) => {
+                onCorriger({ synthese });
+              }}
+              onAnnuler={() => {
+                setChoisi(null);
+              }}
+            />
+          ) : (
+            <EditeurCorrections
+              phases={elements.phases}
+              livrables={elements.livrables}
+              elementsClient={elements.elementsClient}
+              optionsPhases={[]}
+              intervenants={analyse.repartition?.intervenants ?? []}
+              nomsIntervenants={nomsIntervenants}
+              repartitionStricte
+              phasesModulables
+              prixJeh={{
+                defaut: analyse.prix_jeh_defaut?.prix_jeh ?? null,
+                phases: analyse.prix_jeh_defaut?.phases ?? [],
+              }}
+              cible={{ type: cible.type, rang: cible.rang }}
+              avertissement="Rien n’est appliqué à l’étude avant la confirmation."
+              libelleEnregistrer="Enregistrer"
+              enregistrement={actionEnCours === 'correction'}
+              occupe={occupe}
+              onEnregistrer={onCorriger}
+              onAnnuler={() => {
+                setChoisi(null);
+              }}
+            />
+          )}
         </Flex>
       ) : null}
     </Section>

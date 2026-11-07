@@ -31,10 +31,7 @@ from tests.aides import charger_module
 SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "migrations_postgres.py"
 #: Dernière migration de version du JSON d'étude.
 MIGRATION_JSON = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "0043_montant_total_sans_frais.py"
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0051_prix_jeh_facultatif.py"
 )
 
 
@@ -193,74 +190,38 @@ def test_les_index_viennent_des_modeles(controles: ModuleType) -> None:
 
 def test_le_semis_du_job_5_suit_la_version_courante_du_json(controles: ModuleType) -> None:
     """`cycle-json` joue la dernière migration de version du JSON d'étude sur des données
-    (`DATABASE.md` §8) : une nouvelle version reporte son semis, ou ce test le rappelle."""
+    (`DATABASE.md` §8) : une nouvelle version reporte son semis, ou ce test le rappelle. Le
+    cycle peut partir plus tôt, pour éprouver aussi une migration de données qui la précède."""
     migration = charger_module(MIGRATION_JSON)
 
     assert controles.VERSION_JSON_PRECEDENTE + 1 == SCHEMA_VERSION_COURANTE
-    assert migration.down_revision == controles.REVISION_AVANT_JSON
+    assert migration.down_revision >= controles.REVISION_AVANT_JSON
 
 
-def test_la_conversion_v5_v6_ne_renomme_que_le_montant_total_sans_frais() -> None:
-    """La conversion est pure, sa sortie se relit par le schéma courant, et l'aller-retour
-    rend le payload d'origine."""
+def test_la_conversion_v6_v7_vide_les_seuls_prix_du_jeh_a_0() -> None:
+    """La conversion est pure, sa sortie se relit par le schéma courant — où un prix vide
+    n'est pas connu, et une phase à 0 JEH vaut 0 —, et l'aller-retour rend le payload
+    d'origine, prix absent compris."""
     migration = charger_module(MIGRATION_JSON)
-    v5 = {
-        "schema_version": 5,
-        "etude": {"numero": "9001", "hubspot_deal_id": "D-1", "type_contrat": "CE", "titre": "X"},
-        "transaction": {"total_signe_sans_frais": 800.0, "montant_frais_gestion": 180.0},
-    }
-
-    v6 = migration.convertir_v5_v6(v5)
-
-    assert v6 == {
+    etude = {"numero": "9001", "hubspot_deal_id": "D-1", "type_contrat": "CE", "titre": "X"}
+    v6 = {
         "schema_version": 6,
-        "etude": v5["etude"],
-        "transaction": {"montant_total_sans_frais": 800.0, "montant_frais_gestion": 180.0},
-    }
-    assert valider_payload(v6).transaction.montant_total_sans_frais == 800.0
-    assert migration.convertir_v6_v5(v6) == v5
-    # Un JSON sans bloc `transaction` (convention cadre) ne change que de version.
-    sans = {"schema_version": 5, "etude": v5["etude"]}
-    assert migration.convertir_v5_v6(sans) == {**sans, "schema_version": 6}
-
-
-def test_le_detail_consigne_d_une_incoherence_de_montant_est_renomme() -> None:
-    """Les épisodes clos sont relus par la rédaction : leurs composantes suivent le nom."""
-    migration = charger_module(MIGRATION_JSON)
-    details = {
-        "valeurs": {
-            "montant_transaction": {
-                "etic_docs": 1000.0,
-                "hubspot": 1200.0,
-                "composantes": {"total_signe_sans_frais": 800.0, "montant_frais_gestion": 200.0},
-            }
-        }
+        "etude": etude,
+        "phases": [
+            {"numero": 1, "titre": "Cadrage", "nb_jeh": 2, "prix_jeh": 400.0},
+            {"numero": 2, "titre": "Suivi", "nb_jeh": 3, "prix_jeh": 0.0},
+            {"numero": 3, "titre": "Recette", "nb_jeh": 0},
+        ],
     }
 
-    renommes = migration.renommer_cles(details, migration.ANCIEN, migration.NOUVEAU)
+    v7 = migration.convertir_v6_v7(v6)
 
-    composantes = renommes["valeurs"]["montant_transaction"]["composantes"]
-    assert composantes == {"montant_total_sans_frais": 800.0, "montant_frais_gestion": 200.0}
-    assert migration.renommer_cles(None, migration.ANCIEN, migration.NOUVEAU) is None
-
-
-def test_le_chemin_consigne_par_json_divergent_est_renomme() -> None:
-    """`json_divergent` consigne le chemin, en clé et dans `champs` ; un nom qui ne fait que
-    le contenir ne change pas."""
-    migration = charger_module(MIGRATION_JSON)
-    chemin = "transaction.total_signe_sans_frais"
-    details = {
-        "numero": "9001",
-        "champs": [chemin, "transaction.montant"],
-        "valeurs": {chemin: {"etic_docs": 800.0, "hubspot": 900.0}},
-        "autre": "total_signe_sans_frais_bis",
-    }
-
-    renommes = migration.renommer_cles(details, migration.ANCIEN, migration.NOUVEAU)
-
-    assert renommes == {
-        "numero": "9001",
-        "champs": ["transaction.montant_total_sans_frais", "transaction.montant"],
-        "valeurs": {"transaction.montant_total_sans_frais": {"etic_docs": 800.0, "hubspot": 900.0}},
-        "autre": "total_signe_sans_frais_bis",
-    }
+    assert v7["schema_version"] == 7
+    assert [phase.get("prix_jeh", "absent") for phase in v7["phases"]] == [400.0, None, "absent"]
+    relu = valider_payload(v7)
+    assert [phase.prix_phase for phase in relu.phases] == [800.0, None, 0.0]
+    assert relu.totaux.prix_total is None
+    assert migration.convertir_v7_v6(v7) == v6
+    # Un JSON sans phase (convention cadre) ne change que de version.
+    sans = {"schema_version": 6, "etude": etude}
+    assert migration.convertir_v6_v7(sans) == {**sans, "schema_version": 7}

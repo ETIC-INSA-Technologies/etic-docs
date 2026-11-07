@@ -35,7 +35,7 @@ from app.integrations.docs_slides import DocsSlidesClient
 from app.integrations.drive import DriveClient
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude, EtudeJson, TypeDocument
-from app.schemas.etude_json import EtudeJsonV6
+from app.schemas.etude_json import EtudeJsonV7
 from app.services import avenants, documents, etudes, etudes_json, synchronisation_action
 from app.services.etudes_json import Resynchronisation
 from app.services.generation import demandes
@@ -46,11 +46,11 @@ from app.services.generation.preparation import Apercu, apercu, sans_blanc, veri
 ControleFenetre = Callable[[Etude, TypeDocument], Awaitable[None]]
 #: Écriture de la fenêtre dans le JSON d'étude, journalisée ; synchrone, jouée hors de la
 #: boucle d'événements. Reçoit le type, dont l'audit garde le code.
-EcritureFenetre = Callable[[TypeDocument], tuple[EtudeJson, EtudeJsonV6]]
+EcritureFenetre = Callable[[TypeDocument], tuple[EtudeJson, EtudeJsonV7]]
 #: La même, asynchrone (la correction confronte le JSON écrit à la transaction) : reçoit aussi
 #: le client HubSpot de la resynchronisation, qui a gardé la transaction lue.
 EcritureFenetreAsynchrone = Callable[
-    [TypeDocument, HubSpotClient], Awaitable[tuple[EtudeJson, EtudeJsonV6]]
+    [TypeDocument, HubSpotClient], Awaitable[tuple[EtudeJson, EtudeJsonV7]]
 ]
 
 

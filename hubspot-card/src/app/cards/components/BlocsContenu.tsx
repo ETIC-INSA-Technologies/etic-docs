@@ -71,6 +71,11 @@ export function phasesDeLElement(
   return element.phases.length === 1 ? `Phase ${numeros}` : `Phases ${numeros}`;
 }
 
+/** Un montant, ou « prix non connu » : un prix du JEH vide ne vaut pas 0 (GEN-16). */
+function montantConnu(valeur: number | null): string {
+  return valeur === null ? 'prix non connu' : formaterMontant(valeur);
+}
+
 /** Marque d'une phase hors des phases facturées : offerte, ou en option. */
 function marqueDePhase(phase: PhaseApercu): string | null {
   if (phase.offerte) {
@@ -143,7 +148,7 @@ export function TotauxContenu({ contenu }: { contenu: ContenuEtude }) {
         {phases.length} {phases.length > 1 ? 'phases' : 'phase'}
       </Tag>
       <Tag inline>{totaux.nb_jeh_total} JEH</Tag>
-      <Tag inline>{formaterMontant(totaux.prix_total)}</Tag>
+      <Tag inline>{montantConnu(totaux.prix_total)}</Tag>
       {livrables.length === 0 ? <Tag inline>Sans livrable client</Tag> : null}
     </Flex>
   );
@@ -187,8 +192,8 @@ export function BlocsContenu({
                 ) : null}
               </Flex>
               <Text variant="microcopy">
-                {phase.nb_jeh} JEH × {formaterMontant(phase.prix_jeh)} ={' '}
-                {formaterMontant(phase.prix_phase)}
+                {phase.nb_jeh} JEH × {montantConnu(phase.prix_jeh)} ={' '}
+                {montantConnu(phase.prix_phase)}
               </Text>
               <LigneFacultative
                 libelle="Calendrier"

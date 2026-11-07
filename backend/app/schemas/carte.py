@@ -31,10 +31,10 @@ from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.corrections import CorrectionsContenuOut, CorrectionsIn
+from app.schemas.corrections import CorrectionAnalyseIn, CorrectionsContenuOut, CorrectionsIn
 from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
 from app.schemas.etude import IncoherencePrevue, TransactionHubSpotIn, VerificationMontantsOut
-from app.schemas.etude_json import EtudeJsonV6
+from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
 from app.schemas.incoherence import ActionMet10, ElementARattacherOut, LigneComparaison
@@ -44,6 +44,7 @@ from app.schemas.phasage import (
     DocumentAnalysableOut,
     LancementDocumentIn,
     RepartitionIn,
+    avertissement_phases_gratuites,
     champs_analyse,
 )
 from app.schemas.signature import SignatureDocumentOut
@@ -447,9 +448,9 @@ class RepartitionCarteIn(TransactionHubSpotIn, RepartitionIn):
     répartition des JEH de chaque phase entre ses intervenants — la forme de l'admin."""
 
 
-class CorrectionPhasageCarteIn(TransactionHubSpotIn, CorrectionsIn):
-    """Corps de « corriger » l'aperçu d'une analyse prête depuis la carte (PHA-06, GEN-17) : la
-    transaction, et les phases ou les livrables corrigés — la forme de l'admin."""
+class CorrectionPhasageCarteIn(TransactionHubSpotIn, CorrectionAnalyseIn):
+    """Corps de « corriger » l'aperçu d'une analyse depuis la carte (PHA-06, PHA-10) : la
+    transaction, et les listes ou la synthèse corrigées — la forme de l'admin."""
 
 
 class LancementDocumentCarteIn(TransactionHubSpotIn, LancementDocumentIn):
@@ -498,8 +499,8 @@ class PhaseCarteOut(BaseModel):
     titre: str
     description: str | None
     nb_jeh: int
-    prix_jeh: float
-    prix_phase: float
+    prix_jeh: float | None
+    prix_phase: float | None
     #: Semaines comptées depuis la signature ; les dates en sont calculées une fois la
     #: signature connue, et restent vides avant (MET-06).
     semaine_debut: int | None
@@ -559,7 +560,7 @@ class TotauxCarteOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    prix_total: float
+    prix_total: float | None
     nb_jeh_total: int
     jeh_par_intervenant: list[JehIntervenantCarteOut]
 
@@ -592,6 +593,8 @@ class ApercuCarteOut(ContenuCarteOut):
     #: Ce qui change dans le JSON et dans HubSpot si l'analyse est appliquée (PHA-09) — la forme
     #: de l'admin : les propriétés HubSpot mises à jour s'y marquent d'un « ! » jaune.
     changements: ChangementsOut | None = None
+    #: Phases à 0 non offertes, à marquer offertes si elles sont gratuites (GEN-16) — rédigé.
+    avertissement_phases_gratuites: str | None = None
 
 
 class ContenuEtudeCarteOut(BaseModel):
@@ -656,7 +659,7 @@ class EtatPhasageCarteOut(BaseModel):
     documents_analysables: list[DocumentAnalysableOut] = Field(default_factory=list)
 
 
-def contenu_carte_out(modele: EtudeJsonV6) -> ContenuCarteOut:
+def contenu_carte_out(modele: EtudeJsonV7) -> ContenuCarteOut:
     """Contenu servi à la carte : les blocs de provenance phasage d'un payload."""
     return ContenuCarteOut(
         synthese=SyntheseCarteOut.model_validate(modele.synthese),
@@ -670,7 +673,7 @@ def contenu_carte_out(modele: EtudeJsonV6) -> ContenuCarteOut:
 
 
 def apercu_carte_out(
-    modele: EtudeJsonV6,
+    modele: EtudeJsonV7,
     montants: MontantsHubSpotOut | None = None,
     changements: ChangementsOut | None = None,
 ) -> ApercuCarteOut:
@@ -678,7 +681,10 @@ def apercu_carte_out(
     application écrira dans HubSpot, et ce qui change (PHA-09)."""
     # Itérer un modèle rend ses champs tels quels, sans sérialisation.
     return ApercuCarteOut(
-        **dict(contenu_carte_out(modele)), montants_hubspot=montants, changements=changements
+        **dict(contenu_carte_out(modele)),
+        montants_hubspot=montants,
+        changements=changements,
+        avertissement_phases_gratuites=avertissement_phases_gratuites(modele),
     )
 
 

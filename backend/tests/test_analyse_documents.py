@@ -16,14 +16,16 @@ from typing import Any, get_args
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.core import constants, natures
 from app.core.constants import ORIGINE_DOCUMENT_GENERE
 from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
 from app.models import AnalysePhasage, Document, Etude, EtudeJson
-from app.schemas.etude_json.v6 import SourceAnalyse
+from app.schemas.etude_json.v7 import SourceAnalyse
 from app.schemas.extraction_phasage import ExtractionPhasage
+from app.schemas.generation import CorrectionGenerationIn
 from app.services import audit, nommage
 from tests import HOTE_HUBSPOT
 from tests.aides import erreur, evenements_audit
@@ -748,6 +750,45 @@ def test_pha10_trois_jeh_saisis_rendent_l_analyse_prete_sans_appel_au_fournisseu
     assert len(ia_factice.appels) == 1
 
 
+def test_pha10_la_synthese_se_complete_sans_appel_au_fournisseur(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db
+):
+    """PHA-10 : la ligne « Synthèse » ouvre sa correction comme les autres. Les limites saisies
+    comblent le manque, sans appel à l'IA ; les phases ne sont pas touchées, et le bloquant
+    reste. Un champ vidé efface ce qu'il portait."""
+    hubspot()
+    ia_factice.programmer(_sans_jeh_phase_2())
+    _deposer(client, entetes_manage, etude, nature="phasage")
+    synthese = _etat(client, entetes_manage, etude)["analyse"]["resultat"]["synthese"]
+
+    reponse = client.post(
+        f"{RACINE}/{etude.id}/corriger",
+        headers=entetes_manage,
+        json={"synthese": {**synthese, "limites": "Hors hébergement", "objectifs": ""}},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    analyse = reponse.json()
+    assert analyse["etat"] == "incomplete"
+    assert analyse["resultat"]["synthese"] == {
+        "description": synthese["description"],
+        "objectifs": None,
+        "limites": "Hors hébergement",
+    }
+    assert [m["element_libelle"] for m in analyse["manques"]] == ["Phase 2 — nombre de JEH"]
+    assert [phase["nb_jeh"] for phase in analyse["resultat"]["phases"]] == [8, None]
+    assert len(ia_factice.appels) == 1
+
+
+def test_pha10_la_fenetre_de_generation_ne_corrige_pas_la_synthese() -> None:
+    """La synthèse ne se corrige que dans l'aperçu d'une analyse : la fenêtre de génération la
+    refuse, comme tout champ qu'elle ne connaît pas."""
+    with pytest.raises(ValidationError):
+        CorrectionGenerationIn.model_validate(
+            {"etude_id": 1, "type_document_id": 1, "synthese": {"description": "X"}}
+        )
+
+
 def test_pha10_deux_intervenants_cites_a_zero_ne_font_pas_une_repartition(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db
 ):
@@ -805,57 +846,59 @@ def test_pha10_une_correction_peut_laisser_un_bloquant_sans_en_ajouter(
     assert "phase 1" in erreur(ajoutee)["details"]["errors"][0]["msg"]
 
 
-@pytest.mark.parametrize("offerte", [False, True])
-@pytest.mark.parametrize(
-    ("champ", "libelle"), [("nb_jeh", "nombre de JEH"), ("prix_jeh", "prix du JEH")]
-)
-def test_pha10_une_phase_a_zero_est_bloquante(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db, champ, libelle, offerte
+def test_pha10_une_phase_a_0_jeh_n_est_pas_bloquante_et_l_apercu_avertit(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db
 ):
-    """Une phase à 0 — 0 JEH, ou un prix du JEH nul —, même offerte, retient l'analyse
-    incomplète : une phase gratuite se marque offerte et garde ses JEH. Chiffrée, au prix par
-    défaut, elle lève le bloquant."""
+    """Une phase à 0 JEH n'est plus un bloquant (GEN-16) : l'analyse est prête, et l'aperçu
+    avertit qu'une phase gratuite se marque offerte. Marquée offerte, l'avertissement tombe."""
     hubspot()
     fiche = extraction_complete()
-    fiche["phases"][1][champ] = 0
-    fiche["phases"][1]["offerte"] = offerte
+    fiche["phases"][1]["nb_jeh"] = 0
     ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
     _deposer(client, entetes_manage, etude, nature="phasage")
     analyse = _etat(client, entetes_manage, etude)["analyse"]
-    chiffree = {"2": {"offerte": False, "nb_jeh": 12, "prix_jeh": None}}
 
-    reponse = client.post(
-        f"{RACINE}/{etude.id}/corriger",
-        headers=entetes_manage,
-        json={"phases": _phases_corrigees(analyse["resultat"]["phases"], **chiffree)},
+    assert analyse["manques"] == []
+    assert analyse["apercu"]["avertissement_phases_gratuites"] == (
+        "La phase 2 est à 0 € : si elle est gratuite, marquez-la offerte. Sinon, donnez ses JEH "
+        "et son prix."
     )
 
-    assert analyse["etat"] == "incomplete"
-    (bloquant,) = analyse["manques"]
-    assert (bloquant["bloquant"], bloquant["element_libelle"]) == (True, f"Phase 2 — {libelle}")
-    assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["etat"] == "prete"
+    phases = analyse["apercu"]["json_etude"]["phases"]
+    offerte = client.post(
+        f"{RACINE}/{etude.id}/corriger",
+        headers=entetes_manage,
+        json={"phases": _phases_corrigees(phases, **{"2": {"offerte": True}})},
+    )
+
+    assert offerte.status_code == 200, offerte.text
+    assert offerte.json()["apercu"]["avertissement_phases_gratuites"] is None
 
 
-@pytest.mark.parametrize("offerte", [False, True])
-def test_pha06_une_correction_qui_met_une_phase_a_0_jeh_est_refusee(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db, offerte
+def test_pha06_une_correction_qui_met_une_phase_a_0_jeh_est_admise(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db
 ):
-    """Passer une phase à 0 JEH est refusé en nommant la phase, offerte comprise : une phase
-    gratuite garde ses JEH."""
+    """Passer une phase à 0 JEH dans la correction de l'aperçu est admis, avec l'avertissement ;
+    vider le champ, non : le nombre n'est pas connu."""
     hubspot()
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     _deposer(client, entetes_manage, etude, nature="phasage")
     phases = _etat(client, entetes_manage, etude)["analyse"]["apercu"]["json_etude"]["phases"]
 
-    refusee = client.post(
+    vide = client.post(
         f"{RACINE}/{etude.id}/corriger",
         headers=entetes_manage,
-        json={"phases": _phases_corrigees(phases, **{"1": {"nb_jeh": 0, "offerte": offerte}})},
+        json={"phases": _phases_corrigees(phases, **{"1": {"nb_jeh": None}})},
+    )
+    a_zero = client.post(
+        f"{RACINE}/{etude.id}/corriger",
+        headers=entetes_manage,
+        json={"phases": _phases_corrigees(phases, **{"1": {"nb_jeh": 0}})},
     )
 
-    assert refusee.status_code == 422
-    assert "phase 1" in erreur(refusee)["details"]["errors"][0]["msg"].lower()
+    assert vide.status_code == 422
+    assert a_zero.status_code == 200, a_zero.text
+    assert "La phase 1 est à 0 €" in a_zero.json()["apercu"]["avertissement_phases_gratuites"]
 
 
 def test_pha10_une_analyse_dont_seuls_des_textes_manquent_s_applique(

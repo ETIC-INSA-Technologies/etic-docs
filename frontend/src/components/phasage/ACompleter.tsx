@@ -4,6 +4,7 @@ import type { CibleCorrection } from "../../lib/corrections";
 import { compteManques, separerManques } from "../../lib/phasage";
 import type { AnalysePhasage, ManquePhasage } from "../../types/api";
 import { FormulaireCorrection } from "./CorrectionApercu";
+import { CorrectionSynthese } from "./CorrectionSynthese";
 
 /**
  * PHA-10 — ce que l'analyse n'a pas pu établir, avant le résultat. Une ligne par manque,
@@ -12,9 +13,10 @@ import { FormulaireCorrection } from "./CorrectionApercu";
  * seulement, sans nouvel appel à l'IA ; une ligne comblée quitte la liste au prochain état
  * servi.
  *
- * La synthèse n'a pas d'éditeur : sa ligne se lit, et c'est le contexte qui la comble.
- * `corrigeable` : seule une analyse incomplète ou prête se corrige (une analyse en attente
- * d'un écart avec HubSpot montre sa liste sans l'ouvrir).
+ * La synthèse a son propre éditeur (`CorrectionSynthese`) : la fenêtre de génération ne la porte
+ * pas. Un manque `autre`, qu'aucun éditeur ne corrige, se lit sans bouton. `corrigeable` :
+ * seule une analyse incomplète ou prête se corrige (une analyse en attente d'un écart avec
+ * HubSpot montre sa liste sans l'ouvrir).
  */
 export function ACompleter({
   etudeId,
@@ -45,17 +47,27 @@ export function ACompleter({
         </div>
       </SectionCard>
 
-      {ouvert !== null && ouvert.cible.type !== "synthese" && (
-        <FormulaireCorrection
-          // Une autre ligne repart de zéro : l'éditeur ne garde que la saisie de la sienne.
-          key={ouvert.champ}
-          etudeId={etudeId}
-          analyse={analyse}
-          cible={{ type: ouvert.cible.type, rang: ouvert.cible.rang } satisfies CibleCorrection}
-          titre={ouvert.element_libelle}
-          onFermer={() => setOuvert(null)}
-        />
-      )}
+      {ouvert !== null &&
+        ouvert.cible.type !== "autre" &&
+        (ouvert.cible.type === "synthese" ? (
+          <CorrectionSynthese
+            key={ouvert.champ}
+            etudeId={etudeId}
+            analyse={analyse}
+            titre={ouvert.element_libelle}
+            onFermer={() => setOuvert(null)}
+          />
+        ) : (
+          <FormulaireCorrection
+            // Une autre ligne repart de zéro : l'éditeur ne garde que la saisie de la sienne.
+            key={ouvert.champ}
+            etudeId={etudeId}
+            analyse={analyse}
+            cible={{ type: ouvert.cible.type, rang: ouvert.cible.rang } satisfies CibleCorrection}
+            titre={ouvert.element_libelle}
+            onFermer={() => setOuvert(null)}
+          />
+        ))}
     </div>
   );
 }
@@ -80,7 +92,7 @@ function Lignes({
             <span className="font-medium">{manque.element_libelle}</span>
             <span className="text-muted-foreground"> · {manque.raison}</span>
           </span>
-          {corrigeable && manque.cible.type !== "synthese" && (
+          {corrigeable && manque.cible.type !== "autre" && (
             <Button
               size="sm"
               variant="outline"

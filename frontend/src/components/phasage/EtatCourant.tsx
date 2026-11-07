@@ -68,6 +68,7 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
             rien n'est écrit tant que vous ne confirmez pas.
           </Phrase>
           <AvisPrixJehDefaut analyse={analyse} />
+          <AvisPhasesGratuites analyse={analyse} />
         </div>
       );
 
@@ -113,11 +114,20 @@ function Phrase({ children, role }: { children: ReactNode; role?: "status" }) {
 /** PHA-04 — le prix du JEH par défaut appliqué aux phases que le phasage ne
  *  chiffre pas : un avertissement, pas un écart. Le message vient du serveur. */
 function AvisPrixJehDefaut({ analyse }: { analyse: AnalysePhasage }) {
-  const avis = analyse.prix_jeh_defaut;
-  if (!avis) return null;
+  return <Avis message={analyse.prix_jeh_defaut?.message} />;
+}
+
+/** GEN-16 — des phases à 0 non offertes : admises, elles s'imprimeront « OFFERT », mais un 0
+ *  saisi par erreur baisserait le montant écrit dans HubSpot. Le message vient du serveur. */
+function AvisPhasesGratuites({ analyse }: { analyse: AnalysePhasage }) {
+  return <Avis message={analyse.apercu?.avertissement_phases_gratuites} />;
+}
+
+function Avis({ message }: { message: string | null | undefined }) {
+  if (!message) return null;
   return (
     <Alert variant="warning" role="status">
-      <AlertDescription>{avis.message}</AlertDescription>
+      <AlertDescription>{message}</AlertDescription>
     </Alert>
   );
 }

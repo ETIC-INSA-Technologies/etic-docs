@@ -1,6 +1,10 @@
 import { EVENEMENT_NON_AUTHENTIFIE, ErreurApi } from "@etic-insa/auth";
 import { describe, expect, it, vi } from "vitest";
+import type { GenerationEcriture, LancementDocumentEcriture } from "../types/api";
 import { api } from "./client";
+import { agirSignature } from "./documents";
+import { exporterPdf, genererDocument } from "./generation";
+import { lancerDepuisDocument } from "./phasage";
 
 /**
  * Le client commun (`creerClientHttp`) a ses propres tests dans `@etic-insa/auth` :
@@ -52,6 +56,29 @@ describe("api", () => {
       expect(ecouteur).toHaveBeenCalledTimes(1);
     } finally {
       globalThis.removeEventListener(EVENEMENT_NON_AUTHENTIFIE, ecouteur);
+    }
+  });
+});
+
+describe("délai des routes longues", () => {
+  it("donne 90 s à la génération, à l'export, à l'envoi en signature et à l'analyse d'un document", async () => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+    try {
+      await genererDocument({} as GenerationEcriture);
+      await exporterPdf(7);
+      await agirSignature(7, "envoyer");
+      await lancerDepuisDocument("42", {} as LancementDocumentEcriture);
+      expect(post).toHaveBeenCalledTimes(4);
+      for (const appel of post.mock.calls) {
+        expect(appel[2]).toEqual({ delaiMax: 90_000 });
+      }
+
+      // Annuler un envoi ne parle qu'à LiveConsent : le délai commun.
+      post.mockClear();
+      await agirSignature(7, "annuler");
+      expect(post.mock.calls[0]?.[2]).toBeUndefined();
+    } finally {
+      post.mockRestore();
     }
   });
 });

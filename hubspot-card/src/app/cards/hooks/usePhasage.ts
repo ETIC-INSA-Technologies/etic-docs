@@ -32,7 +32,7 @@ import {
   refusPourIncoherence,
   repartirPhasage,
   reverifierPhasage,
-  type CorrectionsEnvoyees,
+  type CorrectionAnalyseEnvoyee,
 } from '../api/client.ts';
 import {
   ETATS_ANALYSE_OUVERTS,
@@ -110,10 +110,11 @@ export interface EtatPhasageCarte {
    */
   repartir: (repartition: JehIntervenant[][]) => void;
   /**
-   * PHA-06, GEN-17 : corriger l'aperçu d'une analyse prête avant sa confirmation — phases (et la
-   * répartition de leurs JEH), livrables. Rien n'est écrit au JSON d'étude.
+   * PHA-06, PHA-10 : corriger l'aperçu d'une analyse avant sa confirmation — phases (et la
+   * répartition de leurs JEH), livrables, éléments client, synthèse. Rien n'est écrit au JSON
+   * d'étude.
    */
-  corriger: (corrections: CorrectionsEnvoyees) => void;
+  corriger: (corrections: CorrectionAnalyseEnvoyee) => void;
   /** Confirmation de PHA-06 : écrire les blocs de phasage du JSON d'étude. */
   appliquer: () => void;
 }
@@ -323,7 +324,7 @@ export function usePhasage(
   );
 
   const corriger = useCallback(
-    (corrections: CorrectionsEnvoyees) => {
+    (corrections: CorrectionAnalyseEnvoyee) => {
       executer('correction', async () => {
         appliquerAnalyse(await corrigerPhasage(hubspotDealId, corrections));
         rafraichirContexte();

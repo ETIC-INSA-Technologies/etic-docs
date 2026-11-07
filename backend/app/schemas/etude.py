@@ -16,7 +16,7 @@ from app.core import libelles
 from app.core.libelles import libelle
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.corrections import CorrectionsContenuOut, CorrectionsIn
-from app.schemas.etude_json import EtudeJsonV6
+from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.incoherence import LigneComparaison, NatureIncoherence
 
 #: Types de contrat (§5.1.1) — miroir de `core.constants.TYPES_CONTRAT`.
@@ -157,7 +157,7 @@ class VerificationMontantsOut(BaseModel):
 class EtudeJsonOut(BaseModel):
     """JSON d'étude servi par l'API (ADM-05).
 
-    `payload` est typé `EtudeJsonV6` — pas `dict` — pour que le front reçoive la structure
+    `payload` est typé `EtudeJsonV7` — pas `dict` — pour que le front reçoive la structure
     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -165,7 +165,7 @@ class EtudeJsonOut(BaseModel):
 
     etude_id: int
     schema_version: int
-    payload: EtudeJsonV6
+    payload: EtudeJsonV7
     fraicheur: FraicheurOut
     #: Date de la dernière écriture, quelle qu'en soit la voie. C'est aussi le **jeton de
     #: version** que l'édition renvoie dans `updated_at_lu` : à recopier tel quel, sans
@@ -181,7 +181,7 @@ class EtudeJsonIn(BaseModel):
 
     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-    détails métier (MET-07). Le typer en `EtudeJsonV6` ferait rejeter la requête par
+    détails métier (MET-07). Le typer en `EtudeJsonV7` ferait rejeter la requête par
     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
     l'utilisateur du message explicite exigé par MET-07.
 
@@ -248,7 +248,7 @@ class SimulationEditionJsonOut(BaseModel):
 
     #: Le payload tel qu'il serait persisté : validé (MET-07) et recalculé (MET-06). L'admin
     #: y lit les champs calculés qu'il obtiendra, sans les recalculer côté navigateur.
-    payload: EtudeJsonV6
+    payload: EtudeJsonV7
     #: Les incohérences que l'enregistrement créerait. Vide : rien à annoncer, la confirmation
     #: reste une simple confirmation.
     incoherences_prevues: list[IncoherencePrevue] = Field(default_factory=list)

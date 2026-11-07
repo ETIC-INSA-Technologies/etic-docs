@@ -17,7 +17,7 @@ import { invaliderCles } from "../lib/queryClient";
 import type {
   AnalysePhasage,
   ContexteDepot,
-  CorrectionsEcriture,
+  CorrectionAnalyseEcriture,
   EtatPhasage,
   LancementDocumentEcriture,
   RepartitionEcriture,
@@ -140,9 +140,9 @@ export function useRepartirPhasage(etudeId: string) {
   );
 }
 
-/** PHA-06, GEN-17 — correction de l'aperçu d'une analyse prête, avant sa confirmation. */
+/** PHA-06, PHA-10 — correction de l'aperçu d'une analyse, avant sa confirmation. */
 export function useCorrigerPhasage(etudeId: string) {
-  return useActionPhasage<CorrectionsEcriture>(etudeId, (corps) =>
+  return useActionPhasage<CorrectionAnalyseEcriture>(etudeId, (corps) =>
     corrigerPhasage(etudeId, corps),
   );
 }

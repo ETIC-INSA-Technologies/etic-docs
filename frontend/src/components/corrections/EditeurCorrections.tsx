@@ -20,6 +20,7 @@ import {
   corrections,
   deplacer,
   erreursLivrable,
+  conseilPhase,
   erreursPhase,
   nouveauLivrable,
   nouvelElementClient,
@@ -517,7 +518,10 @@ function EditeurPhase({
         desactive={occupe}
         onChange={(statut) => onModifier({ statut })}
       />
-      <FormField libelle="JEH">
+      <FormField
+        libelle="JEH"
+        description={conseilPhase(phase) ?? undefined}
+      >
         <Input
           type="number"
           inputMode="numeric"

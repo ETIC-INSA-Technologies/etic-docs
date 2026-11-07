@@ -62,9 +62,11 @@ describe('prix du JEH (aperçu d’une analyse, PHA-04)', () => {
     );
   });
 
-  it('refuse un prix nul ou au-delà du maximum, pas un prix vide', () => {
-    expect(erreursPhase({ ...PHASE, prixJeh: 0 })).toHaveLength(1);
+  it('refuse un prix négatif ou au-delà du maximum, pas un prix nul ni vide', () => {
+    expect(erreursPhase({ ...PHASE, prixJeh: -1 })).toHaveLength(1);
     expect(erreursPhase({ ...PHASE, prixJeh: 5000.01 })).toHaveLength(1);
+    // 0 = offert (GEN-16) : admis, avec le conseil de marquer la phase offerte.
+    expect(erreursPhase({ ...PHASE, prixJeh: 0 })).toEqual([]);
     expect(erreursPhase({ ...PHASE, prixJeh: null })).toEqual([]);
     expect(erreursPhase({ ...PHASE, prixJeh: 450 })).toEqual([]);
   });

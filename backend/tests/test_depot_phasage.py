@@ -614,6 +614,7 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
         "totaux",
         "montants_hubspot",
         "changements",
+        "avertissement_phases_gratuites",
     }
     # Aucun montant ne change dans HubSpot : le prix, les JEH et les frais y sont déjà — le JSON
     # reflète les JEH de la transaction, et un texte qui les annoncerait mentirait. Seules les

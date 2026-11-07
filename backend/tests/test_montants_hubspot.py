@@ -45,7 +45,7 @@ def _payload(
     regles: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
-        "schema_version": 6,
+        "schema_version": 7,
         "etude": {
             "numero": "0421",
             "hubspot_deal_id": "DEAL-0421",
@@ -279,7 +279,7 @@ def _incoherence(nature: str, controles: dict[str, Any]) -> Incoherence:
 
 
 def _ligne(transaction, phases, regles) -> EtudeJson:
-    return EtudeJson(payload=_payload(transaction, phases, regles), schema_version=6)
+    return EtudeJson(payload=_payload(transaction, phases, regles), schema_version=7)
 
 
 REGLES_EN_POURCENTAGE = {

@@ -556,26 +556,33 @@ def test_gen17_une_phase_offerte_change_les_totaux(client, entetes_manage, etude
     assert payload["totaux"]["nb_jeh_total"] == 30
 
 
-@pytest.mark.parametrize("nb_jeh", [None, 0])
-def test_gen17_un_champ_de_jeh_vide_ou_a_zero_est_refuse(
-    client, entetes_manage, etude, type_pc, nb_jeh
+def test_gen17_un_champ_de_jeh_vide_est_refuse_et_0_jeh_admis(
+    client, entetes_manage, etude, type_pc
 ):
-    """GEN-17 : un nombre de JEH vidé, ou 0 JEH sur une phase qui n'est pas offerte, ferait une
-    phase à 0 € écrite dans HubSpot (MET-19) ; refusé sans rien écrire. Une phase gratuite se
-    marque offerte."""
+    """GEN-17 : un nombre de JEH vidé n'est pas connu, refusé sans rien écrire ; 0 JEH est une
+    phase gratuite, admise (GEN-16) — l'éditeur propose de la marquer offerte."""
     avant = _lire(client, entetes_manage, etude.id)["phases"]
 
-    reponse = _corriger(
+    vide = _corriger(
         client,
         entetes_manage,
         etude,
         type_pc,
-        phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=nb_jeh, intervenants=[])],
+        phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=None, intervenants=[])],
     )
-
-    assert reponse.status_code == 422, reponse.text
-    assert "phase 1" in reponse.text.lower()
+    assert vide.status_code == 422, vide.text
+    assert "phase 1" in vide.text.lower()
     assert _lire(client, entetes_manage, etude.id)["phases"] == avant
+
+    a_zero = _corriger(
+        client,
+        entetes_manage,
+        etude,
+        type_pc,
+        phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=0, intervenants=[])],
+    )
+    assert a_zero.status_code == 200, a_zero.text
+    assert _lire(client, entetes_manage, etude.id)["phases"][0]["nb_jeh"] == 0
 
 
 def test_pha05_un_seul_intervenant_recoit_tous_les_jeh_d_une_phase_sans_repartition(

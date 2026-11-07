@@ -12,6 +12,7 @@ import {
   StatusTag,
   Tag,
   Text,
+  TextArea,
 } from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -44,6 +45,14 @@ const MANQUE_FACULTATIF: ManquePhasage = {
   bloquant: false,
   element_libelle: 'Livrable 1 — format',
   cible: { type: 'livrable', rang: 0 },
+};
+
+const MANQUE_SYNTHESE: ManquePhasage = {
+  champ: 'synthese.objectifs',
+  raison: 'Le document ne dit pas les objectifs.',
+  bloquant: false,
+  element_libelle: 'Synthèse — objectifs de l’étude',
+  cible: { type: 'synthese', rang: null },
 };
 
 function phase(numero: number, nbJeh: number | null) {
@@ -209,6 +218,24 @@ describe('Onglet Analyse — À compléter (PHA-10)', () => {
     expect(appliquer.props.disabled).toBe(true);
   });
 
+  it('avertit d’une phase à 0 € sans griser « Appliquer » (GEN-16)', () => {
+    const message =
+      'La phase 2 est à 0 € : si elle est gratuite, marquez-la offerte. Sinon, donnez ses JEH et son prix.';
+    const rendu = rendre(
+      etat({
+        analyse: {
+          ...PRETE,
+          apercu: { ...APERCU, avertissement_phases_gratuites: message },
+        },
+      }),
+    );
+
+    const alerte = rendu.find(Alert, { title: 'Phase à 0 €' });
+    expect(alerte.text).toContain(message);
+    const appliquer = rendu.find(LoadingButton, avecTexte('Appliquer'));
+    expect(appliquer.props.disabled).toBe(false);
+  });
+
   it('laisse « Appliquer » ouvert quand seuls des facultatifs restent', () => {
     const rendu = rendre(etat({ analyse: PRETE }));
 
@@ -230,6 +257,40 @@ describe('Onglet Analyse — À compléter (PHA-10)', () => {
     expect(rendu.findAll(Button).map((bouton) => bouton.text)).not.toContain(
       'Ajouter une phase',
     );
+  });
+
+  it('ouvre la synthèse pré-remplie et l’envoie seule, un champ vide à null', () => {
+    const phasage = etat({
+      analyse: {
+        ...BASE,
+        resultat: {
+          ...BASE.resultat!,
+          synthese: {
+            description: 'Refonte du site',
+            objectifs: null,
+            limites: 'Hors hébergement',
+          },
+        },
+        manques: [MANQUE_SYNTHESE],
+      },
+    });
+    const rendu = rendre(phasage);
+
+    rendu.find(Button, avecTexte('Compléter')).trigger('onClick');
+    const champ = (libelle: string) =>
+      rendu.find(TextArea, (zone) => zone.props.label === libelle);
+    expect(champ('Description').props.value).toBe('Refonte du site');
+    champ('Objectifs').trigger('onInput', ' Doubler le trafic ' as never);
+    champ('Limites').trigger('onInput', '' as never);
+    rendu.find(LoadingButton, avecTexte('Enregistrer')).trigger('onClick');
+
+    expect(phasage.corriger).toHaveBeenCalledWith({
+      synthese: {
+        description: 'Refonte du site',
+        objectifs: 'Doubler le trafic',
+        limites: null,
+      },
+    });
   });
 });
 

@@ -1055,9 +1055,10 @@ export interface ManquePhasage {
 /**
  * Éditeur qu'une ligne « À compléter » ouvre (`CibleManqueOut`) : le type de liste et le rang de
  * l'élément dans cette liste, à partir de 0 ; `rang` nul pour la synthèse et une liste entière.
+ * `autre` : aucun éditeur, la ligne se lit sans bouton.
  */
 export interface CibleManque {
-  type: 'phase' | 'livrable' | 'element_client' | 'synthese';
+  type: 'phase' | 'livrable' | 'element_client' | 'synthese' | 'autre';
   rang: number | null;
 }
 
@@ -1264,8 +1265,9 @@ export interface PhaseApercu {
   titre: string;
   description: string | null;
   nb_jeh: number;
-  prix_jeh: number;
-  prix_phase: number;
+  /** Vide : pas connu (une ligne de transaction sans prix). */
+  prix_jeh: number | null;
+  prix_phase: number | null;
   /** Semaines de la phase, comptées depuis la signature (MET-06). */
   semaine_debut: number | null;
   semaine_fin: number | null;
@@ -1315,7 +1317,7 @@ export interface JehIntervenantApercu {
  * survit.
  */
 export interface TotauxApercu {
-  prix_total: number;
+  prix_total: number | null;
   nb_jeh_total: number;
   jeh_par_intervenant: JehIntervenantApercu[];
 }
@@ -1340,6 +1342,8 @@ export interface ApercuPhasage {
   montants_hubspot?: MontantsHubSpot | null;
   /** Ce qui change par rapport au JSON et à HubSpot (PHA-09) ; `null` ou absent : rien servi. */
   changements?: ChangementsApercu | null;
+  /** Phases à 0 non offertes, à marquer offertes si gratuites (GEN-16) ; déjà rédigé. */
+  avertissement_phases_gratuites?: string | null;
 }
 
 /** Montants que l'application d'un phasage écrira dans HubSpot (`MontantsHubSpotOut`). */

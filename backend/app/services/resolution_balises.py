@@ -155,6 +155,7 @@ from app.core.typographie import (
     INSECABLE,
     au_centime,
     entre_guillemets,
+    enumeration,
     montant_en_lettres,
     montant_francais,
     nombre_francais,
@@ -162,7 +163,7 @@ from app.core.typographie import (
 )
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
 from app.schemas.contexte import ContactHubSpot, ContexteEtude, ContexteIntervenant, Officier
-from app.schemas.etude_json import ElementClient, EtudeJsonV6, Livrable, Phase
+from app.schemas.etude_json import ElementClient, EtudeJsonV7, Livrable, Phase
 from app.services import roles_hubspot, type_client
 from app.services.acompte import MontantsAcompte, MontantsEtude, montants_etude
 from app.services.acompte import montants as montants_acompte
@@ -1131,22 +1132,17 @@ def _synthese(champ: str) -> Callable[[_Vue], Any]:
     return extraire
 
 
-def _non_nul(valeur: Any) -> Any:
-    """Un chiffre du phasage à `0` est **non renseigné**, pas une valeur à imprimer (GEN-04).
+def _total(champ: str) -> Callable[[_Vue], Any]:
+    """Un total du phasage, **non renseigné** sans phase réalisée (GEN-04) : le schéma y pose 0,
+    qu'un document ne doit pas imprimer comme un montant. Avec des phases réalisées, sa valeur,
+    0 compris — des phases toutes gratuites (GEN-16) —, vide si un prix n'est pas connu."""
 
-    Le schéma du JSON d'étude pose `0` par défaut sur les prix et les totaux : une étude sans
-    phase porte `prix_total = 0`, et une phase posée sans prix du JEH porte `prix_jeh = 0`. Les
-    deux sont indiscernables d'un zéro voulu, et « pour un montant de 0,00 € » dans une
-    convention est un défaut contractuel. Une phase **offerte** (GEN-16) n'arrive pas ici : son
-    prix s'imprime « OFFERT » (`_prix_phase`). Une phase facturée à `0`, elle, n'a pas de sens
-    et se refuse avec un message qui renvoie au phasage, où elle se corrige.
-    """
-    return None if valeur == 0 and not isinstance(valeur, bool) else valeur
+    def extraire(vue: _Vue) -> Any:
+        payload = vue.payload
+        realisees = payload is not None and payload.phases_realisees
+        return getattr(payload.totaux, champ) if realisees else None
 
-
-def _bloc_non_nul(nom_bloc: str, champ: str) -> Callable[[_Vue], Any]:
-    lire = _bloc(nom_bloc, champ)
-    return lambda vue: _non_nul(lire(vue))
+    return extraire
 
 
 def _absence_entreprise(vue: _Vue) -> _Absence | None:
@@ -1633,17 +1629,17 @@ CHAMPS: Final[dict[str, _Champ]] = {
         "Limites de l'étude", ORIGINE_DONNEE_PHASAGE, _bloc("synthese", "limites")
     ),
     "totaux.prix_total": _montant_champ(
-        "Prix total des phases", ORIGINE_DONNEE_PHASAGE, _bloc_non_nul("totaux", "prix_total")
+        "Prix total des phases", ORIGINE_DONNEE_PHASAGE, _total("prix_total")
     ),
     "totaux.nb_jeh_total": _Champ(
-        "Nombre total de JEH", ORIGINE_DONNEE_PHASAGE, _bloc_non_nul("totaux", "nb_jeh_total")
+        "Nombre total de JEH", ORIGINE_DONNEE_PHASAGE, _total("nb_jeh_total")
     ),
     # Les JEH des phases facturées, ni offertes ni optionnelles : ceux que le solde d'une CE ou
     # d'un BC rémunère (« correspondant à la réalisation de N JEH »).
     "totaux.nb_jeh_factures": _Champ(
         "Nombre de JEH facturés",
         ORIGINE_DONNEE_PHASAGE,
-        _bloc_non_nul("totaux", "nb_jeh_factures"),
+        _total("nb_jeh_factures"),
     ),
     **_CHAMPS_ACOMPTE,
     **_CHAMPS_ETUDE_CALCULES,
@@ -1803,7 +1799,7 @@ CHAMPS: Final[dict[str, _Champ]] = {
 
 
 def _ligne_phase(lue: _PhaseLue) -> str | None:
-    """Ligne d'une phase, ou `None` si son prix n'est pas renseigné (`_non_nul`).
+    """Ligne d'une phase, ou `None` si son prix n'est pas connu.
 
     Une ligne sans prix rendrait la liste incomplète sans que personne le voie : la liste
     entière devient manquante (`_rendre_liste`), et la génération dit où corriger. Une phase
@@ -1813,7 +1809,9 @@ def _ligne_phase(lue: _PhaseLue) -> str | None:
     prix = _rendre_montant(_prix_phase(phase))
     if prix is None:
         return None
-    return f"Phase {phase.numero} — {phase.titre} : {phase.nb_jeh}{INSECABLE}JEH, {prix}"
+    # « 0 JEH, OFFERT » serait un défaut : une phase à 0 JEH ne dit que son prix.
+    jeh = f"{phase.nb_jeh}{INSECABLE}JEH, " if phase.nb_jeh else ""
+    return f"Phase {phase.numero} — {phase.titre} : {jeh}{prix}"
 
 
 def _ligne_livrable(livrable: Any) -> str | None:
@@ -1852,19 +1850,15 @@ def _lecture(attribut: str) -> Callable[[Any], Any]:
     return lambda element: getattr(element, attribut)
 
 
-def _lecture_non_nulle(attribut: str) -> Callable[[Any], Any]:
-    """Lecture d'un montant d'élément, `0` valant non renseigné (`_non_nul`)."""
-    return lambda element: _non_nul(getattr(element, attribut))
-
-
-def _prix_phase(phase: Any) -> Any:
-    """Prix d'une phase tel que le budget l'imprime (GEN-16) : « OFFERT » pour une phase offerte,
-    quel que soit son `prix_phase` calculé ; sinon son prix, `0` valant non renseigné.
+def _prix_phase(phase: Phase) -> Any:
+    """Prix d'une phase tel que le budget l'imprime (GEN-16) : « OFFERT » pour une phase offerte
+    ou à 0 (`Phase.imprimee_offerte`), quel que soit son `prix_phase` calculé ; sinon son prix,
+    vide — non renseigné — si son prix du JEH n'est pas connu.
 
     Une phase optionnelle garde son prix : proposée à ce prix, elle sort seulement des totaux.
     Le prix du JEH d'une phase offerte reste le sien (`prix_jeh`) : seule la phase est offerte.
     """
-    return _PRIX_OFFERT if phase.offerte else _non_nul(phase.prix_phase)
+    return _PRIX_OFFERT if phase.imprimee_offerte else phase.prix_phase
 
 
 # --- Livrables (GEN-09, MET-20) ----------------------------------------------------------
@@ -1876,7 +1870,7 @@ def _prix_phase(phase: Any) -> Any:
 # son numéro L<n>, sa position dans la liste — qu'un livrable seul ne connaît pas.
 
 
-def livrables_numerotes(modele: EtudeJsonV6) -> list[ContexteLivrable]:
+def livrables_numerotes(modele: EtudeJsonV7) -> list[ContexteLivrable]:
     """Les livrables du JSON d'étude, chacun avec son numéro L<n> : sa position dans la liste,
     à partir de 1 (MET-20). La seule numérotation des livrables : la résolution, la fenêtre de
     génération et la désignation d'un livrable la partagent.
@@ -2172,9 +2166,9 @@ def _phases_lues(vue: _Vue) -> list[_PhaseLue] | None:
 def _phases_intervenant(vue: _Vue) -> Any:
     """Les phases où figure l'intervenant désigné, dans l'ordre du JSON, avec ses JEH sur chacune.
 
-    Sans les phases **optionnelles** : proposées au client sans être commandées, elles n'entrent
-    pas dans ses JEH (`totaux.jeh_par_intervenant`, GEN-16) — la liste et le total d'un RM disent
-    la même chose. Une phase offerte, réalisée, y figure.
+    Les seules phases **rétribuées** (`Phase.retribuee`) : une optionnelle, proposée sans être
+    commandée, et une offerte ou à 0, réalisée mais pas rétribuée, n'entrent pas dans ses JEH
+    (`totaux.jeh_par_intervenant`, GEN-16) — la liste et le total d'un RM disent la même chose.
     """
     if vue.intervenant is None:
         return _HORS_DOCUMENT_INTERVENANT
@@ -2189,7 +2183,7 @@ def _phases_intervenant(vue: _Vue) -> Any:
             for participation in lue.phase.intervenants
             if participation.hubspot_contact_id == contact
         )
-        if jeh and not lue.phase.optionnelle:
+        if jeh and lue.phase.retribuee:
             retenues.append(
                 dataclasses.replace(
                     lue, jeh_intervenant=jeh, taux_retribution=vue.intervenant.taux_retribution
@@ -2215,18 +2209,17 @@ def _duree(phase: Phase) -> str | None:
 
 def _estimation(phase: Phase) -> Any:
     """Estimation d'une phase sur sa diapositive (GEN-12, §15.26) : « N JEH » (« JEH »
-    invariable), « OFFERT » pour une phase offerte. Une phase payante à `0` JEH n'est pas
-    renseignée (`_non_nul`) : « 0 JEH » sur un document est un défaut."""
-    if phase.offerte:
+    invariable), « OFFERT » pour une phase offerte ou à 0 (`Phase.imprimee_offerte`) :
+    « 0 JEH » sur un document serait un défaut."""
+    if phase.imprimee_offerte:
         return _PRIX_OFFERT
-    nombre = _non_nul(phase.nb_jeh)
-    return None if nombre is None else f"{nombre}{INSECABLE}JEH"
+    return f"{phase.nb_jeh}{INSECABLE}JEH"
 
 
 def _du_budget(lecture: Callable[[Phase], Any]) -> Callable[[Phase], Any]:
-    """Une case du budget (§15.26) : **vide** pour une phase offerte, dont le montant porte
-    « OFFERT » (`_prix_phase`), sinon la valeur de la phase."""
-    return lambda phase: _VIDE_OFFERT if phase.offerte else lecture(phase)
+    """Une case du budget (§15.26) : **vide** pour une phase offerte ou gratuite, dont le montant
+    porte « OFFERT » (`_prix_phase`), sinon la valeur de la phase."""
+    return lambda phase: _VIDE_OFFERT if phase.imprimee_offerte else lecture(phase)
 
 
 #: Les livrables d'une phase qui n'en a pas : une liste **vide**, pas manquante (décision du
@@ -2256,19 +2249,12 @@ def _sans_livrable(lue: _PhaseLue) -> _Absence:
     )
 
 
-def _enumeration(termes: Sequence[str]) -> str:
-    """« A », « A et B », « A, B et C » : la liste d'une phrase française."""
-    if len(termes) < 2:
-        return "".join(termes)
-    return f"{', '.join(termes[:-1])} et {termes[-1]}"
-
-
 def _noms_des_livrables(lue: _PhaseLue) -> Any:
     """Les noms des livrables de la phase, entre guillemets, en une phrase : « "Rapport" et
     "Code source" ». La phrase de recette d'une diapositive de phase les cite (§15.28)."""
     if not lue.livrables:
         return _sans_livrable(lue)
-    return _enumeration(
+    return enumeration(
         [entre_guillemets(str(lu.numerote.livrable.nom).strip()) for lu in lue.livrables]
     )
 
@@ -2278,7 +2264,7 @@ def _reperes_des_livrables(lue: _PhaseLue) -> Any:
     (MET-20), entre guillemets : « "Livrable L2" et "Livrable L3" »."""
     if not lue.livrables:
         return _sans_livrable(lue)
-    return _enumeration(
+    return enumeration(
         [entre_guillemets(f"Livrable L{lu.numerote.numero}") for lu in lue.livrables]
     )
 
@@ -2307,7 +2293,7 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
         "prix_jeh": _montant_champ(
             f"{intitule} — prix du JEH",
             ORIGINE_DONNEE_PHASAGE,
-            _de_la_phase(_lecture_non_nulle("prix_jeh")),
+            _de_la_phase(_lecture("prix_jeh")),
         ),
         "prix_phase": _montant_champ(
             f"{intitule} — prix", ORIGINE_DONNEE_PHASAGE, _de_la_phase(_prix_phase)
@@ -2318,12 +2304,12 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
         "estimation": champ("estimation (« 3 JEH », « OFFERT »)", _estimation),
         "nb_jeh_budget": champ(
             "nombre de JEH au budget (vide si offerte)",
-            _du_budget(_lecture_non_nulle("nb_jeh")),
+            _du_budget(_lecture("nb_jeh")),
         ),
         "prix_jeh_budget": _montant_champ(
             f"{intitule} — prix du JEH au budget (vide si offerte)",
             ORIGINE_DONNEE_PHASAGE,
-            _de_la_phase(_du_budget(_lecture_non_nulle("prix_jeh"))),
+            _de_la_phase(_du_budget(_lecture("prix_jeh"))),
         ),
         # Semaines comptées depuis la signature : l'échéancier d'une proposition commerciale,
         # quand la signature — donc les dates — n'est pas encore connue.
@@ -2356,11 +2342,12 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
 
 def _retribution_decimale(lue: _PhaseLue) -> Decimal | _Absence | None:
     """Rétribution brute de l'intervenant sur la phase : taux × prix du JEH × ses JEH (GEN-08),
-    au centime. Le prix du JEH d'une phase offerte reste le sien : réalisée, elle est rétribuée.
-    Sans taux, `None` (le message de la fenêtre « Rétribution ») ; sans prix du JEH, le phasage."""
+    au centime. Une phase offerte n'est pas rétribuée : elle n'est pas parmi les phases de
+    l'intervenant (`_phases_intervenant`). Sans taux, `None` (le message de la fenêtre
+    « Rétribution ») ; sans prix du JEH connu, le phasage."""
     if lue.taux_retribution is None:
         return None
-    prix = _non_nul(lue.phase.prix_jeh)
+    prix = lue.phase.prix_jeh
     if prix is None:
         return _Absence(
             ORIGINE_DONNEE_PHASAGE,

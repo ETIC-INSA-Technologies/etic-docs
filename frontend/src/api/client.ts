@@ -29,3 +29,15 @@ export const api = creerClientHttp({
   credentials: "include",
   surNonAuthentifie: signalerNonAuthentifie,
 });
+
+/**
+ * Options des routes qui resynchronisent l'étude puis écrivent dans Google ou HubSpot : la
+ * génération et les saisies de sa fenêtre, l'export PDF, l'envoi en signature, qui exporte le
+ * PDF, l'analyse d'un document de l'étude, qui l'exporte aussi, le dépôt d'un PDF, versé au
+ * Drive, et l'application d'une analyse, qui écrit lignes et montants dans HubSpot. Les 30 s du
+ * client les couperaient alors que le serveur les mène à bien — NFR-10 accorde 60 s à une
+ * génération, un export Drive seul peut en prendre 40 — : l'admin dirait l'échec d'une action
+ * faite (et un lien de dépôt, consommé, serait perdu). 90 s, comme la carte
+ * (`TIMEOUT_GENERATION_MS`).
+ */
+export const DELAI_LONG = { delaiMax: 90_000 } as const;

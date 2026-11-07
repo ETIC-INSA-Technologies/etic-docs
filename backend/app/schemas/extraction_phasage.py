@@ -52,7 +52,7 @@ from app.schemas.etude_json import DateISO
 
 # Longueur maximale d'un texte libre extrait : celle du JSON d'étude, qui devra l'accepter à
 # l'application (PHA-06). Plus permissif ici ne ferait que déplacer le refus.
-from app.schemas.etude_json.v6 import (
+from app.schemas.etude_json.v7 import (
     LONGUEUR_MAX_COURTE,
     LONGUEUR_MAX_TEXTE,
     TypeClient,
@@ -169,7 +169,8 @@ class Manque(_Bloc):
 
 #: Éditeur qu'une ligne « À compléter » ouvre pour corriger un manque (PHA-10), selon la liste
 #: que son chemin désigne (`core/libelles.segments`).
-CibleManque = Literal["phase", "livrable", "element_client", "synthese"]
+#: `autre` : un chemin qu'aucun éditeur ne corrige — sa ligne se lit, sans bouton.
+CibleManque = Literal["phase", "livrable", "element_client", "synthese", "autre"]
 
 
 class ResultatExtraction(_Bloc):

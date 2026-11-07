@@ -410,6 +410,16 @@ function prixSaisi(valeur: string | null): number | null {
   return analyserNombre(valeur) ?? Number.NaN;
 }
 
+/** Conseil d'une phase facturée à 0 — 0 JEH ou un prix du JEH nul (GEN-16) : admise — elle
+ *  s'imprime « OFFERT » —, mais peut-être une erreur. Le pendant, à la saisie, de
+ *  `Phase.gratuite` côté serveur. */
+export const CONSEIL_PHASE_A_ZERO = "Phase à 0 € : si elle est gratuite, passez-la en « Offerte ».";
+
+export function conseilPhase(phase: PhaseSaisie): string | null {
+  const aZero = entierSaisi(phase.nbJeh) === 0 || prixSaisi(phase.prixJeh) === 0;
+  return aZero && phase.statut === "facturee" ? CONSEIL_PHASE_A_ZERO : null;
+}
+
 /** Ce qui empêche d'envoyer une phase — les règles du schéma, dites avant le serveur. */
 export function erreursPhase(phase: PhaseSaisie): string[] {
   const erreurs: string[] = [];
@@ -417,9 +427,10 @@ export function erreursPhase(phase: PhaseSaisie): string[] {
   const jeh = entierSaisi(phase.nbJeh);
   if (jeh === null || Number.isNaN(jeh)) erreurs.push("Le nombre de JEH est un entier.");
   const prix = prixSaisi(phase.prixJeh);
-  if (prix !== null && !prixJehValide(prix)) {
+  // 0 est admis : une phase gratuite (GEN-16), que `conseilPhase` propose de marquer offerte.
+  if (prix !== null && prix !== 0 && !prixJehValide(prix)) {
     erreurs.push(
-      `Le prix du JEH va de plus de 0 à ${PRIX_JEH_MAXIMUM} € ; vide, c'est le prix par défaut.`,
+      `Le prix du JEH va de 0 à ${PRIX_JEH_MAXIMUM} € ; vide, c'est le prix par défaut.`,
     );
   }
   const debut = entierSaisi(phase.semaineDebut);

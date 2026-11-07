@@ -1,7 +1,12 @@
-"""JSON d'étude — schéma normatif, **version 6** (MET-06, MET-07, MET-11, cahier §5.4).
+"""JSON d'étude — schéma normatif, **version 7** (MET-06, MET-07, MET-11, cahier §5.4).
 
 Ce module est le schéma **normatif** du JSON d'étude. L'exemple JSON du cahier §5.4.1 est
 explicitement *illustratif, non normatif* : en cas d'écart, c'est ce fichier qui fait foi.
+
+La version 7 rend le **prix du JEH** d'une phase facultatif : vide, il n'est pas connu — une
+ligne de transaction sans prix, une édition —, et 0 veut dire 0 (GEN-16). La version 6 posait
+0 par défaut, si bien qu'un prix inconnu et un prix nul se confondaient. La migration 0051
+convertit les payloads de la version 6 : leurs prix à 0, ambigus, deviennent vides.
 
 La version 6 renomme `transaction.total_signe_sans_frais` en `montant_total_sans_frais`, le nom
 de la propriété sur le portail d'ETIC. La migration 0043 convertit les payloads de la version 5.
@@ -47,7 +52,7 @@ Deux règles structurent l'ensemble :
   `nb_jeh_total` et `jeh_par_intervenant` sont recalculés à **chaque** validation, donc à
   chaque écriture. Toute valeur fournie par le client est ignorée et remplacée. Le recalcul
   vit dans un `model_validator(mode="after")` : aucun chemin de construction du modèle ne peut
-  le contourner, pas même `EtudeJsonV6(...)` appelé directement dans un test.
+  le contourner, pas même `EtudeJsonV7(...)` appelé directement dans un test.
 - **MET-11 — pas de personne anonyme.** `hubspot_contact_id` est obligatoire et non vide
   sur chaque intervenant et chaque client ; c'est lui qui rend possibles les requêtes
   ultérieures vers le CRM, et c'est la seule donnée personnelle conservée (NFR-05).
@@ -77,7 +82,7 @@ from app.core.constants import PRIX_JEH_MAXIMUM
 
 #: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
 #: la reprend, le paquet ne connaissant qu'une version relisible.
-SCHEMA_VERSION: Final[int] = 6
+SCHEMA_VERSION: Final[int] = 7
 
 #: Arrondi monétaire des champs calculés. Les montants sont des `float` — suffisant pour des
 #: devis en euros à deux décimales, et directement représentable en JSON (JSONB n'a pas de
@@ -296,13 +301,15 @@ class Phase(_Bloc):
 
     #: Journées Étude Homme (glossaire §16), comptées en unités entières.
     nb_jeh: int = Field(ge=0)
-    #: Prix unitaire du JEH.
-    prix_jeh: Montant = 0.0
+    #: Prix unitaire du JEH ; `None` : pas connu (une ligne de transaction sans prix), jamais
+    #: confondu avec un prix nul.
+    prix_jeh: Montant | None = None
 
-    #: CALCULÉ = `nb_jeh × prix_jeh` (MET-06). Toute valeur fournie est ignorée. Présent
+    #: CALCULÉ = `nb_jeh × prix_jeh` (MET-06) ; 0 pour une phase à 0 JEH, quel que soit son
+    #: prix ; `None` si le prix n'est pas connu. Toute valeur fournie est ignorée. Présent
     #: dans le schéma parce qu'il est persisté et relu — l'admin l'affiche en lecture seule
     #: (ADM-05) plutôt que de le recalculer côté navigateur.
-    prix_phase: MontantCalcule = 0.0
+    prix_phase: MontantCalcule | None = None
 
     #: Planification en semaines comptées depuis la signature (MET-06, amendé le 2026-10-05) :
     #: ce qu'un phasage écrit, la signature étant inconnue quand il est analysé. Ajout
@@ -345,6 +352,30 @@ class Phase(_Bloc):
         """Phase facturée ordinaire : ni offerte ni optionnelle (GEN-16). C'est sur elles seules
         que portent le prix total et la cohérence avec la transaction (PHA-04)."""
         return not (self.offerte or self.optionnelle)
+
+    @property
+    def a_zero(self) -> bool:
+        """Phase **à 0** : 0 JEH, ou un prix du JEH nul (GEN-16). « 0 = offert » : les documents
+        l'impriment comme une offerte, et elle n'est pas rétribuée."""
+        return self.prix_phase == 0
+
+    @property
+    def imprimee_offerte(self) -> bool:
+        """Les documents l'impriment « OFFERT » : marquée offerte, ou à 0 (GEN-16)."""
+        return self.offerte or self.a_zero
+
+    @property
+    def gratuite(self) -> bool:
+        """Phase **facturée** à 0 (GEN-16) : son enregistrement s'accompagne d'un avertissement qui
+        propose de la marquer offerte (`schemas/phasage.py::avertissement_phases_gratuites`).
+        Une optionnelle à 0 n'en reçoit pas : elle ne peut pas être aussi offerte."""
+        return self.a_zero and self.facturee
+
+    @property
+    def retribuee(self) -> bool:
+        """Ses JEH sont rétribués (GEN-08, GEN-16) : facturée, et pas à 0 — une phase offerte, ou
+        imprimée comme telle, ne l'est pas. Ce sont eux que comptent les JEH par intervenant."""
+        return self.facturee and not self.a_zero
 
     @model_validator(mode="after")
     def _coherence(self) -> Phase:
@@ -484,16 +515,17 @@ class Totaux(_Bloc):
     """Totaux **calculés** de l'étude (MET-06). Aucune valeur fournie n'est conservée."""
 
     #: CALCULÉ = somme des `prix_phase` des phases **facturées** (ni offertes ni optionnelles,
-    #: GEN-16).
-    prix_total: MontantCalcule = 0.0
+    #: GEN-16) ; `None` si l'une n'a pas de prix connu.
+    prix_total: MontantCalcule | None = 0.0
     #: CALCULÉ = somme des `nb_jeh` des phases réalisées : facturées et offertes, pas les
     #: optionnelles (GEN-16).
     nb_jeh_total: EntierCalcule = 0
     #: CALCULÉ = somme des `nb_jeh` des seules phases **facturées** : ce que la transaction
     #: vend, donc ce que la cohérence lui compare (PHA-04, GEN-16).
     nb_jeh_factures: EntierCalcule = 0
-    #: CALCULÉ = pour chaque intervenant cité par une phase réalisée (facturée ou offerte), la
-    #: somme de ses JEH sur ces phases ; absent si elle est nulle. Ordre de première apparition
+    #: CALCULÉ = pour chaque intervenant cité par une phase **rétribuée** (`Phase.retribuee`),
+    #: la somme de ses JEH sur ces phases — ceux que la rétribution paie : une phase offerte, ou
+    #: à 0, ne l'est pas (GEN-16) ; absent si elle est nulle. Ordre de première apparition
     #: dans les phases : le JSON persisté ne doit pas changer d'une écriture à l'autre sans que
     #: rien n'ait changé.
     jeh_par_intervenant: JehParIntervenant = Field(default_factory=list)
@@ -657,10 +689,11 @@ def _verifier_prix_jeh_au_centime(prix: float) -> float:
     return prix
 
 
-#: Prix du JEH saisi, en euros (`prix_jeh_admis`) : celui d'une phase corrigée dans l'aperçu
-#: d'une analyse, et le prix par défaut des Paramètres (ADM-04, PHA-04).
+#: Prix du JEH saisi, en euros, au centime : celui d'une phase corrigée dans l'aperçu d'une
+#: analyse (PHA-04). 0 est admis — une phase gratuite, imprimée « OFFERT » (GEN-16) — ; le prix
+#: par défaut des Paramètres, lui, reste strictement positif (`prix_jeh_admis`, ADM-04).
 PrixJeh = Annotated[
-    float, Field(gt=0, le=PRIX_JEH_MAXIMUM), AfterValidator(_verifier_prix_jeh_au_centime)
+    float, Field(ge=0, le=PRIX_JEH_MAXIMUM), AfterValidator(_verifier_prix_jeh_au_centime)
 ]
 
 
@@ -728,10 +761,10 @@ class SyncMeta(_Bloc):
 # --- Document complet ------------------------------------------------------------------
 
 
-class EtudeJsonV6(_Bloc):
-    """JSON d'étude, version 6 — source de vérité de suivi de l'étude (cahier §5.4)."""
+class EtudeJsonV7(_Bloc):
+    """JSON d'étude, version 7 — source de vérité de suivi de l'étude (cahier §5.4)."""
 
-    schema_version: Literal[6] = SCHEMA_VERSION
+    schema_version: Literal[7] = SCHEMA_VERSION
 
     etude: EtudeRef
     synthese: Synthese = Field(default_factory=Synthese)
@@ -759,8 +792,15 @@ class EtudeJsonV6(_Bloc):
     #: omet la clé plutôt que d'écrire `null`.
     sync: SyncMeta | None = None
 
+    @property
+    def phases_realisees(self) -> bool:
+        """Vrai si une phase au moins est réalisée — facturée ou offerte, pas optionnelle : les
+        totaux disent alors un vrai montant, 0 compris (GEN-16). Sinon, rien n'est vendu, et un
+        total à 0 n'est pas renseigné."""
+        return any(not phase.optionnelle for phase in self.phases)
+
     @model_validator(mode="after")
-    def _appliquer_champs_calcules(self) -> EtudeJsonV6:
+    def _appliquer_champs_calcules(self) -> EtudeJsonV7:
         """Invariants des listes, puis MET-06 : recalcul systématique, quel que soit le chemin
         de construction."""
         _refuser_doublons(
@@ -785,18 +825,34 @@ def _refuser_doublons(valeurs: list[Any], message: str) -> None:
         raise ValueError(message)
 
 
-def appliquer_calculs(modele: EtudeJsonV6) -> None:
+def _prix_phase(nb_jeh: int, prix_jeh: float | None) -> float | None:
+    """`nb_jeh × prix_jeh` (MET-06) : 0 à 0 JEH, quel que soit le prix ; vide si le prix n'est
+    pas connu."""
+    if nb_jeh == 0:
+        return 0.0
+    if prix_jeh is None:
+        return None
+    return arrondir_montant(nb_jeh * prix_jeh)
+
+
+def appliquer_calculs(modele: EtudeJsonV7) -> None:
     """Recalcule sur place tous les champs calculés (MET-06).
 
     `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` des phases facturées ·
     `nb_jeh_total = Σ nb_jeh` des phases réalisées · `nb_jeh_factures = Σ nb_jeh` des phases
-    facturées · `jeh_par_intervenant = Σ des JEH de chacun sur les phases réalisées` · dates
-    d'une phase planifiée en semaines, depuis `dates.signature` (`dates_des_semaines`).
+    facturées · `jeh_par_intervenant = Σ des JEH de chacun sur les phases rétribuées`
+    (`Phase.retribuee`) · dates d'une phase planifiée en semaines, depuis `dates.signature`
+    (`dates_des_semaines`).
+
+    Prix inconnu (`prix_jeh` vide) : `prix_phase` vide, sauf à 0 JEH, où la phase vaut 0 quel
+    que soit son prix ; `prix_total` vide dès qu'une phase facturée n'a pas de prix.
 
     Offertes et optionnelles (GEN-16, §15.17) : une phase **optionnelle** n'entre dans aucun
     total — elle n'est que proposée ; une phase **offerte** est réalisée, donc comptée dans les
-    JEH et les JEH par intervenant (la rétribution en dépend), mais facturée 0 € : son prix
-    n'entre pas dans `prix_total`. Le `prix_phase` de l'une et de l'autre reste calculé.
+    JEH réalisés, mais facturée 0 € : son prix n'entre pas dans `prix_total`, et ses JEH ne
+    sont pas rétribués — ils n'entrent pas dans les JEH par intervenant. Une phase facturée à 0
+    (0 = offert) ne l'est pas non plus. Le `prix_phase` de
+    l'une et de l'autre reste calculé.
 
     Les JEH par intervenant se déduisent des **intervenants des phases**, jamais du bloc
     Personnes : une personne associée à la transaction sans phase n'a pas de JEH, et l'y
@@ -808,7 +864,7 @@ def appliquer_calculs(modele: EtudeJsonV6) -> None:
     (défaut Pydantic v2), donc écrire dans un `model_validator(mode="after")` ne relance pas
     la validation et ne peut pas boucler.
     """
-    prix_total = 0.0
+    prix_total: float | None = 0.0
     nb_jeh_total = 0
     nb_jeh_factures = 0
     #: `dict` et non `Counter` : l'ordre d'insertion est celui de la première apparition, et
@@ -822,20 +878,24 @@ def appliquer_calculs(modele: EtudeJsonV6) -> None:
                 phase.semaine_debut,  # type: ignore[arg-type]
                 phase.semaine_fin,  # type: ignore[arg-type]
             )
-        phase.prix_phase = arrondir_montant(phase.nb_jeh * phase.prix_jeh)
+        phase.prix_phase = _prix_phase(phase.nb_jeh, phase.prix_jeh)
         if phase.optionnelle:
             continue
         nb_jeh_total += phase.nb_jeh
-        if phase.facturee:
-            prix_total += phase.prix_phase
-            nb_jeh_factures += phase.nb_jeh
+        if not phase.facturee:
+            continue
+        if prix_total is not None:
+            prix_total = None if phase.prix_phase is None else prix_total + phase.prix_phase
+        nb_jeh_factures += phase.nb_jeh
+        if not phase.retribuee:
+            continue
         for intervenant in phase.intervenants:
             identifiant = intervenant.hubspot_contact_id
             jeh_par_intervenant[identifiant] = (
                 jeh_par_intervenant.get(identifiant, 0) + intervenant.nb_jeh
             )
 
-    modele.totaux.prix_total = arrondir_montant(prix_total)
+    modele.totaux.prix_total = None if prix_total is None else arrondir_montant(prix_total)
     modele.totaux.nb_jeh_total = nb_jeh_total
     modele.totaux.nb_jeh_factures = nb_jeh_factures
     modele.totaux.jeh_par_intervenant = [

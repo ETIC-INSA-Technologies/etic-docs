@@ -57,7 +57,7 @@ def _phase(numero: int, nb_jeh: int, **valeurs: Any) -> dict[str, Any]:
 
 def _payload(**blocs: Any) -> dict[str, Any]:
     return {
-        "schema_version": 6,
+        "schema_version": 7,
         "etude": {"numero": "0421", "hubspot_deal_id": DEAL, "type_contrat": "CE", "titre": "Site"},
         **blocs,
     }

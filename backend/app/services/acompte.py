@@ -37,7 +37,7 @@ from typing import Final
 
 from app.core.constants import TAUX_TVA_POURCENT
 from app.core.typographie import au_centime
-from app.schemas.etude_json import EtudeJsonV6, arrondir_montant
+from app.schemas.etude_json import EtudeJsonV7, arrondir_montant
 
 #: Coefficient hors taxe → toutes taxes comprises.
 _COEFFICIENT_TTC: Final[float] = 1 + TAUX_TVA_POURCENT / 100
@@ -59,7 +59,7 @@ class MontantsAcompte:
     solde_ttc: float
 
 
-def prix_sans_frais(modele: EtudeJsonV6) -> float | None:
+def prix_sans_frais(modele: EtudeJsonV7) -> float | None:
     """Prix de l'étude sans les frais : le prix des phases facturées, à défaut — avant le
     phasage — le total signé de la transaction (§15.39).
 
@@ -77,15 +77,17 @@ def prix_sans_frais(modele: EtudeJsonV6) -> float | None:
     return modele.transaction.montant_total_sans_frais
 
 
-def total_ht(modele: EtudeJsonV6) -> float | None:
+def total_ht(modele: EtudeJsonV7) -> float | None:
     """Montant total hors taxe de l'étude, frais compris, ou `None` s'il n'est pas connu.
 
-    Base : `prix_sans_frais`. Un prix nul la rend inconnue — un acompte sur 0 € imprimerait un
-    document faux —, quand un frais nul compte pour zéro."""
+    Base : `prix_sans_frais`. Sans phase réalisée, une base nulle la rend inconnue — un acompte
+    sur 0 € imprimerait un document faux —, quand un frais nul compte pour zéro. Le prix de
+    phases réalisées toutes gratuites, lui, est un vrai 0 (GEN-16) ; un prix de phase inconnu la
+    rend inconnue."""
     transaction = modele.transaction
     prix = prix_sans_frais(modele)
     frais = (transaction.montant_frais_gestion, transaction.montant_eco_participation)
-    if not prix or any(montant is None for montant in frais):
+    if prix is None or (not prix and not modele.phases_realisees) or any(m is None for m in frais):
         return None
     return arrondir_montant(prix + sum(montant or 0.0 for montant in frais))
 
@@ -105,7 +107,7 @@ def _total_ttc(total: float) -> float:
     return _au_centime(total * _COEFFICIENT_TTC)
 
 
-def montants_etude(modele: EtudeJsonV6) -> MontantsEtude | None:
+def montants_etude(modele: EtudeJsonV7) -> MontantsEtude | None:
     """HT, TVA et TTC de l'étude sur la base de l'acompte (`total_ht`), `None` si elle n'est
     pas connue. Ne dépend d'aucun choix d'acompte : un document sans acompte les imprime."""
     total = total_ht(modele)
@@ -130,7 +132,7 @@ def calculer(total: float, *, actif: bool, pourcentage: float) -> MontantsAcompt
     )
 
 
-def montants(modele: EtudeJsonV6, *, actif: bool, pourcentage: float) -> MontantsAcompte | None:
+def montants(modele: EtudeJsonV7, *, actif: bool, pourcentage: float) -> MontantsAcompte | None:
     """Les montants d'un choix d'acompte sur cette étude, `None` si sa base n'est pas connue."""
     total = total_ht(modele)
     return None if total is None else calculer(total, actif=actif, pourcentage=pourcentage)

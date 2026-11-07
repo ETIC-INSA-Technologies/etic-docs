@@ -84,7 +84,7 @@ from app.schemas.etude import EtudeJsonOut, FraicheurOut, VerificationMontantsOu
 from app.schemas.etude_json import (
     MESSAGE_JSON_INVALIDE,
     SCHEMA_VERSION_COURANTE,
-    EtudeJsonV6,
+    EtudeJsonV7,
     ReglesFrais,
     erreur_schema,
     payload_normalise,
@@ -148,7 +148,7 @@ def obtenir(db: Session, etude_id: int) -> EtudeJson:
     return ligne
 
 
-def modele_valide(ligne: EtudeJson) -> EtudeJsonV6:
+def modele_valide(ligne: EtudeJson) -> EtudeJsonV7:
     """Relit le payload persisté avec le schéma de **sa** version (MET-07).
 
     Un payload en base non conforme produit `json_schema_invalid` (422) plutôt qu'une
@@ -203,7 +203,7 @@ def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> Fraic
     )
 
 
-def sortie(ligne: EtudeJson, modele: EtudeJsonV6 | None = None) -> EtudeJsonOut:
+def sortie(ligne: EtudeJson, modele: EtudeJsonV7 | None = None) -> EtudeJsonOut:
     """JSON d'étude tel que le servent l'admin, la carte et le contexte : payload typé et
     fraîcheur (MET-07, MET-08).
 
@@ -264,7 +264,7 @@ class _Ecriture:
     """
 
     charge: dict[str, Any]
-    modele: EtudeJsonV6
+    modele: EtudeJsonV7
 
 
 def _preparer(
@@ -371,7 +371,7 @@ def documents_de_livrable(db: Session, etude_id: int) -> list[coherence_json.Doc
     ]
 
 
-def _attribuer_identifiants(modele: EtudeJsonV6, *, connus: set[str]) -> None:
+def _attribuer_identifiants(modele: EtudeJsonV7, *, connus: set[str]) -> None:
     """Attribue un identifiant à chaque livrable qui n'en a pas, et refuse un identifiant que le
     JSON ne portait pas (MET-20).
 
@@ -479,7 +479,7 @@ def _persister(
     ligne: EtudeJson | None,
     payload: dict[str, Any],
     synchronisation: bool,
-) -> tuple[EtudeJson, EtudeJsonV6, bool]:
+) -> tuple[EtudeJson, EtudeJsonV7, bool]:
     """Valide, recalcule et écrit en une fois — pour les appelants qui n'ont rien à intercaler.
 
     `ligne` est la ligne actuelle de l'étude, `None` si elle n'a pas encore de JSON : l'appelant
@@ -493,7 +493,7 @@ def _persister(
     return ligne, ecriture.modele, creation
 
 
-def _empreinte(modele: EtudeJsonV6) -> dict[str, Any]:
+def _empreinte(modele: EtudeJsonV7) -> dict[str, Any]:
     """Compteurs décrivant le contenu écrit, pour l'audit.
 
     Empreinte plutôt que contenu : le JSON d'étude porte des identifiants de contacts
@@ -521,7 +521,7 @@ class Simulation:
     calculés compris (MET-06), et les incohérences que la modification créerait.
     """
 
-    modele: EtudeJsonV6
+    modele: EtudeJsonV7
     constats: list[incoherences.Constat] = field(default_factory=list)
     #: `["hubspot"]` quand la transaction n'a pas pu être relue : seuls les contrôles internes
     #: du rattachement (GEN-16) ont été joués, et une liste vide ne veut pas dire « aucune ».
@@ -765,7 +765,7 @@ async def editer(
     updated_at_lu: datetime | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV6]:
+) -> tuple[EtudeJson, EtudeJsonV7]:
     """Valide, recalcule, persiste et journalise une édition **confirmée** (ADM-05, MET-17).
 
     Séquence (`ARCHITECTURE.md` §2.1) : la permission est contrôlée par la garde du routeur et
@@ -808,7 +808,7 @@ def _ecrire_edition(
     updated_at_lu: datetime | None,
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV6]:
+) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écriture d'une édition confirmée : payload, incohérences créées ou levées, audit.
 
     Synchrone — `editer` la passe par `run_in_threadpool`. Les incohérences rejoignent la
@@ -899,7 +899,7 @@ class Resynchronisation:
     """
 
     ligne: EtudeJson
-    modele: EtudeJsonV6
+    modele: EtudeJsonV7
     #: Incohérences ouvertes que l'action a tolérées (MET-10,
     #: `synchronisation_action.resynchroniser_avant`) ; vide hors de ce contrôle.
     incoherences_tolerees: tuple[Incoherence, ...] = ()
@@ -1066,7 +1066,7 @@ def _ecrire_resynchronisation(
     natures_levees: tuple[str, ...],
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV6]:
+) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écriture d'une resynchronisation vérifiée sans écart : incohérences levées, identité,
     JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`.
 
@@ -1232,7 +1232,7 @@ def appliquer_phasage(
     principal: Principal,
     request: Any = None,
     details: Mapping[str, Any] | None = None,
-) -> tuple[EtudeJson, EtudeJsonV6]:
+) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écrit les blocs de provenance phasage d'une analyse confirmée (PHA-06) et journalise.
 
     `projection` : celle que `projeter_phasage` a préparée, avec le même bloc `phasage` —
@@ -1286,8 +1286,8 @@ def payload_avec_correction(
     l'identifiant que l'éditeur a renvoyé, un livrable ajouté en reçoit un à l'écriture
     (`_preparer`, MET-20). Une étude à un seul intervenant le voit recevoir tous les JEH d'une
     phase renvoyée sans répartition (PHA-05) : l'éditeur ne la saisit qu'à plusieurs. Une phase
-    renvoyée sans nombre de JEH — le champ vidé —, ou à 0 JEH, est refusée en `422`
-    (`phasage_resultat.refuser_phases_non_chiffrees`) : une phase gratuite se marque offerte.
+    renvoyée sans nombre de JEH — le champ vidé — est refusée en `422`
+    (`phasage_resultat.refuser_phases_non_chiffrees`) ; une phase à 0 JEH est admise (GEN-16).
     """
     charge = dict(ligne.payload) if ligne is not None else {}
     personnes = charge.get("personnes") or {}
@@ -1350,7 +1350,7 @@ class Correction:
     l'écriture a **créées** — annoncées, jamais bloquantes (MET-17)."""
 
     ligne: EtudeJson
-    modele: EtudeJsonV6
+    modele: EtudeJsonV7
     constats_crees: list[incoherences.Constat]
 
 
@@ -1573,7 +1573,7 @@ def appliquer_retribution(
     inhabituels: Sequence[str] = (),
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV6]:
+) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écrit les taux de rétribution confirmés (GEN-08) et journalise (NFR-04).
 
     Troisième et dernière voie d'écriture du JSON hors de l'admin (MET-17), avec la
@@ -1631,7 +1631,7 @@ def appliquer_acompte(
     type_code: str,
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV6]:
+) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écrit le choix de la fenêtre d'acompte dans le bloc `acompte` et journalise (NFR-04).
 
     Écriture chirurgicale, comme les taux de rétribution : le bloc `acompte` est remplacé, rien
@@ -1670,8 +1670,8 @@ def appliquer_acompte(
 
 
 def appliquer_regles_frais(
-    db: Session, *, ligne: EtudeJson, modele: EtudeJsonV6, regles: ReglesFrais
-) -> EtudeJsonV6 | None:
+    db: Session, *, ligne: EtudeJson, modele: EtudeJsonV7, regles: ReglesFrais
+) -> EtudeJsonV7 | None:
     """Écrit les règles des frais dans le bloc `regles_frais` ; rend le modèle qui les porte, ou
     `None` si elles ne changent pas.
 
@@ -1705,7 +1705,7 @@ def appliquer_type_client(
     type_code: str,
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV6]:
+) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écrit le type de client choisi dans la fenêtre de génération et journalise (NFR-04).
 
     Écriture chirurgicale, comme l'acompte : le champ `type_client` est remplacé, rien d'autre.
@@ -1750,7 +1750,7 @@ def appliquer_synthese_cc(
     type_code: str,
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV6]:
+) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écrit la description et les objectifs d'une convention cadre dans le bloc `synthese` et
     journalise (NFR-04).
 

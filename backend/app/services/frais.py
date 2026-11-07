@@ -29,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core.errors import champ_refuse
 from app.integrations.hubspot import HubSpotClient
-from app.schemas.etude_json import EtudeJsonV6, RegleFrais, ReglesFrais
+from app.schemas.etude_json import EtudeJsonV7, RegleFrais, ReglesFrais
 from app.schemas.frais import (
     FraisOut,
     LigneFraisOut,
@@ -47,7 +47,7 @@ from app.services.acompte import prix_sans_frais
 
 
 def regles_saisies(
-    modele: EtudeJsonV6, saisies: Mapping[str, SaisieFraisIn]
+    modele: EtudeJsonV7, saisies: Mapping[str, SaisieFraisIn]
 ) -> tuple[dict[str, RegleFrais], dict[str, float]]:
     """Règles des frais saisis, et montants en euros de ceux saisis en montant — ou `422`.
 
@@ -83,7 +83,7 @@ def regles_saisies(
 
 async def lire(
     db: Session, *, etude_id: int, principal: Principal, request: Any = None
-) -> EtudeJsonV6:
+) -> EtudeJsonV7:
     """Frais de l'étude après resynchronisation (MET-10) : ceux de la transaction HubSpot."""
     resynchronisation = await synchronisation_action.resynchroniser_avant(
         db,
@@ -102,7 +102,7 @@ async def fixer(
     saisies: Mapping[str, SaisieFraisIn],
     principal: Principal,
     request: Any = None,
-) -> EtudeJsonV6:
+) -> EtudeJsonV7:
     """Enregistre la saisie comme règle des frais, écrit dans HubSpot les montants qu'elle
     donne et les lignes de frais (`montants_hubspot.ecrire`, §15.41), resynchronise et
     journalise (NFR-04).
@@ -158,7 +158,7 @@ async def fixer(
     return avec_regles or modele
 
 
-def frais_out(db: Session, modele: EtudeJsonV6) -> FraisOut:
+def frais_out(db: Session, modele: EtudeJsonV7) -> FraisOut:
     """Frais servis à la carte : ceux de la transaction, leur règle effective et sa provenance,
     la base du calcul et sa provenance, le montant de la transaction.
 

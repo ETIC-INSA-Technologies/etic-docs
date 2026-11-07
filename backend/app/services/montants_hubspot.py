@@ -72,7 +72,7 @@ from app.core.typographie import montant_francais
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.integrations.hubspot import HubSpotClient
 from app.models import EtudeJson, Incoherence
-from app.schemas.etude_json import EtudeJsonV6, RegleFrais
+from app.schemas.etude_json import EtudeJsonV7, RegleFrais
 from app.services import audit, coherence_json, etudes, etudes_json, lignes_hubspot, parametres
 from app.services.acompte import prix_sans_frais
 
@@ -124,7 +124,7 @@ class RegleEffective:
 
 
 def regles_effectives(
-    modele: EtudeJsonV6, defauts: Mapping[str, float]
+    modele: EtudeJsonV7, defauts: Mapping[str, float]
 ) -> dict[str, RegleEffective]:
     """Règle effective de chaque frais, par clé, et sa provenance (§15.39).
 
@@ -151,7 +151,7 @@ def regles_effectives(
 
 
 def regles_etude(
-    db: Session, modele: EtudeJsonV6, *, lus: parametres.Lus = None
+    db: Session, modele: EtudeJsonV7, *, lus: parametres.Lus = None
 ) -> dict[str, RegleFrais]:
     """Règles effectives des frais, avec les défauts des Paramètres relus en base (ou `lus`)."""
     effectives = regles_effectives(modele, pourcentages_defauts(db, lus=lus))
@@ -185,7 +185,7 @@ class MontantsCibles:
 
 
 def montants_cibles(
-    modele: EtudeJsonV6,
+    modele: EtudeJsonV7,
     regles: Mapping[str, RegleFrais],
     *,
     fixes: Mapping[str, float] | None = None,
@@ -245,7 +245,7 @@ class Cible:
 
 
 def cible(
-    modele: EtudeJsonV6,
+    modele: EtudeJsonV7,
     regles: Mapping[str, RegleFrais],
     *,
     fixes: Mapping[str, float] | None = None,
@@ -257,14 +257,14 @@ def cible(
     return _cible(modele, montants_cibles(modele, regles, fixes=fixes), dates)
 
 
-def _cible(modele: EtudeJsonV6, montants: MontantsCibles, dates: Mapping[str, str] | None) -> Cible:
+def _cible(modele: EtudeJsonV7, montants: MontantsCibles, dates: Mapping[str, str] | None) -> Cible:
     return Cible(
         proprietes={**proprietes_cibles(montants), **(dates or {})},
         lignes=lignes_hubspot.cibles(modele, montants.frais),
     )
 
 
-def _plan(cible_: Cible, modele: EtudeJsonV6) -> lignes_hubspot.PlanLignes:
+def _plan(cible_: Cible, modele: EtudeJsonV7) -> lignes_hubspot.PlanLignes:
     """Ce que l'écriture fera des lignes, d'après leur reflet dans le JSON (dernière
     synchronisation)."""
     return lignes_hubspot.planifier(cible_.lignes, [ligne.model_dump() for ligne in modele.lignes])
@@ -291,7 +291,7 @@ def transaction_projetee(proprietes: Mapping[str, Any], cibles: MontantsCibles) 
     return {**proprietes, **{nom: _texte(v) for nom, v in proprietes_cibles(cibles).items()}}
 
 
-def reflet_transaction(modele: EtudeJsonV6) -> dict[str, float | str | None]:
+def reflet_transaction(modele: EtudeJsonV7) -> dict[str, float | str | None]:
     """Propriétés de la transaction connues du JSON : ses blocs `transaction` et `dates`, reflet
     de HubSpot à la dernière synchronisation — montants, nombre de JEH et dates. Un JSON écrit
     avant que le bloc ne porte les JEH les a vides : ils sont alors annoncés, au pire à tort,
@@ -409,7 +409,7 @@ class Annonce:
 
 
 def annoncer(
-    modele: EtudeJsonV6,
+    modele: EtudeJsonV7,
     regles: Mapping[str, RegleFrais],
     *,
     dates: Mapping[str, str] | None = None,
@@ -530,7 +530,7 @@ async def ecrire(
     client: HubSpotClient,
     *,
     etude_id: int,
-    modele: EtudeJsonV6,
+    modele: EtudeJsonV7,
     action: str,
     details: Mapping[str, Any],
     principal: Principal,

@@ -55,6 +55,7 @@ import type {
 /** Aperçu complet : c'est le payload que l'application écrirait. */
 const APERCU = {
   changements: null,
+  avertissement_phases_gratuites: null as string | null,
   json_etude: {
     ...JSON_ETUDE.payload,
     synthese: { description: "Refonte du site vitrine", objectifs: "Doubler le trafic", limites: null },
@@ -641,6 +642,84 @@ describe("phasage d'une étude", () => {
       [1, 4],
       [2, 3],
     ]);
+  });
+
+  it("ouvre la correction de la synthèse, pré-remplie, et l'envoie seule", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "incomplete",
+          etat_libelle: "Informations manquantes",
+          resultat: RESULTAT_INCOMPLET,
+          manques: [MANQUE_JEH_PHASE_2, MANQUE_OBJECTIFS],
+        }),
+      }),
+    ]);
+    rendre();
+
+    // Les facultatifs sont repliés : on les déplie d'abord.
+    fireEvent.click(await screen.findByRole("button", { name: /Facultatifs/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Compléter Synthèse — objectifs" }));
+
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Description").value).toBe(
+      "Refonte du site vitrine",
+    );
+    fireEvent.change(screen.getByLabelText("Objectifs"), { target: { value: " Doubler le trafic " } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/corriger");
+    // La synthèse seule, remplacée en entier : un champ vide part à null.
+    expect(actions[0]?.corps).toEqual({
+      synthese: {
+        description: "Refonte du site vitrine",
+        objectifs: "Doubler le trafic",
+        limites: null,
+      },
+    });
+  });
+
+  it("propose de passer en « Offerte » une phase mise à 0 JEH, sans la refuser", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "incomplete",
+          etat_libelle: "Informations manquantes",
+          resultat: RESULTAT_INCOMPLET,
+          manques: [MANQUE_JEH_PHASE_2],
+        }),
+      }),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Compléter Phase 2 — nombre de JEH" }));
+    await screen.findByText("Phase 2", { selector: "p" });
+    fireEvent.change(screen.getByLabelText("JEH"), { target: { value: "0" } });
+
+    expect(screen.getByText("Phase à 0 € : si elle est gratuite, passez-la en « Offerte ».")).toBeTruthy();
+    const enregistrer = screen.getByRole<HTMLButtonElement>("button", { name: "Enregistrer" });
+    expect(enregistrer.disabled).toBe(false);
+  });
+
+  it("avertit d'une phase à 0 € dans une analyse prête, qui reste applicable", async () => {
+    const message =
+      "La phase 2 est à 0 € : si elle est gratuite, marquez-la offerte. Sinon, donnez ses JEH et son prix.";
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          apercu: { ...APERCU, avertissement_phases_gratuites: message },
+        }),
+      }),
+    ]);
+    rendre();
+
+    expect(await screen.findByText(message)).toBeTruthy();
+    const bouton = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Confirmer et appliquer au JSON d'étude",
+    });
+    expect(inactif(bouton)).toBe(false);
   });
 
   it("montre une analyse prête avec ses facultatifs repliés, et reste applicable", async () => {
@@ -1408,10 +1487,12 @@ describe("phasage d'une étude", () => {
     expect(prix[1]?.placeholder).toContain("Par défaut");
 
     const envoi = screen.getByRole("button", { name: "Enregistrer la correction" });
+    // 0 = offert (GEN-16) : admis, avec le conseil de marquer la phase offerte.
     fireEvent.change(prix[0]!, { target: { value: "0" } });
-    expect(screen.getByText(/de plus de 0 à 5000 €/)).toBeTruthy();
-    expect(envoi.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("Phase à 0 € : si elle est gratuite, passez-la en « Offerte ».")).toBeTruthy();
+    expect(envoi.hasAttribute("disabled")).toBe(false);
     fireEvent.change(prix[0]!, { target: { value: "5000.01" } });
+    expect(screen.getByText(/de 0 à 5000 €/)).toBeTruthy();
     expect(envoi.hasAttribute("disabled")).toBe(true);
     // Une saisie illisible n'est pas prise pour un champ vide (le prix par défaut).
     fireEvent.change(prix[0]!, { target: { value: "450 €x" } });

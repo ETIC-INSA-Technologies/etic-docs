@@ -387,6 +387,18 @@ export function resteARepartir(
   return resteDePhase(phase.nbJeh, reparti);
 }
 
+/**
+ * Conseil d'une phase à 0 JEH non offerte (GEN-16) : admise — elle s'imprime « OFFERT » —, mais
+ * peut-être une erreur. Le pendant, à la saisie, de `Phase.gratuite` côté serveur.
+ */
+export const CONSEIL_PHASE_A_ZERO =
+  'Phase à 0 € : si elle est gratuite, passez-la en « Offerte ».';
+
+export function conseilPhase(phase: PhaseSaisie): string | null {
+  const aZero = phase.nbJeh === 0 || phase.prixJeh === 0;
+  return aZero && phase.statut === 'facturee' ? CONSEIL_PHASE_A_ZERO : null;
+}
+
 /** Ce qui empêche d'envoyer une phase : les règles du schéma, dites avant le serveur. */
 export function erreursPhase(phase: PhaseSaisie): string[] {
   const erreurs: string[] = [];
@@ -398,10 +410,11 @@ export function erreursPhase(phase: PhaseSaisie): string[] {
   }
   if (
     phase.prixJeh !== null &&
-    (phase.prixJeh <= 0 || phase.prixJeh > PRIX_JEH_MAXIMUM)
+    // 0 est admis : une phase gratuite (GEN-16), que `conseilPhase` propose de marquer offerte.
+    (phase.prixJeh < 0 || phase.prixJeh > PRIX_JEH_MAXIMUM)
   ) {
     erreurs.push(
-      `Le prix du JEH va de plus de 0 à ${PRIX_JEH_MAXIMUM} € ; vide, c’est le prix par défaut.`,
+      `Le prix du JEH va de 0 à ${PRIX_JEH_MAXIMUM} € ; vide, c’est le prix par défaut.`,
     );
   }
   const debut = phase.semaineDebut;

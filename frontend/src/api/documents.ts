@@ -11,7 +11,7 @@ import type {
   StatutDocument,
 } from "../types/api";
 import { chaineRequete } from "@etic-insa/auth";
-import { api } from "./client";
+import { api, DELAI_LONG } from "./client";
 
 /**
  * Filtres COMBINABLES de l'explorateur (ADM-01, `ParamsDocuments`), DÉRIVÉS du contrat.
@@ -67,7 +67,12 @@ const CHEMINS_SIGNATURE: Record<ActionSignature, string> = {
  * `details.raison` et un message rédigé pour l'utilisateur.
  */
 export function agirSignature(id: number, action: ActionSignature) {
-  return api.post<Document>(`/api/v1/documents/${id}/${CHEMINS_SIGNATURE[action]}`);
+  // L'envoi exporte le PDF : le délai long. Annuler et relancer ne parlent qu'à LiveConsent.
+  return api.post<Document>(
+    `/api/v1/documents/${id}/${CHEMINS_SIGNATURE[action]}`,
+    undefined,
+    action === "envoyer" ? DELAI_LONG : undefined,
+  );
 }
 
 /**

@@ -21,6 +21,9 @@ qu'un PVFR désigne.
 
 **Éléments à fournir par le client** (2026-10-20) : la liste entière, dans son nouvel ordre,
 chacun avec les phases où il est nécessaire. Ni identifiant : aucun document ne les désigne.
+
+**Synthèse** : l'aperçu d'une analyse seul la corrige (`CorrectionAnalyseIn`, PHA-10) ; la
+fenêtre de génération ne la porte pas.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude_json import IntervenantPhase
-from app.schemas.etude_json.v6 import (
+from app.schemas.etude_json.v7 import (
     # Bornes et invariants du JSON d'étude : refusés ici, au bord, plutôt qu'à l'écriture, pour
     # que l'analyse de phasage — dont le schéma d'extraction a les mêmes bornes — refuse la même
     # saisie de la même façon.
@@ -39,6 +42,7 @@ from app.schemas.etude_json.v6 import (
     LONGUEUR_MAX_TEXTE,
     MOTIF_ID_LIVRABLE,
     PrixJeh,
+    Synthese,
     verifier_phase,
 )
 
@@ -180,8 +184,8 @@ class PhaseCorrigeeIn(BaseModel):
     optionnelle: bool = False
     #: Nombre de JEH de la phase. `null` sur l'aperçu d'une analyse incomplète seulement : une
     #: phase que le document ne chiffre pas, et que la correction ne chiffre pas encore, y reste
-    #: à compléter (PHA-10). La fenêtre de génération le refuse. Aucune phase n'est à 0 JEH
-    #: (`phasage_resultat._chiffrage`) : une phase gratuite se marque offerte.
+    #: à compléter (PHA-10). La fenêtre de génération le refuse. 0 JEH est admis : une phase
+    #: gratuite, que l'éditeur propose de marquer offerte (GEN-16).
     nb_jeh: int | None = Field(ge=0)
     #: Prix du JEH de la phase, en euros, au centime — sur l'aperçu d'une analyse seulement
     #: (PHA-04). `null` : le prix par défaut des paramètres ; omis : le prix en place. La
@@ -246,3 +250,17 @@ class CorrectionsIn(BaseModel):
     phases: list[PhaseCorrigeeIn] | None = None
     livrables: list[LivrableCorrigeIn] | None = None
     elements_client: list[ElementClientCorrigeIn] | None = None
+
+
+class SyntheseCorrigeeIn(Synthese):
+    """La synthèse corrigée dans l'aperçu d'une analyse (PHA-10) — le bloc `synthese` du JSON
+    d'étude —, remplacée en entier : un champ vide ou omis l'efface, et reste un manque
+    facultatif."""
+
+
+class CorrectionAnalyseIn(CorrectionsIn):
+    """Ce que l'éditeur de l'aperçu d'une analyse renvoie : les listes de la fenêtre de
+    génération, et la synthèse, que seule l'analyse corrige (PHA-10) — omise, elle n'est pas
+    touchée."""
+
+    synthese: SyntheseCorrigeeIn | None = None

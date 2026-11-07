@@ -105,8 +105,8 @@ from app.integrations.ia.base import (
     ResultatAnalyse,
 )
 from app.models import AnalysePhasage, Document, Etude, EtudeJson, TypeDocument
-from app.schemas.corrections import CorrectionsIn, PhaseCorrigeeIn
-from app.schemas.etude_json import EtudeJsonV6, IntervenantPhase, RegleFrais
+from app.schemas.corrections import CorrectionAnalyseIn, PhaseCorrigeeIn
+from app.schemas.etude_json import EtudeJsonV7, IntervenantPhase, RegleFrais
 from app.schemas.extraction_phasage import ExtractionPhasage, FicheEtude
 from app.services import (
     audit,
@@ -340,7 +340,7 @@ class Apercu:
     changements qu'il annonce reprennent sans relire (`changements`)."""
 
     #: Le JSON d'étude tel qu'il serait persisté.
-    modele: EtudeJsonV6
+    modele: EtudeJsonV7
     extraction: ExtractionPhasage
     #: La ligne du JSON en vigueur, lue par la projection.
     actuelle: EtudeJson | None
@@ -395,7 +395,7 @@ class Changements:
     message_montants: str | None
 
 
-def _json_en_vigueur(ligne: EtudeJson | None) -> EtudeJsonV6 | None:
+def _json_en_vigueur(ligne: EtudeJson | None) -> EtudeJsonV7 | None:
     """Le JSON d'étude en vigueur, validé — ou `None` s'il n'y en a pas ou s'il est illisible."""
     if ligne is None:
         return None
@@ -1988,7 +1988,7 @@ async def corriger(
     db: Session,
     *,
     etude_id: int,
-    corrections: CorrectionsIn,
+    corrections: CorrectionAnalyseIn,
     principal: Principal,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
@@ -2035,6 +2035,7 @@ async def corriger(
         if corrections.elements_client is None
         else [element.model_dump() for element in corrections.elements_client]
     )
+    synthese = None if corrections.synthese is None else corrections.synthese.model_dump()
     ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
     if ligne.etat not in ETATS_CORRIGEABLES:
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
@@ -2048,6 +2049,7 @@ async def corriger(
         phases=phases,
         livrables=livrables,
         elements_client=elements_client,
+        synthese=synthese,
         phases_modulables=modulables,
     )
 
@@ -2090,6 +2092,7 @@ async def corriger(
                 ("phases", phases),
                 ("livrables", livrables),
                 ("elements_client", elements_client),
+                ("synthese", synthese),
             )
             if valeur is not None
         ],

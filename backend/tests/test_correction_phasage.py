@@ -147,9 +147,10 @@ def test_pha04_le_prix_du_jeh_se_corrige_dans_l_apercu(
     assert corps["prix_jeh_defaut"]["phases"] == [1]
 
 
-@pytest.mark.parametrize("prix", [0, -1, 450.001, 5000.01])
+@pytest.mark.parametrize("prix", [-1, 450.001, 5000.01])
 def test_pha04_un_prix_du_jeh_corrige_hors_bornes_est_refuse(client, entetes_manage, prete, prix):
-    """Un prix nul, négatif, au-delà du maximum ou au millième est refusé au bord (422)."""
+    """Un prix négatif, au-delà du maximum ou au millième est refusé au bord (422). Un prix
+    nul, lui, est admis : 0 = offert (GEN-16)."""
     cadrage, integration = _apercu(client, entetes_manage, prete)["phases"]
 
     reponse = _corriger(

@@ -90,15 +90,17 @@ INDEX_SQL_BRUT: dict[str, tuple[str, ...]] = {
 # À reporter à chaque nouvelle version du JSON d'étude (MET-07, `DATABASE.md` §8) : révision
 # qui précède sa migration, version qu'elle convertit, payloads semés dans cette version.
 
-#: Révision qui précède la migration de la version courante du JSON d'étude (`0043`).
-REVISION_AVANT_JSON = "0042"
+#: Révision d'où part le cycle : avant la migration de la version courante du JSON d'étude
+#: (`0051`) et avant celle des titres de balises (`0050`), éprouvées ensemble.
+REVISION_AVANT_JSON = "0049"
 #: Version que cette migration convertit.
-VERSION_JSON_PRECEDENTE = 5
+VERSION_JSON_PRECEDENTE = 6
 _SYNC = {"synchronise_le": "2026-10-30T08:00:00+00:00"}
 
 #: Études semées en `REVISION_AVANT_JSON` : `(numero, type_contrat, titre, cadre, payload)`.
-#: Les formes que la production peut porter : une étude au montant total sans frais renseigné,
-#: une convention cadre sans titre ni synchronisation, un bon de commande au montant vide.
+#: Les formes que la production peut porter : une étude dont une phase a un prix, une autre un
+#: prix à 0 (le défaut de la version 6, ou une ligne sans prix) et une dernière aucun prix
+#: écrit ; une convention cadre sans phase ni synchronisation.
 ETUDES_SEMEES: tuple[tuple[str, str, str | None, str | None, dict[str, object]], ...] = (
     (
         "9001",
@@ -113,13 +115,12 @@ ETUDES_SEMEES: tuple[tuple[str, str, str | None, str | None, dict[str, object]],
                 "type_contrat": "CE",
                 "titre": "Refonte",
             },
-            "transaction": {
-                "montant": 1000.0,
-                "total_signe_sans_frais": 800.0,
-                "montant_frais_gestion": 180.0,
-                "montant_eco_participation": 20.0,
-            },
-            "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 2, "prix_jeh": 400.0}],
+            "transaction": {"montant": 1000.0, "montant_total_sans_frais": 800.0},
+            "phases": [
+                {"numero": 1, "titre": "Cadrage", "nb_jeh": 2, "prix_jeh": 400.0},
+                {"numero": 2, "titre": "Suivi", "nb_jeh": 0, "prix_jeh": 0.0},
+                {"numero": 3, "titre": "Recette", "nb_jeh": 1},
+            ],
             "sync": _SYNC,
         },
     ),
@@ -138,34 +139,8 @@ ETUDES_SEMEES: tuple[tuple[str, str, str | None, str | None, dict[str, object]],
             },
         },
     ),
-    (
-        "90021",
-        "BC",
-        "Lot 1",
-        "9002",
-        {
-            "schema_version": VERSION_JSON_PRECEDENTE,
-            "etude": {
-                "numero": "90021",
-                "hubspot_deal_id": "CI-90021",
-                "type_contrat": "BC",
-                "titre": "Lot 1",
-            },
-            "transaction": {"montant": None, "total_signe_sans_frais": None},
-            "sync": _SYNC,
-        },
-    ),
 )
 
-
-#: Ce que la migration 0043 renomme hors du JSON : la clé de correspondance HubSpot que le seed
-#: posait (sa valeur devient le défaut, elle disparaît) et une balise lue sous l'ancien nom.
-PARAMETRE_SEME = (
-    "hubspot.propriete_transaction.total_signe_sans_frais",
-    "montant_total_sans_frais",
-)
-BALISE_SEMEE = ("ci.montant_sans_frais", "transaction.total_signe_sans_frais")
-SOURCE_RENOMMEE = "transaction.montant_total_sans_frais"
 
 #: Ce que la migration 0050 reprend : `(clé, description semée, titre et description attendus
 #: après elle, description attendue après son downgrade)`. Ses fonctions SQL (`replace`, `trim`,
@@ -755,11 +730,6 @@ def semer_json() -> None:
                     _SYNC["synchronise_le"] if "sync" in payload else None,
                 ),
             )
-        proprietaire.execute(
-            "INSERT INTO parametres (cle, valeur) VALUES (%s, %s)",
-            (PARAMETRE_SEME[0], Jsonb(PARAMETRE_SEME[1])),
-        )
-        proprietaire.execute("INSERT INTO balises (cle, source) VALUES (%s, %s)", BALISE_SEMEE)
         for cle, description, *_ in BALISES_TITREES:
             proprietaire.execute(
                 "INSERT INTO balises (cle, source, description) VALUES (%s, 'etude.numero', %s)",
@@ -778,20 +748,6 @@ def _json_semes(connexion: psycopg.Connection) -> list[tuple[str, int, object]]:
     ).fetchall()
 
 
-def _referentiel_seme(connexion: psycopg.Connection) -> tuple[dict[str, object], object]:
-    """Clés de correspondance du montant total sans frais, et source de la balise semée."""
-    parametres = dict(
-        connexion.execute(
-            "SELECT cle, valeur FROM parametres WHERE cle LIKE %s",
-            ("hubspot.propriete_transaction.%sans_frais",),
-        ).fetchall()
-    )
-    ligne = connexion.execute(
-        "SELECT source FROM balises WHERE cle = %s", (BALISE_SEMEE[0],)
-    ).fetchone()
-    return parametres, ligne[0] if ligne else None
-
-
 def _balises_titrees(connexion: psycopg.Connection, colonnes: str) -> dict[str, object]:
     """Par clé des `BALISES_TITREES`, les `colonnes` lues (`titre, description` ou
     `description`)."""
@@ -802,24 +758,23 @@ def _balises_titrees(connexion: psycopg.Connection, colonnes: str) -> dict[str, 
     return {cle: tuple(valeurs) if len(valeurs) > 1 else valeurs[0] for cle, *valeurs in lignes}
 
 
-def _renomme(payload: dict[str, object]) -> dict[str, object]:
-    """Le payload semé tel que la migration doit le rendre : seul le montant total sans frais
-    du bloc `transaction` change de nom."""
-    transaction = payload.get("transaction")
-    if not isinstance(transaction, dict):
+def _converti(payload: dict[str, object]) -> dict[str, object]:
+    """Le payload semé tel que la migration doit le rendre : seul un prix du JEH à 0 change, et
+    devient vide."""
+    phases = payload.get("phases")
+    if not isinstance(phases, list):
         return dict(payload)
     return {
         **payload,
-        "transaction": {
-            ("montant_total_sans_frais" if cle == "total_signe_sans_frais" else cle): valeur
-            for cle, valeur in transaction.items()
-        },
+        "phases": [
+            {**phase, "prix_jeh": None} if phase.get("prix_jeh") == 0 else phase for phase in phases
+        ],
     }
 
 
 def verifier_json() -> None:
     """Après `upgrade head` : chaque JSON semé est en version courante, relisible par le schéma
-    du paquet, et n'a vu que son montant total sans frais changer de nom.
+    du paquet, et n'a vu que ses prix du JEH à 0 devenir vides.
 
     Échoue d'abord si la version courante ne suit pas `VERSION_JSON_PRECEDENTE` : une nouvelle
     version dont on a oublié de reporter le semis jouerait encore l'avant-dernière migration.
@@ -843,17 +798,13 @@ def verifier_json() -> None:
     echecs: list[str] = []
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
         lignes = _json_semes(proprietaire)
-        parametres, source = _referentiel_seme(proprietaire)
         titrees = _balises_titrees(proprietaire, "titre, description")
     if titrees != {cle: apres for cle, _, apres, _ in BALISES_TITREES}:
         echecs.append(f"balises : titres non repris des descriptions — {titrees}")
     if len(lignes) != len(ETUDES_SEMEES):
         echecs.append(f"{len(lignes)} JSON semés retrouvés sur {len(ETUDES_SEMEES)}")
-    # La correspondance qui valait le nouveau nom, devenu le défaut, disparaît.
-    if parametres or source != SOURCE_RENOMMEE:
-        echecs.append(f"référentiel non renommé — {parametres}, balise {source}")
     for numero, version, payload in lignes:
-        attendu = {**_renomme(semes[numero]), "schema_version": SCHEMA_VERSION_COURANTE}
+        attendu = {**_converti(semes[numero]), "schema_version": SCHEMA_VERSION_COURANTE}
         if version != SCHEMA_VERSION_COURANTE or payload != attendu:
             echecs.append(f"étude {numero} : conversion inattendue — {version}, {payload}")
             continue
@@ -872,29 +823,24 @@ def verifier_json_precedent() -> None:
     echecs: list[str] = []
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
         lignes = _json_semes(proprietaire)
-        parametres, source = _referentiel_seme(proprietaire)
         titrees = _balises_titrees(proprietaire, "description")
     if titrees != {cle: retour for cle, *_, retour in BALISES_TITREES}:
         echecs.append(f"balises : descriptions non rétablies — {titrees}")
     for numero, version, payload in lignes:
         if version != VERSION_JSON_PRECEDENTE or payload != semes[numero]:
             echecs.append(f"étude {numero} : downgrade inattendu — {version}, {payload}")
-    if parametres != dict([PARAMETRE_SEME]) or source != BALISE_SEMEE[1]:
-        echecs.append(f"référentiel non rétabli — {parametres}, balise {source}")
     _conclure(echecs, f"JSON d'étude semés revenus en version {VERSION_JSON_PRECEDENTE}.")
 
 
 def retirer_json_semes() -> None:
-    """Retire les études semées (leur JSON part en cascade), la clé de correspondance et la
-    balise semées : la base redevient neuve."""
+    """Retire les études semées (leur JSON part en cascade) : la base redevient neuve."""
     import psycopg
 
     numeros = [numero for numero, *_ in ETUDES_SEMEES]
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
-        proprietaire.execute("DELETE FROM parametres WHERE cle = %s", (PARAMETRE_SEME[0],))
         proprietaire.execute(
             "DELETE FROM balises WHERE cle = ANY(%s)",
-            ([BALISE_SEMEE[0], *(cle for cle, *_ in BALISES_TITREES)],),
+            ([cle for cle, *_ in BALISES_TITREES],),
         )
         # Les bons de commande d'abord : une convention cadre ne se supprime pas avant eux.
         proprietaire.execute(

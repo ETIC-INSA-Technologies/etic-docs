@@ -482,15 +482,32 @@ def test_15_26_une_phase_offerte_porte_offert_et_des_cases_vides_sans_donnee_man
     assert fournisseur.texte("phases", 1, "prix_jeh") == montant_francais(400.0)
 
 
-def test_15_26_une_phase_payante_sans_jeh_ni_prix_du_jeh_reste_manquante() -> None:
-    """Le vide n'est voulu que pour une phase offerte : une phase payante à 0 JEH ou sans prix
-    du JEH n'imprime pas « 0 JEH » ni une case vide, elle refuse (GEN-04)."""
+def test_gen16_une_phase_a_0_jeh_s_imprime_offerte() -> None:
+    """0 = offert (GEN-16) : une phase facturée à 0 JEH s'imprime comme une offerte —
+    « OFFERT » pour estimation, cases du budget vides —, jamais « 0 JEH »."""
     etude = contexte(
-        payload=_payload(phases=[{"numero": 1, "titre": "Réalisation", "nb_jeh": 0}]),
+        payload=_payload(phases=[{"numero": 1, "titre": "Cadrage", "nb_jeh": 0}]),
         contacts=_contacts(),
     )
     vue = _vue(etude)
-    for champ in ("estimation", "nb_jeh_budget", "prix_jeh_budget"):
+    assert texte_element("phases", 0, "estimation", vue) == "OFFERT"
+    assert texte_element("phases", 0, "nb_jeh_budget", vue) == ""
+    assert texte_element("phases", 0, "prix_jeh_budget", vue) == ""
+    resolution = resolution_balises.resoudre(
+        etude, [Balise("liste", "phases", FORMAT_BALISE_LISTE)]
+    )
+    assert resolution.valeurs["liste"] == "Phase 1 — Cadrage : OFFERT"
+
+
+def test_gen04_une_phase_sans_prix_du_jeh_connu_reste_manquante() -> None:
+    """Un prix du JEH vide n'est pas connu : la phase qui a des JEH refuse (GEN-04), là où
+    une phase à 0 € s'imprime « OFFERT »."""
+    etude = contexte(
+        payload=_payload(phases=[{"numero": 1, "titre": "Réalisation", "nb_jeh": 3}]),
+        contacts=_contacts(),
+    )
+    vue = _vue(etude)
+    for champ in ("prix_phase", "prix_jeh_budget"):
         manquante = texte_element("phases", 0, champ, vue)
         assert isinstance(manquante, DonneeManquante), champ
         assert manquante.origine == ORIGINE_DONNEE_PHASAGE
@@ -531,18 +548,15 @@ def test_15_26_une_phase_sans_semaines_n_a_pas_de_duree() -> None:
     assert manquante.cle == "phase.duree"
 
 
-def test_gen04_une_phase_facturee_a_zero_reste_une_donnee_manquante() -> None:
-    """Facturée à 0 €, une phase n'est pas offerte : son prix manque, la liste entière aussi."""
+def test_gen16_une_phase_facturee_a_0_euro_s_imprime_offerte() -> None:
+    """0 = offert (GEN-16) : facturée à un prix du JEH nul, la phase s'imprime « OFFERT »."""
     etude = _phases_gen16(prix_jeh_facturee=0.0)
-    manquante = texte_element("phases", 0, "prix_phase", _vue(etude))
-    assert isinstance(manquante, DonneeManquante)
-    assert manquante.source == "phases[1].prix_phase"
-    assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+    assert texte_element("phases", 0, "prix_phase", _vue(etude)) == "OFFERT"
 
     resolution = resolution_balises.resoudre(
         etude, [Balise("liste", "phases", FORMAT_BALISE_LISTE)]
     )
-    assert [m.cle for m in resolution.manquantes] == ["liste"]
+    assert not resolution.manquantes
 
 
 # --------------------------------------------------------------------------------------

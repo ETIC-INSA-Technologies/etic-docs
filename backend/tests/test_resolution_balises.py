@@ -629,15 +629,15 @@ def test_gen04_une_etude_sans_phase_n_imprime_pas_un_prix_total_a_zero() -> None
         assert "analyse" in manquante.message
 
 
-def test_gen04_un_prix_de_jeh_a_zero_est_une_donnee_manquante() -> None:
-    """`prix_jeh = 0` : le prix du JEH n'a pas été lu (`phasage_resultat` écrit `0` à défaut).
+def test_gen04_un_prix_de_jeh_vide_est_une_donnee_manquante() -> None:
+    """`prix_jeh` vide : le prix du JEH n'est pas connu (une ligne de transaction sans prix).
 
     Le montant de la phase, la ligne de la phase et la liste entière deviennent manquants :
     une liste dont une ligne n'aurait pas de prix serait plus courte que la réalité.
     """
     phases = [
         {"numero": 1, "titre": "Étude", "nb_jeh": 4, "prix_jeh": 400.0},
-        {"numero": 2, "titre": "Développement", "nb_jeh": 6, "prix_jeh": 0.0},
+        {"numero": 2, "titre": "Développement", "nb_jeh": 6, "prix_jeh": None},
     ]
     vue = contexte(payload=_payload(phases=phases))
     for source, format_ in (

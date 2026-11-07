@@ -28,7 +28,7 @@ import type {
   SyntheseCcGeneration,
   TypeClientGeneration,
 } from "../types/api";
-import { api } from "./client";
+import { api, DELAI_LONG } from "./client";
 
 /**
  * GEN-04, GEN-06 — ce que la génération produirait, **sans rien créer**.
@@ -40,7 +40,7 @@ import { api } from "./client";
  * incohérente.
  */
 export function simulerGeneration(corps: GenerationSimulation) {
-  return api.post<ApercuGeneration>("/api/v1/generation/simulation", corps);
+  return api.post<ApercuGeneration>("/api/v1/generation/simulation", corps, DELAI_LONG);
 }
 
 /**
@@ -50,7 +50,7 @@ export function simulerGeneration(corps: GenerationSimulation) {
  * reste possible (MET-10).
  */
 export function corrigerAvantGeneration(corps: CorrectionGenerationEcriture) {
-  return api.post<CorrectionGeneration>("/api/v1/generation/correction", corps);
+  return api.post<CorrectionGeneration>("/api/v1/generation/correction", corps, DELAI_LONG);
 }
 
 /**
@@ -59,7 +59,7 @@ export function corrigerAvantGeneration(corps: CorrectionGenerationEcriture) {
  * celui-là, sans seconde vérification. Précédé d'une resynchronisation, comme l'aperçu.
  */
 export function enregistrerAcompte(corps: AcompteGeneration) {
-  return api.post<ApercuGeneration>("/api/v1/generation/acompte", corps);
+  return api.post<ApercuGeneration>("/api/v1/generation/acompte", corps, DELAI_LONG);
 }
 
 /**
@@ -67,7 +67,7 @@ export function enregistrerAcompte(corps: AcompteGeneration) {
  * génération, et rend l'aperçu recalculé de la même cible, comme l'acompte.
  */
 export function enregistrerTypeClient(corps: TypeClientGeneration) {
-  return api.post<ApercuGeneration>("/api/v1/generation/type-client", corps);
+  return api.post<ApercuGeneration>("/api/v1/generation/type-client", corps, DELAI_LONG);
 }
 
 /**
@@ -75,7 +75,7 @@ export function enregistrerTypeClient(corps: TypeClientGeneration) {
  * génération, et rend l'aperçu recalculé de la même cible, comme le type de client.
  */
 export function enregistrerSyntheseCc(corps: SyntheseCcGeneration) {
-  return api.post<ApercuGeneration>("/api/v1/generation/synthese-cc", corps);
+  return api.post<ApercuGeneration>("/api/v1/generation/synthese-cc", corps, DELAI_LONG);
 }
 
 /**
@@ -86,7 +86,7 @@ export function enregistrerSyntheseCc(corps: SyntheseCcGeneration) {
  * qu'elle soit due ne change rien — l'écran ne la pose donc que lorsque l'aperçu l'annonce.
  */
 export function genererDocument(corps: GenerationEcriture) {
-  return api.post<DocumentGenere>("/api/v1/generation", corps);
+  return api.post<DocumentGenere>("/api/v1/generation", corps, DELAI_LONG);
 }
 
 /**
@@ -97,5 +97,5 @@ export function genererDocument(corps: GenerationEcriture) {
  * fichier part à la corbeille du Drive.
  */
 export function exporterPdf(documentId: number) {
-  return api.post<Document>(`/api/v1/documents/${documentId}/pdf`);
+  return api.post<Document>(`/api/v1/documents/${documentId}/pdf`, undefined, DELAI_LONG);
 }

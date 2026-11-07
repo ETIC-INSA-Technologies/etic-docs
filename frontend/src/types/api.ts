@@ -62,7 +62,7 @@ export type CorrectionEtude = S["CorrectionEtudeOut"];
 /** Schéma normatif versionné du JSON d'étude (MET-07), en version 6 : intervenants des
  *  phases, JEH par intervenant, taux de rétribution, bloc Phasage, identité complète, bloc
  *  `sync` absent tant qu'aucune synchronisation HubSpot n'a eu lieu. */
-export type EtudeJsonPayload = S["EtudeJsonV6"];
+export type EtudeJsonPayload = S["EtudeJsonV7"];
 /** Corps de la SIMULATION : le payload seul — le serveur n'écrit rien (MET-17). */
 export type EtudeJsonSimulationEcriture = S["EtudeJsonIn"];
 /** Corps de l'ÉCRITURE : le payload et la confirmation, que le serveur exige (MET-17). */
@@ -155,7 +155,14 @@ export type ElementClientACorriger = S["ElementClientACorrigerOut"];
 /** Ce que l'éditeur des phases, des livrables et des éléments client renvoie — fenêtre de
  *  génération (GEN-17) comme aperçu de l'analyse de phasage (PHA-06). Une liste omise n'est
  *  pas touchée. */
-export type CorrectionsEcriture = S["CorrectionsIn"];
+export type CorrectionsEcriture = Pick<
+  S["CorrectionGenerationIn"],
+  "phases" | "livrables" | "elements_client"
+>;
+/** Ce que l'aperçu d'une analyse renvoie : les listes de l'éditeur, ou la synthèse, que seule
+ *  l'analyse corrige (PHA-10). */
+export type CorrectionAnalyseEcriture = S["CorrectionAnalyseIn"];
+export type SyntheseCorrigee = S["SyntheseCorrigeeIn"];
 export type PhaseCorrigee = S["PhaseCorrigeeIn"];
 export type LivrableCorrige = S["LivrableCorrigeIn"];
 export type ElementClientCorrige = S["ElementClientCorrigeIn"];

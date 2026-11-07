@@ -52,7 +52,7 @@ from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, invalid_request, not_found
 from app.integrations.ia.base import ModeleDisponible
 from app.models import Parametre
-from app.schemas.etude_json.v6 import (
+from app.schemas.etude_json.v7 import (
     MESSAGE_PLAGE_ACOMPTE,
     POURCENTAGE_ACOMPTE_MAXIMUM,
     POURCENTAGE_ACOMPTE_MINIMUM,
@@ -269,7 +269,7 @@ def _valider_pourcentage(cle: str, valeur: Any) -> None:
 
 def pourcentage_acompte_valide(valeur: Any) -> bool:
     """Pourcentage (`pourcentage_valide`) dans la plage unique de l'acompte, de 1 à 99 inclus, au
-    centième (`schemas/etude_json/v6.py::pourcentage_acompte_admis`, GEN-18)."""
+    centième (`schemas/etude_json/v7.py::pourcentage_acompte_admis`, GEN-18)."""
     return pourcentage_valide(valeur) and pourcentage_acompte_admis(valeur)
 
 
@@ -288,7 +288,7 @@ def _valider_pourcentage_acompte(cle: str, valeur: Any) -> None:
 
 
 def prix_jeh_valide(valeur: Any) -> bool:
-    """Prix du JEH en euros (`schemas/etude_json/v6.py::prix_jeh_admis`) : strictement positif,
+    """Prix du JEH en euros (`schemas/etude_json/v7.py::prix_jeh_admis`) : strictement positif,
     au centime, au plus `PRIX_JEH_MAXIMUM`. `True` n'est pas un nombre ici."""
     return (
         isinstance(valeur, (int, float))

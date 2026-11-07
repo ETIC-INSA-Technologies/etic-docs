@@ -53,9 +53,9 @@ export const ETUDE = {
 
 export const JSON_ETUDE = {
   etude_id: 42,
-  schema_version: 6,
+  schema_version: 7,
   payload: {
-    schema_version: 6,
+    schema_version: 7,
     etude: {
       numero: "0421",
       hubspot_deal_id: "DEAL-0421",

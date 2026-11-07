@@ -232,7 +232,7 @@ def test_sans_taux_la_retribution_renvoie_a_la_fenetre_retribution() -> None:
 
 def test_sans_prix_du_jeh_la_retribution_renvoie_au_phasage() -> None:
     phases = _phases_rm()
-    phases[1]["prix_jeh"] = 0.0
+    phases[1]["prix_jeh"] = None
     manquante = manque(
         "intervenant.retribution",
         FORMAT_BALISE_MONTANT,

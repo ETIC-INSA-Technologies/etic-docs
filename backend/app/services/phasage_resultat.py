@@ -46,7 +46,7 @@ from app.core.constants import (
 from app.core.errors import champ_refuse
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.corrections import PhaseCorrigeeIn
-from app.schemas.etude_json import EtudeJsonV6, IntervenantPhase, repartition_juste
+from app.schemas.etude_json import EtudeJsonV7, IntervenantPhase, repartition_juste
 from app.schemas.extraction_phasage import (
     CHAMPS_PLANIFICATION,
     RAISON_NUMERO_EN_DOUBLE,
@@ -74,12 +74,6 @@ RAISON_JEH_PHASE_ABSENT: Final[str] = "Le document n'indique pas le nombre de JE
 #: phases — donc déclaré prêt, et son application **effacerait** les phases déjà présentes
 #: dans le JSON d'étude (PHA-06 remplace intégralement).
 RAISON_AUCUNE_PHASE: Final[str] = "Le document ne décrit aucune phase."
-#: Une phase **à 0** — 0 JEH ou un prix du JEH nul —, offerte ou optionnelle comprise : une
-#: phase gratuite se marque offerte et garde ses JEH, facturés 0 € (GEN-16).
-RAISON_PHASE_A_ZERO: Final[str] = (
-    "Une phase n'est jamais à 0 : donnez ses JEH et son prix, et marquez-la offerte si elle "
-    "est gratuite."
-)
 #: Un livrable ou un élément à fournir par le client **rattaché à aucune phase** de l'étude
 #: (GEN-16) : appliqué, il ouvrirait une incohérence qui refuse toute génération. Le document
 #: le dit rarement par phase — une CE liste souvent ses prérequis pour toute l'étude — : c'est
@@ -176,15 +170,17 @@ def lire_repartition(brut: Any) -> Repartition | None:
 # autres manques — ceux que le document déclare et qui restent vides — sont **facultatifs** :
 # ils n'empêchent pas l'application, et une génération qui en a besoin le signale (GEN-04).
 
-#: Champs d'une phase dont le manque est un bloquant : le nombre de JEH, le prix du JEH (nul),
-#: la planification et le numéro. Un manque du fournisseur sur l'un d'eux n'est pas servi tel
-#: quel : le bloquant calculé le remplace, en reprenant sa raison s'il porte le même chemin.
+#: Champs d'une phase dont le manque est calculé par le backend : le nombre de JEH, la
+#: planification et le numéro — des bloquants —, et le prix du JEH, que le prix par défaut
+#: complète (PHA-04) : son absence n'est jamais un manque. Un manque du fournisseur sur l'un
+#: d'eux n'est pas servi tel quel : le bloquant calculé le remplace, en reprenant sa raison
+#: s'il porte le même chemin.
 _CHAMPS_BLOQUANTS: Final[frozenset[str]] = frozenset(
     {"nb_jeh", "prix_jeh", "numero", *CHAMPS_PLANIFICATION}
 )
 
-#: Cible d'un manque — l'éditeur que la ligne « À compléter » ouvre (PHA-10) — par liste du
-#: résultat ; tout autre chemin ouvre la synthèse.
+#: Cible d'un manque — l'éditeur que la ligne « À compléter » ouvre (PHA-10) — par bloc du
+#: résultat ; tout autre chemin n'en ouvre aucun (`autre`).
 _CIBLES: Final[Mapping[str, CibleManque]] = {
     "phases": "phase",
     "livrables": "livrable",
@@ -210,9 +206,9 @@ class ManqueClasse:
 
 def _classe(manque: Manque, bloquant: bool, decoupe: _Segments) -> ManqueClasse:
     if not decoupe:
-        return ManqueClasse(manque, bloquant, "synthese", None)
+        return ManqueClasse(manque, bloquant, "autre", None)
     nom, rang = decoupe[0]
-    return ManqueClasse(manque, bloquant, _CIBLES.get(nom, "synthese"), rang)
+    return ManqueClasse(manque, bloquant, _CIBLES.get(nom, "autre"), rang)
 
 
 def manques_bloquants(extraction: ExtractionPhasage) -> list[Manque]:
@@ -222,8 +218,6 @@ def manques_bloquants(extraction: ExtractionPhasage) -> list[Manque]:
       dire ; appliqué, il effacerait les phases du JSON (PHA-06 remplace intégralement).
     - **Une phase sans nombre de JEH** : le JSON calcule un prix de phase à partir de lui ; le
       remplacer par zéro produirait un devis faux (PHA-02 : rien n'est inféré).
-    - **Une phase à 0** — 0 JEH, ou un prix du JEH nul — même offerte ou optionnelle : une
-      phase gratuite se marque offerte et garde ses JEH (GEN-16).
     - **Une phase située ni en semaines ni en dates** (PHA-02).
     - **Deux phases du même numéro** : le JSON, qui y rattache les livrables (GEN-16), les
       refuserait à l'écriture.
@@ -254,9 +248,7 @@ def manques_bloquants(extraction: ExtractionPhasage) -> list[Manque]:
                 declare = next(
                     (nom for nom in CHAMPS_PLANIFICATION if f"{chemin}.{nom}" in raisons), champ
                 )
-            # Une phase à 0 garde la raison du backend : celle du fournisseur dirait le JEH
-            # absent, et tairait que la phase peut être offerte.
-            ajouter(f"{chemin}.{declare}", regle.raison, preter=regle is not _A_ZERO)
+            ajouter(f"{chemin}.{declare}", regle.raison)
         if phase.numero in numeros:
             ajouter(f"{chemin}.numero", RAISON_NUMERO_EN_DOUBLE)
         numeros.add(phase.numero)
@@ -284,7 +276,7 @@ def _non_rattaches(extraction: ExtractionPhasage) -> dict[str, list[dict[str, An
 
 def _bloquant_par_nature(decoupe: _Segments) -> bool:
     """Vrai si ce chemin désigne ce que les bloquants calculés couvrent : la liste des phases,
-    le nombre de JEH, le prix du JEH, la planification ou le numéro d'une phase, ou le
+    le nombre de JEH, le prix du JEH, la planification ou le numéro d’une phase, ou le
     rattachement d'un livrable ou d'un élément client."""
     if not decoupe:
         return False
@@ -345,7 +337,7 @@ def valeurs_phase(phase: Any) -> dict[str, Any]:
     return valeurs
 
 
-def fiche_etude(modele: EtudeJsonV6 | None) -> FicheEtude | None:
+def fiche_etude(modele: EtudeJsonV7 | None) -> FicheEtude | None:
     """Ce que l'étude sait déjà (PHA-09) : les blocs du JSON que l'analyse écrit, dans la forme
     du résultat d'extraction — ou `None` si elle n'en sait rien, et l'analyse procède comme sur
     un premier phasage.
@@ -538,7 +530,7 @@ def completer(
       elle est juste, cite chacun d'eux et ne donne de JEH qu'à eux
       (`repartition_a_revoir`) — sinon, elle est à saisir. Elle est rendue telle que saisie,
       intervenants à 0 compris : la validation du JSON d'étude, seule juge à l'écriture, les
-      retire d'une répartition juste (`etude_json.v6.intervenants_ecrits`).
+      retire d'une répartition juste (`etude_json.v7.intervenants_ecrits`).
     """
     intervenants = tuple(coherence_json.identifiants_par_role(contacts)["intervenants"])
     ecarts: list[dict[str, Any]] = []
@@ -609,7 +601,7 @@ def blocs_phasage(extraction: ExtractionPhasage, complement: Complement) -> dict
                 "titre": phase.titre,
                 "description": phase.description,
                 "nb_jeh": phase.nb_jeh or 0,
-                "prix_jeh": prix_jeh or 0.0,
+                "prix_jeh": prix_jeh,
                 "semaine_debut": phase.semaine_debut if phase.en_semaines else None,
                 "semaine_fin": phase.semaine_fin if phase.en_semaines else None,
                 "date_debut": phase.date_debut,
@@ -664,10 +656,6 @@ MESSAGE_PHASE_NON_SITUEE: Final[str] = (
     "La phase {numero} n'est située ni en semaines ni en dates : donnez ses semaines."
 )
 MESSAGE_PHASE_SANS_JEH: Final[str] = "Donnez le nombre de JEH de la phase {numero}."
-MESSAGE_PHASE_A_ZERO: Final[str] = (
-    "La phase {numero} ne peut pas être à 0 : donnez ses JEH et son prix, et marquez-la offerte "
-    "si elle est gratuite."
-)
 MESSAGE_LIVRABLE_SANS_PHASE: Final[str] = "Rattachez le livrable {nom} à la phase qui le produit."
 MESSAGE_ELEMENT_CLIENT_SANS_PHASE: Final[str] = "Rattachez l'élément {nom} à au moins une phase."
 
@@ -682,7 +670,6 @@ class _Regle:
 
 
 _SANS_JEH: Final = _Regle(RAISON_JEH_PHASE_ABSENT, MESSAGE_PHASE_SANS_JEH)
-_A_ZERO: Final = _Regle(RAISON_PHASE_A_ZERO, MESSAGE_PHASE_A_ZERO)
 _NON_SITUEE: Final = _Regle(RAISON_PLANIFICATION_ABSENTE, MESSAGE_PHASE_NON_SITUEE)
 
 
@@ -725,17 +712,11 @@ _RATTACHEMENTS: Final[tuple[_Rattachement, ...]] = (
 _Bloquant = tuple[str, _Regle]
 
 
-def _chiffrage(*, nb_jeh: int | None, prix_jeh: float | None) -> _Bloquant | None:
-    """Le bloquant du chiffrage d'une phase, s'il en a un : pas de nombre de JEH, ou une phase
-    **à 0** — 0 JEH, ou un prix du JEH nul (`None` : le prix par défaut, jamais nul, ADM-04).
-    Aucune phase n'est à 0, offerte ou optionnelle comprise : une phase gratuite se marque
-    offerte, et garde ses JEH, que comptent les JEH par intervenant et la rétribution (GEN-16).
-    Une phase facturée à 0 abaisserait aussi le montant écrit dans HubSpot sans le dire."""
-    if nb_jeh is None:
-        return ("nb_jeh", _SANS_JEH)
-    if nb_jeh == 0 or prix_jeh == 0:
-        return ("nb_jeh" if nb_jeh == 0 else "prix_jeh", _A_ZERO)
-    return None
+def _chiffrage(nb_jeh: int | None) -> _Bloquant | None:
+    """Le bloquant du chiffrage d'une phase, s'il en a un : pas de nombre de JEH. Un nombre
+    vide ne se devine pas ; 0 JEH, lui, est une phase gratuite, admise avec un avertissement
+    qui propose de la marquer offerte (GEN-16, `Phase.gratuite`)."""
+    return ("nb_jeh", _SANS_JEH) if nb_jeh is None else None
 
 
 def _bloquants_de_phase(phase: PhaseExtraite) -> list[_Bloquant]:
@@ -743,7 +724,7 @@ def _bloquants_de_phase(phase: PhaseExtraite) -> list[_Bloquant]:
     `manques_bloquants` affiche et que `_refuser_nouveaux_bloquants` refuse. Le numéro en
     double, qui tient à deux phases, est jugé à part ; la non-planification est portée par
     `semaine_debut`, à défaut du chemin que le fournisseur a déclaré (`manques_bloquants`)."""
-    chiffrage = _chiffrage(nb_jeh=phase.nb_jeh, prix_jeh=phase.prix_jeh)
+    chiffrage = _chiffrage(phase.nb_jeh)
     bloquants = [chiffrage] if chiffrage is not None else []
     if not phase.planifiee:
         bloquants.append(("semaine_debut", _NON_SITUEE))
@@ -783,7 +764,7 @@ def appliquer_corrections(
     `intervenants` : ceux de l'étude. Un seul, il réalise tous les JEH (PHA-05) : une phase
     renvoyée sans répartition la reçoit ici, comme `completer` la donne à une analyse. Les
     intervenants à 0 JEH restent tels qu'envoyés : la validation du JSON les retire d'une
-    répartition juste (`etude_json.v6.intervenants_ecrits`), après ce choix — `[{A, 0}]` sur
+    répartition juste (`etude_json.v7.intervenants_ecrits`), après ce choix — `[{A, 0}]` sur
     une phase de 5 JEH n'est pas « sans répartition », c'est une somme fausse, signalée.
 
     `dates_calculees` : vrai pour le JSON d'étude, où les dates d'une phase planifiée en
@@ -819,13 +800,11 @@ def appliquer_corrections(
 
 def refuser_phases_non_chiffrees(phases: Sequence[Mapping[str, Any]]) -> None:
     """Refuse en `422` sur `phases` la première phase d'un payload corrigé
-    (`appliquer_corrections`, fenêtre de génération) sans nombre de JEH, ou à 0 JEH
-    (`_chiffrage`) : la correction est écrite dans le JSON et dans HubSpot (MET-19). Une phase
-    que le JSON portait déjà à 0 est refusée aussi : la fenêtre en saisit les JEH, elle la répare
-    plutôt que de la réécrire. Le prix du JEH n'est pas jugé : la fenêtre ne le corrige pas
-    (PHA-06), elle ne saurait donc réparer celui qu'elle refuserait."""
+    (`appliquer_corrections`, fenêtre de génération) sans nombre de JEH (`_chiffrage`) : la
+    correction est écrite dans le JSON et dans HubSpot (MET-19). Une phase à 0 JEH est admise
+    (GEN-16) : l'éditeur de la fenêtre propose, à la saisie, de la marquer offerte."""
     for phase in phases:
-        bloquant = _chiffrage(nb_jeh=phase.get("nb_jeh"), prix_jeh=None)
+        bloquant = _chiffrage(phase.get("nb_jeh"))
         if bloquant is not None:
             raise champ_refuse(
                 "phases", bloquant[1].message.format(numero=phase["numero"]), type_="value_error"
@@ -857,6 +836,7 @@ def extraction_corrigee(
     phases: Sequence[Mapping[str, Any]] | None,
     livrables: Sequence[Mapping[str, Any]] | None,
     elements_client: Sequence[Mapping[str, Any]] | None = None,
+    synthese: Mapping[str, Any] | None = None,
     phases_modulables: bool = False,
 ) -> ExtractionPhasage:
     """Le résultat d'une analyse, corrigé dans son aperçu avant confirmation (PHA-06, GEN-17).
@@ -864,8 +844,9 @@ def extraction_corrigee(
     La fusion de la fenêtre de génération (`appliquer_corrections`), à une différence près :
     un résultat ne porte ni la répartition des JEH — saisie à part, l'appelant la contrôle
     (PHA-05) —, ni l'identifiant d'un livrable, attribué à l'application (MET-20). Les éléments
-    client s'y corrigent tels quels, phases comprises (GEN-16). Les manques déclarés par le
-    document restent ceux du document.
+    client s'y corrigent tels quels, phases comprises (GEN-16). La **synthèse** aussi, que la
+    fenêtre ne porte pas : remplacée en entier, un champ vide l'efface (PHA-10). Les manques
+    déclarés par le document restent ceux du document ; un manque comblé n'est plus servi.
 
     Le **prix du JEH** se corrige ici seulement (PHA-04) : une phase envoyée avec `prix_jeh` le
     prend — `None`, le prix par défaut des paramètres —, une phase envoyée sans garde celui en
@@ -911,6 +892,8 @@ def extraction_corrigee(
     for liste, corrigee in (("phases", phases), ("livrables", livrables)):
         if corrigee is not None:
             donnees[liste] = _hors_extraction(donnees[liste])
+    if synthese is not None:
+        donnees["synthese"] = dict(synthese)
     try:
         corrigee = ExtractionPhasage.model_validate(donnees)
     except ValidationError as exc:
@@ -918,6 +901,7 @@ def extraction_corrigee(
             ("phases", phases),
             ("livrables", livrables),
             ("elements_client", elements_client),
+            ("synthese", synthese),
         )
         raise champ_refuse(
             next((nom for nom, liste in envoyees if liste is not None), "phases"),

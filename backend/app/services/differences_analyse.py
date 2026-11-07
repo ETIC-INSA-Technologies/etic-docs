@@ -30,7 +30,7 @@ from pydantic import BaseModel
 
 from app.core import libelles
 from app.core.typographie import montant_francais, pourcentage_francais
-from app.schemas.etude_json import EtudeJsonV6
+from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.extraction_phasage import (
     AcompteExtrait,
     DatesExtraites,
@@ -225,7 +225,7 @@ def _nom_phase(phase: Any) -> str:
     return f"Phase {phase.numero} — {phase.titre}"
 
 
-def differences(actuel: EtudeJsonV6 | None, projete: EtudeJsonV6) -> tuple[DifferencesBloc, ...]:
+def differences(actuel: EtudeJsonV7 | None, projete: EtudeJsonV7) -> tuple[DifferencesBloc, ...]:
     """Ce que l'application changerait au JSON, bloc par bloc (PHA-09), dans l'ordre de l'écran.
 
     `actuel` : le JSON en vigueur, `None` pour une étude qui n'en a pas encore — tout est alors

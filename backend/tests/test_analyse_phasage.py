@@ -1285,7 +1285,7 @@ def test_pha06_l_apercu_reflete_exactement_le_resultat(
     assert [livrable["nom"] for livrable in json_etude["livrables"]] == ["Site vitrine"]
     assert [element["nom"] for element in json_etude["elements_client"]] == ["Chartre graphique"]
     # À côté du payload, ce que son application changera (PHA-09) — rien d'autre.
-    assert set(apercu) == {"json_etude", "changements"}
+    assert set(apercu) == {"json_etude", "changements", "avertissement_phases_gratuites"}
 
 
 def test_met06_les_semaines_se_datent_depuis_la_signature(
