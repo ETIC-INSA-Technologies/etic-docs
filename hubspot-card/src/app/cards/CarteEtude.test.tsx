@@ -761,9 +761,14 @@ describe('carte d’étude', () => {
       .trigger('onClick');
 
     await vi.waitFor(() => expect(corrigerContenu).toHaveBeenCalled());
-    expect(
-      vi.mocked(corrigerContenu).mock.calls[0]?.[1].elements_client,
-    ).toEqual([expect.objectContaining({ nom: 'Table Sage', phases: [1] })]);
+    const envoye = vi.mocked(corrigerContenu).mock.calls[0]?.[1];
+    expect(envoye?.elements_client).toEqual([
+      expect.objectContaining({ nom: 'Table Sage', phases: [1] }),
+    ]);
+    // Les listes que l'éditeur ne montre pas ne partent pas : des phases renvoyées seraient
+    // écrites dans HubSpot et contrôlées sans être vues.
+    expect(envoye?.phases).toBeUndefined();
+    expect(envoye?.livrables).toBeUndefined();
   });
 
   it('sous l’onglet Contenu déjà lu, « Rattacher aux phases » ouvre l’éditeur sur la relecture', async () => {

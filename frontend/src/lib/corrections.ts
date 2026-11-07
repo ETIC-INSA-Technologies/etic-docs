@@ -26,6 +26,7 @@
  */
 import type {
   CorrectionsEcriture,
+  ElementARattacher,
   ElementClientCorrige,
   LivrableCorrige,
   PhaseCorrigee,
@@ -240,11 +241,26 @@ export function nouvellePhase(
   };
 }
 
-/** L'élément qu'une ligne « À compléter » ouvre, et lui seul : `rang` (à partir de 0) désigne
- *  sa position dans sa liste, `null` la liste entière (« aucune phase »). */
+/** L'élément qu'une ligne « À compléter » ou « Rattacher aux phases » ouvre, et lui seul :
+ *  `rang` (à partir de 0) désigne sa position dans sa liste, `null` la liste entière. */
 export interface CibleCorrection {
   type: "phase" | "livrable" | "element_client";
   rang: number | null;
+}
+
+/**
+ * Ce que « Rattacher aux phases » ouvre, comme sur la carte : un seul élément à rattacher, lui
+ * seul ; plusieurs d'une même liste, cette liste ; des livrables et des éléments client,
+ * l'éditeur entier (`undefined`).
+ */
+export function cibleRattachement(
+  elements: readonly ElementARattacher[],
+): CibleCorrection | undefined {
+  const [premier] = elements;
+  if (premier === undefined || elements.some((element) => element.type !== premier.type)) {
+    return undefined;
+  }
+  return { type: premier.type, rang: elements.length === 1 ? premier.rang : null };
 }
 
 /** Les trois listes de l'éditeur ; `null` : liste non éditée. */

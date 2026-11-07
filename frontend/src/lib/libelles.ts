@@ -168,6 +168,27 @@ export const ACTIONS_AUDIT = Object.entries(LIBELLES_ACTION_AUDIT).map(([action,
   libelle,
 }));
 
+/**
+ * Types de cible du journal (NFR-04) : les options du filtre « Type de cible »
+ * (`GET /audit?cible_type=`). Une ligne du journal s'affiche avec le `cible_libelle` du serveur.
+ */
+const LIBELLES_CIBLE_AUDIT: Record<string, string> = {
+  etude: "Étude",
+  document: "Document",
+  type_document: "Type de document",
+  balise: "Balise",
+  incoherence: "Incohérence",
+  analyse_phasage: "Analyse du phasage",
+  parametre: "Paramètre",
+  liaison_compte: "Liaison de compte",
+};
+
+/** Les types de cible du journal, dans l'ordre du vocabulaire du serveur. */
+export const TYPES_CIBLE_AUDIT = Object.entries(LIBELLES_CIBLE_AUDIT).map(([valeur, libelle]) => ({
+  valeur,
+  libelle,
+}));
+
 /** Filtres du journal des erreurs (ADM-07) : gravité, domaine et service d'une erreur. */
 const LIBELLES_NIVEAU_ERREUR: Record<NiveauErreur, string> = {
   warning: "Avertissement",

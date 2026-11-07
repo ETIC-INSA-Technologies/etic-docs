@@ -22,7 +22,6 @@ import {
 import { createContext, useContext, type ReactNode } from "react";
 import { FiltresReplies } from "../components/FiltresReplies";
 import { VideFiltres } from "../components/VideFiltres";
-import { TYPES_CIBLE } from "../components/journal/cibles";
 import { Acteur, Cible } from "../components/journal/presentation";
 import { TiroirEvenement } from "../components/journal/TiroirEvenement";
 import { useAudit } from "../hooks/useAudit";
@@ -31,7 +30,7 @@ import { useParametresListe, usePageListe } from "../hooks/useParametresListe";
 import { useTriTableau } from "../hooks/useTriTableau";
 import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import { useTiroirUrl } from "../hooks/useTiroirUrl";
-import { ACTIONS_AUDIT } from "../lib/libelles";
+import { ACTIONS_AUDIT, TYPES_CIBLE_AUDIT } from "../lib/libelles";
 import type { EvenementAudit, ParamsAudit, TriAudit } from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
@@ -254,7 +253,7 @@ export function AuditPage() {
                   className="w-full"
                   valeur={valeurs.cible_type || null}
                   onValeurChange={(valeur) => liste.definirFiltre("cible_type", valeur ?? "")}
-                  options={TYPES_CIBLE}
+                  options={TYPES_CIBLE_AUDIT}
                 />
                 <FiltreTexte
                   libelle="Identifiant de la cible"

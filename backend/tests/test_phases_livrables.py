@@ -383,8 +383,8 @@ def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None
     assert redaction.message == (
         "Le livrable L1 « A » n'est rattaché à aucune phase de l'étude. L'élément à fournir par "
         "le client « Charte » n'est rattaché à aucune phase de l'étude. Rattachez-les à leurs "
-        "phases : « Rattacher aux phases » sur la carte, « Corriger » dans la fenêtre de "
-        "génération, ou l'admin."
+        "phases : « Rattacher aux phases » sur la carte ou dans l'admin, « Corriger » dans la "
+        "fenêtre de génération."
     )
     assert "HubSpot" not in redaction.message
     assert libelles.libelle_incoherence("phasage_incoherent", details) == (
@@ -407,8 +407,8 @@ def test_gen16_un_seul_element_a_rattacher_se_dit_au_singulier() -> None:
     redaction = redaction_incoherences.rediger("phasage_incoherent", details)
 
     assert redaction.message.endswith(
-        "Rattachez-le à une phase : « Rattacher aux phases » sur la carte, « Corriger » dans la "
-        "fenêtre de génération, ou l'admin."
+        "Rattachez-le à une phase : « Rattacher aux phases » sur la carte ou dans l'admin, "
+        "« Corriger » dans la fenêtre de génération."
     )
     avec_jeh = {**details, "controles": [*details["controles"], "total_jeh"]}
     assert libelles.libelle_incoherence("phasage_incoherent", avec_jeh) == "Phasage incohérent"
@@ -524,6 +524,11 @@ async def test_gen16_signale_a_l_edition_refuse_la_generation_et_se_leve_au_ratt
         {"type": "livrable", "rang": 0},
         {"type": "element_client", "rang": 0},
     ]
+    # La fiche de l'étude, dans l'admin, sert les mêmes éléments.
+    (dans_l_admin,) = client.get(
+        f"/api/v1/incoherences?etude={etude.id}", headers=entetes_manage
+    ).json()["items"]
+    assert dans_l_admin["a_rattacher"] == signale["a_rattacher"]
 
     with pytest.raises(AppError) as capture:
         await synchronisation_action.resynchroniser_avant(

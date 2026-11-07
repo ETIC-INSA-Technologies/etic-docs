@@ -135,6 +135,12 @@ ETUDES: tuple[dict[str, Any], ...] = (
             _phase(2, "Intégration", 6, 380.0, -9, 20, {"C-DEMO-11": 4, "C-DEMO-12": 2}),
             _phase(3, "Recette et mise en ligne", 2, 380.0, 21, 30, {"C-DEMO-11": 2}),
         ],
+        # Le deuxième livrable n'a pas de phase : « Rattacher aux phases » dans « À traiter ».
+        "livrables": [
+            {"id": "d0000001", "nom": "Maquettes validées", "phase": 1},
+            {"id": "d0000002", "nom": "Site en ligne"},
+            {"id": "d0000003", "nom": "Guide d'administration", "phase": 3},
+        ],
         "intervenants": {"C-DEMO-11": 0.55, "C-DEMO-12": 0.55},
         "clients": ["C-DEMO-01"],
         "fraicheur_heures": 2,
@@ -284,6 +290,7 @@ def _payload(spec: dict[str, Any]) -> dict[str, Any]:
         "transaction": spec.get("transaction", {}),
         "dates": spec.get("dates", {}),
         "phases": spec.get("phases", []),
+        "livrables": spec.get("livrables", []),
         "personnes": {
             "intervenants": [
                 {"hubspot_contact_id": c, "taux_retribution": t}
@@ -342,6 +349,7 @@ def peupler(base: Path) -> dict[str, int]:
 
     from app.core.constants import (
         INCOHERENCE_NUMERO_DIVERGENT,
+        INCOHERENCE_PHASAGE_INCOHERENT,
         INCOHERENCE_TRANSACTION_INTROUVABLE,
     )
     from app.core.db import SessionLocal
@@ -355,7 +363,7 @@ def peupler(base: Path) -> dict[str, int]:
         TypeDocument,
         TypeDocumentTemplate,
     )
-    from app.services import audit, generation, statuts_document
+    from app.services import audit, coherence_json, generation, statuts_document
 
     with SessionLocal() as db:
         db.add_all(
@@ -383,6 +391,7 @@ def peupler(base: Path) -> dict[str, int]:
             )
 
         etudes: dict[str, Etude] = {}
+        payloads: dict[str, dict[str, Any]] = {}
         for spec in ETUDES:
             cadre = etudes.get(spec.get("cadre", ""))
             etude = Etude(
@@ -407,6 +416,7 @@ def peupler(base: Path) -> dict[str, int]:
             )
             if "fraicheur_heures" in spec:
                 payload = _payload(spec)
+                payloads[spec["numero"]] = payload
                 db.add(
                     EtudeJson(
                         etude_id=etude.id,
@@ -449,11 +459,25 @@ def peupler(base: Path) -> dict[str, int]:
                 ),
                 cible_type="document",
                 cible_id=str(document.id),
-                details={"etude": numero, "type": code},
+                # Les clés que les vraies routes écrivent, et que le journal affiche.
+                details={"etude_numero": numero, "type_code": code},
             )
 
+        # Le livrable sans phase de 2601, nommé comme la détection le nomme (GEN-16).
+        rattachement = coherence_json.controles_rattachement_en_echec(payloads["2601"])
         db.add_all(
             [
+                Incoherence(
+                    nature=INCOHERENCE_PHASAGE_INCOHERENT,
+                    hubspot_deal_id=_deal("2601"),
+                    etude_id=etudes["2601"].id,
+                    details={
+                        "numero": "2601",
+                        "controles": list(rattachement),
+                        "valeurs": rattachement,
+                    },
+                    detectee_at=_il_y_a(heures=3),
+                ),
                 Incoherence(
                     nature=INCOHERENCE_NUMERO_DIVERGENT,
                     hubspot_deal_id=_deal("2602"),

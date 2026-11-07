@@ -3,45 +3,39 @@ import { ArrowRightIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { adresseOnglet } from "../../lib/etudes";
 import { analyseAttendUneDecision } from "../../lib/phasage";
-import type { AnalysePhasage, CorrectionEtude, Etude, Incoherence } from "../../types/api";
+import type {
+  AnalysePhasage,
+  CorrectionEtude,
+  ElementARattacher,
+  Etude,
+  Incoherence,
+} from "../../types/api";
 import { EcartIncoherence } from "../incoherences/EcartIncoherence";
 import { DialogueCorrection } from "./DialogueCorrection";
 
-/** Natures qu'aligne chaque sorte de correction : la ligne qui porte son bouton. */
-const NATURES_IDENTITE = new Set<Incoherence["nature"]>(["numero_divergent", "type_contradictoire"]);
-const NATURES_MONTANTS = new Set<Incoherence["nature"]>(["montant_incoherent", "phasage_incoherent"]);
-
-/** Une correction rattachée à la ligne de l'incohérence qu'elle lève, et le nom de son bouton. */
+/** Une correction rattachée à la ligne de l'incohérence qu'elle lève. */
 interface CorrectionPlacee {
   correction: CorrectionEtude;
   incoherenceId: number | null;
-  bouton: string;
 }
 
 /**
- * Chaque correction proposée va sur **une** ligne (R16) : celle de la première incohérence de sa
- * transaction qu'elle lève. Celle d'une autre transaction rattache l'étude à celle-ci ; sur la
- * transaction de l'étude, elle aligne l'étude (numéro, type) ou les montants. Le libellé exact,
- * rédigé par le serveur, est dans la confirmation.
+ * Chaque correction proposée va sur **une** ligne (R16) : celle de la première incohérence
+ * affichée parmi celles que le serveur dit qu'elle lève ; aucune affichée, la première de sa
+ * transaction ; aucune non plus, sous les autres.
  */
 function placerCorrections(
-  etude: Etude,
   incoherences: readonly Incoherence[],
   corrections: readonly CorrectionEtude[],
 ): CorrectionPlacee[] {
   return corrections.map((correction) => {
-    const siennes = incoherences.filter((i) => i.hubspot_deal_id === correction.hubspot_deal_id);
-    const premiere = (natures?: Set<Incoherence["nature"]>) =>
-      siennes.find((i) => !natures || natures.has(i.nature));
-    if (correction.hubspot_deal_id !== etude.hubspot_deal_id) {
-      const ligne = premiere();
-      return { correction, incoherenceId: ligne?.id ?? null, bouton: "Rattacher à cette transaction" };
-    }
-    const identite = premiere(NATURES_IDENTITE);
-    if (identite) return { correction, incoherenceId: identite.id, bouton: "Aligner sur HubSpot" };
-    const montants = premiere(NATURES_MONTANTS);
-    if (montants) return { correction, incoherenceId: montants.id, bouton: "Aligner les montants" };
-    return { correction, incoherenceId: premiere()?.id ?? null, bouton: "Corriger" };
+    const levees = new Set(correction.incoherences_levees);
+    const ligne =
+      incoherences.find((incoherence) => levees.has(incoherence.id)) ??
+      incoherences.find(
+        (incoherence) => incoherence.hubspot_deal_id === correction.hubspot_deal_id,
+      );
+    return { correction, incoherenceId: ligne?.id ?? null };
   });
 }
 
@@ -52,8 +46,9 @@ function placerCorrections(
  *
  * Une incohérence se lève quand sa cause disparaît : correction dans HubSpot puis
  * synchronisation (MET-09), correction du JSON d'étude, ou la correction que le serveur propose
- * (ADM-06), sur la ligne qu'elle lève. Le lien de la transaction est dans l'en-tête, pas ici
- * (R16).
+ * (ADM-06), sur la ligne qu'elle lève. Celle qui nomme des livrables ou des éléments client
+ * rattachés à aucune phase (GEN-16) porte « Rattacher aux phases », qui ouvre leur correction
+ * dans l'Aperçu — tant que le contenu se corrige. Le lien de la transaction est dans l'en-tête, pas ici (R16).
  */
 export function ATraiter({
   etude,
@@ -62,12 +57,16 @@ export function ATraiter({
   verificationMontants,
   analyse,
   onReussite,
+  onRattacher,
 }: {
   etude: Etude;
   incoherences: readonly Incoherence[];
   corrections: readonly CorrectionEtude[];
   /** Annonce le retour d'une correction appliquée (R10) ; le bloc a pu disparaître avec elle. */
   onReussite: (message: string) => void;
+  /** Ouvre la correction des éléments à rattacher (« Rattacher aux phases ») ; `null` quand le
+   *  contenu ne se corrige pas : pas de bouton. */
+  onRattacher: ((elements: readonly ElementARattacher[]) => void) | null;
   /** Message du serveur quand les montants n'ont pas pu être comparés, sinon `null`. */
   verificationMontants: string | null;
   analyse: AnalysePhasage | null | undefined;
@@ -81,13 +80,13 @@ export function ATraiter({
     <DialogueCorrection
       etude={etude}
       correction={choisie.correction}
-      titre={choisie.bouton}
+      titre={choisie.correction.action_libelle}
       ouvert={ouverte}
       onOuvertChange={setOuverte}
       onReussite={onReussite}
     />
   );
-  const placees = placerCorrections(etude, incoherences, corrections);
+  const placees = placerCorrections(incoherences, corrections);
   const bouton = (placee: CorrectionPlacee) => (
     <Button
       key={placee.correction.hubspot_deal_id}
@@ -98,9 +97,25 @@ export function ATraiter({
         setOuverte(true);
       }}
     >
-      {placee.bouton}
+      {placee.correction.action_libelle}
     </Button>
   );
+  /** Les boutons d'une ligne : « Rattacher aux phases » et la correction placée, ou rien. */
+  const actionsLigne = (incoherence: Incoherence, placee: CorrectionPlacee | undefined) => {
+    const { a_rattacher } = incoherence;
+    const rattacher = a_rattacher.length > 0 ? onRattacher : null;
+    if (!placee && rattacher === null) return null;
+    return (
+      <div className="flex flex-wrap gap-2">
+        {rattacher !== null && (
+          <Button variant="outline" size="sm" onClick={() => rattacher(a_rattacher)}>
+            Rattacher aux phases
+          </Button>
+        )}
+        {placee && bouton(placee)}
+      </div>
+    );
+  };
   const orphelines = placees.filter((placee) => placee.incoherenceId === null);
 
   // Même place dans l'arbre, bloc vide ou non : le dialogue n'est pas remonté.
@@ -118,18 +133,18 @@ export function ATraiter({
           }
         >
           <ul className="flex w-full flex-col divide-y" aria-label="À traiter">
-            {incoherences.map((incoherence) => {
-              const action = placees.find((placee) => placee.incoherenceId === incoherence.id);
-              return (
-                <Ligne
-                  key={incoherence.id}
-                  titre={incoherence.nature_libelle}
-                  action={action && bouton(action)}
-                >
-                  <EcartIncoherence incoherence={incoherence} />
-                </Ligne>
-              );
-            })}
+            {incoherences.map((incoherence) => (
+              <Ligne
+                key={incoherence.id}
+                titre={incoherence.nature_libelle}
+                action={actionsLigne(
+                  incoherence,
+                  placees.find((placee) => placee.incoherenceId === incoherence.id),
+                )}
+              >
+                <EcartIncoherence incoherence={incoherence} />
+              </Ligne>
+            ))}
             {orphelines.length > 0 && (
               <Ligne titre="Correction proposée" action={<>{orphelines.map(bouton)}</>} />
             )}

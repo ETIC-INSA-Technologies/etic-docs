@@ -20,6 +20,7 @@ const EVENEMENTS = {
       action: "document.statut",
       action_libelle: "Changement de statut",
       cible_type: "document",
+      cible_libelle: "Document",
       cible_id: "42",
       details: { type_code: "CE", etude_numero: "2519", avant: "brouillon", apres: "envoye" },
       correlation_id: "corr-11",
@@ -33,6 +34,7 @@ const EVENEMENTS = {
       action: "incoherence.levee",
       action_libelle: "Incohérence levée",
       cible_type: "liaison_compte",
+      cible_libelle: "Liaison de compte",
       cible_id: "7",
       details: null,
       correlation_id: null,
@@ -244,6 +246,15 @@ describe("journal", () => {
 
     // Le paramètre du tiroir part ; les filtres restent.
     await waitFor(() => expect(router.state.location.search).toBe("?action=document.statut"));
+  });
+
+  it("nomme le type de cible filtré par son libellé", async () => {
+    simuler();
+    rendrePage(<AuditPage />, "/audit?cible_type=balise");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Filtres (1)" }));
+    const filtre = await screen.findByRole("combobox", { name: /Type de cible/ });
+    await waitFor(() => expect(filtre.textContent).toContain("Balise"));
   });
 
   it("distingue le journal filtré vide du journal vide", async () => {

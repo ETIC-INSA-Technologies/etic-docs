@@ -25,6 +25,7 @@ from app.core.errors import external_service_unavailable
 from app.integrations import base as integrations_base
 from app.integrations.docs_slides import MIMES_TEMPLATE_SUPPORTES
 from app.integrations.signature.base import StatutSignataire, StatutSignature
+from app.schemas.etude import ActionCorrection
 from app.schemas.signature import RoleSignataire
 from app.services import audit
 from tests.test_messages_utilisateur import MOTIF_INTERDIT
@@ -46,6 +47,7 @@ CORRESPONDANCES: dict[str, Mapping[str, str]] = {
     "LIBELLES_TYPE_CONTRAT": libelles.TYPES_CONTRAT,
     "LIBELLES_FORMAT": libelles.FORMATS_BALISE,
     "LIBELLES_ACTION_AUDIT": libelles.ACTIONS_AUDIT,
+    "LIBELLES_CIBLE_AUDIT": libelles.CIBLES_AUDIT,
     "LIBELLES_NIVEAU_ERREUR": libelles.NIVEAUX_ERREUR,
     "LIBELLES_DOMAINE_ERREUR": libelles.DOMAINES_ERREUR,
     "LIBELLES_SERVICE_ERREUR": libelles.SERVICES_ERREUR,
@@ -102,6 +104,7 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         (libelles.PROVENANCES_BALISE, constants.PROVENANCES_BALISE),
         (libelles.ACTEURS_AUDIT, constants.ACTEUR_TYPES),
         (libelles.ACTIONS_AUDIT, audit.ACTIONS_CONNUES),
+        (libelles.ACTIONS_CORRECTION, get_args(ActionCorrection)),
         (
             libelles.SERVICES_EXTERNES,
             (
@@ -122,6 +125,15 @@ def test_chaque_valeur_controlee_a_son_libelle(table: Mapping[str, str], valeurs
     """Une valeur ajoutée au domaine sans libellé s'afficherait brute ; un libellé sans valeur
     est mort. L'ordre des tables est celui des domaines : les options suivent le cycle de vie."""
     assert list(table) == list(valeurs)
+
+
+def test_chaque_cible_d_audit_a_son_libelle() -> None:
+    """Les types de cible sont les constantes `CIBLE_*` du service d'audit, sans liste recopiée :
+    une cible ajoutée sans libellé s'afficherait brute. L'ordre est celui du filtre du journal,
+    propre à la table."""
+    cibles = {valeur for nom, valeur in vars(audit).items() if nom.startswith("CIBLE_")}
+    assert cibles
+    assert set(libelles.CIBLES_AUDIT) == cibles
 
 
 def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
@@ -146,8 +158,10 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # validité d'un intervenant (`VALIDITES_INTERVENANT`). Vingt-neuf avec les sources d'une
     # analyse et les blocs qu'elle écrit (PHA-08, PHA-09). Trente avec les valeurs de la
     # civilité d'un contact (`CIVILITES_CONTACT`, correspondance HubSpot). Trente-trois avec le
-    # journal des erreurs (ADM-07) : niveau, domaine et service d'une erreur.
-    assert len(tables) == 33
+    # journal des erreurs (ADM-07) : niveau, domaine et service d'une erreur. Trente-quatre avec
+    # le type de la cible d'un événement d'audit (`CIBLES_AUDIT`). Trente-cinq avec la sorte
+    # d'une correction d'incohérence proposée (`ACTIONS_CORRECTION`).
+    assert len(tables) == 35
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

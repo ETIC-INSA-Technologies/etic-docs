@@ -1739,8 +1739,8 @@ export interface paths {
          * Corrections d'incohérence proposées (§5.1.1)
          * @description Ce que la carte de chaque transaction concernée proposerait pour cette étude : l'aligner
          *     sur sa transaction, aligner ses montants, ou la rattacher à une transaction qui en revendique
-         *     l'identifiant. Lu dans les incohérences consignées, sans appel à HubSpot ; vide si rien n'est
-         *     proposé.
+         *     l'identifiant. Chacune nomme les incohérences qu'elle lève. Lu dans les incohérences
+         *     consignées, sans appel à HubSpot ; vide si rien n'est proposé.
          */
         get: operations["lister_corrections_api_v1_etudes__etude_id__corrections_get"];
         put?: never;
@@ -3841,8 +3841,20 @@ export interface components {
          *     revendique l'identifiant et à laquelle l'étude passerait.
          */
         CorrectionEtudeOut: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "aligner_etude" | "rattacher_etude" | "aligner_montants";
+            /**
+             * Action Libelle
+             * @description Nom du bouton de la correction (`core/libelles.py`).
+             */
+            readonly action_libelle: string;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
+            /** Incoherences Levees */
+            incoherences_levees: number[];
             /** Libelle */
             libelle: string;
         };
@@ -4348,6 +4360,8 @@ export interface components {
             /** Lien Pdf */
             lien_pdf: string | null;
             livrable: components["schemas"]["LivrableDesigneOut"] | null;
+            /** Motif Non Supprimable */
+            motif_non_supprimable: string | null;
             /** Nom Fichier */
             nom_fichier: string;
             /**
@@ -4375,8 +4389,11 @@ export interface components {
              * @description Statut tel qu'il s'affiche (`core/libelles.py`).
              */
             readonly statut_libelle: string;
-            /** Supprimable */
-            supprimable: boolean;
+            /**
+             * Supprimable
+             * @description Le document se supprime : déduit du motif, pour que les deux ne divergent pas.
+             */
+            readonly supprimable: boolean;
             /** Transitions Possibles */
             transitions_possibles: ("brouillon" | "envoye" | "signe")[];
             /** Type Code */
@@ -4433,6 +4450,8 @@ export interface components {
             /** Lien Pdf */
             lien_pdf?: string | null;
             livrable?: components["schemas"]["LivrableDesigneOut"] | null;
+            /** Motif Non Supprimable */
+            motif_non_supprimable?: string | null;
             /** Nom Fichier */
             nom_fichier: string;
             /**
@@ -4460,8 +4479,11 @@ export interface components {
              * @description Statut tel qu'il s'affiche (`core/libelles.py`).
              */
             readonly statut_libelle: string;
-            /** Supprimable */
-            supprimable: boolean;
+            /**
+             * Supprimable
+             * @description Le document se supprime : déduit du motif, pour que les deux ne divergent pas.
+             */
+            readonly supprimable: boolean;
             /** Transitions Possibles */
             transitions_possibles: ("brouillon" | "envoye" | "signe")[];
             /** Type Code */
@@ -5169,6 +5191,11 @@ export interface components {
             readonly action_libelle: string;
             /** Cible Id */
             cible_id: string;
+            /**
+             * Cible Libelle
+             * @description Type de la cible tel qu'il s'affiche ; hors vocabulaire, le type brut.
+             */
+            readonly cible_libelle: string;
             /** Cible Type */
             cible_type: string;
             /** Correlation Id */
@@ -5468,6 +5495,8 @@ export interface components {
          *     Les deux sont rédigés par le serveur.
          */
         IncoherenceOut: {
+            /** A Rattacher */
+            a_rattacher: components["schemas"]["ElementARattacherOut"][];
             /** Comparaison */
             comparaison: components["schemas"]["LigneComparaison"][];
             /** Details */

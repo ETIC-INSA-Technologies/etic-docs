@@ -811,7 +811,9 @@ sert l'incohérence dans `incoherences_ouvertes` (rédigée comme le bandeau,
 concordance, comme dans l'admin. Un livrable à rattacher ne ferme rien. Une incohérence porte
 aussi `a_rattacher` : les livrables et éléments client rattachés à aucune phase (GEN-16), en
 `{type, rang}`, que « Rattacher aux phases » ouvre dans l'onglet Contenu — l'élément seul, la
-liste s'ils sont d'une même liste, sinon tout l'éditeur.
+liste s'ils sont d'une même liste, sinon tout l'éditeur. Ouvert sur une liste, l'éditeur
+n'envoie qu'elle : des phases renvoyées seraient écrites dans HubSpot (MET-19) et contrôlées
+sans être vues.
 
 La fenêtre de génération renvoie telle quelle la `cible` que sert l'aperçu ; un refus de
 génération ou de correction ne resimule que s'il dit que l'étude a bougé

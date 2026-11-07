@@ -1,0 +1,198 @@
+{
+  "description": "Parité de la formule des frais (§5.4.4, §15.39) : T = (montant sans frais + Σ frais fixes) / (1 − Σ p), un frais à p % valant p × T, arrondi au centime ; montant total = montant sans frais + Σ frais arrondis, arrondi au centime. Le serveur fait foi (coherence_json.montants_frais, montant_recompose) : les attendus sont les siens. Rejoué par backend/tests/test_frais.py, frontend/src/lib/frais.test.ts et hubspot-card/src/app/cards/hooks/useFrais.test.ts. `ecarts_connus` : copies qui s'écartent du serveur sur ce cas, à trancher — leur test y est attendu en échec (it.fails), et signale le jour où l'écart se referme. Arrondi : Python round() arrondit la valeur binaire exacte, une égalité exacte au pair (500,125 → 500,12) ; l'admin (toFixed) arrondit l'égalité vers le haut ; la carte (Math.round(x × 100) / 100) arrondit le produit, déjà arrondi en binaire (500,005 → 500,01).",
+  "cas": [
+    {
+      "nom": "exemple du cahier : 15 % et 3 %",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 15 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 3 }
+      },
+      "montants": { "frais_gestion": 182.93, "eco_participation": 36.59 },
+      "montant_total": 1219.52
+    },
+    {
+      "nom": "deux frais en euros",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "montant", "valeur": 150 },
+        "eco_participation": { "mode": "montant", "valeur": 30 }
+      },
+      "montants": { "frais_gestion": 150, "eco_participation": 30 },
+      "montant_total": 1180
+    },
+    {
+      "nom": "gestion en %, éco-participation en euros",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 15 },
+        "eco_participation": { "mode": "montant", "valeur": 30 }
+      },
+      "montants": { "frais_gestion": 181.76, "eco_participation": 30 },
+      "montant_total": 1211.76
+    },
+    {
+      "nom": "gestion en euros, éco-participation en %",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "montant", "valeur": 200 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 2.5 }
+      },
+      "montants": { "frais_gestion": 200, "eco_participation": 30.77 },
+      "montant_total": 1230.77
+    },
+    {
+      "nom": "pourcentages à zéro",
+      "prix_sans_frais": 1234.56,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 0 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 0 }
+      },
+      "montants": { "frais_gestion": 0, "eco_participation": 0 },
+      "montant_total": 1234.56
+    },
+    {
+      "nom": "montant sans frais nul",
+      "prix_sans_frais": 0,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 15 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 3 }
+      },
+      "montants": { "frais_gestion": 0, "eco_participation": 0 },
+      "montant_total": 0
+    },
+    {
+      "nom": "montant sans frais inconnu, deux %",
+      "prix_sans_frais": null,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 15 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 3 }
+      },
+      "montants": { "frais_gestion": null, "eco_participation": null },
+      "montant_total": null
+    },
+    {
+      "nom": "montant sans frais inconnu, deux montants",
+      "prix_sans_frais": null,
+      "saisies": {
+        "frais_gestion": { "mode": "montant", "valeur": 150 },
+        "eco_participation": { "mode": "montant", "valeur": 30 }
+      },
+      "montants": { "frais_gestion": 150, "eco_participation": 30 },
+      "montant_total": null
+    },
+    {
+      "nom": "montant sans frais inconnu, un % et un montant",
+      "prix_sans_frais": null,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 15 },
+        "eco_participation": { "mode": "montant", "valeur": 30 }
+      },
+      "montants": { "frais_gestion": null, "eco_participation": 30 },
+      "montant_total": null
+    },
+    {
+      "nom": "un montant vide dans HubSpot",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "montant", "valeur": null },
+        "eco_participation": { "mode": "pourcentage", "valeur": 3 }
+      },
+      "montants": { "frais_gestion": null, "eco_participation": 30.93 },
+      "montant_total": null
+    },
+    {
+      "nom": "pourcentages à 100 % ensemble",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 97 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 3 }
+      },
+      "montants": { "frais_gestion": null, "eco_participation": null },
+      "montant_total": null
+    },
+    {
+      "nom": "pourcentages au-delà de 100 %",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 60 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 50 }
+      },
+      "montants": { "frais_gestion": null, "eco_participation": null },
+      "montant_total": null
+    },
+    {
+      "nom": "un frais à la borne (99,99 %)",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 99.99 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 0 }
+      },
+      "montants": { "frais_gestion": 9999000, "eco_participation": 0 },
+      "montant_total": 10000000
+    },
+    {
+      "nom": "deux frais juste sous la borne",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 50 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 49.99 }
+      },
+      "montants": { "frais_gestion": 5000000, "eco_participation": 4999000 },
+      "montant_total": 10000000
+    },
+    {
+      "nom": "près de la borne avec un frais fixe",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 99.5 },
+        "eco_participation": { "mode": "montant", "valeur": 10 }
+      },
+      "montants": { "frais_gestion": 200990, "eco_participation": 10 },
+      "montant_total": 202000
+    },
+    {
+      "nom": "montants au centime sur un prix réel",
+      "prix_sans_frais": 8437.5,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 12 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 3 }
+      },
+      "montants": { "frais_gestion": 1191.18, "eco_participation": 297.79 },
+      "montant_total": 9926.47
+    },
+    {
+      "nom": "frais fixe à trois décimales",
+      "prix_sans_frais": 1000,
+      "saisies": {
+        "frais_gestion": { "mode": "montant", "valeur": 100.005 },
+        "eco_participation": { "mode": "montant", "valeur": 30.5 }
+      },
+      "montants": { "frais_gestion": 100, "eco_participation": 30.5 },
+      "montant_total": 1130.5,
+      "ecarts_connus": ["carte"]
+    },
+    {
+      "nom": "arrondi d'une égalité exacte (500,125 €)",
+      "prix_sans_frais": 1000.25,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 25 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 25 }
+      },
+      "montants": { "frais_gestion": 500.12, "eco_participation": 500.12 },
+      "montant_total": 2000.49,
+      "ecarts_connus": ["admin", "carte"]
+    },
+    {
+      "nom": "arrondi juste sous une égalité (500,005 €)",
+      "prix_sans_frais": 1000.01,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 25 },
+        "eco_participation": { "mode": "pourcentage", "valeur": 25 }
+      },
+      "montants": { "frais_gestion": 500, "eco_participation": 500 },
+      "montant_total": 2000.01,
+      "ecarts_connus": ["carte"]
+    }
+  ]
+}

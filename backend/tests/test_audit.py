@@ -353,6 +353,7 @@ def test_nfr04_journal_consultable_par_un_manage(
     assert charge["total"] == 1
     assert charge["items"][0]["cible_id"] == str(document.id)
     assert charge["items"][0]["acteur_id"] == "membre-gestionnaire"
+    assert charge["items"][0]["cible_libelle"] == "Document"
 
 
 def test_nfr04_ecriture_sur_le_journal_refusee_par_le_routage(client, entetes_manage) -> None:

@@ -263,7 +263,7 @@ def document_gestion_out(
                 document.statut, en_signature=sortie_signature.en_signature(dossier)
             )
         ),
-        supprimable=supprimable(document, dossier, admin=True),
+        motif_non_supprimable=motif_non_supprimable(document, dossier, admin=True),
         signature=sortie_signature.signature_out(document, dossier),
         **avenants.champs_sortie(document),
     )
@@ -347,15 +347,24 @@ def confirmation_manquante(document: Document, numero: str) -> AppError:
     )
 
 
-def supprimable(
+def motif_non_supprimable(
     document: Document, dossier: DossierSignature | None, *, admin: bool = False
-) -> bool:
-    """La suppression se propose (DATA-04) ; `dossier` est son dernier dossier de signature. Dans
-    l'admin, une suppression qui demande confirmation se propose : la boîte la demande."""
+) -> str | None:
+    """Pourquoi la suppression ne se propose pas (DATA-04) — le message du refus que
+    `refus_suppression` opposerait —, ou `None` si elle se propose ; `dossier` est son dernier
+    dossier de signature. Dans l'admin, une suppression qui demande confirmation se propose : la
+    boîte la demande."""
     numero = numero_en_jeu(document, envoye_en_signature=dossier is not None)
     en_signature = sortie_signature.en_signature(dossier)
     refus = refus_suppression(document, en_signature=en_signature, numero=numero, admin=admin)
-    return refus is None
+    return None if refus is None else refus.message
+
+
+def supprimable(
+    document: Document, dossier: DossierSignature | None, *, admin: bool = False
+) -> bool:
+    """La suppression se propose (DATA-04) : `motif_non_supprimable` est nul."""
+    return motif_non_supprimable(document, dossier, admin=admin) is None
 
 
 #: Clés de tri acceptées par `lister()` — miroir de `schemas.document.TriDocuments`. Les deux

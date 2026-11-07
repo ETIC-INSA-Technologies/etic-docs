@@ -27,6 +27,7 @@ import {
   renumeroter,
   resteARepartir,
   saisiesInitiales,
+  type CibleCorrection,
   type ElementClientSaisi,
   type ElementClientServi,
   type LivrableSaisi,
@@ -77,7 +78,7 @@ export function EditeurCorrections({
   repartitionStricte,
   phasesModulables = false,
   prixJeh = null,
-  rangCible,
+  cible,
   avertissement,
   libelleEnregistrer,
   occupe,
@@ -99,10 +100,10 @@ export function EditeurCorrections({
   /** Le prix du JEH se corrige (le résultat d'une analyse, PHA-04) : prix par défaut et phases
    *  qui le reçoivent. Absent : pas de champ de prix. */
   prixJeh?: PrixJehCorrigeable | null;
-  /** Ne montre que l'élément qu'une ligne « À compléter » ouvre, à ce rang de sa liste (les
-   *  listes non visées arrivent `null`) : les autres restent tels quels (ils partent inchangés
-   *  avec leur liste), et ne retiennent pas l'envoi. `null` : la liste entière. */
-  rangCible?: number | null;
+  /** Ne montre que la liste visée — et, avec un rang, que cet élément (une ligne « À
+   *  compléter », « Rattacher aux phases ») : le reste part tel quel avec sa liste, et ne retient
+   *  pas l'envoi. Absente : tout l'éditeur. */
+  cible?: CibleCorrection;
   /** L'avertissement bref qui précède l'écriture. */
   avertissement: ReactNode;
   libelleEnregistrer: string;
@@ -140,21 +141,26 @@ export function EditeurCorrections({
     titre: phase.titre,
   })) ?? [...optionsPhases];
 
-  // Un rang borne aussi le contrôle : un élément qu'on ne montre pas ne retient pas l'envoi.
-  const ouvert = rangCible === undefined || rangCible === null;
-  const dansLaCible = (rang: number) => ouvert || rangCible === rang;
+  // Vrai pour une liste montrée : toutes sans cible, la seule visée avec.
+  const ciblee = (type: CibleCorrection["type"]) => cible === undefined || cible.type === type;
+  // Un élément seul : ni ajout, ni retrait de phase, ni ordre.
+  const ouvert = cible === undefined || cible.rang === null;
+  const dansLaCible = (rang: number) => ouvert || cible?.rang === rang;
+  // La cible borne aussi le contrôle : un élément qu'on ne montre pas ne retient pas l'envoi.
+  const montre = (type: CibleCorrection["type"], rang: number) =>
+    ciblee(type) && dansLaCible(rang);
   const invalide =
     (saisiePhases ?? []).some(
       (phase, rang) =>
-        dansLaCible(rang) &&
+        montre("phase", rang) &&
         (erreursPhase(phase).length > 0 ||
           (repartitionStricte && resteARepartir(phase, intervenants) !== null)),
     ) ||
     (saisieLivrables ?? []).some(
-      (livrable, rang) => dansLaCible(rang) && erreursLivrable(livrable).length > 0,
+      (livrable, rang) => montre("livrable", rang) && erreursLivrable(livrable).length > 0,
     ) ||
     (saisieElements ?? []).some(
-      (element, rang) => dansLaCible(rang) && erreursLivrable(element).length > 0,
+      (element, rang) => montre("element_client", rang) && erreursLivrable(element).length > 0,
     );
 
   function modifierPhase(rang: number, champs: Partial<PhaseSaisie>) {
@@ -179,7 +185,7 @@ export function EditeurCorrections({
 
   return (
     <div className="flex flex-col gap-6">
-      {saisiePhases !== null && (
+      {saisiePhases !== null && ciblee("phase") && (
         <BlocTitre titre="Phases" className="gap-3">
           {saisiePhases.map((phase, rang) =>
             !dansLaCible(rang) ? null : (
@@ -216,7 +222,7 @@ export function EditeurCorrections({
         </BlocTitre>
       )}
 
-      {saisieLivrables !== null && (
+      {saisieLivrables !== null && ciblee("livrable") && (
         <SectionListe
           titre="Livrables"
           vide="Aucun livrable."
@@ -239,7 +245,7 @@ export function EditeurCorrections({
         />
       )}
 
-      {saisieElements !== null && (
+      {saisieElements !== null && ciblee("element_client") && (
         <SectionListe
           titre="Éléments à fournir par le client"
           vide="Aucun élément."

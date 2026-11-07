@@ -20,7 +20,7 @@ Règle structurante : **une transaction sans étude n'est pas une erreur** (HUB-
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 from pydantic.json_schema import SkipJsonSchema
@@ -37,7 +37,7 @@ from app.schemas.etude import IncoherencePrevue, TransactionHubSpotIn, Verificat
 from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
-from app.schemas.incoherence import ActionMet10, LigneComparaison
+from app.schemas.incoherence import ActionMet10, ElementARattacherOut, LigneComparaison
 from app.schemas.phasage import (
     AnalyseBaseOut,
     ChangementsOut,
@@ -199,14 +199,6 @@ class CarteDocumentsOut(BaseModel):
     #: bornés par `LIMITE_DOCUMENTS_CARTE`. Elle le signale et renvoie vers l'admin plutôt que
     #: de présenter une liste coupée comme complète.
     tronque: bool
-
-
-class ElementARattacherOut(BaseModel):
-    """Un livrable ou un élément client à rattacher à une phase : sa liste, et son rang dans
-    cette liste, à partir de 0 — ce que l'éditeur de la correction ouvre seul."""
-
-    type: Literal["livrable", "element_client"]
-    rang: int
 
 
 class IncoherenceCarteOut(BaseModel):

@@ -24,6 +24,7 @@ const DOCUMENT = {
   etude_numero: "4117",
   transitions_possibles: ["envoye"],
   supprimable: true,
+  motif_non_supprimable: null,
   statut_libelle: "Brouillon",
   origine: "importe",
   origine_libelle: "Importé",

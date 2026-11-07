@@ -59,7 +59,7 @@ from app.core.horloge import en_utc
 from app.core.logging import HORS_JOURNAL_ERREURS
 from app.models import Etude, Incoherence
 from app.schemas.etude import IncoherencePrevue
-from app.schemas.incoherence import IncoherenceOut
+from app.schemas.incoherence import ElementARattacherOut, IncoherenceOut
 from app.services import audit, redaction_incoherences
 from app.services.numero_etude import Ecart
 from app.services.tri import jointure_externe, ordonner, paginer
@@ -180,6 +180,17 @@ def redaction(incoherence: Incoherence) -> redaction_incoherences.Redaction:
     )
 
 
+def a_rattacher(incoherence: Incoherence) -> list[ElementARattacherOut]:
+    """Livrables et éléments client qu'une incohérence consignée dit rattachés à aucune phase
+    (GEN-16) : ce que « Rattacher aux phases » ouvre, sur la carte comme dans l'admin."""
+    return [
+        ElementARattacherOut(type=type_, rang=rang)  # type: ignore[arg-type]
+        for type_, rang in redaction_incoherences.a_rattacher(
+            incoherence.nature, incoherence.details or {}
+        )
+    ]
+
+
 def redaction_constat(constat: Constat) -> redaction_incoherences.Redaction:
     """Rédaction d'un écart **pas encore consigné** — ce qu'annonce une simulation (MET-17).
 
@@ -233,6 +244,7 @@ def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[Incoher
                 comparaison=texte.comparaison,
                 message=texte.message,
                 details=dict(ligne.details or {}),
+                a_rattacher=a_rattacher(ligne),
                 detectee_at=ligne.detectee_at,
                 verifiee_at=ligne.verifiee_at,
                 levee_at=ligne.levee_at,

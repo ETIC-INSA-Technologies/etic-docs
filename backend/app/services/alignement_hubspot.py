@@ -63,6 +63,7 @@ from app.core.errors import (
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import HubSpotClient
 from app.models import Document, Etude, EtudeJson, Incoherence
+from app.schemas.etude import ActionCorrection
 from app.services import (
     audit,
     creation_etude,
@@ -73,13 +74,14 @@ from app.services import (
 )
 from app.services.numero_etude import IdentifiantEtude
 
-#: Actions de correction : la carte et l'admin n'en voient que le libellé ; `POST /carte/corriger`
-#: et `POST /etudes/{id}/corriger` recalculent la correction et appliquent celle-ci.
-ACTION_ALIGNER: Final[str] = "aligner_etude"
-ACTION_RATTACHER: Final[str] = "rattacher_etude"
+#: Actions de correction : la carte n'en voit que le libellé, l'admin aussi la sorte (le nom de
+#: son bouton) ; `POST /carte/corriger` et `POST /etudes/{id}/corriger` recalculent la correction
+#: et appliquent celle-ci.
+ACTION_ALIGNER: Final[ActionCorrection] = "aligner_etude"
+ACTION_RATTACHER: Final[ActionCorrection] = "rattacher_etude"
 #: Seule correction dans le sens inverse : ETIC Docs écrit les montants dans HubSpot, leur
 #: seul stockage (`services/montants_hubspot.py`, §15.39).
-ACTION_MONTANTS: Final[str] = "aligner_montants"
+ACTION_MONTANTS: Final[ActionCorrection] = "aligner_montants"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,13 +89,17 @@ class Correction:
     """Correction qu'un utilisateur `eticdocs.write` peut déclencher depuis la carte, et un
     utilisateur `eticdocs.manage` depuis l'admin (ADM-06)."""
 
-    action: str
-    #: Texte du bouton, rédigé ici pour que la carte et l'admin n'aient aucune règle à appliquer.
+    action: ActionCorrection
+    #: Ce que la correction fera (bouton de la carte, confirmation de l'admin), rédigé ici pour
+    #: que ni l'une ni l'autre n'ait de règle à appliquer.
     libelle: str
     #: Étude que la correction fait suivre : celle de la transaction, ou, pour un rattachement,
     #: celle que l'incohérence désigne comme détentrice de l'identifiant (`None` si elle a
     #: disparu depuis).
     etude_id: int | None
+    #: Incohérences ouvertes que la correction lève, dans l'ordre où elles ont été lues : la
+    #: ligne de l'admin qui porte son bouton (ADM-06).
+    levees: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,15 +195,20 @@ def proposer_correction(
             ACTION_RATTACHER,
             f"Rattacher l'étude {details.get('numero')} à cette transaction",
             doublon.etude_id,
+            (doublon.id,),
         )
 
     divergence = par_nature.get(INCOHERENCE_NUMERO_DIVERGENT)
     contradiction = par_nature.get(INCOHERENCE_TYPE_CONTRADICTOIRE)
-    constats = [inc.details or {} for inc in (divergence, contradiction) if inc is not None]
+    identite = [inc for inc in (divergence, contradiction) if inc is not None]
+    constats = [inc.details or {} for inc in identite]
     if not constats:
         # L'identité concorde : reste, le cas échéant, à reporter les montants dans HubSpot.
-        libelle = montants_hubspot.libelle_alignement(db, ligne_json, ouvertes)
-        return None if libelle is None else Correction(ACTION_MONTANTS, libelle, etude.id)
+        reparees = montants_hubspot.incoherences_reparees(ouvertes)
+        libelle = montants_hubspot.libelle_alignement(db, ligne_json, reparees)
+        if libelle is None:
+            return None
+        return Correction(ACTION_MONTANTS, libelle, etude.id, tuple(i.id for i in reparees))
     # `raison` : le nom ou le type ne dérivent aucun identifiant — c'est HubSpot qui est faux.
     if any(details.get("raison") for details in constats):
         return None
@@ -214,7 +225,12 @@ def proposer_correction(
         _exiger_faisable(db, etude, numero, type_contrat)
     except AppError:
         return None
-    return Correction(ACTION_ALIGNER, _libelle_alignement(etude, numero, type_contrat), etude.id)
+    return Correction(
+        ACTION_ALIGNER,
+        _libelle_alignement(etude, numero, type_contrat),
+        etude.id,
+        tuple(inc.id for inc in identite),
+    )
 
 
 def correction_proposee(db: Session, hubspot_deal_id: str) -> Correction | None:

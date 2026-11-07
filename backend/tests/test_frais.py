@@ -12,16 +12,21 @@ d'effet et de refus sont joués sur les deux surfaces (`lire`, `fixer`), avec le
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 from sqlalchemy.orm import Session
 
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.models import EtudeJson, Incoherence
-from app.services import audit, coherence_json, etudes_json
+from app.schemas.etude_json import RegleFrais
+from app.services import audit, coherence_json, etudes_json, montants_hubspot
 from tests import HOTE_HUBSPOT
 from tests.aides import erreur, evenements_audit
 from tests.conftest import MOTIF_TRANSACTION_HUBSPOT
+from tests.test_montants_hubspot import _modele
 
 CHEMIN_LECTURE = "/api/v1/carte/frais/lecture"
 CHEMIN_FIXATION = "/api/v1/carte/frais"
@@ -115,6 +120,32 @@ def test_sans_solution_le_frais_en_pourcentage_reste_vide(base, pourcentages):
     montants = coherence_json.montants_frais(base, fixes={"x": 10}, pourcentages=pourcentages)
 
     assert montants == {"x": 10.0, **dict.fromkeys(pourcentages)}
+
+
+#: Jeu de cas partagé avec l'admin (`frontend/src/lib/frais.test.ts`) et la carte
+#: (`hooks/useFrais.test.ts`), qui recopient la formule pour l'aperçu : ses attendus sont ceux
+#: du serveur, qui fait foi.
+CAS_PARITE_FRAIS = json.loads((Path(__file__).parent / "parite_frais.json").read_text())["cas"]
+
+
+@pytest.mark.parametrize("cas", CAS_PARITE_FRAIS, ids=[cas["nom"] for cas in CAS_PARITE_FRAIS])
+def test_parite_de_la_formule_des_frais(cas):
+    """Le calcul unique des montants (`montants_cibles`), sur une étude sans phase : le montant
+    sans frais est celui de la transaction, un frais en euros celui qu'elle porte — vide, il
+    ne compte pas parmi les frais fixes."""
+    transaction = {"montant_total_sans_frais": cas["prix_sans_frais"]}
+    regles = {}
+    for cle, saisie in cas["saisies"].items():
+        if saisie["mode"] == "montant":
+            transaction[coherence_json.FRAIS[cle]] = saisie["valeur"]
+            regles[cle] = RegleFrais(mode="montant")
+        else:
+            regles[cle] = RegleFrais(mode="pourcentage", valeur=saisie["valeur"])
+
+    cibles = montants_hubspot.montants_cibles(_modele(transaction), regles)
+
+    assert cibles.frais == cas["montants"]
+    assert cibles.montant == cas["montant_total"]
 
 
 # --- Lecture ---------------------------------------------------------------------------

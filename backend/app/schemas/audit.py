@@ -53,3 +53,9 @@ class EvenementAuditOut(BaseModel):
     def acteur_type_libelle(self) -> str:
         """Nature de l'auteur telle qu'elle s'affiche (`core/libelles.py`)."""
         return libelle(libelles.ACTEURS_AUDIT, self.acteur_type)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cible_libelle(self) -> str:
+        """Type de la cible tel qu'il s'affiche ; hors vocabulaire, le type brut."""
+        return libelle(libelles.CIBLES_AUDIT, self.cible_type)

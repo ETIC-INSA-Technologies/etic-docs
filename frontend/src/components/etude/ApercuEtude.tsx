@@ -1,6 +1,7 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Button,
+  ConfirmDialog,
   DetailItem,
   DetailList,
   Disclosure,
@@ -14,13 +15,34 @@ import {
 import { useContenuCorrigeable } from "../../hooks/useActionsEtude";
 import { useDialogueNeuf } from "../../hooks/useDialogueNeuf";
 import { useNomContact } from "../../hooks/useEtudes";
+import { type CibleCorrection, cibleRattachement } from "../../lib/corrections";
 import { formaterEuros, formaterNombre, formaterPourcentage } from "../../lib/format";
 import { libelleContactInconnu } from "../../lib/intervenants";
-import type { EtudeJson, EtudeJsonPayload, IntervenantEtude } from "../../types/api";
+import type {
+  ElementARattacher,
+  EtudeJson,
+  EtudeJsonPayload,
+  IntervenantEtude,
+} from "../../types/api";
 import { ElementsEtude, Synthese, TableauPhases } from "../ContenuEtude";
 import { CorrectionContenu } from "./CorrectionContenu";
+import { useSaisieEnCours } from "./GardeFiche";
 import { DialogueFrais } from "./DialogueFrais";
 import { DialogueRetribution } from "./DialogueRetribution";
+
+/** « Rattacher aux phases » : les éléments à rattacher ; un nouvel objet à chaque demande,
+ *  émis une fois le contenu relu. */
+export interface DemandeRattachement {
+  elements: readonly ElementARattacher[];
+}
+
+/** La correction du contenu ouverte : les intervenants servis à l'ouverture, ce qu'elle
+ *  montre, et sa clé de montage. */
+interface OuvertureCorrection {
+  intervenants: readonly string[];
+  cible: CibleCorrection | undefined;
+  cle: number;
+}
 
 /**
  * Onglet « Aperçu » : la lecture du JSON d'étude. Les chiffres clés une seule fois en tête ;
@@ -32,10 +54,16 @@ import { DialogueRetribution } from "./DialogueRetribution";
 export function ApercuEtude({
   etudeId,
   json,
+  rattachement,
+  onRattachementTraite,
   onReussite,
 }: {
   etudeId: string;
   json: EtudeJson;
+  /** Demande de « Rattacher aux phases » venue de « À traiter » ; `null` : aucune. */
+  rattachement: DemandeRattachement | null;
+  /** La demande est servie, quelle qu'en soit l'issue : la fiche l'oublie. */
+  onRattachementTraite: () => void;
   /** Annonce le retour d'un geste qui écrit (frais, taux). */
   onReussite: (message: string) => void;
 }) {
@@ -46,15 +74,47 @@ export function ApercuEtude({
   // Chaque ouverture remonte son dialogue : saisie et garde de saisie repartent de zéro.
   const frais = useDialogueNeuf();
   const taux = useDialogueNeuf();
-  // GEN-17 hors génération : « Corriger » tant que l'étude a des phases. Les intervenants
-  // servis à l'ouverture ; `null` : la correction est fermée.
+  // GEN-17 hors génération : « Corriger » tant que l'étude a des phases. `null` : la correction
+  // est fermée.
   const corrections = useContenuCorrigeable(etudeId).data?.corrections ?? null;
-  const [intervenantsOuverture, setIntervenantsOuverture] = useState<readonly string[] | null>(
+  const [ouverture, setOuverture] = useState<OuvertureCorrection | null>(null);
+  const modifiee = useSaisieEnCours("correction");
+  // Une demande de rattachement qui remplacerait une correction modifiée attend sa confirmation.
+  const [remplacement, setRemplacement] = useState<{ cible: CibleCorrection | undefined } | null>(
     null,
   );
+  const [rattachementServi, setRattachementServi] = useState<DemandeRattachement | null>(null);
+  // Une nouvelle clé à chaque ouverture : l'éditeur repart de la cible et des listes servies.
+  const ouvrir = (cible: CibleCorrection | undefined) => {
+    if (corrections === null) return;
+    setOuverture({ intervenants: corrections.intervenants, cible, cle: (ouverture?.cle ?? 0) + 1 });
+  };
+  const fermer = () => setOuverture(null);
   // Plus rien à corriger (phases retirées par le JSON, synchronisation) : la correction se
   // referme, et ne se rouvre pas d'elle-même. Ajusté au rendu, pas dans un effet.
-  if (corrections === null && intervenantsOuverture !== null) setIntervenantsOuverture(null);
+  if (corrections === null && ouverture !== null) setOuverture(null);
+  // Chaque demande de « À traiter » — un nouvel objet, émis sur le contenu relu — ouvre la
+  // correction une fois. Elle ne remplace pas sans confirmation une correction modifiée : la
+  // garde de la fiche ne retient que les départs de la fiche, pas ce changement-ci.
+  if (rattachement !== null && rattachement !== rattachementServi) {
+    setRattachementServi(rattachement);
+    const cible = cibleRattachement(rattachement.elements);
+    if (ouverture !== null && modifiee) setRemplacement({ cible });
+    else ouvrir(cible);
+  }
+  // Servie — ouverte, à confirmer, ou sans phase à corriger —, la demande est traitée : la
+  // fiche l'oublie, et un Aperçu remonté ne la ressert pas.
+  useEffect(() => {
+    if (rattachementServi !== null) onRattachementTraite();
+  }, [rattachementServi, onRattachementTraite]);
+  // Ouverte depuis « À traiter », plus haut dans la fiche : la correction vient à l'écran.
+  // « Corriger », lui, est déjà sous les yeux.
+  const zoneCorrection = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ouverture?.cible !== undefined) {
+      zoneCorrection.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    }
+  }, [ouverture]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -80,15 +140,18 @@ export function ApercuEtude({
           }
         />
       </div>
-      {corrections && intervenantsOuverture !== null ? (
+      {corrections && ouverture !== null ? (
         // À la place des phases et des livrables qu'elle corrige.
+        <div ref={zoneCorrection} className="scroll-mt-4">
         <CorrectionContenu
+          key={ouverture.cle}
           etudeId={etudeId}
           corrections={corrections}
-          intervenantsOuverture={intervenantsOuverture}
-          onFermer={() => setIntervenantsOuverture(null)}
+          intervenantsOuverture={ouverture.intervenants}
+          cible={ouverture.cible}
+          onFermer={fermer}
           onEnregistree={(incoherences) => {
-            setIntervenantsOuverture(null);
+            fermer();
             onReussite(
               incoherences === 0
                 ? "Correction enregistrée."
@@ -96,27 +159,36 @@ export function ApercuEtude({
             );
           }}
         />
+        </div>
       ) : (
         <TableauPhases
           payload={payload}
           nomContact={nomContact}
           actions={
             corrections ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setIntervenantsOuverture(corrections.intervenants)}
-              >
+              <Button variant="outline" size="sm" onClick={() => ouvrir(undefined)}>
                 Corriger
               </Button>
             ) : null
           }
         />
       )}
+      <ConfirmDialog
+        titre="Remplacer la correction en cours"
+        description="Ses modifications, qui ne sont pas enregistrées, seront perdues."
+        libelleConfirmer="Remplacer"
+        ouvert={remplacement !== null}
+        onOuvertChange={(ouvert) => {
+          if (!ouvert) setRemplacement(null);
+        }}
+        onConfirmer={() => {
+          if (remplacement) ouvrir(remplacement.cible);
+        }}
+      />
       <Disclosure titre="Synthèse" variante="carte">
         <Synthese payload={payload} />
       </Disclosure>
-      {intervenantsOuverture === null && (
+      {ouverture === null && (
         <Disclosure
           titre="Livrables et éléments à fournir par le client"
           compteur={nbLivrables > 0 ? nbLivrables : undefined}

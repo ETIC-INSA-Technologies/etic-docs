@@ -391,9 +391,10 @@ _RATTACHEMENTS: Final[tuple[tuple[str, str, str], ...]] = (
     (CONTROLE_ELEMENT_CLIENT_SANS_PHASE, "elements_client", "element_client"),
 )
 #: Où les corriger, le message valant partout où il s'affiche : le bouton du bandeau de la
-#: carte, la correction de la fenêtre de génération, l'admin.
+#: carte et de « À traiter » dans l'admin, la correction de la fenêtre de génération.
 _OU_RATTACHER: Final[str] = (
-    "« Rattacher aux phases » sur la carte, « Corriger » dans la fenêtre de génération, ou l'admin."
+    "« Rattacher aux phases » sur la carte ou dans l'admin, « Corriger » dans la fenêtre de "
+    "génération."
 )
 _CONSIGNE_RATTACHEMENT_UN: Final[str] = f"Rattachez-le à une phase : {_OU_RATTACHER}"
 _CONSIGNE_RATTACHEMENT_PLUSIEURS: Final[str] = f"Rattachez-les à leurs phases : {_OU_RATTACHER}"

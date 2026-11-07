@@ -443,17 +443,18 @@ def test_la_carte_exige_write(
 
 
 @pytest.mark.parametrize(
-    ("statut", "dossier", "attendu"),
+    ("statut", "dossier", "motif"),
     [
-        ("brouillon", None, True),
-        ("envoye", None, True),
-        ("signe", None, False),
-        ("envoye", "envoye", False),
+        ("brouillon", None, None),
+        ("envoye", None, None),
+        ("signe", None, "Un document signé ne se supprime pas"),
+        ("envoye", "envoye", "en cours de signature électronique"),
     ],
 )
 def test_supprimable_servi_a_l_admin(
-    client, entetes_manage, db: Session, make_document, statut, dossier, attendu
+    client, entetes_manage, db: Session, make_document, statut, dossier, motif
 ) -> None:
+    """`supprimable` et son motif viennent du même refus : l'un est nul quand l'autre est vrai."""
     document = make_document(statut=statut)
     if dossier is not None:
         db.add(dossier_signature(document, statut=dossier))
@@ -461,4 +462,8 @@ def test_supprimable_servi_a_l_admin(
 
     (ligne,) = client.get(RACINE, headers=entetes_manage).json()["items"]
 
-    assert ligne["supprimable"] is attendu
+    assert ligne["supprimable"] is (motif is None)
+    if motif is None:
+        assert ligne["motif_non_supprimable"] is None
+    else:
+        assert motif in ligne["motif_non_supprimable"]

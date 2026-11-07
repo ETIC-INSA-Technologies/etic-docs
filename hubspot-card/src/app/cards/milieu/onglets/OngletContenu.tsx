@@ -130,14 +130,25 @@ export function OngletContenu({
   ) : null;
 
   if (corrections && ouverture !== null) {
+    // Une cible n'envoie que sa liste : les autres, que l'éditeur ne montre pas, ne sont ni
+    // réécrites ni contrôlées — des phases renvoyées seraient écrites dans HubSpot (MET-19), et
+    // refusées pour une phase à 0 JEH.
+    const { cible } = ouverture;
+    const envoyee = (type: CibleEditeur['type']) =>
+      cible === undefined || cible.type === type;
     return (
       <Flex direction="column" gap="extra-small">
         {erreurCorrection}
         <EditeurCorrectionJson
-          phases={corrections.phases}
-          livrables={corrections.livrables}
-          elementsClient={corrections.elements_client}
-          optionsPhases={[]}
+          phases={envoyee('phase') ? corrections.phases : null}
+          livrables={envoyee('livrable') ? corrections.livrables : null}
+          elementsClient={
+            envoyee('element_client') ? corrections.elements_client : null
+          }
+          optionsPhases={corrections.phases.map(({ numero, titre }) => ({
+            numero,
+            titre,
+          }))}
           intervenants={corrections.intervenants}
           intervenantsOuverture={ouverture.intervenants}
           nomsIntervenants={nomsIntervenants}

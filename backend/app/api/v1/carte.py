@@ -69,7 +69,6 @@ from app.schemas.carte import (
     DocumentCarteOut,
     DocumentResumeOut,
     DossierDriveCarteOut,
-    ElementARattacherOut,
     EtatPhasageCarteOut,
     EtudeCarteOut,
     FraicheurCarteOut,
@@ -89,7 +88,6 @@ from app.schemas.etude import (
     TransactionHubSpotIn,
     VerificationMontantsOut,
 )
-from app.schemas.etude_json import EtudeJsonV6
 from app.schemas.frais import FraisCarteIn, FraisCarteLectureIn, FraisOut
 from app.schemas.generation import (
     AcompteGenerationCarteIn,
@@ -123,7 +121,6 @@ from app.services import (
     nommage,
     noms_intervenants,
     noms_membres,
-    redaction_incoherences,
     retribution,
     suppression_document,
     synchronisation_action,
@@ -415,10 +412,7 @@ def _incoherence_out(incoherence: Incoherence) -> IncoherenceCarteOut:
         comparaison=texte.comparaison,
         message=texte.message,
         actions_fermees=synchronisation_action.actions_fermees(incoherence.nature),  # type: ignore[arg-type]
-        a_rattacher=[
-            ElementARattacherOut(type=type_, rang=rang)  # type: ignore[arg-type]
-            for type_, rang in redaction_incoherences.a_rattacher(incoherence.nature, details)
-        ],
+        a_rattacher=incoherences.a_rattacher(incoherence),
     )
 
 
@@ -841,19 +835,16 @@ async def corriger(
 
 def _contenu_out(db: Session, hubspot_deal_id: str) -> ContenuEtudeCarteOut:
     etude = _etude_de(db, hubspot_deal_id)
-    ligne = etudes_json.chercher(db, etude.id)
-    if ligne is None:
+    contenu = correction_generation.contenu_en_vigueur(db, etude)
+    if contenu is None:
         return ContenuEtudeCarteOut(contenu=None)
-    return ContenuEtudeCarteOut(**_contenu_de(etude, etudes_json.modele_valide(ligne)))
+    return ContenuEtudeCarteOut(**_contenu_de(contenu))
 
 
-def _contenu_de(etude: Etude, modele: EtudeJsonV6) -> dict[str, Any]:
+def _contenu_de(contenu: correction_generation.ContenuACorriger) -> dict[str, Any]:
     """Le contenu d'un payload et ce que « Corriger » en pré-remplit, communs à la lecture et
     à la réponse d'une correction."""
-    return {
-        "contenu": contenu_carte_out(modele),
-        "corrections": correction_generation.corrections_contenu(etude, modele),
-    }
+    return {"contenu": contenu_carte_out(contenu.modele), "corrections": contenu.corrections}
 
 
 @router.get("/contenu", summary="Phases, livrables et éléments client de l'étude (onglet Contenu)")
@@ -902,7 +893,7 @@ async def contenu_correction(
         request=request,
     )
     return CorrectionContenuCarteOut(
-        **_contenu_de(etude, correction.modele),
+        **_contenu_de(correction_generation.contenu_de(etude, correction.modele)),
         incoherences_creees=[
             incoherences.annonce(constat) for constat in correction.constats_crees
         ],

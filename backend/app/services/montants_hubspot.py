@@ -456,21 +456,27 @@ _CONTROLES_REPARABLES: Final[frozenset[str]] = frozenset(
 )
 
 
-def _a_reparer(ouvertes: Collection[Incoherence]) -> bool:
-    """Vrai s'il y a, parmi les incohérences ouvertes, un `montant_incoherent` ou un
-    `phasage_incoherent` sur le prix, les JEH ou les lignes."""
-    par_nature = {inc.nature: inc.details or {} for inc in ouvertes if inc.levee_at is None}
-    phasage = par_nature.get(INCOHERENCE_PHASAGE_INCOHERENT) or {}
-    controles = set(phasage.get("controles") or ()) & _CONTROLES_REPARABLES
-    return bool(controles) or INCOHERENCE_MONTANT_INCOHERENT in par_nature
+def incoherences_reparees(ouvertes: Collection[Incoherence]) -> list[Incoherence]:
+    """Les incohérences ouvertes que l'alignement des montants répare : un `montant_incoherent`,
+    un `phasage_incoherent` sur le prix, les JEH ou les lignes."""
+
+    def _reparee(incoherence: Incoherence) -> bool:
+        if incoherence.nature == INCOHERENCE_MONTANT_INCOHERENT:
+            return True
+        if incoherence.nature != INCOHERENCE_PHASAGE_INCOHERENT:
+            return False
+        controles = (incoherence.details or {}).get("controles") or ()
+        return bool(set(controles) & _CONTROLES_REPARABLES)
+
+    return [inc for inc in ouvertes if inc.levee_at is None and _reparee(inc)]
 
 
 def libelle_alignement(
-    db: Session, ligne: EtudeJson | None, ouvertes: Collection[Incoherence]
+    db: Session, ligne: EtudeJson | None, reparees: Collection[Incoherence]
 ) -> str | None:
     """Texte du bouton d'alignement des montants, ou `None` s'il n'y a rien à aligner : sans
-    incohérence que l'alignement répare, sans JSON, avec un JSON illisible (l'écran le dit
-    ailleurs), ou sans écart.
+    incohérence que l'alignement répare (`reparees`, tirées par `incoherences_reparees`), sans
+    JSON, avec un JSON illisible (l'écran le dit ailleurs), ou sans écart.
 
     Lu dans le JSON d'étude — dont le bloc `transaction` reflète HubSpot à la dernière
     synchronisation, montants et JEH — : aucun appel à HubSpot. Il rédige l'écart que
@@ -478,7 +484,7 @@ def libelle_alignement(
     HubSpot, et le commercial doit le savoir avant de cliquer. Le JSON n'est validé qu'ici, une
     fois une incohérence réparable trouvée : la lecture du contexte de la carte ne le valide pas.
     """
-    if not _a_reparer(ouvertes) or ligne is None:
+    if not reparees or ligne is None:
         return None
     try:
         modele = etudes_json.modele_valide(ligne)

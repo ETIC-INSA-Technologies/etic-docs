@@ -337,11 +337,16 @@ def lister_corrections(
 ) -> list[CorrectionEtudeOut]:
     """Ce que la carte de chaque transaction concernée proposerait pour cette étude : l'aligner
     sur sa transaction, aligner ses montants, ou la rattacher à une transaction qui en revendique
-    l'identifiant. Lu dans les incohérences consignées, sans appel à HubSpot ; vide si rien n'est
-    proposé."""
+    l'identifiant. Chacune nomme les incohérences qu'elle lève. Lu dans les incohérences
+    consignées, sans appel à HubSpot ; vide si rien n'est proposé."""
     proposees = alignement_hubspot.corrections_de_l_etude(db, etude_id)
     return [
-        CorrectionEtudeOut(hubspot_deal_id=hubspot_deal_id, libelle=correction.libelle)
+        CorrectionEtudeOut(
+            hubspot_deal_id=hubspot_deal_id,
+            action=correction.action,
+            libelle=correction.libelle,
+            incoherences_levees=list(correction.levees),
+        )
         for hubspot_deal_id, correction in proposees.items()
     ]
 
@@ -357,14 +362,8 @@ def lire_correction_contenu(
     et les intervenants entre qui répartir les JEH, comme `GET /carte/contenu` ; `null` sans
     JSON d'étude ou sans phase à corriger. Lecture en base seule."""
     etude = etudes.obtenir(db, etude_id)
-    ligne = etudes_json.chercher(db, etude.id)
-    if ligne is None:
-        return ContenuCorrigeableOut()
-    return ContenuCorrigeableOut(
-        corrections=correction_generation.corrections_contenu(
-            etude, etudes_json.modele_valide(ligne)
-        )
-    )
+    contenu = correction_generation.contenu_en_vigueur(db, etude)
+    return ContenuCorrigeableOut(corrections=None if contenu is None else contenu.corrections)
 
 
 @router.post(

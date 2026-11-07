@@ -560,6 +560,9 @@ def test_la_carte_et_l_admin_corrigent_a_l_identique(
     proposee_carte = carte("DEAL-4117")["correction"]
     carte("DEAL-5117")
     (proposee_admin,) = admin.corrections(par_l_admin.id).json()
+    a_lever = [
+        i.id for i in db.query(Incoherence.id).filter(Incoherence.etude_id == par_l_admin.id)
+    ]
 
     assert corriger("DEAL-4117").status_code == 200
     reponse = admin.corriger(par_l_admin.id, "DEAL-5117")
@@ -567,8 +570,13 @@ def test_la_carte_et_l_admin_corrigent_a_l_identique(
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["numero"] == "5118"
     assert proposee_carte["libelle"] == "Passer l'étude en 4118 (Convention cadre)"
+    # Numéro divergent et type contradictoire : l'alignement lève les deux.
+    assert len(a_lever) == 2
+    assert sorted(proposee_admin.pop("incoherences_levees")) == sorted(a_lever)
     assert proposee_admin == {
         "hubspot_deal_id": "DEAL-5117",
+        "action": "aligner_etude",
+        "action_libelle": "Aligner sur HubSpot",
         "libelle": "Passer l'étude en 5118 (Convention cadre)",
     }
     etudes_apres = [_relire(db, e.id) for e in (par_la_carte, par_l_admin)]
@@ -592,8 +600,16 @@ def test_l_admin_aligne_une_etude_sans_passer_par_la_carte(
     resynchro = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
     assert resynchro.status_code == 409
 
+    # Les identifiants seuls : la session ne garde pas une incohérence que l'admin lèvera.
+    (contradiction,) = db.query(Incoherence.id).all()
     assert admin.corrections(etude.id).json() == [
-        {"hubspot_deal_id": "DEAL-4117", "libelle": "Passer l'étude en Convention cadre"}
+        {
+            "hubspot_deal_id": "DEAL-4117",
+            "action": "aligner_etude",
+            "action_libelle": "Aligner sur HubSpot",
+            "libelle": "Passer l'étude en Convention cadre",
+            "incoherences_levees": [contradiction.id],
+        }
     ]
     reponse = admin.corriger(etude.id, "DEAL-4117")
 
@@ -619,9 +635,16 @@ def test_l_admin_rattache_l_etude_a_la_transaction_qui_la_revendique(
         CHEMIN_CARTE_ETUDES, corps={"hubspot_deal_id": "DEAL-B"}, entetes_droits=entetes_write
     )
     carte("DEAL-B")
+    (doublon,) = db.query(Incoherence.id).filter(Incoherence.hubspot_deal_id == "DEAL-B").all()
 
     assert admin.corrections(etude.id).json() == [
-        {"hubspot_deal_id": "DEAL-B", "libelle": "Rattacher l'étude 4117 à cette transaction"}
+        {
+            "hubspot_deal_id": "DEAL-B",
+            "action": "rattacher_etude",
+            "action_libelle": "Rattacher à cette transaction",
+            "libelle": "Rattacher l'étude 4117 à cette transaction",
+            "incoherences_levees": [doublon.id],
+        }
     ]
     reponse = admin.corriger(etude.id, "DEAL-B")
 

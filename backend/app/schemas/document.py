@@ -182,9 +182,16 @@ class DocumentGestionOut(AvenantsOut):
     #: pendant un envoi en signature électronique, que seul le prestataire clôt (SIG-10).
     transitions_possibles: list[StatutDocument]
 
-    #: Le document se supprime (DATA-04) : ni signé, ni en cours de signature électronique. Un
-    #: avenant ou un RM envoyé se supprime aussi, après une seconde confirmation (§15.38).
-    supprimable: bool
+    #: Pourquoi le document ne se supprime pas (DATA-04) — signé, ou en cours de signature
+    #: électronique —, en une phrase à afficher telle quelle ; nul quand il se supprime. Un avenant
+    #: ou un RM envoyé se supprime aussi, après une seconde confirmation (§15.38).
+    motif_non_supprimable: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def supprimable(self) -> bool:
+        """Le document se supprime : déduit du motif, pour que les deux ne divergent pas."""
+        return self.motif_non_supprimable is None
 
     #: Signature électronique du document (SIG-09) : dernier envoi, suivi par signataire et
     #: actions possibles. Nul pour un document qui ne s'envoie pas en signature (PC, type libre)

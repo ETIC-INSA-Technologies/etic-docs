@@ -25,6 +25,11 @@ TypeContrat = Literal["CE", "CC", "BC"]
 #: Clés de tri de la liste des études (`?tri=`). Miroir de `services.etudes.TRIS`.
 TriEtudes = Literal["numero", "type_contrat", "hubspot_deal_id", "created_at", "updated_at"]
 
+#: Sorte de correction d'incohérence proposée (§5.1.1, ADM-06) : aligner l'étude sur sa
+#: transaction, la rattacher à celle-ci, ou écrire ses montants dans HubSpot. Seul vocabulaire :
+#: `services/alignement_hubspot.py` en tire ses constantes `ACTION_*`.
+ActionCorrection = Literal["aligner_etude", "rattacher_etude", "aligner_montants"]
+
 #: Identifiant de transaction HubSpot reçu du client — en corps (`TransactionHubSpotIn`) comme
 #: en paramètre de requête (`api/v1/carte.py`), borné de la même façon, jamais interprété.
 IdentifiantTransaction = Annotated[str, StringConstraints(min_length=1, max_length=128)]
@@ -93,8 +98,18 @@ class CorrectionEtudeOut(BaseModel):
     """
 
     hubspot_deal_id: str
-    #: Texte du bouton, rédigé par le serveur.
+    action: ActionCorrection
+    #: Ce que la correction fera, rédigé par le serveur.
     libelle: str
+    #: Identifiants des incohérences ouvertes qu'elle lève : l'admin place son bouton sur la
+    #: première qu'il affiche.
+    incoherences_levees: list[int]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def action_libelle(self) -> str:
+        """Nom du bouton de la correction (`core/libelles.py`)."""
+        return libelle(libelles.ACTIONS_CORRECTION, self.action)
 
 
 class DocumentCarteIn(BaseModel):

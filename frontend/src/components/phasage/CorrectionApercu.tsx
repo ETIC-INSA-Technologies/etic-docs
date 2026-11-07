@@ -102,7 +102,7 @@ export function FormulaireCorrection({
           defaut: analyse.prix_jeh_defaut?.prix_jeh ?? null,
           phases: analyse.prix_jeh_defaut?.phases ?? [],
         }}
-        rangCible={cible?.rang}
+        cible={cible}
         avertissement="Rien n'est écrit au JSON d'étude avant la confirmation."
         libelleEnregistrer={cible ? "Enregistrer" : "Enregistrer la correction"}
         occupe={correction.isPending}

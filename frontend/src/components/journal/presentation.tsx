@@ -1,14 +1,14 @@
 import { Badge, ButtonLink } from "@etic-insa/ui";
 import type { EvenementAudit } from "../../types/api";
-import { adresseCible, designationCible, nomCible } from "./cibles";
+import { adresseCible, designationCible } from "./cibles";
 
-/** La cible d'un événement : son type en clair et ce qui la désigne (numéro d'étude, code du
- *  type…), en lien quand l'admin sait l'ouvrir (R11). */
+/** La cible d'un événement : son type en clair (nommé par le serveur) et ce qui la désigne
+ *  (numéro d'étude, code du type…), en lien quand l'admin sait l'ouvrir (R11). */
 export function Cible({ evenement }: { evenement: EvenementAudit }) {
   const designation = designationCible(evenement);
   const contenu = designation
-    ? `${nomCible(evenement.cible_type)} ${designation}`
-    : nomCible(evenement.cible_type);
+    ? `${evenement.cible_libelle} ${designation}`
+    : evenement.cible_libelle;
   const adresse = adresseCible(evenement);
   return adresse ? (
     <ButtonLink href={adresse} variant="link" size="inline">

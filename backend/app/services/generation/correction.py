@@ -298,6 +298,30 @@ def corrections_contenu(etude: Etude, modele: EtudeJsonV6) -> CorrectionsContenu
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ContenuACorriger:
+    """Le JSON d'étude et ce que « Corriger » en pré-remplit (`corrections_contenu`) — ce que
+    servent l'onglet « Contenu » de la carte et « Corriger le contenu » de l'admin, à la lecture
+    comme après une correction."""
+
+    modele: EtudeJsonV6
+    corrections: CorrectionsContenuOut | None
+
+
+def contenu_de(etude: Etude, modele: EtudeJsonV6) -> ContenuACorriger:
+    """`ContenuACorriger` d'un modèle déjà lu — celui qu'une correction vient d'écrire."""
+    return ContenuACorriger(modele=modele, corrections=corrections_contenu(etude, modele))
+
+
+def contenu_en_vigueur(db: Session, etude: Etude) -> ContenuACorriger | None:
+    """`ContenuACorriger` du JSON d'étude en vigueur ; `None` sans JSON d'étude. Lecture en
+    base seule."""
+    ligne = etudes_json.chercher(db, etude.id)
+    if ligne is None:
+        return None
+    return contenu_de(etude, etudes_json.modele_valide(ligne))
+
+
 async def enregistrer_contenu(
     db: Session,
     *,

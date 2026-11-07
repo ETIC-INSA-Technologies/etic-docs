@@ -239,6 +239,16 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Sorte de correction d'incohérence proposée (`schemas/etude.py::ActionCorrection`) : nom du
+#: bouton de la fiche de l'étude dans l'admin ; le libellé exact est dans la confirmation.
+ACTIONS_CORRECTION: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "aligner_etude": "Aligner sur HubSpot",
+        "rattacher_etude": "Rattacher à cette transaction",
+        "aligner_montants": "Aligner les montants",
+    }
+)
+
 #: Champs du JSON d'étude dont HubSpot fait foi, tels qu'une comparaison d'incohérence les
 #: nomme en tête de ligne (`core/constants.py::CHAMPS_JSON_HUBSPOT`).
 CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
@@ -560,6 +570,21 @@ ACTEURS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
     {
         "membre": "Membre",
         "systeme": "Système",
+    }
+)
+
+#: Type de la cible d'un événement d'audit (les `CIBLE_*` de `services/audit.py`), servi avec
+#: chaque événement ; le filtre du journal de l'admin en recopie les options, dans cet ordre.
+CIBLES_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "etude": "Étude",
+        "document": "Document",
+        "type_document": "Type de document",
+        "balise": "Balise",
+        "incoherence": "Incohérence",
+        "analyse_phasage": "Analyse du phasage",
+        "parametre": "Paramètre",
+        "liaison_compte": "Liaison de compte",
     }
 )
 

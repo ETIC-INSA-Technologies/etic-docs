@@ -33,8 +33,6 @@ function doc(id: number, surcharge: Partial<Document> = {}): Document {
     type_code: "CE",
     etude_numero: "0421",
     transitions_possibles: ["envoye"],
-    // Faux par défaut : « Supprimer » n'est actif que là où un test le demande (DATA-04).
-    supprimable: false,
     // Importé par défaut : seul un document `genere` s'exporte en PDF (GEN-05).
     origine: "importe",
     // Un auteur nommé par défaut : la colonne « Ajouté par » ne montre de tiret qu'à la demande.
@@ -46,8 +44,17 @@ function doc(id: number, surcharge: Partial<Document> = {}): Document {
     // Les libellés suivent la valeur, comme le serveur les calcule.
     statut_libelle: libelleStatut(surcharge.statut ?? "brouillon"),
     origine_libelle: (surcharge.origine ?? "importe") === "genere" ? "Généré" : "Importé",
+    // Refusé par défaut : « Supprimer » n'est actif que là où un test le demande (DATA-04).
+    // `supprimable` se déduit du motif, comme le serveur le calcule.
+    motif_non_supprimable: surcharge.supprimable
+      ? null
+      : (surcharge.motif_non_supprimable ?? "Ce document ne se supprime pas."),
+    supprimable: surcharge.supprimable ?? false,
   };
 }
+
+/** Le motif que sert le serveur pour un document signé, affiché tel quel. */
+const MOTIF_SIGNE = "Un document signé ne se supprime pas : corrigez-le par un avenant.";
 
 const TYPES = [
   {
@@ -769,7 +776,7 @@ describe("suppression d'un document non signé (DATA-04)", () => {
         appels.push(url);
         return reponseDelete();
       }
-      return liste([doc(1, { supprimable: true }), doc(3, { statut: "signe" })]);
+      return liste([doc(1, { supprimable: true }), doc(3, { statut: "signe", motif_non_supprimable: MOTIF_SIGNE })]);
     };
   }
 
@@ -791,7 +798,7 @@ describe("suppression d'un document non signé (DATA-04)", () => {
     const menuSigne = await menuDe("document-3.pdf");
     const supprimerSigne = menuSigne.getByRole("menuitem", { name: /Supprimer/ });
     expect(supprimerSigne.getAttribute("aria-disabled")).toBe("true");
-    expect(supprimerSigne.textContent).toContain("Un document signé ne se supprime pas.");
+    expect(supprimerSigne.textContent).toContain(MOTIF_SIGNE);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 

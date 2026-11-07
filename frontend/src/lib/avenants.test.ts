@@ -16,6 +16,7 @@ function document(id: number, surcharge: Partial<Document> = {}): Document {
     origine_libelle: "Importé",
     transitions_possibles: [],
     supprimable: false,
+    motif_non_supprimable: "Un document signé ne se supprime pas : corrigez-le par un avenant.",
     lien_drive: null,
     created_at: "2026-09-01T10:00:00Z",
     updated_at: "2026-09-01T10:00:00Z",

@@ -68,7 +68,9 @@ function simulerEtude({
   contenu = null,
   contenuCorrige = () => reponseJson({ corrections: contenu, incoherences_creees: [] }),
 }: {
-  /** Ce que « Corriger » de l'Aperçu pré-remplit ; `null` : rien à corriger. */
+  /** Ce que « Corriger » de l'Aperçu pré-remplit ; `null` : rien à corriger. Une fonction est
+   *  appelée à chaque lecture (le contenu change en cours de test ; une `Response` est servie
+   *  telle quelle). */
   contenu?: unknown;
   contenuCorrige?: () => Response;
   corrections?: unknown[];
@@ -141,7 +143,11 @@ function simulerEtude({
     [
       "/contenu/correction",
       (_url, init) => {
-        if (init?.method !== "POST") return reponseJson({ corrections: contenu });
+        if (init?.method !== "POST") {
+          if (typeof contenu !== "function") return reponseJson({ corrections: contenu });
+          const lu = (contenu as () => unknown)();
+          return lu instanceof Response ? lu : reponseJson({ corrections: lu });
+        }
         contenusCorriges.push(JSON.parse(String(init.body)) as unknown);
         return contenuCorrige();
       },
@@ -864,6 +870,7 @@ describe("incohérences sur la page d'une étude", () => {
           comparaison: [{ libelle: "Identifiant", etic_docs: "0421", hubspot: "0422" }],
           message: "Corrigez le nom de la transaction dans HubSpot.",
           details: {},
+          a_rattacher: [],
           detectee_at: "2026-09-13T10:00:00Z",
           verifiee_at: "2026-09-13T10:00:00Z",
           levee_at: null,
@@ -1134,11 +1141,18 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
     comparaison: [],
     message: "Le nom de la transaction donne 0422.",
     details: {},
+    a_rattacher: [],
     detectee_at: "2026-09-13T10:00:00Z",
     verifiee_at: "2026-09-13T10:00:00Z",
     levee_at: null,
   };
-  const PROPOSEE = { hubspot_deal_id: "DEAL-0421", libelle: "Renuméroter l'étude en 0422" };
+  const PROPOSEE = {
+    hubspot_deal_id: "DEAL-0421",
+    action: "aligner_etude",
+    action_libelle: "Aligner sur HubSpot",
+    libelle: "Renuméroter l'étude en 0422",
+    incoherences_levees: [1],
+  };
 
   async function demanderCorrection() {
     const aTraiter = await screen.findByRole("list", { name: "À traiter" });
@@ -1189,6 +1203,63 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
     expect(await dialogue.findByText("L'étude est déjà alignée.")).toBeDefined();
     expect(dialogue.queryByText("conflict")).toBeNull();
     expect(screen.queryByText("Correction appliquée.")).toBeNull();
+  });
+
+  it("met le bouton sur la ligne que le serveur dit levée, nommé d'après la correction", async () => {
+    const MONTANT = {
+      ...RENOMMEE,
+      id: 2,
+      nature: "montant_incoherent",
+      nature_libelle: "Montant incohérent",
+    };
+    simulerEtude({
+      incoherences: [RENOMMEE, MONTANT],
+      corrections: [
+        {
+          hubspot_deal_id: "DEAL-0421",
+          action: "aligner_montants",
+          action_libelle: "Aligner les montants",
+          libelle: "Écrire dans HubSpot : montant total 1 000,00 €",
+          incoherences_levees: [2],
+        },
+        {
+          hubspot_deal_id: "DEAL-0999",
+          action: "rattacher_etude",
+          action_libelle: "Rattacher à cette transaction",
+          libelle: "Rattacher l'étude 0421 à cette transaction",
+          incoherences_levees: [99],
+        },
+      ],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    await within(aTraiter).findByRole("button", { name: "Aligner les montants" });
+    const lignes = within(aTraiter).getAllByRole("listitem");
+    expect(within(lignes[1]).getByRole("button", { name: "Aligner les montants" })).toBeDefined();
+    expect(within(lignes[0]).queryByRole("button")).toBeNull();
+    // Aucune des incohérences qu'elle lève n'est affichée : la correction va sous les autres.
+    expect(within(lignes[2]).getByText("Correction proposée")).toBeDefined();
+    expect(
+      within(lignes[2]).getByRole("button", { name: "Rattacher à cette transaction" }),
+    ).toBeDefined();
+  });
+
+  it("se rabat sur la première ligne de sa transaction quand aucune levée n'est affichée", async () => {
+    const AUTRE = { ...RENOMMEE, id: 3, hubspot_deal_id: "DEAL-0999" };
+    simulerEtude({
+      incoherences: [AUTRE, RENOMMEE],
+      corrections: [{ ...PROPOSEE, incoherences_levees: [99] }],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    await within(aTraiter).findByRole("button", { name: "Aligner sur HubSpot" });
+    const lignes = within(aTraiter).getAllByRole("listitem");
+    expect(lignes).toHaveLength(2);
+    expect(within(lignes[0]).queryByRole("button")).toBeNull();
+    expect(within(lignes[1]).getByRole("button", { name: "Aligner sur HubSpot" })).toBeDefined();
+    expect(within(aTraiter).queryByText("Correction proposée")).toBeNull();
   });
 
   it("ne propose rien quand le serveur n'a pas de correction", async () => {
@@ -1333,6 +1404,281 @@ describe("correction du contenu sans analyse (GEN-17 depuis l'admin)", () => {
 
     await screen.findByRole("heading", { name: "Phases" });
     expect(screen.queryByRole("button", { name: "Corriger" })).toBeNull();
+  });
+});
+
+describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", () => {
+  const CONTENU = {
+    phases: [
+      {
+        numero: 1,
+        titre: "Réalisation",
+        description: null,
+        offerte: false,
+        optionnelle: false,
+        nb_jeh: 10,
+        semaine_debut: null,
+        semaine_fin: null,
+        intervenants: [{ hubspot_contact_id: "101", nb_jeh: 10 }],
+      },
+    ],
+    livrables: [
+      { id: "liv-1", nom: "Site", phase: null },
+      { id: "liv-2", nom: "Maquette", phase: null },
+      { id: "liv-3", nom: "Recette", phase: 1 },
+    ],
+    elements_client: [{ nom: "Charte", phases: [] }],
+    intervenants: ["101"],
+  };
+  const TITRE_EDITEUR = "Corriger phases, livrables et éléments client";
+
+  function aRattacher(elements: { type: string; rang: number }[]) {
+    return {
+      id: 7,
+      nature: "phasage_incoherent",
+      nature_libelle: "Rattachement aux phases incomplet",
+      hubspot_deal_id: "DEAL-0421",
+      etude_id: 42,
+      etude_numero: "0421",
+      comparaison: [],
+      message: "Rattachez-les à leurs phases.",
+      details: {},
+      a_rattacher: elements,
+      detectee_at: "2026-09-13T10:00:00Z",
+      verifiee_at: "2026-09-13T10:00:00Z",
+      levee_at: null,
+    };
+  }
+
+  /** Clique « Rattacher aux phases » et rend l'éditeur ouvert. */
+  async function rattacher() {
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    fireEvent.click(await within(aTraiter).findByRole("button", { name: "Rattacher aux phases" }));
+    const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
+    return within(titre.closest("[data-slot=card]") as HTMLElement);
+  }
+
+  it("ouvre l'Aperçu sur le seul élément en cause, depuis un autre onglet", async () => {
+    const simulation = simulerEtude({
+      contenu: CONTENU,
+      incoherences: [aRattacher([{ type: "livrable", rang: 1 }])],
+    });
+    const { router } = rendrePageEtude("/etudes/42/documents");
+
+    const editeur = await rattacher();
+
+    expect(router.state.location.pathname).toBe("/etudes/42");
+    expect(editeur.getByText("Livrable 2")).toBeDefined();
+    expect(editeur.queryByText("Livrable 1")).toBeNull();
+    expect(editeur.queryByRole("button", { name: "Ajouter un livrable" })).toBeNull();
+    expect(editeur.queryByRole("heading", { name: "Phases" })).toBeNull();
+    expect(
+      editeur.queryByRole("heading", { name: "Éléments à fournir par le client" }),
+    ).toBeNull();
+
+    // La liste visée part entière ; les autres, que l'éditeur ne montre pas, ne partent pas :
+    // des phases renvoyées seraient écrites dans HubSpot et contrôlées sans être vues.
+    fireEvent.click(editeur.getByRole("button", { name: "Enregistrer la correction" }));
+    expect(await screen.findByText("Correction enregistrée.")).toBeDefined();
+    expect(simulation.contenusCorriges[0]).toMatchObject({
+      livrables: [{ id: "liv-1" }, { id: "liv-2" }, { id: "liv-3" }],
+    });
+    expect(simulation.contenusCorriges[0]).not.toHaveProperty("phases");
+    expect(simulation.contenusCorriges[0]).not.toHaveProperty("elements_client");
+  });
+
+  it("relit le contenu et n'ouvre l'éditeur que sur cette relecture", async () => {
+    // La première lecture date d'avant une édition du JSON : le rang 1 y désigne un autre
+    // livrable.
+    let lectures = 0;
+    const RELU = {
+      ...CONTENU,
+      livrables: [CONTENU.livrables[0], { id: "liv-9", nom: "Relu", phase: null }],
+    };
+    simulerEtude({
+      contenu: () => (++lectures === 1 ? CONTENU : RELU),
+      incoherences: [aRattacher([{ type: "livrable", rang: 1 }])],
+    });
+    rendrePageEtude();
+    await screen.findByRole("button", { name: "Corriger" });
+    expect(lectures).toBe(1);
+
+    const editeur = await rattacher();
+
+    expect(lectures).toBe(2);
+    expect(editeur.getByDisplayValue("Relu")).toBeDefined();
+    expect(editeur.queryByDisplayValue("Maquette")).toBeNull();
+  });
+
+  it("ne propose pas le bouton quand le contenu ne se corrige pas", async () => {
+    simulerEtude({ incoherences: [aRattacher([{ type: "livrable", rang: 1 }])] });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    await screen.findByRole("heading", { name: "Phases" });
+    expect(within(aTraiter).queryByRole("button")).toBeNull();
+  });
+
+  it("ne propose pas le bouton quand la lecture du contenu échoue", async () => {
+    let lectures = 0;
+    simulerEtude({
+      contenu: () => {
+        lectures += 1;
+        return reponseErreur("external_service_unavailable", 502);
+      },
+      incoherences: [aRattacher([{ type: "livrable", rang: 1 }])],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    await waitFor(() => expect(lectures).toBeGreaterThan(1));
+    expect(within(aTraiter).queryByRole("button")).toBeNull();
+  });
+
+  it("traite la demande refusée : un Aperçu remonté ne la ressert pas", async () => {
+    // Un refus de synchronisation fait relire le JSON : absent (404), l'Aperçu se démonte ;
+    // rétabli, il remonte.
+    let lecture: () => unknown = () => JSON_ETUDE;
+    simulerEtude({
+      contenu: CONTENU,
+      incoherences: [aRattacher([{ type: "livrable", rang: 1 }])],
+      lecture: () => lecture(),
+      resynchronisation: () => reponseErreur("external_service_unavailable", 502),
+    });
+    rendrePageEtude();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
+    const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
+    const editeur = within(titre.closest("[data-slot=card]") as HTMLElement);
+    fireEvent.change(editeur.getAllByRole("textbox")[0], { target: { value: "Cadrage revu" } });
+    const aTraiter = screen.getByRole("list", { name: "À traiter" });
+    fireEvent.click(within(aTraiter).getByRole("button", { name: "Rattacher aux phases" }));
+    const confirmation = within(
+      await screen.findByRole("alertdialog", { name: "Remplacer la correction en cours" }),
+    );
+    fireEvent.click(confirmation.getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    lecture = () => reponseErreur("not_found", 404, { etude_id: 42 });
+    fireEvent.click(screen.getAllByRole("button", { name: "Synchroniser" })[0]);
+    expect(await screen.findByText("Pas encore de JSON d'étude")).toBeDefined();
+    expect(screen.queryByRole("heading", { name: TITRE_EDITEUR })).toBeNull();
+
+    lecture = () => JSON_ETUDE;
+    fireEvent.click(screen.getAllByRole("button", { name: "Synchroniser" })[0]);
+    expect(await screen.findByRole("button", { name: "Corriger" })).toBeDefined();
+    expect(screen.queryByRole("heading", { name: TITRE_EDITEUR })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("traite la demande que la relecture rend impossible : rien ne s'ouvre ensuite seul", async () => {
+    // Relu, le contenu n'a plus de phase ; la lecture suivante — un refus de synchronisation
+    // fait relire le JSON et ce qu'il porte — les rétablit.
+    let lectures = 0;
+    simulerEtude({
+      contenu: () => (++lectures === 2 ? null : CONTENU),
+      incoherences: [aRattacher([{ type: "livrable", rang: 1 }])],
+      resynchronisation: () => reponseErreur("external_service_unavailable", 502),
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    fireEvent.click(await within(aTraiter).findByRole("button", { name: "Rattacher aux phases" }));
+    await waitFor(() => expect(lectures).toBe(2));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Corriger" })).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Synchroniser" }));
+    expect(await screen.findByRole("button", { name: "Corriger" })).toBeDefined();
+    expect(lectures).toBeGreaterThan(2);
+    expect(screen.queryByRole("heading", { name: TITRE_EDITEUR })).toBeNull();
+  });
+
+  it("ouvre la liste entière quand plusieurs de ses éléments sont en cause", async () => {
+    simulerEtude({
+      contenu: CONTENU,
+      incoherences: [
+        aRattacher([
+          { type: "livrable", rang: 0 },
+          { type: "livrable", rang: 1 },
+        ]),
+      ],
+    });
+    rendrePageEtude();
+
+    const editeur = await rattacher();
+
+    for (const titre of ["Livrable 1", "Livrable 2", "Livrable 3"]) {
+      expect(editeur.getByText(titre)).toBeDefined();
+    }
+    expect(editeur.getByRole("button", { name: "Ajouter un livrable" })).toBeDefined();
+    expect(editeur.queryByRole("heading", { name: "Phases" })).toBeNull();
+    expect(
+      editeur.queryByRole("heading", { name: "Éléments à fournir par le client" }),
+    ).toBeNull();
+  });
+
+  it("ouvre l'éditeur entier pour des livrables et des éléments client", async () => {
+    simulerEtude({
+      contenu: CONTENU,
+      incoherences: [
+        aRattacher([
+          { type: "livrable", rang: 0 },
+          { type: "element_client", rang: 0 },
+        ]),
+      ],
+    });
+    rendrePageEtude();
+
+    const editeur = await rattacher();
+
+    expect(editeur.getByRole("heading", { name: "Phases" })).toBeDefined();
+    expect(editeur.getByRole("heading", { name: "Livrables" })).toBeDefined();
+    expect(
+      editeur.getByRole("heading", { name: "Éléments à fournir par le client" }),
+    ).toBeDefined();
+  });
+
+  it("ne propose pas le bouton quand rien n'est à rattacher", async () => {
+    simulerEtude({ contenu: CONTENU, incoherences: [aRattacher([])] });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    expect(within(aTraiter).getByText("Rattachement aux phases incomplet")).toBeDefined();
+    expect(within(aTraiter).queryByRole("button")).toBeNull();
+  });
+
+  it("ne remplace pas sans confirmation une correction modifiée", async () => {
+    simulerEtude({
+      contenu: CONTENU,
+      incoherences: [aRattacher([{ type: "livrable", rang: 1 }])],
+    });
+    rendrePageEtude();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
+    const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
+    const editeur = within(titre.closest("[data-slot=card]") as HTMLElement);
+    fireEvent.change(editeur.getAllByRole("textbox")[0], { target: { value: "Cadrage revu" } });
+
+    const aTraiter = screen.getByRole("list", { name: "À traiter" });
+    fireEvent.click(within(aTraiter).getByRole("button", { name: "Rattacher aux phases" }));
+    const confirmation = within(
+      await screen.findByRole("alertdialog", { name: "Remplacer la correction en cours" }),
+    );
+    fireEvent.click(confirmation.getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    // La saisie en cours est intacte, l'éditeur entier toujours ouvert.
+    expect(editeur.getByDisplayValue("Cadrage revu")).toBeDefined();
+    expect(editeur.getByRole("heading", { name: "Phases" })).toBeDefined();
+
+    fireEvent.click(within(aTraiter).getByRole("button", { name: "Rattacher aux phases" }));
+    fireEvent.click(
+      within(
+        await screen.findByRole("alertdialog", { name: "Remplacer la correction en cours" }),
+      ).getByRole("button", { name: "Remplacer" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Phases" })).toBeNull());
+    expect(screen.getByText("Livrable 2")).toBeDefined();
+    expect(screen.queryByDisplayValue("Cadrage revu")).toBeNull();
   });
 });
 

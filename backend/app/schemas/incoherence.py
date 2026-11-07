@@ -52,6 +52,14 @@ class LigneComparaison(BaseModel):
     hubspot: str
 
 
+class ElementARattacherOut(BaseModel):
+    """Un livrable ou un élément client à rattacher à une phase : sa liste, et son rang dans
+    cette liste, à partir de 0 — ce que l'éditeur de la correction ouvre seul."""
+
+    type: Literal["livrable", "element_client"]
+    rang: int
+
+
 class IncoherenceOut(BaseModel):
     """Incohérence constatée entre une étude et sa transaction HubSpot.
 
@@ -68,6 +76,10 @@ class IncoherenceOut(BaseModel):
     comparaison: list[LigneComparaison]
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
+    #: Livrables et éléments client rattachés à aucune phase (GEN-16) : la fiche de l'étude
+    #: propose « Rattacher aux phases », qui ouvre leur correction. Vide pour toute autre
+    #: incohérence.
+    a_rattacher: list[ElementARattacherOut]
     detectee_at: datetime
     verifiee_at: datetime
     #: `null` tant que l'incohérence est ouverte.

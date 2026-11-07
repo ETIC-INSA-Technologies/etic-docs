@@ -1,7 +1,7 @@
 /**
  * Les gestes proposés sur un document, dans l'ordre où le menu « … » d'une ligne et « Plus
  * d'actions » du tiroir les présentent. Toutes les conditions viennent du serveur —
- * `transitions_possibles`, `signature.actions`, `supprimable`, `livrable`, `origine`,
+ * `transitions_possibles`, `signature.actions`, `motif_non_supprimable`, `livrable`, `origine`,
  * `types_avenant_possibles` : l'écran ne recopie aucune règle métier.
  */
 import { adresseNouveauDocument } from "../../lib/etudes";
@@ -23,15 +23,6 @@ export interface GesteDocument {
   aide?: string;
   /** Groupe du geste : un menu trace un trait entre deux groupes. */
   groupe: "etat" | "fichier" | "suppression";
-}
-
-/** Pourquoi « Supprimer » est inactif : le serveur dit seulement `supprimable`. */
-function raisonNonSupprimable(document: Document): string {
-  if (document.statut === "signe") return "Un document signé ne se supprime pas.";
-  if (document.signature?.actions.includes("annuler")) {
-    return "Le document est en cours de signature\xa0: annulez d'abord l'envoi.";
-  }
-  return "Ce document ne peut pas être supprimé.";
 }
 
 /**
@@ -116,7 +107,7 @@ export function gestesDocument(
     libelle: "Supprimer",
     destructif: true,
     groupe: "suppression",
-    verrou: document.supprimable ? undefined : raisonNonSupprimable(document),
+    verrou: document.motif_non_supprimable ?? undefined,
     onChoisir: () => actions.demander({ action: "supprimer", document }),
   });
   return gestes;

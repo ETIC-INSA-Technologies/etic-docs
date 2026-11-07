@@ -1,30 +1,5 @@
 import type { EvenementAudit } from "../../types/api";
 
-/**
- * Nom de chaque type de cible du journal (`services/audit.py`, `CIBLE_*`). Le serveur ne sert
- * pas de libellé pour la cible : un type inconnu s'affiche tel quel.
- */
-const NOMS_CIBLE: Record<string, string> = {
-  etude: "Étude",
-  document: "Document",
-  type_document: "Type de document",
-  balise: "Balise",
-  incoherence: "Incohérence",
-  analyse_phasage: "Analyse du phasage",
-  parametre: "Paramètre",
-  liaison_compte: "Liaison de compte",
-};
-
-/** Types de cible proposés au filtre, par leur nom. */
-export const TYPES_CIBLE = Object.entries(NOMS_CIBLE).map(([valeur, libelle]) => ({
-  valeur,
-  libelle,
-}));
-
-export function nomCible(type: string): string {
-  return NOMS_CIBLE[type] ?? type;
-}
-
 function texte(valeur: unknown): string | null {
   if (typeof valeur === "number") return String(valeur);
   return typeof valeur === "string" && valeur !== "" ? valeur : null;
