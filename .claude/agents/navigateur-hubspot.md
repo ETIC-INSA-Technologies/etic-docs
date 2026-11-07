@@ -7,10 +7,15 @@ mcpServers:
       # bash -c pour résoudre $HOME : le chemin de la session est propre à chaque poste.
       # Dernière version du MCP ; son Chromium est installé avant le lancement s'il manque (sans
       # rien faire s'il est là), sortie écartée : stdout est le canal du MCP.
+      # Node de nvm (version par défaut, sinon la plus récente installée) : Claude Code ne charge
+      # pas nvm et, sous WSL, le npx du PATH peut être celui de Windows (ERR_INVALID_URL). Sans
+      # nvm, le npx du PATH.
       command: bash
       args:
         - "-c"
         - >-
+          if [ -s ~/.nvm/nvm.sh ]; then . ~/.nvm/nvm.sh --no-use;
+          nvm use --silent default > /dev/null 2>&1 || nvm use --silent node > /dev/null 2>&1; fi;
           npx -y -p @playwright/mcp@latest playwright-core install chromium > /dev/null 2>&1;
           exec npx -y @playwright/mcp@latest --browser chromium --headless --isolated
           --storage-state "$HOME/.cache/etic-docs/navigateur-hubspot/session.json"
