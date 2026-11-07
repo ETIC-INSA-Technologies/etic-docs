@@ -144,7 +144,7 @@ def rattacher_balise(
     """
     balise = db.scalar(select(Balise).where(Balise.cle == cle))
     if balise is None:
-        balise = Balise(cle=cle, source=source, format=format_)
+        balise = Balise(cle=cle, titre=cle, source=source, format=format_)
         db.add(balise)
     assert (balise.source, balise.format) == (source, format_), f"« {cle} » déjà définie"
     if balise not in type_document.balises:

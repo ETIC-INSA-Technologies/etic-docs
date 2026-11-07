@@ -235,25 +235,25 @@ DOCUMENTS: tuple[tuple[str, str, str, str, str | None, bool], ...] = (
     ("2519", "FS", "signe", "importe", None, False),
 )
 
-#: Référentiel des balises (§15.15) : (clé, source, format, codes des types qui l'emploient).
-#: Une balise se définit une fois ; `date_signature` sert la convention et son avenant. Les
-#: sources `hubspot.*` désignent une propriété du portail : la démo ne joint pas HubSpot, elles
-#: s'affichent à l'écran mais ne se rempliraient pas.
-BALISES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    ("numero_etude", "etude.numero", "texte", ("CE", "CC", "BC", "CEAV", "PC")),
-    ("titre_etude", "etude.titre", "texte", ("CE", "PC")),
-    ("montant_ht", "transaction.montant", "montant", ("CE", "BC")),
-    ("date_signature", "dates.signature", "date", ("CE", "CEAV")),
-    ("prix_total", "totaux.prix_total", "montant", ("CE",)),
-    ("phases", "phases", "liste", ("CE", "PC")),
-    ("rang_avenant", "avenant.numero", "texte", ("CEAV", "RMAV")),
-    ("raison_sociale", "hubspot.entreprise.name", "texte", ("CE", "CC", "PC")),
-    ("poste_signataire", "hubspot.signataire.jobtitle", "texte", ("CE",)),
-    ("date_cloture", "hubspot.transaction.closedate", "date", ()),
-    ("intervenant", "intervenant.nom_complet", "texte", ("RM", "RMAV")),
-    ("jeh_intervenant", "intervenant.nb_jeh", "texte", ("RM",)),
-    ("phases_intervenant", "intervenant.phases", "liste", ("RM",)),
-    ("ecole_intervenant", "hubspot.intervenant.ecole", "texte", ("RM",)),
+#: Référentiel des balises (§15.15) : (clé, titre, source, format, codes des types qui
+#: l'emploient). Une balise se définit une fois ; `date_signature` sert la convention et son
+#: avenant. Les sources `hubspot.*` désignent une propriété du portail : la démo ne joint pas
+#: HubSpot, elles s'affichent à l'écran mais ne se rempliraient pas.
+BALISES: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
+    ("numero_etude", "Numéro d'étude", "etude.numero", "texte", ("CE", "CC", "BC", "CEAV", "PC")),
+    ("titre_etude", "Titre de l'étude", "etude.titre", "texte", ("CE", "PC")),
+    ("montant_ht", "Montant HT", "transaction.montant", "montant", ("CE", "BC")),
+    ("date_signature", "Date de signature", "dates.signature", "date", ("CE", "CEAV")),
+    ("prix_total", "Prix total", "totaux.prix_total", "montant", ("CE",)),
+    ("phases", "Phases", "phases", "liste", ("CE", "PC")),
+    ("rang_avenant", "Numéro de l'avenant", "avenant.numero", "texte", ("CEAV", "RMAV")),
+    ("raison_sociale", "Raison sociale", "hubspot.entreprise.name", "texte", ("CE", "CC", "PC")),
+    ("poste_signataire", "Poste du signataire", "hubspot.signataire.jobtitle", "texte", ("CE",)),
+    ("date_cloture", "Date de clôture", "hubspot.transaction.closedate", "date", ()),
+    ("intervenant", "Intervenant", "intervenant.nom_complet", "texte", ("RM", "RMAV")),
+    ("jeh_intervenant", "JEH de l'intervenant", "intervenant.nb_jeh", "texte", ("RM",)),
+    ("phases_intervenant", "Phases de l'intervenant", "intervenant.phases", "liste", ("RM",)),
+    ("ecole_intervenant", "École de l'intervenant", "hubspot.intervenant.ecole", "texte", ("RM",)),
 )
 
 
@@ -380,10 +380,11 @@ def peupler(base: Path) -> dict[str, int]:
         types["RM"].templates_par_contrat = [
             TypeDocumentTemplate(type_contrat="BC", template_drive_file_id="demo-template-rm-bc")
         ]
-        for cle, source, format_, codes in BALISES:
+        for cle, titre, source, format_, codes in BALISES:
             db.add(
                 Balise(
                     cle=cle,
+                    titre=titre,
                     source=source,
                     format=format_,
                     types_document=[types[code] for code in codes],

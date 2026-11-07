@@ -40,6 +40,9 @@ ProvenanceHubSpot = Literal[
     "transaction", "entreprise", "client", "signataire", "payeur", "intervenant"
 ]
 
+#: Longueur admise d'un titre (recopiée dans la migration 0050).
+LONGUEUR_TITRE = 200
+
 _DESCRIPTION_SOURCE = (
     "Donnée que la balise affiche : un chemin des données préparées par ETIC Docs, choisi dans "
     "« GET /balises/sources » (« dates.signature », « phases[1].titre »), ou une propriété du "
@@ -60,7 +63,14 @@ class BaliseIn(BaseModel):
         description="Clé telle qu'écrite dans le template, sans accolades : « date_signature » "
         "pour « {{date_signature}} ». Unique dans tout le référentiel.",
     )
-    description: str | None = Field(default=None, max_length=1000)
+    titre: str = Field(
+        min_length=1,
+        max_length=LONGUEUR_TITRE,
+        description="Nom lisible de la balise (« Acompte — montant HT »).",
+    )
+    description: str | None = Field(
+        default=None, max_length=1000, description="Explication facultative de la balise."
+    )
     source: str = Field(min_length=1, max_length=200, description=_DESCRIPTION_SOURCE)
     format: FormatBalise = "texte"
 
@@ -72,6 +82,7 @@ class BaliseOut(BaseModel):
 
     id: int
     cle: str
+    titre: str
     description: str | None = None
     source: str = Field(description=_DESCRIPTION_SOURCE)
     format: FormatBalise

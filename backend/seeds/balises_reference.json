@@ -3,609 +3,609 @@
     "cle": "acompte.actif",
     "source": "acompte.actif",
     "format": "texte",
-    "description": "Acompte — demandé (Oui / Non)",
+    "titre": "Acompte — demandé (Oui / Non)",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "acompte.montant_ht",
     "source": "acompte.montant_ht",
     "format": "montant",
-    "description": "Acompte — montant HT",
+    "titre": "Acompte — montant HT",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "acompte.montant_ht_lettres",
     "source": "acompte.montant_ht",
     "format": "montant_lettres",
-    "description": "Acompte — montant HT, en lettres",
+    "titre": "Acompte — montant HT, en lettres",
     "types": ["CE", "BC", "BCRE"]
   },
   {
     "cle": "acompte.montant_ttc",
     "source": "acompte.montant_ttc",
     "format": "montant",
-    "description": "Acompte — montant TTC",
+    "titre": "Acompte — montant TTC",
     "types": ["CE", "BC", "BCRE"]
   },
   {
     "cle": "acompte.montant_ttc_lettres",
     "source": "acompte.montant_ttc",
     "format": "montant_lettres",
-    "description": "Acompte — montant TTC, en lettres",
+    "titre": "Acompte — montant TTC, en lettres",
     "types": ["CE", "BC", "BCRE"]
   },
   {
     "cle": "acompte.pourcentage",
     "source": "acompte.pourcentage",
     "format": "texte",
-    "description": "Acompte — pourcentage",
+    "titre": "Acompte — pourcentage",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "avenant.a_un_precedent",
     "source": "avenant.a_un_precedent",
     "format": "texte",
-    "description": "Avenant — a un avenant précédent (Oui / Non)",
+    "titre": "Avenant — a un avenant précédent (Oui / Non)",
     "types": ["CEAV", "CCAV", "BCAV", "BCRE", "RMAV"]
   },
   {
     "cle": "avenant.reference_origine",
     "source": "avenant.reference_origine",
     "format": "texte",
-    "description": "Avenant — référence du document complété (3732/CE, 3732/RM2)",
+    "titre": "Avenant — référence du document complété (3732/CE, 3732/RM2)",
     "types": ["CEAV", "BCAV", "BCRE", "RMAV", "RMRU"]
   },
   {
     "cle": "avenant.reference_precedente",
     "source": "avenant.reference_precedente",
     "format": "texte",
-    "description": "Avenant — référence de l'avenant précédent (3732/CE/AV1)",
+    "titre": "Avenant — référence de l'avenant précédent (3732/CE/AV1)",
     "types": ["CEAV", "CCAV", "BCAV", "BCRE", "RMAV"]
   },
   {
     "cle": "contacts.chef_projet.civilite",
     "source": "contacts.chef_projet.civilite",
     "format": "texte",
-    "description": "Chef de projet — civilité",
+    "titre": "Chef de projet — civilité",
     "types": ["CEAV", "BCAV", "CERU", "BCRU"]
   },
   {
     "cle": "contacts.chef_projet.email",
     "source": "contacts.chef_projet.email",
     "format": "texte",
-    "description": "Chef de projet — e-mail",
+    "titre": "Chef de projet — e-mail",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.chef_projet.nom",
     "source": "contacts.chef_projet.nom",
     "format": "texte",
-    "description": "Chef de projet — nom",
+    "titre": "Chef de projet — nom",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.chef_projet.nom_complet",
     "source": "contacts.chef_projet.nom_complet",
     "format": "texte",
-    "description": "Chef de projet — prénom et nom",
+    "titre": "Chef de projet — prénom et nom",
     "types": ["CE", "BC", "CEAV", "BCAV", "CERU", "BCRE", "BCRU"]
   },
   {
     "cle": "contacts.chef_projet.poste",
     "source": "contacts.chef_projet.poste",
     "format": "texte",
-    "description": "Chef de projet — intitulé du poste",
+    "titre": "Chef de projet — intitulé du poste",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.chef_projet.prenom",
     "source": "contacts.chef_projet.prenom",
     "format": "texte",
-    "description": "Chef de projet — prénom",
+    "titre": "Chef de projet — prénom",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.chef_projet.telephone",
     "source": "contacts.chef_projet.telephone",
     "format": "texte",
-    "description": "Chef de projet — téléphone",
+    "titre": "Chef de projet — téléphone",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.responsable_suivi.email",
     "source": "contacts.responsable_suivi.email",
     "format": "texte",
-    "description": "Responsable suivi d'étude — e-mail",
+    "titre": "Responsable suivi d'étude — e-mail",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.responsable_suivi.nom",
     "source": "contacts.responsable_suivi.nom",
     "format": "texte",
-    "description": "Responsable suivi d'étude — nom",
+    "titre": "Responsable suivi d'étude — nom",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.responsable_suivi.poste",
     "source": "contacts.responsable_suivi.poste",
     "format": "texte",
-    "description": "Responsable suivi d'étude — intitulé du poste",
+    "titre": "Responsable suivi d'étude — intitulé du poste",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.responsable_suivi.prenom",
     "source": "contacts.responsable_suivi.prenom",
     "format": "texte",
-    "description": "Responsable suivi d'étude — prénom",
+    "titre": "Responsable suivi d'étude — prénom",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "contacts.responsable_suivi.telephone",
     "source": "contacts.responsable_suivi.telephone",
     "format": "texte",
-    "description": "Responsable suivi d'étude — téléphone",
+    "titre": "Responsable suivi d'étude — téléphone",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "dates.fin_etude",
     "source": "dates.fin_etude",
     "format": "date",
-    "description": "Date de fin d'étude",
+    "titre": "Date de fin d'étude",
     "types": ["RM", "RMAV"]
   },
   {
     "cle": "dates.signature",
     "source": "dates.signature",
     "format": "date",
-    "description": "Date de signature",
+    "titre": "Date de signature",
     "types": ["PVFR", "PVF"]
   },
   {
     "cle": "document.reference",
     "source": "document.reference",
     "format": "texte",
-    "description": "Référence du document généré (3732/RM2/AV1)",
+    "titre": "Référence du document généré (3732/RM2/AV1)",
     "types": ["PC", "NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV", "RMRU"]
   },
   {
     "cle": "entreprise.adresse",
     "source": "entreprise.adresse",
     "format": "texte",
-    "description": "Entreprise — adresse",
+    "titre": "Entreprise — adresse",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "entreprise.code_postal",
     "source": "entreprise.code_postal",
     "format": "texte",
-    "description": "Entreprise — code postal",
+    "titre": "Entreprise — code postal",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "entreprise.nom",
     "source": "entreprise.nom",
     "format": "texte",
-    "description": "Entreprise — raison sociale",
+    "titre": "Entreprise — raison sociale",
     "types": ["PC", "NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "entreprise.ville",
     "source": "entreprise.ville",
     "format": "texte",
-    "description": "Entreprise — ville",
+    "titre": "Entreprise — ville",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "etude.avenant_signe",
     "source": "etude.avenant_signe",
     "format": "texte",
-    "description": "Avenant signé au contrat (Oui / Non)",
+    "titre": "Avenant signé au contrat (Oui / Non)",
     "types": ["BCRE", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "etude.contrat_en_vigueur.designation",
     "source": "etude.contrat_en_vigueur.designation",
     "format": "texte",
-    "description": "Contrat en vigueur — désignation",
+    "titre": "Contrat en vigueur — désignation",
     "types": ["BCAV", "BCRU", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "etude.contrat_en_vigueur.reference",
     "source": "etude.contrat_en_vigueur.reference",
     "format": "texte",
-    "description": "Contrat en vigueur — référence",
+    "titre": "Contrat en vigueur — référence",
     "types": ["PVFR", "PVF"]
   },
   {
     "cle": "etude.date_validite_proposition",
     "source": "etude.date_validite_proposition",
     "format": "date",
-    "description": "Date de validité de la proposition",
+    "titre": "Date de validité de la proposition",
     "types": ["PC"]
   },
   {
     "cle": "etude.dernier_avenant.reference",
     "source": "etude.dernier_avenant.reference",
     "format": "texte",
-    "description": "Dernier avenant signé — référence",
+    "titre": "Dernier avenant signé — référence",
     "types": ["BCRE", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "etude.duree_semaines",
     "source": "etude.duree_semaines",
     "format": "texte",
-    "description": "Durée de l'étude en semaines, recettes comprises",
+    "titre": "Durée de l'étude en semaines, recettes comprises",
     "types": ["PC", "CE", "BC", "BCRE", "RMAV"]
   },
   {
     "cle": "etude.montant_ht",
     "source": "etude.montant_ht",
     "format": "montant",
-    "description": "Montant total HT, frais compris",
+    "titre": "Montant total HT, frais compris",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "etude.montant_ttc",
     "source": "etude.montant_ttc",
     "format": "montant",
-    "description": "Montant total TTC",
+    "titre": "Montant total TTC",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "etude.montant_tva",
     "source": "etude.montant_tva",
     "format": "montant",
-    "description": "TVA (20 %) du montant total",
+    "titre": "TVA (20 %) du montant total",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "etude.numero",
     "source": "etude.numero",
     "format": "texte",
-    "description": "Numéro de l'étude",
+    "titre": "Numéro de l'étude",
     "types": ["NDA", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "etude.reference",
     "source": "etude.reference",
     "format": "texte",
-    "description": "Référence du contrat (3732/CE, 3985/BC1)",
+    "titre": "Référence du contrat (3732/CE, 3985/BC1)",
     "types": ["BC", "CCAV", "CERU", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "etude.reference_cc",
     "source": "etude.reference_cc",
     "format": "texte",
-    "description": "Référence de la convention-cadre (3985/CC)",
+    "titre": "Référence de la convention-cadre (3985/CC)",
     "types": ["BC", "BCAV", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "etude.titre",
     "source": "etude.titre",
     "format": "texte",
-    "description": "Titre de l'étude",
+    "titre": "Titre de l'étude",
     "types": ["PC", "CE", "CC", "BC", "BCRE", "PVFR", "PVF", "RM"]
   },
   {
     "cle": "hubspot.entreprise.numero_de_siret",
     "source": "hubspot.entreprise.numero_de_siret",
     "format": "texte",
-    "description": "Entreprise — propriété HubSpot « numero_de_siret »",
+    "titre": "Entreprise — propriété HubSpot « numero_de_siret »",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "hubspot.intervenant.city",
     "source": "hubspot.intervenant.city",
     "format": "texte",
-    "description": "Intervenant — propriété HubSpot « city »",
+    "titre": "Intervenant — propriété HubSpot « city »",
     "types": ["RM", "RMAV", "RMRU"]
   },
   {
     "cle": "hubspot.signataire.adresse",
     "source": "hubspot.signataire.adresse",
     "format": "texte",
-    "description": "Signataire — propriété HubSpot « adresse »",
+    "titre": "Signataire — propriété HubSpot « adresse »",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "hubspot.signataire.city",
     "source": "hubspot.signataire.city",
     "format": "texte",
-    "description": "Signataire — propriété HubSpot « city »",
+    "titre": "Signataire — propriété HubSpot « city »",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "hubspot.signataire.code_postal",
     "source": "hubspot.signataire.code_postal",
     "format": "texte",
-    "description": "Signataire — propriété HubSpot « code_postal »",
+    "titre": "Signataire — propriété HubSpot « code_postal »",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "hubspot.transaction.garantie",
     "source": "hubspot.transaction.garantie",
     "format": "texte",
-    "description": "Transaction — propriété HubSpot « garantie »",
+    "titre": "Transaction — propriété HubSpot « garantie »",
     "types": ["CE", "BC", "BCRE", "PVF", "RM"]
   },
   {
     "cle": "intervenant.adresse",
     "source": "intervenant.adresse",
     "format": "texte",
-    "description": "Intervenant — adresse",
+    "titre": "Intervenant — adresse",
     "types": ["RM", "RMAV", "RMRU"]
   },
   {
     "cle": "intervenant.civilite",
     "source": "intervenant.civilite",
     "format": "texte",
-    "description": "Intervenant — civilité",
+    "titre": "Intervenant — civilité",
     "types": ["RM", "RMAV", "RMRU"]
   },
   {
     "cle": "intervenant.code_postal",
     "source": "intervenant.code_postal",
     "format": "texte",
-    "description": "Intervenant — code postal",
+    "titre": "Intervenant — code postal",
     "types": ["RM", "RMAV", "RMRU"]
   },
   {
     "cle": "intervenant.nb_jeh",
     "source": "intervenant.nb_jeh",
     "format": "texte",
-    "description": "Intervenant — nombre de JEH",
+    "titre": "Intervenant — nombre de JEH",
     "types": ["RM", "RMAV"]
   },
   {
     "cle": "intervenant.nom",
     "source": "intervenant.nom",
     "format": "texte",
-    "description": "Intervenant — nom",
+    "titre": "Intervenant — nom",
     "types": ["RM", "RMAV", "RMRU"]
   },
   {
     "cle": "intervenant.numero_securite_sociale",
     "source": "intervenant.numero_securite_sociale",
     "format": "texte",
-    "description": "Intervenant — numéro de sécurité sociale",
+    "titre": "Intervenant — numéro de sécurité sociale",
     "types": ["RM", "RMAV", "RMRU"]
   },
   {
     "cle": "intervenant.phases[].date_fin",
     "source": "intervenant.phases[].date_fin",
     "format": "liste",
-    "description": "Phase de l'intervenant — date de fin (toutes les lignes)",
+    "titre": "Phase de l'intervenant — date de fin (toutes les lignes)",
     "types": ["RM", "RMAV"]
   },
   {
     "cle": "intervenant.prenom",
     "source": "intervenant.prenom",
     "format": "texte",
-    "description": "Intervenant — prénom",
+    "titre": "Intervenant — prénom",
     "types": ["RM", "RMAV", "RMRU"]
   },
   {
     "cle": "intervenant.retribution",
     "source": "intervenant.retribution",
     "format": "montant",
-    "description": "Intervenant — rétribution brute totale",
+    "titre": "Intervenant — rétribution brute totale",
     "types": ["RM", "RMAV"]
   },
   {
     "cle": "intervenant.retribution_lettres",
     "source": "intervenant.retribution",
     "format": "montant_lettres",
-    "description": "Intervenant — rétribution brute totale, en lettres",
+    "titre": "Intervenant — rétribution brute totale, en lettres",
     "types": ["RM", "RMAV"]
   },
   {
     "cle": "livrable.nom",
     "source": "livrable.nom",
     "format": "texte",
-    "description": "Livrable désigné — nom",
+    "titre": "Livrable désigné — nom",
     "types": ["PVFR"]
   },
   {
     "cle": "livrable.numero",
     "source": "livrable.numero",
     "format": "texte",
-    "description": "Livrable désigné — numéro (L1, L2…)",
+    "titre": "Livrable désigné — numéro (L1, L2…)",
     "types": ["PVFR"]
   },
   {
     "cle": "livrable.phase",
     "source": "livrable.phase",
     "format": "texte",
-    "description": "Livrable désigné — phase",
+    "titre": "Livrable désigné — phase",
     "types": ["PVFR"]
   },
   {
     "cle": "president.civilite",
     "source": "president.civilite",
     "format": "texte",
-    "description": "Président — civilité",
+    "titre": "Président — civilité",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV", "RMRU"]
   },
   {
     "cle": "president.email",
     "source": "president.email",
     "format": "texte",
-    "description": "Président — e-mail",
+    "titre": "Président — e-mail",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "president.nom",
     "source": "president.nom",
     "format": "texte",
-    "description": "Président — nom",
+    "titre": "Président — nom",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "president.nom_complet",
     "source": "president.nom_complet",
     "format": "texte",
-    "description": "Président — prénom et nom",
+    "titre": "Président — prénom et nom",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV", "RMRU"]
   },
   {
     "cle": "president.poste",
     "source": "president.poste",
     "format": "texte",
-    "description": "Président — intitulé du poste",
+    "titre": "Président — intitulé du poste",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "president.prenom",
     "source": "president.prenom",
     "format": "texte",
-    "description": "Président — prénom",
+    "titre": "Président — prénom",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "president.telephone",
     "source": "president.telephone",
     "format": "texte",
-    "description": "Président — téléphone",
+    "titre": "Président — téléphone",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "signataire.civilite",
     "source": "signataire.civilite",
     "format": "texte",
-    "description": "Signataire des documents légaux — civilité",
+    "titre": "Signataire des documents légaux — civilité",
     "types": ["CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "RM", "RMAV"]
   },
   {
     "cle": "signataire.civilite_longue",
     "source": "signataire.civilite_longue",
     "format": "texte",
-    "description": "Signataire des documents légaux — civilité en toutes lettres",
+    "titre": "Signataire des documents légaux — civilité en toutes lettres",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "signataire.email",
     "source": "signataire.email",
     "format": "texte",
-    "description": "Signataire des documents légaux — e-mail",
+    "titre": "Signataire des documents légaux — e-mail",
     "types": ["CE", "CC", "BC", "BCRE"]
   },
   {
     "cle": "signataire.fonction",
     "source": "signataire.fonction",
     "format": "texte",
-    "description": "Signataire des documents légaux — fonction",
+    "titre": "Signataire des documents légaux — fonction",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
   {
     "cle": "signataire.nom",
     "source": "signataire.nom",
     "format": "texte",
-    "description": "Signataire des documents légaux — nom",
+    "titre": "Signataire des documents légaux — nom",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "signataire.prenom",
     "source": "signataire.prenom",
     "format": "texte",
-    "description": "Signataire des documents légaux — prénom",
+    "titre": "Signataire des documents légaux — prénom",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
     "cle": "solde.montant_ht",
     "source": "solde.montant_ht",
     "format": "montant",
-    "description": "Solde — montant HT",
+    "titre": "Solde — montant HT",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "solde.montant_ht_lettres",
     "source": "solde.montant_ht",
     "format": "montant_lettres",
-    "description": "Solde — montant HT, en lettres",
+    "titre": "Solde — montant HT, en lettres",
     "types": ["CE", "BC", "BCRE"]
   },
   {
     "cle": "solde.montant_ttc",
     "source": "solde.montant_ttc",
     "format": "montant",
-    "description": "Solde — montant TTC",
+    "titre": "Solde — montant TTC",
     "types": ["CE", "BC", "BCRE"]
   },
   {
     "cle": "solde.montant_ttc_lettres",
     "source": "solde.montant_ttc",
     "format": "montant_lettres",
-    "description": "Solde — montant TTC, en lettres",
+    "titre": "Solde — montant TTC, en lettres",
     "types": ["CE", "BC", "BCRE"]
   },
   {
     "cle": "solde.pourcentage",
     "source": "solde.pourcentage",
     "format": "texte",
-    "description": "Solde — pourcentage (100 % sans acompte)",
+    "titre": "Solde — pourcentage (100 % sans acompte)",
     "types": ["PC"]
   },
   {
     "cle": "synthese.description",
     "source": "synthese.description",
     "format": "texte",
-    "description": "Description de l'étude",
+    "titre": "Description de l'étude",
     "types": ["PC", "CE", "CC"]
   },
   {
     "cle": "synthese.limites",
     "source": "synthese.limites",
     "format": "texte",
-    "description": "Limites de l'étude",
+    "titre": "Limites de l'étude",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "synthese.objectifs",
     "source": "synthese.objectifs",
     "format": "texte",
-    "description": "Objectifs de l'étude",
+    "titre": "Objectifs de l'étude",
     "types": ["PC", "CE", "CC"]
   },
   {
     "cle": "totaux.nb_jeh_factures",
     "source": "totaux.nb_jeh_factures",
     "format": "texte",
-    "description": "Nombre de JEH facturés",
+    "titre": "Nombre de JEH facturés",
     "types": ["CE", "BC", "BCRE"]
   },
   {
     "cle": "totaux.nb_jeh_total",
     "source": "totaux.nb_jeh_total",
     "format": "texte",
-    "description": "Nombre total de JEH",
+    "titre": "Nombre total de JEH",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "totaux.prix_total",
     "source": "totaux.prix_total",
     "format": "montant",
-    "description": "Prix total des phases",
+    "titre": "Prix total des phases",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "transaction.montant_eco_participation",
     "source": "transaction.montant_eco_participation",
     "format": "montant",
-    "description": "Éco-participation",
+    "titre": "Éco-participation",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "transaction.montant_frais_gestion",
     "source": "transaction.montant_frais_gestion",
     "format": "montant",
-    "description": "Frais de gestion",
+    "titre": "Frais de gestion",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "type_client",
     "source": "etude.type_client",
     "format": "texte",
-    "description": "Type de client (Particulier / Entreprise)",
+    "titre": "Type de client (Particulier / Entreprise)",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV"]
   }
 ]

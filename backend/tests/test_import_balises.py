@@ -39,23 +39,19 @@ LISTE = charger_liste()
 # Les cas limites de l'import portent sur une liste courte : un import de la liste complète coûte
 # environ 90 ms. Elle reste éprouvée entière par `test_adm03_import_sur_base_vide…`.
 PETITE_LISTE = [
-    BaliseReference(
-        cle="etude.titre", source="etude.titre", description="Titre", types=["CE", "PC"]
-    ),
-    BaliseReference(
-        cle="etude.numero", source="etude.numero", description="Numéro", types=["NDA", "RM"]
-    ),
+    BaliseReference(cle="etude.titre", source="etude.titre", titre="Titre", types=["CE", "PC"]),
+    BaliseReference(cle="etude.numero", source="etude.numero", titre="Numéro", types=["NDA", "RM"]),
     BaliseReference(
         cle="hubspot.entreprise.numero_de_siret",
         source="hubspot.entreprise.numero_de_siret",
-        description="SIRET",
+        titre="SIRET",
         types=["CE", "NDA"],
     ),
     BaliseReference(
         cle="intervenant.retribution_lettres",
         source="intervenant.retribution",
         format="montant_lettres",
-        description="Rétribution en lettres",
+        titre="Rétribution en lettres",
         types=["RM"],
     ),
 ]
@@ -110,7 +106,7 @@ def test_adm03_la_liste_de_reference_est_valide():
         assert entree.format in resolution_balises.formats_admis(entree.source), entree.cle
         if entree.source.startswith(resolution_balises.PREFIXE_HUBSPOT):
             assert resolution_balises.propriete_designee(entree.source) is not None, entree.cle
-        assert entree.description, entree.cle
+        assert entree.titre, entree.cle
         assert len(entree.types) == len(set(entree.types)), entree.cle
         for code in entree.types:
             nature = natures.NATURES.get(code)
@@ -135,7 +131,7 @@ def test_adm03_la_liste_versionnee_est_deja_normalisee():
     parasite dans une clé ou une source se corrige dans `balises_reference.json`, pas en silence
     à chaque import."""
     brute = json.loads(LISTE_REFERENCE.read_text(encoding="utf-8"))
-    assert brute == [entree.model_dump(mode="json") for entree in LISTE]
+    assert brute == [entree.model_dump(mode="json", exclude_none=True) for entree in LISTE]
 
 
 def test_adm03_la_liste_suit_les_decisions_du_2026_10_21():
@@ -222,9 +218,18 @@ async def test_adm03_un_second_import_n_ecrit_rien(db: Session, types_reference,
 async def test_adm03_une_balise_existante_n_est_jamais_modifiee_l_ecart_est_signale(
     db: Session, types_reference, portail
 ):
-    """Source et format différents : écarts, laissés tels qu'en base ; la description, un libellé
-    différent. La balise est tout de même rattachée à ses types : la clé est celle du template."""
-    db.add(Balise(cle="etude.titre", source="etude.numero", format="texte", description="À moi"))
+    """Source et format différents : écarts, laissés tels qu'en base ; titre et description, des
+    libellés différents. La balise est tout de même rattachée à ses types : la clé est celle du
+    template."""
+    db.add(
+        Balise(
+            cle="etude.titre",
+            titre="À moi",
+            source="etude.numero",
+            format="texte",
+            description="Ma note",
+        )
+    )
     db.commit()
 
     bilan = await importer(db, PETITE_LISTE)
@@ -233,11 +238,14 @@ async def test_adm03_une_balise_existante_n_est_jamais_modifiee_l_ecart_est_sign
     assert [(e.cle, e.champ, e.en_base, e.liste) for e in bilan.ecarts] == [
         ("etude.titre", "source", "etude.numero", "etude.titre")
     ]
-    assert [e.cle for e in bilan.libelles_differents] == ["etude.titre"]
+    assert [(e.cle, e.champ, e.en_base, e.liste) for e in bilan.libelles_differents] == [
+        ("etude.titre", "titre", "À moi", "Titre"),
+        ("etude.titre", "description", "Ma note", None),
+    ]
     assert "etude.titre" not in bilan.creees
     db.expire_all()
     balise = db.scalar(select(Balise).where(Balise.cle == "etude.titre"))
-    assert (balise.source, balise.description) == ("etude.numero", "À moi")
+    assert (balise.source, balise.titre, balise.description) == ("etude.numero", "À moi", "Ma note")
     assert _rattachements(db) == _attendus(PETITE_LISTE)
     # Rien n'est journalisé de la balise existante : elle n'est pas créée.
     creations = evenements_audit(db, action=audit.ACTION_BALISE_CREATION)
@@ -248,15 +256,15 @@ async def test_adm03_une_entree_aux_espaces_parasites_est_lue_normalisee(
     db: Session, types_reference, tmp_path
 ):
     """La liste est normalisée au chargement, comme une saisie de l'admin : une clé, une source
-    ou une description aux espaces de bord désigne la balise en base — déjà présente, sans
+    ou un titre aux espaces de bord désigne la balise en base — déjà présente, sans
     faux écart ni libellé différent."""
-    db.add(Balise(cle="etude.titre", source="etude.titre", format="texte", description="Titre"))
+    db.add(Balise(cle="etude.titre", source="etude.titre", format="texte", titre="Titre"))
     db.commit()
     chemin = tmp_path / "liste.json"
     entree = {
         "cle": " etude.titre ",
         "source": "etude.titre ",
-        "description": "Titre ",
+        "titre": "Titre ",
         "types": ["CE"],
     }
     chemin.write_text(json.dumps([entree]), encoding="utf-8")
@@ -264,7 +272,7 @@ async def test_adm03_une_entree_aux_espaces_parasites_est_lue_normalisee(
     liste = charger_liste(chemin)
     bilan = await importer(db, liste)
 
-    assert (liste[0].cle, liste[0].source, liste[0].description) == (
+    assert (liste[0].cle, liste[0].source, liste[0].titre) == (
         "etude.titre",
         "etude.titre",
         "Titre",
@@ -309,7 +317,7 @@ async def test_adm03_un_rattachement_manquant_sans_retrait_au_journal_est_neuf(
 ):
     """Une balise absente d'un type sans que le journal dise que l'admin l'en a retirée : c'est
     un rattachement neuf, pas une remise."""
-    db.add(Balise(cle="etude.titre", source="etude.titre", format="texte", description="Titre"))
+    db.add(Balise(cle="etude.titre", source="etude.titre", format="texte", titre="Titre"))
     db.commit()
 
     bilan = await importer(db, PETITE_LISTE)
@@ -342,10 +350,10 @@ async def test_adm03_une_propriete_absente_du_portail_est_refusee_sans_arreter_l
         BaliseReference(
             cle="hubspot.entreprise.numero_de_siret",
             source="hubspot.entreprise.numero_de_siret",
-            description="SIRET",
+            titre="SIRET",
             types=["CE"],
         ),
-        BaliseReference(cle="etude.titre", source="etude.titre", description="Titre", types=["CE"]),
+        BaliseReference(cle="etude.titre", source="etude.titre", titre="Titre", types=["CE"]),
     ]
     definitions_hubspot("companies", {"name": "name"})
 
@@ -364,9 +372,11 @@ async def test_adm03_un_rattachement_que_le_type_ne_remplirait_pas_est_refuse(
 ):
     """Une balise déjà en base avec une source d'intervenant ne se rattache pas à un type qui
     n'a pas l'intervenant pour cible : le contrôle de l'admin porte sur la source en base."""
-    db.add(Balise(cle="etude.titre", source="intervenant.nom", format="texte"))
+    db.add(Balise(cle="etude.titre", titre="Titre", source="intervenant.nom", format="texte"))
     db.commit()
-    entree = BaliseReference(cle="etude.titre", source="etude.titre", types=["CE", "RM"])
+    entree = BaliseReference(
+        cle="etude.titre", titre="Titre", source="etude.titre", types=["CE", "RM"]
+    )
 
     bilan = await importer(db, [entree])
     db.commit()
@@ -528,5 +538,46 @@ def test_0039_une_cle_garantie_deja_prise_ne_change_que_la_source() -> None:
 def test_0039_la_liste_de_reference_porte_la_balise_de_la_garantie() -> None:
     """La migration renomme vers la balise de la liste : un import ultérieur la retrouve."""
     (garantie,) = [b for b in LISTE if b.cle == _GARANTIE]
-    assert (garantie.source, garantie.description) == M0039.APRES
+    assert (garantie.source, garantie.titre) == M0039.APRES
     assert not any(b.source == _TYPE_DE_LIVRABLE for b in LISTE)
+
+
+# --- Migration 0050 ---------------------------------------------------------------------
+
+(_CHEMIN_0050,) = (LISTE_REFERENCE.parents[1] / "alembic" / "versions").glob("0050_*.py")
+M0050 = charger_module(_CHEMIN_0050)
+
+
+def test_0050_la_description_devient_le_titre_et_y_revient() -> None:
+    """Toute description devient le titre, sur une ligne et coupée à la longueur d'un titre ;
+    elle se vide si le titre la reprend à l'identique, reste entière sinon. Sans description, le
+    titre est la clé."""
+    longue = "Montant " + "x" * M0050.LONGUEUR_TITRE
+    avant = {
+        (1, "acompte.montant_ht", "acompte.montant_ht", "Acompte — montant HT"),
+        (2, "etude.titre", "etude.titre", None),
+        (3, "etude.numero", "etude.numero", longue),
+        (4, "etude.code", "etude.code", " Code\r\n\r\nde l'étude\n"),
+        (5, "etude.vide", "etude.vide", " \n "),
+        (6, "etude.date", "etude.date", "Date du contrat "),
+    }
+    with sa.create_engine("sqlite://").begin() as connexion:
+        _balises_0038(connexion, *avant)
+
+        with Operations.context(MigrationContext.configure(connexion)):
+            M0050.upgrade()
+        lignes = connexion.execute(sa.text("SELECT id, titre, description FROM balises"))
+        assert {tuple(ligne) for ligne in lignes} == {
+            (1, "Acompte — montant HT", None),
+            (2, "etude.titre", None),
+            (3, longue[: M0050.LONGUEUR_TITRE], longue),
+            (4, "Code de l'étude", " Code\r\n\r\nde l'étude\n"),
+            (5, "etude.vide", " \n "),
+            (6, "Date du contrat", None),
+        }
+
+        with Operations.context(MigrationContext.configure(connexion)):
+            M0050.downgrade()
+        # Seules les espaces de bord d'une description vidée ne reviennent pas.
+        bordee = (6, "etude.date", "etude.date", "Date du contrat ")
+        assert _lire(connexion) == (avant - {bordee}) | {(*bordee[:3], "Date du contrat")}

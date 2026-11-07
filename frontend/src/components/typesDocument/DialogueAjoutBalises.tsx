@@ -18,6 +18,7 @@ import { filtrerBalises } from "../../lib/balises";
 import { grouperPar } from "../../lib/grouper";
 import { estTypeAvenant, estTypeIntervenant, estTypeLivrable } from "../../lib/typesDocument";
 import type { ProvenanceBalise, TypeDocument } from "../../types/api";
+import { Cle } from "../balises/ListeBalises";
 import { ResumeSource } from "../balises/SourceBalise";
 
 /**
@@ -109,8 +110,13 @@ export function DialogueAjoutBalises({
               <CheckboxList
                 options={groupe.elements.map((balise) => ({
                   valeur: String(balise.id),
-                  libelle: <span className="font-mono">{`{{${balise.cle}}}`}</span>,
-                  description: <ResumeSource balise={balise} libelles={libelles} />,
+                  libelle: balise.titre,
+                  description: (
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <Cle cle={balise.cle} />
+                      <ResumeSource balise={balise} libelles={libelles} />
+                    </span>
+                  ),
                 }))}
                 valeurs={valides.map(String).filter((id) => ids.has(id))}
                 onValeursChange={(valeurs) =>

@@ -27,6 +27,7 @@ import type {
 
 function balise(modifications: Partial<Balise> & { id: number; cle: string }): Balise {
   return {
+    titre: `Titre de ${modifications.cle}`,
     description: null,
     source: "etude.numero",
     format: "texte",
@@ -740,7 +741,7 @@ describe("balises du type", () => {
     fireEvent.click(menu.getByRole("menuitem", { name: "Retirer de ce type" }));
 
     // Rien ne part avant « Enregistrer », qui suit la liste des balises.
-    expect(await screen.findByText("Non enregistré : {{numero}} retirée.")).toBeDefined();
+    expect(await screen.findByText("Non enregistré : « Titre de numero » retirée.")).toBeDefined();
     expect(within(table).queryByText("{{numero}}")).toBeNull();
     expect(ecritures).toHaveLength(0);
     const enregistrer = screen.getByRole("button", { name: "Enregistrer" });
@@ -768,12 +769,12 @@ describe("balises du type", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ajouter des balises" }));
     const dialogue = within(await screen.findByRole("dialog"));
     // {{numero}}, retirée de la saisie, y est de nouveau proposée.
-    fireEvent.click(await dialogue.findByRole("checkbox", { name: "{{client_nom}}" }));
+    fireEvent.click(await dialogue.findByRole("checkbox", { name: "Titre de client_nom" }));
     fireEvent.click(dialogue.getByRole("button", { name: "Ajouter (1)" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(table.getByText("{{client_nom}}")).toBeDefined();
     expect(
-      screen.getByText("Non enregistré : {{client_nom}} ajoutée, {{numero}} retirée."),
+      screen.getByText("Non enregistré : « Titre de client_nom » ajoutée, « Titre de numero » retirée."),
     ).toBeDefined();
 
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
@@ -795,7 +796,7 @@ describe("balises du type", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ajouter des balises" }));
     const dialogue = within(await screen.findByRole("dialog"));
     // {{numero}}, retirée de la saisie, y est de nouveau proposée.
-    fireEvent.click(await dialogue.findByRole("checkbox", { name: "{{client_nom}}" }));
+    fireEvent.click(await dialogue.findByRole("checkbox", { name: "Titre de client_nom" }));
     fireEvent.click(dialogue.getByRole("button", { name: "Ajouter (1)" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.change(screen.getByLabelText(/^Libellé/), { target: { value: "Convention" } });
@@ -972,7 +973,7 @@ describe("état du type : comparaison avec le template", () => {
     const aCreer = await ligneEtat("Dans le template, à créer (1)");
     expect(aCreer.getByText("{{date_debut}}", { selector: "code" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Les ajouter" }));
-    expect(await screen.findByText("Non enregistré : {{client_nom}} ajoutée.")).toBeDefined();
+    expect(await screen.findByText("Non enregistré : « Titre de client_nom » ajoutée.")).toBeDefined();
 
     // La clé trouvée est proposée ; la balise créée au référentiel s'ajoute à la saisie du type.
     fireEvent.click(aCreer.getByRole("button", { name: "Créer {{date_debut}}" }));
@@ -982,6 +983,7 @@ describe("état du type : comparaison avec le template", () => {
     await choisir(tiroir.getByRole("combobox", { name: /^Provenance/ }), "Étude");
     await choisirDonnee(tiroir, "début", "Date de début");
     expect(valeurAffichee(tiroir.getByRole("combobox", { name: "Format" }))).toBe("Date");
+    fireEvent.change(tiroir.getByLabelText(/^Titre/), { target: { value: "Début de l'étude" } });
     fireEvent.click(tiroir.getByRole("button", { name: "Créer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
@@ -991,7 +993,7 @@ describe("état du type : comparaison avec le template", () => {
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(router.state.location.search).toBe("");
-    expect(screen.getByText(/\{\{date_debut\}\} créée\./)).toBeDefined();
+    expect(screen.getByText(/« Début de l'étude » créée\./)).toBeDefined();
 
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(ecritures).toHaveLength(2));
@@ -1183,11 +1185,11 @@ describe("tiroir d'une balise", () => {
     simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
     const { router } = rendre();
 
-    const lien = await screen.findByRole("link", { name: "{{numero}}" });
+    const lien = await screen.findByRole("link", { name: "Titre de numero" });
     expect(lien.getAttribute("href")).toBe("/types-document/1?balise=1");
     fireEvent.click(lien);
 
-    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{numero}}" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Titre de numero" }));
     expect(router.state.location.search).toBe("?balise=1");
     fireEvent.change(tiroir.getByLabelText("Description"), { target: { value: "Le numéro" } });
     fireEvent.click(tiroir.getByRole("button", { name: "Enregistrer" }));
@@ -1198,14 +1200,14 @@ describe("tiroir d'une balise", () => {
       corps: { cle: "numero", description: "Le numéro", source: "etude.numero" },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByText("{{numero}} enregistrée.")).toBeDefined();
+    expect(await screen.findByText("« Titre de numero » enregistrée.")).toBeDefined();
   });
 
   it("demande confirmation avant de fermer une saisie, et la garde si on continue", async () => {
     simulerApi(MEMBRE_MANAGE, routes());
     const { router } = rendre("/types-document/1?balise=1");
 
-    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{numero}}" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Titre de numero" }));
     fireEvent.change(tiroir.getByLabelText("Description"), { target: { value: "Brouillon" } });
     fireEvent.click(tiroir.getByRole("button", { name: "Annuler" }));
 
@@ -1228,7 +1230,7 @@ describe("tiroir d'une balise", () => {
     simulerApi(MEMBRE_MANAGE, routes());
     const { router } = rendre("/types-document/1?balise=1");
 
-    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{numero}}" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Titre de numero" }));
     fireEvent.click(tiroir.getByRole("button", { name: "Annuler" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1259,12 +1261,13 @@ describe("tiroir d'une balise", () => {
     expect(tiroir.getByLabelText<HTMLInputElement>(/^Clé/).value).toBe("numero_bis");
     await choisir(tiroir.getByRole("combobox", { name: /^Provenance/ }), "Étude");
     await choisirDonnee(tiroir, "numéro", "Numéro de l'étude");
+    fireEvent.change(tiroir.getByLabelText(/^Titre/), { target: { value: "Numéro bis" } });
     fireEvent.click(tiroir.getByRole("button", { name: "Créer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0]).toMatchObject({
       methode: "POST",
-      corps: { cle: "numero_bis", source: "etude.numero" },
+      corps: { cle: "numero_bis", titre: "Numéro bis", source: "etude.numero" },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
@@ -1299,6 +1302,7 @@ describe("tiroir d'une balise", () => {
     const tiroir = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
     await choisir(await tiroir.findByRole("combobox", { name: /^Provenance/ }), "Étude");
     await choisirDonnee(tiroir, "numéro", "Numéro de l'étude");
+    fireEvent.change(tiroir.getByLabelText(/^Titre/), { target: { value: "Numéro" } });
     fireEvent.click(tiroir.getByRole("button", { name: "Créer" }));
 
     expect(await tiroir.findByText("Clé déjà prise.")).toBeDefined();
@@ -1314,6 +1318,7 @@ describe("tiroir d'une balise", () => {
 
     const tiroir = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
     fireEvent.change(await tiroir.findByLabelText(/^Clé/), { target: { value: "nom" } });
+    fireEvent.change(tiroir.getByLabelText(/^Titre/), { target: { value: "Nom du client" } });
     await choisir(tiroir.getByRole("combobox", { name: /^Provenance/ }), "Client");
     const nom = await tiroir.findByLabelText("Nom interne de la propriété");
     fireEvent.change(nom, { target: { value: "Nom" } });

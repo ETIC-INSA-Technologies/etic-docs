@@ -47,6 +47,7 @@ PROPRIETES_ENTREPRISE: tuple[dict[str, Any], ...] = (
 def _corps(**remplacements: Any) -> dict[str, Any]:
     return {
         "cle": "numero_etude",
+        "titre": "Numéro de l'étude",
         "source": "etude.numero",
         "format": "texte",
         "description": "Numéro à 4 chiffres",
@@ -82,7 +83,7 @@ def test_adm03_le_referentiel_liste_les_balises_triees_avec_leurs_types(
     rattacher_balise(db, rm, "signature", "dates.signature", "date")
     rattacher_balise(db, ce, "signature", "dates.signature", "date")
     rattacher_balise(db, rm, "intervenant", "intervenant.nom_complet")
-    db.add(Balise(cle="activite", source="hubspot.entreprise.secteur", format="texte"))
+    db.add(Balise(cle="activite", titre="Activité", source="hubspot.entreprise.secteur"))
     db.commit()
 
     reponse = client.get(RACINE, headers=entetes_manage)
@@ -205,13 +206,19 @@ def test_nfr06_le_portail_injoignable_a_la_liste_des_proprietes_repond_502(
 
 def test_adm03_creation_d_une_balise_normalisee_et_journalisee(client, entetes_manage, db: Session):
     reponse = _creer(
-        client, entetes_manage, cle="  numero_etude ", source=" etude.numero", description="  "
+        client,
+        entetes_manage,
+        cle="  numero_etude ",
+        titre=" Numéro de l'étude ",
+        source=" etude.numero",
+        description="  ",
     )
 
     assert reponse.status_code == 201, reponse.text
     corps = reponse.json()
-    assert (corps["cle"], corps["source"], corps["description"]) == (
+    assert (corps["cle"], corps["titre"], corps["source"], corps["description"]) == (
         "numero_etude",
+        "Numéro de l'étude",
         "etude.numero",
         None,
     )
@@ -236,6 +243,27 @@ def test_adm03_une_cle_qu_un_template_ne_peut_pas_ecrire_est_refusee(
     assert (loc, raison) == (["body", "cle"], "cle_invalide")
     assert db.scalar(select(func.count()).select_from(Balise)) == 0
     assert evenements_audit(db) == []
+
+
+@pytest.mark.parametrize(
+    ("titre", "raison"),
+    [
+        (None, "missing"),
+        ("", "string_too_short"),
+        ("   ", "titre_invalide"),
+        ("Montant\nHT", "titre_invalide"),
+    ],
+    ids=["absent", "vide", "blanc", "deux_lignes"],
+)
+def test_adm03_une_balise_sans_titre_est_refusee(
+    client, entetes_manage, db: Session, titre: str | None, raison: str
+):
+    corps = {champ: valeur for champ, valeur in _corps(titre=titre).items() if valeur is not None}
+
+    loc, refus = _refus(client.post(RACINE, headers=entetes_manage, json=corps))
+
+    assert (loc, refus) == (["body", "titre"], raison)
+    assert db.scalar(select(func.count()).select_from(Balise)) == 0
 
 
 def test_adm03_une_cle_deja_prise_est_refusee(client, entetes_manage, db: Session):
@@ -341,8 +369,12 @@ def test_adm03_une_balise_modifiee_change_pour_tous_les_types_qui_l_emploient(
         )
         assert [b["source"] for b in lues.json()] == ["dates.fin_etude"]
     (entree,) = evenements_audit(db, action=audit.ACTION_BALISE_MODIFICATION)
-    assert entree.details["champs_modifies"] == ["description", "source"]
-    assert entree.details["avant"] == {"description": None, "source": "dates.signature"}
+    assert entree.details["champs_modifies"] == ["description", "source", "titre"]
+    assert entree.details["avant"] == {
+        "description": None,
+        "source": "dates.signature",
+        "titre": "date_signature",
+    }
 
 
 def test_adm03_une_balise_garde_sa_propre_cle_et_ne_prend_pas_celle_d_une_autre(
@@ -366,7 +398,7 @@ def test_adm03_le_portail_n_est_consulte_que_si_la_source_change(
     client, entetes_manage, definitions_hubspot, db: Session
 ):
     """L'écran renvoie toute la définition : renommer une balise ne dépend pas de HubSpot."""
-    db.add(Balise(cle="activite", source="hubspot.entreprise.secteur", format="texte"))
+    db.add(Balise(cle="activite", titre="Activité", source="hubspot.entreprise.secteur"))
     db.commit()
     balise = db.scalar(select(Balise))
     route = definitions_hubspot("companies", statut_http=503)
@@ -535,7 +567,7 @@ def test_adm03_supprimer_une_balise_inconnue_repond_404(client, entetes_manage, 
 def test_auth08_le_referentiel_des_balises_est_reserve_a_un_gestionnaire(
     client, entetes_write, respx_router, db: Session, methode, chemin, options
 ):
-    balise = Balise(cle="numero", source="etude.numero", format="texte")
+    balise = Balise(cle="numero", titre="Numéro", source="etude.numero", format="texte")
     db.add(balise)
     db.commit()
 

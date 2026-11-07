@@ -66,6 +66,7 @@ logger = logging.getLogger(__name__)
 
 #: `details.errors[0].type` des refus `422`.
 RAISON_CLE_INVALIDE: Final[str] = "cle_invalide"
+RAISON_TITRE_INVALIDE: Final[str] = "titre_invalide"
 RAISON_CLE_PRISE: Final[str] = "cle_deja_prise"
 RAISON_SOURCE_INCONNUE: Final[str] = "source_inconnue"
 RAISON_PROPRIETE_INCONNUE: Final[str] = "propriete_inconnue"
@@ -186,12 +187,17 @@ async def proprietes_hubspot(
 
 
 def normaliser(donnees: BaliseIn) -> BaliseIn:
-    """Clé et source sans espace de bord, description vide → `None` ; puis la forme de la clé
-    et le couple source + format, vérifiés sans accès externe (`422` sur le champ fautif).
-    Partagée avec l'import des balises de référence."""
+    """Clé, titre et source sans espace de bord, description vide → `None` ; puis la forme de
+    la clé, le titre (non vide, sur une ligne) et le couple source + format, vérifiés sans accès
+    externe (`422` sur le champ fautif). Partagée avec l'import des balises de référence."""
     cle = donnees.cle.strip()
+    titre = donnees.titre.strip()
     source = donnees.source.strip()
     description = (donnees.description or "").strip() or None
+    if not titre or "\n" in titre or "\r" in titre:
+        raise champ_refuse(
+            "titre", "Donnez à la balise un titre d'une ligne.", type_=RAISON_TITRE_INVALIDE
+        )
     if not _MOTIF_CLE.match(cle):
         raise champ_refuse(
             "cle",
@@ -213,7 +219,9 @@ def normaliser(donnees: BaliseIn) -> BaliseIn:
             type_=RAISON_FORMAT_INCOMPATIBLE,
             formats_admis=list(resolution_balises.formats_admis(source)),
         )
-    return BaliseIn(cle=cle, source=source, description=description, format=donnees.format)
+    return BaliseIn(
+        cle=cle, titre=titre, source=source, description=description, format=donnees.format
+    )
 
 
 #: Définitions des propriétés du portail par objet HubSpot (`deals`, `companies`, `contacts`) ;
@@ -307,6 +315,7 @@ def ajouter(db: Session, donnees: BaliseIn) -> Balise:
     _refuser_cle_prise(db, donnees.cle)
     balise = Balise(
         cle=donnees.cle,
+        titre=donnees.titre,
         description=donnees.description,
         source=donnees.source,
         format=donnees.format,

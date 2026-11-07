@@ -29,6 +29,7 @@ class Balise(TimestampMixin, Base):
     __table_args__ = (
         sa.CheckConstraint(check_in("format", FORMATS_BALISE), name="format"),
         sa.CheckConstraint("source <> ''", name="source"),
+        sa.CheckConstraint("titre <> ''", name="titre"),
     )
 
     id: Mapped[int] = bigint_pk()
@@ -36,7 +37,10 @@ class Balise(TimestampMixin, Base):
     #: Nom de la balise tel qu'il figure dans le template, sans accolades.
     cle: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
 
-    #: Aide à la saisie / documentation de la balise.
+    #: Nom lisible de la balise (« Acompte — montant HT »), sous lequel l'admin la présente.
+    titre: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    #: Explication facultative : ce que la balise affiche, où l'employer.
     description: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
     #: **Source** : chemin du catalogue (`dates.signature`, `phases[1].titre`) ou propriété du

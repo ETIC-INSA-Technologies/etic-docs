@@ -11,7 +11,7 @@ L'import **complète**, il n'écrase jamais :
 - une balise absente est créée, par la vérification de l'admin sur le portail
   (`balises.verifier_sur_le_portail`) et son insertion (`balises.ajouter`) ;
 - une balise déjà présente n'est jamais modifiée : une source ou un format qui diffère de la
-  liste est un **écart**, une description qui diffère un **libellé différent**, tous deux
+  liste est un **écart**, un titre ou une description qui diffère un **libellé différent**, tous
   signalés et laissés tels quels ;
 - un rattachement manquant à un type de la liste est ajouté, après le contrôle de l'admin
   (`types_document.refuser_inemployables`), sur la source **en base** ; rien n'est jamais détaché
@@ -141,10 +141,11 @@ def _noter_ecarts(balise: Balise, entree: BaliseReference, bilan: BilanImport) -
         for champ in ("source", "format")
         if getattr(balise, champ) != getattr(entree, champ)
     )
-    if (balise.description or None) != (entree.description or None):
-        bilan.libelles_differents.append(
-            Ecart(balise.cle, "description", balise.description, entree.description)
-        )
+    bilan.libelles_differents.extend(
+        Ecart(balise.cle, champ, getattr(balise, champ), getattr(entree, champ))
+        for champ in ("titre", "description")
+        if (getattr(balise, champ) or None) != (getattr(entree, champ) or None)
+    )
 
 
 async def _creer(

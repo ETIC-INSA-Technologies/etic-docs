@@ -25,7 +25,8 @@ script outille le job qui comble ce trou, en quatre sous-commandes :
 - `cycle-json` : la dernière migration de version du JSON d'étude (MET-07) est jouée **sur des
   données** — base amenée à la révision qui la précède, payloads écrits dans la version
   précédente, `upgrade` puis relecture par le schéma courant, `downgrade` puis retour attendu
-  exigé ; les lignes semées sont ensuite retirées. Alembic y est appelé en sous-processus : la
+  exigé ; la reprise des titres de balises (0050) y est éprouvée de même (`BALISES_TITREES`) ;
+  les lignes semées sont ensuite retirées. Alembic y est appelé en sous-processus : la
   CI et `scripts/tester-migration.sh` jouent la même séquence.
 
 Connexions (URL libpq ; le préfixe SQLAlchemy `+psycopg` est accepté et retiré) :
@@ -165,6 +166,19 @@ PARAMETRE_SEME = (
 )
 BALISE_SEMEE = ("ci.montant_sans_frais", "transaction.total_signe_sans_frais")
 SOURCE_RENOMMEE = "transaction.montant_total_sans_frais"
+
+#: Ce que la migration 0050 reprend : `(clé, description semée, titre et description attendus
+#: après elle, description attendue après son downgrade)`. Ses fonctions SQL (`replace`, `trim`,
+#: `substr`) sont jouées ici sur PostgreSQL, le test du dépôt ne les jouant que sous SQLite.
+BALISES_TITREES = (
+    ("ci.titre_simple", "Numéro d'étude ", ("Numéro d'étude", None), "Numéro d'étude"),
+    (
+        "ci.titre_lignes",
+        " Montant\r\n\r\nsans frais\n",
+        ("Montant sans frais", " Montant\r\n\r\nsans frais\n"),
+        " Montant\r\n\r\nsans frais\n",
+    ),
+)
 
 
 def _url(variable: str) -> str:
@@ -549,8 +563,9 @@ def _retirer_une_balise(applicatif: psycopg.Connection, echecs: list[str]) -> No
         ).fetchone()
         balises = [
             applicatif.execute(
-                "INSERT INTO balises (cle, source) VALUES (%s, 'etude.numero') RETURNING id",
-                (cle,),
+                "INSERT INTO balises (cle, titre, source) VALUES (%s, %s, 'etude.numero') "
+                "RETURNING id",
+                (cle, cle),
             ).fetchone()[0]
             for cle in ("ci_retiree", "ci_gardee")
         ]
@@ -562,7 +577,8 @@ def _retirer_une_balise(applicatif: psycopg.Connection, echecs: list[str]) -> No
         try:
             with applicatif.transaction():
                 applicatif.execute(
-                    "INSERT INTO balises (cle, source) VALUES ('ci_retiree', 'etude.titre')"
+                    "INSERT INTO balises (cle, titre, source) "
+                    "VALUES ('ci_retiree', 'ci_retiree', 'etude.titre')"
                 )
             echecs.append("uq_balises_cle admet deux balises de même clé")
         except errors.UniqueViolation:
@@ -744,6 +760,11 @@ def semer_json() -> None:
             (PARAMETRE_SEME[0], Jsonb(PARAMETRE_SEME[1])),
         )
         proprietaire.execute("INSERT INTO balises (cle, source) VALUES (%s, %s)", BALISE_SEMEE)
+        for cle, description, *_ in BALISES_TITREES:
+            proprietaire.execute(
+                "INSERT INTO balises (cle, source, description) VALUES (%s, 'etude.numero', %s)",
+                (cle, description),
+            )
     _ecrire(f"{len(ETUDES_SEMEES)} JSON d'étude semés en version {VERSION_JSON_PRECEDENTE}.")
 
 
@@ -769,6 +790,16 @@ def _referentiel_seme(connexion: psycopg.Connection) -> tuple[dict[str, object],
         "SELECT source FROM balises WHERE cle = %s", (BALISE_SEMEE[0],)
     ).fetchone()
     return parametres, ligne[0] if ligne else None
+
+
+def _balises_titrees(connexion: psycopg.Connection, colonnes: str) -> dict[str, object]:
+    """Par clé des `BALISES_TITREES`, les `colonnes` lues (`titre, description` ou
+    `description`)."""
+    lignes = connexion.execute(
+        f"SELECT cle, {colonnes} FROM balises WHERE cle = ANY(%s)",
+        ([cle for cle, *_ in BALISES_TITREES],),
+    ).fetchall()
+    return {cle: tuple(valeurs) if len(valeurs) > 1 else valeurs[0] for cle, *valeurs in lignes}
 
 
 def _renomme(payload: dict[str, object]) -> dict[str, object]:
@@ -813,6 +844,9 @@ def verifier_json() -> None:
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
         lignes = _json_semes(proprietaire)
         parametres, source = _referentiel_seme(proprietaire)
+        titrees = _balises_titrees(proprietaire, "titre, description")
+    if titrees != {cle: apres for cle, _, apres, _ in BALISES_TITREES}:
+        echecs.append(f"balises : titres non repris des descriptions — {titrees}")
     if len(lignes) != len(ETUDES_SEMEES):
         echecs.append(f"{len(lignes)} JSON semés retrouvés sur {len(ETUDES_SEMEES)}")
     # La correspondance qui valait le nouveau nom, devenu le défaut, disparaît.
@@ -839,6 +873,9 @@ def verifier_json_precedent() -> None:
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
         lignes = _json_semes(proprietaire)
         parametres, source = _referentiel_seme(proprietaire)
+        titrees = _balises_titrees(proprietaire, "description")
+    if titrees != {cle: retour for cle, *_, retour in BALISES_TITREES}:
+        echecs.append(f"balises : descriptions non rétablies — {titrees}")
     for numero, version, payload in lignes:
         if version != VERSION_JSON_PRECEDENTE or payload != semes[numero]:
             echecs.append(f"étude {numero} : downgrade inattendu — {version}, {payload}")
@@ -855,7 +892,10 @@ def retirer_json_semes() -> None:
     numeros = [numero for numero, *_ in ETUDES_SEMEES]
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
         proprietaire.execute("DELETE FROM parametres WHERE cle = %s", (PARAMETRE_SEME[0],))
-        proprietaire.execute("DELETE FROM balises WHERE cle = %s", (BALISE_SEMEE[0],))
+        proprietaire.execute(
+            "DELETE FROM balises WHERE cle = ANY(%s)",
+            ([BALISE_SEMEE[0], *(cle for cle, *_ in BALISES_TITREES)],),
+        )
         # Les bons de commande d'abord : une convention cadre ne se supprime pas avant eux.
         proprietaire.execute(
             "DELETE FROM etudes WHERE numero = ANY(%s) AND convention_cadre_id IS NOT NULL",

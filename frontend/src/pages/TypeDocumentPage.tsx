@@ -199,10 +199,10 @@ function FicheType({ type, types }: { type: TypeDocument; types: TypeDocument[] 
     return (referentiel.data ?? []).filter((balise) => ids.has(balise.id));
   }, [referentiel.data, employees]);
 
-  /** « {{cle}} », ou « 3 balises ». */
+  /** « Titre », ou « 3 balises ». */
   function nommer(ids: number[]) {
-    const cle = ids.length === 1 && referentiel.data?.find((b) => b.id === ids[0])?.cle;
-    return cle ? `{{${cle}}}` : `${ids.length} balises`;
+    const titre = ids.length === 1 && referentiel.data?.find((b) => b.id === ids[0])?.titre;
+    return titre ? `« ${titre} »` : `${ids.length} balises`;
   }
 
   const ajouter = (ids: number[]) =>
@@ -385,7 +385,7 @@ function FicheType({ type, types }: { type: TypeDocument; types: TypeDocument[] 
           // La balise est enregistrée au référentiel ; une création s'ajoute à la saisie du type.
           const creation = !(tiroir.ouverture && "balise" in tiroir.ouverture);
           if (creation) ajouter([balise.id]);
-          setAnnonce(`{{${balise.cle}}} ${creation ? "créée" : "enregistrée"}.`);
+          setAnnonce(`« ${balise.titre} » ${creation ? "créée" : "enregistrée"}.`);
         }}
       />
 

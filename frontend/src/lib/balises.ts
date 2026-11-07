@@ -247,8 +247,8 @@ export function filtrerSources(sources: readonly SourceBalise[], recherche: stri
 /**
  * Balises de la page, filtrées dans le navigateur : la liste est servie d'un bloc.
  *
- * La recherche porte sur la clé, le libellé de la donnée tel que l'écran l'affiche
- * (`libelleDonnee`) et le nom interne d'une propriété du portail.
+ * La recherche porte sur le titre, la clé, la description, le libellé de la donnée tel que
+ * l'écran l'affiche (`libelleDonnee`) et le nom interne d'une propriété du portail.
  */
 export function filtrerBalises(
   balises: readonly Balise[],
@@ -262,6 +262,12 @@ export function filtrerBalises(
   return balises.filter(
     (balise) =>
       (provenance === null || balise.provenance === provenance) &&
-      correspond(balise.cle, libelleDonnee(balise), balise.propriete_hubspot, balise.description),
+      correspond(
+        balise.titre,
+        balise.cle,
+        libelleDonnee(balise),
+        balise.propriete_hubspot,
+        balise.description,
+      ),
   );
 }

@@ -3280,7 +3280,10 @@ export interface components {
              * @description Clé telle qu'écrite dans le template, sans accolades : « date_signature » pour « {{date_signature}} ». Unique dans tout le référentiel.
              */
             cle: string;
-            /** Description */
+            /**
+             * Description
+             * @description Explication facultative de la balise.
+             */
             description?: string | null;
             /**
              * Format
@@ -3293,6 +3296,11 @@ export interface components {
              * @description Donnée que la balise affiche : un chemin des données préparées par ETIC Docs, choisi dans « GET /balises/sources » (« dates.signature », « phases[1].titre »), ou une propriété du portail HubSpot, « hubspot.<provenance>.<nom interne> », choisie dans « GET /balises/proprietes-hubspot/{provenance} ». Une source qui ne désigne rien, une propriété inconnue du portail ou un format qu'elle n'admet pas est refusé (422).
              */
             source: string;
+            /**
+             * Titre
+             * @description Nom lisible de la balise (« Acompte — montant HT »).
+             */
+            titre: string;
         };
         /**
          * BaliseOut
@@ -3352,6 +3360,8 @@ export interface components {
              * @description Libellé lisible de la donnée ; `null` pour une source que le code ne connaît plus.
              */
             readonly source_libelle: string | null;
+            /** Titre */
+            titre: string;
             /** Types Document Ids */
             types_document_ids: number[];
             /**

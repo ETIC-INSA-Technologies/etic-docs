@@ -755,7 +755,8 @@ def test_adm03_le_code_n_est_pas_modifiable(client, entetes_manage, make_type_do
 def _referentiel(db: Session, *definitions: tuple[str, str, str]) -> dict[str, Balise]:
     """Balises du référentiel, rattachées à aucun type : `(clé, source, format)`."""
     balises = {
-        cle: Balise(cle=cle, source=source, format=format_) for cle, source, format_ in definitions
+        cle: Balise(cle=cle, titre=cle, source=source, format=format_)
+        for cle, source, format_ in definitions
     }
     db.add_all(balises.values())
     db.commit()

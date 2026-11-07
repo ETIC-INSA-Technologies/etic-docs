@@ -112,6 +112,7 @@ erDiagram
     BALISES {
         bigint id PK
         text cle UK
+        text titre
         text source "chemin du catalogue ou hubspot.provenance.nom"
         text format "texte, montant, montant_lettres, date, liste"
     }
@@ -257,13 +258,14 @@ Balises employées : `types_document_balises` (§4.18) — supprimer un type ret
 
 ### 4.4 `balises`
 
-Référentiel **unique** des balises de template (cahier §8.3, §15.15). Une balise (`{{cle}}` dans un template) se définit **une fois** — clé, source, format (GEN-02, ADM-03) —, puis chaque type choisit celles que ses documents remplissent (§4.18) ; la modifier la modifie pour tous ces types. **Aucune balise n'est semée** (§7).
+Référentiel **unique** des balises de template (cahier §8.3, §15.15). Une balise (`{{cle}}` dans un template) se définit **une fois** — clé, titre, source, format (GEN-02, ADM-03) —, puis chaque type choisit celles que ses documents remplissent (§4.18) ; la modifier la modifie pour tous ces types. **Aucune balise n'est semée** (§7).
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | |
 | `cle` | `text` | `NOT NULL`, `UNIQUE` (`uq_balises_cle`) | Nom de la balise dans le template, sans accolades. Unique dans tout le référentiel : `{{date_signature}}` veut dire la même chose dans une convention et dans son avenant. Forme vérifiée à l'enregistrement (ni accolade, ni saut de ligne, ni espace en bord) |
-| `description` | `text` | `NULL` | Aide à la saisie |
+| `titre` | `text` | `NOT NULL`, `CHECK (titre <> '')` (`ck_balises_titre`) | **Nom lisible** de la balise (« Acompte — montant HT »), sous lequel l'admin la présente ; une ligne de 200 caractères au plus, sans espace en bord (vérifié à l'enregistrement). Repris de la description ou de la clé par la migration 0050 (§8) |
+| `description` | `text` | `NULL` | Explication facultative : ce que la balise affiche, où l'employer |
 | `source` | `text` | `NOT NULL`, `CHECK (source <> '')` (`ck_balises_source`) | Donnée affichée, toujours renseignée. Soit un **chemin du catalogue** des données préparées par ETIC Docs (`dates.signature`, `phases[1].titre`, `intervenant.nom`), soit une **propriété du portail HubSpot**, `hubspot.<provenance>.<nom interne>` (`hubspot.entreprise.name` ; provenances `transaction`, `entreprise`, `client`, `signataire`, `payeur`, `intervenant`). La base n'en vérifie que la non-vacuité : la grammaire des chemins vit dans le code (`services/resolution_balises.py`) et le portail fait autorité sur ses propriétés (vérifiées à l'enregistrement) — un `CHECK` ne pourrait que diverger. Seul le **nom** d'une propriété est en base, jamais sa valeur (§10) |
 | `format` | `text` | `NOT NULL DEFAULT 'texte'`, `CHECK (format IN ('texte','montant','montant_lettres','date','liste'))` | Format de rendu (GEN-18 pour `montant_lettres`). Le couple source + format est vérifié **à l'enregistrement**, pas à la génération où le template serait déjà copié sur le Drive. Une propriété du portail n'admet jamais `liste` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
@@ -734,6 +736,7 @@ Ne sont pas semés les **types libres** — factures (FA, FI, FS, produites par 
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place, sans migration de données ;
   - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`) ;
   - la **dernière migration de version se joue sur des données** dans le job 5 de la CI et `scripts/tester-migration.sh` (étape `cycle-json` de `.github/scripts/migrations_postgres.py`) : payloads semés dans la version précédente (v5) juste avant la migration 0043, relus par le schéma courant (v6) après `upgrade head`, retrouvés après `downgrade`. Le semis suit la version courante : une migration de version qui s'y ajoute apporte son propre semis, sans quoi le contrôle refuse (version semée ≠ version précédente) ;
+  - la **migration 0050** ajoute `balises.titre` (§4.4). La description servait de libellé : elle devient le titre de toute balise qui en a une, ses sauts de ligne changés en espaces et coupée à 200 caractères ; elle se vide quand le titre la reprend à l'identique, et reste entière sinon. Une balise sans description prend sa clé pour titre. Son `downgrade` rend le titre à une description vide, sauf un titre égal à la clé, puis retire la colonne ;
   - la **migration 0049** ajoute `documents.cree_par` (§4.5) et la remplit, pour chaque document existant, de l'acteur de sa **dernière** entrée d'audit `document.import` ou `document.generation` ; un document sans telle entrée reste nul. Son `downgrade` retire la colonne, le journal d'audit gardant les auteurs ;
   - la **migration 0047** (session de l'admin confiée à `etic_auth`, §4.10) vide `sessions_admin`, dont le schéma ne change pas : les jetons y sont désormais chiffrés sous un autre contexte HKDF et le cookie change de nom, une ligne d'avant ne serait plus relue. Chaque utilisateur se reconnecte une fois ; le nombre de sessions fermées est journalisé au niveau `WARNING`. Son `downgrade` ne rend rien ;
   - la **migration 0046** (cahier §15.43) ajoute `analyses_phasage.source`, posée à `phasage` sur les analyses existantes, et `analyses_phasage.document_id`, nul pour elles ; le champ `source` du bloc `phasage` du JSON est un ajout optionnel, sans nouvelle version. Son `downgrade` retire les deux colonnes : une analyse lancée depuis un document y perd sa source ;

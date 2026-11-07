@@ -15,6 +15,7 @@ import {
 import { useLibellesBalises, type LibellesBalises } from "../../hooks/useLibellesBalises";
 import { filtrerBalises } from "../../lib/balises";
 import type { Balise } from "../../types/api";
+import { TitreEtCle } from "../balises/ListeBalises";
 import { ResumeSource } from "../balises/SourceBalise";
 
 const RAISON_ECRITE = "Écrite dans un template du type : retirez-la d'abord du template.";
@@ -67,9 +68,12 @@ const COLONNES = aide.columns([
   aide.accessor("cle", {
     header: "Balise",
     cell: ({ row }) => (
-      <DataTableCellLink href={lienBalise(row.original)} className="font-mono">
-        {`{{${row.original.cle}}}`}
-      </DataTableCellLink>
+      <TitreEtCle
+        cle={row.original.cle}
+        titre={
+          <DataTableCellLink href={lienBalise(row.original)}>{row.original.titre}</DataTableCellLink>
+        }
+      />
     ),
   }),
   aide.display({

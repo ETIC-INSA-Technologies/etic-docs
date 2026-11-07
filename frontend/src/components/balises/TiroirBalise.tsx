@@ -106,7 +106,7 @@ export function TiroirBalise({
     [onModification],
   );
   const [confirmation, setConfirmation] = useState(false);
-  const champCle = useRef<HTMLInputElement>(null);
+  const premierChamp = useRef<HTMLInputElement>(null);
 
   function fermer() {
     setModifie(false);
@@ -131,10 +131,10 @@ export function TiroirBalise({
         message: "Cette balise n'existe pas",
         description: "Elle a pu être supprimée, ou le lien est erroné.",
       }}
-      // Le focus va à la clé, premier champ, et non à la croix ; tant que le catalogue des
+      // Le focus va au titre, premier champ, et non à la croix ; tant que le catalogue des
       // données se lit, le formulaire n'est pas là : comportement par défaut. Au toucher
       // aussi : le clavier virtuel couvrirait la moitié du formulaire à peine ouvert.
-      initialFocus={(geste) => (geste === "touch" ? true : (champCle.current ?? true))}
+      initialFocus={(geste) => (geste === "touch" ? true : (premierChamp.current ?? true))}
     >
       {(ouverte) => {
         const balise = "balise" in ouverte ? ouverte.balise : null;
@@ -142,7 +142,7 @@ export function TiroirBalise({
         return (
           <>
             <SheetHeader>
-              <SheetTitle>{balise ? `Balise {{${balise.cle}}}` : "Nouvelle balise"}</SheetTitle>
+              <SheetTitle>{balise ? balise.titre : "Nouvelle balise"}</SheetTitle>
               <SheetDescription className="sr-only">
                 {balise ? "Modifier la balise" : "Créer une balise"}
               </SheetDescription>
@@ -162,7 +162,7 @@ export function TiroirBalise({
                 balise={balise}
                 cleInitiale={balise ? undefined : cleCreation}
                 sources={sources.data}
-                champCle={champCle}
+                premierChamp={premierChamp}
                 onModification={setModifie}
                 onEnCours={setEnCours}
                 onAnnuler={() => demanderFermeture(false)}
@@ -206,7 +206,7 @@ function FormulaireBalise({
   balise,
   cleInitiale,
   sources,
-  champCle,
+  premierChamp,
   onModification,
   onEnCours,
   onAnnuler,
@@ -215,7 +215,7 @@ function FormulaireBalise({
   balise: Balise | null;
   cleInitiale?: string;
   sources: SourcesBalises;
-  champCle: RefObject<HTMLInputElement | null>;
+  premierChamp: RefObject<HTMLInputElement | null>;
   onModification: (modifie: boolean) => void;
   onEnCours: (enCours: boolean) => void;
   onAnnuler: () => void;
@@ -230,6 +230,7 @@ function FormulaireBalise({
   const initiale = useMemo(
     () => ({
       cle: balise?.cle ?? cleInitiale ?? "",
+      titre: balise?.titre ?? "",
       description: balise?.description ?? "",
       saisie: balise
         ? decomposerSource(balise, catalogue)
@@ -239,6 +240,7 @@ function FormulaireBalise({
     [balise, cleInitiale, catalogue],
   );
   const [cle, setCle] = useState(initiale.cle);
+  const [titre, setTitre] = useState(initiale.titre);
   const [description, setDescription] = useState(initiale.description);
   const [saisie, setSaisie] = useState<SaisieSource>(initiale.saisie);
   const [format, setFormat] = useState<FormatBalise>(initiale.format);
@@ -262,6 +264,7 @@ function FormulaireBalise({
 
   const modifie =
     cle !== initiale.cle ||
+    titre !== initiale.titre ||
     description !== initiale.description ||
     format !== initiale.format ||
     source !== composerSource(initiale.saisie) ||
@@ -271,9 +274,12 @@ function FormulaireBalise({
 
   const erreur = mutation.error;
   const refusCle = refusChamp(erreur, "cle");
+  const refusTitre = refusChamp(erreur, "titre");
   const refusSource = refusChamp(erreur, "source");
   const refusFormat = refusChamp(erreur, "format");
-  const bandeau = erreur && !refusCle && !refusSource && !refusFormat ? erreur : null;
+  const bandeau =
+    erreur && !refusCle && !refusTitre && !refusSource && !refusFormat ? erreur : null;
+  const complete = source !== null && cle.trim() !== "" && titre.trim() !== "";
 
   /** Toute modification efface le refus précédent : il visait la saisie d'avant. */
   function effacerRefus() {
@@ -298,8 +304,14 @@ function FormulaireBalise({
 
   async function enregistrer(evenement: FormEvent) {
     evenement.preventDefault();
-    if (source === null || cle.trim() === "" || mutation.isPending) return;
-    const corps = { cle: cle.trim(), description: description.trim() || null, source, format };
+    if (!complete || source === null || mutation.isPending) return;
+    const corps = {
+      cle: cle.trim(),
+      titre: titre.trim(),
+      description: description.trim() || null,
+      source,
+      format,
+    };
     onEnCours(true);
     try {
       const enregistree = balise
@@ -326,14 +338,25 @@ function FormulaireBalise({
           {/* Sans titres de section : ils n'auraient couvert qu'une partie des champs, et
               « Donnée » ou « Format » répéteraient le libellé du champ qu'ils annoncent. */}
           <FormSection>
+            <FormField libelle="Titre" obligatoire erreur={refusTitre ?? undefined}>
+              <Input
+                // Le focus d'ouverture du tiroir (`initialFocus`) : le premier champ.
+                ref={premierChamp}
+                value={titre}
+                autoComplete="off"
+                maxLength={200}
+                onChange={(e) => {
+                  effacerRefus();
+                  setTitre(e.target.value);
+                }}
+              />
+            </FormField>
             <FormField libelle="Clé" obligatoire erreur={refusCle ?? undefined}>
               <InputGroup>
                 <InputGroupAddon>
                   <InputGroupText className="font-mono">{"{{"}</InputGroupText>
                 </InputGroupAddon>
                 <InputGroupInput
-                  // Le focus d'ouverture du tiroir (`initialFocus`) : le premier champ.
-                  ref={champCle}
                   value={cle}
                   autoComplete="off"
                   spellCheck={false}
@@ -446,7 +469,7 @@ function FormulaireBalise({
           type="submit"
           form={idFormulaire}
           enCours={mutation.isPending}
-          disabled={source === null || cle.trim() === "" || !modifie}
+          disabled={!complete || !modifie}
           focusableWhenDisabled
         >
           {balise ? "Enregistrer" : "Créer"}

@@ -18,6 +18,7 @@ import {
   useDataTable,
   useDocumentTitle,
 } from "@etic-insa/ui";
+import { TitreEtCle } from "../components/balises/ListeBalises";
 import { ResumeSource } from "../components/balises/SourceBalise";
 import { TiroirBalise } from "../components/balises/TiroirBalise";
 import { BadgesTypes, typesDe, useTypesParId } from "../components/balises/TypesBalise";
@@ -68,14 +69,16 @@ function CelluleTypes({ balise }: { balise: Balise }) {
   return <BadgesTypes types={typesDe(balise, types)} />;
 }
 
-/** Le titre de la ligne : un lien vers le tiroir de la balise, filtres de la liste gardés. */
-function CelluleCle({ balise }: { balise: Balise }) {
+/** Le titre de la ligne : un lien vers le tiroir de la balise, filtres de la liste gardés ;
+ *  dessous, la clé. */
+function CelluleBalise({ balise }: { balise: Balise }) {
   const suivants = new URLSearchParams(useContexteListe().params);
   suivants.set(PARAM_BALISE, String(balise.id));
   return (
-    <DataTableCellLink href={`?${suivants.toString()}`} className="font-mono">
-      {`{{${balise.cle}}}`}
-    </DataTableCellLink>
+    <TitreEtCle
+      cle={balise.cle}
+      titre={<DataTableCellLink href={`?${suivants.toString()}`}>{balise.titre}</DataTableCellLink>}
+    />
   );
 }
 
@@ -103,7 +106,7 @@ const aide = createDataTableColumnHelper<Balise>();
 const COLONNES = aide.columns([
   aide.accessor("cle", {
     header: "Balise",
-    cell: ({ row }) => <CelluleCle balise={row.original} />,
+    cell: ({ row }) => <CelluleBalise balise={row.original} />,
   }),
   aide.display({
     id: "donnee",
@@ -211,7 +214,7 @@ export function BalisesPage() {
           recherche={{
             valeur: liste.recherche,
             onValeurChange: liste.saisirRecherche,
-            placeholder: "Clé, donnée, nom interne",
+            placeholder: "Titre, clé, donnée, nom interne",
             libelle: "Rechercher une balise",
           }}
           filtres={
@@ -279,8 +282,8 @@ export function BalisesPage() {
         description={
           aSupprimer ? (
             <>
-              La balise <span className="font-mono">{`{{${aSupprimer.cle}}}`}</span> sera
-              supprimée.
+              La balise « {aSupprimer.titre} » (
+              <span className="font-mono">{`{{${aSupprimer.cle}}}`}</span>) sera supprimée.
               {aSupprimer.types_document_ids.length > 0 &&
                 ` Elle sera retirée de ${typesDe(aSupprimer, typesParId)
                   .map((type) => type.code_affiche)

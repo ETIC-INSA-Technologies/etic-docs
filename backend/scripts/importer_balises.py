@@ -90,7 +90,8 @@ def rapport(bilan: BilanImport, liste: list[BaliseReference], *, simulation: boo
         *_section(
             "Libellés différents, laissés tels qu'en base",
             (
-                f"{e.cle} — en base « {e.en_base or ''} », dans la liste « {e.liste or ''} »"
+                f"{e.cle} — {e.champ} en base « {e.en_base or ''} », "
+                f"dans la liste « {e.liste or ''} »"
                 for e in bilan.libelles_differents
             ),
         ),

@@ -21,6 +21,7 @@ import type { Balise, ProprieteHubSpot, SourcesBalises, TypeDocument } from "../
 const DATE_SIGNATURE = {
   id: 1,
   cle: "date_signature",
+  titre: "Signature du contrat",
   description: null,
   source: "dates.signature",
   format: "date",
@@ -40,6 +41,7 @@ const PRENOM_CLIENT = {
   ...DATE_SIGNATURE,
   id: 2,
   cle: "prenom_client",
+  titre: "Prénom du client",
   source: "hubspot.client.firstname",
   format: "texte",
   format_libelle: "Texte",
@@ -163,11 +165,12 @@ async function choisir(liste: HTMLElement, option: string | RegExp) {
 }
 
 describe("liste des balises", () => {
-  it("montre clé, donnée, format et types, ceux-ci en liens vers leur page", async () => {
+  it("montre titre, clé, donnée, format et types, ceux-ci en liens vers leur page", async () => {
     simuler();
     rendrePage(<BalisesPage />, "/balises");
 
     const signature = await ligne("date_signature");
+    expect(signature.getByRole("link", { name: "Signature du contrat" })).toBeDefined();
     expect(signature.getByText("Transaction")).toBeDefined();
     expect(signature.getByText("Date de signature")).toBeDefined();
     expect(signature.getByText("Date")).toBeDefined();
@@ -273,16 +276,19 @@ describe("liste des balises", () => {
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     // Le titre de la ligne est un lien vers le tiroir.
-    const lien = (await ligne("date_signature")).getByRole("link", { name: "{{date_signature}}" });
+    const lien = (await ligne("date_signature")).getByRole("link", {
+      name: "Signature du contrat",
+    });
     expect(lien.getAttribute("href")).toBe("/balises?balise=1");
     fireEvent.click(lien);
 
-    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{date_signature}}" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Signature du contrat" }));
     expect(router.state.location.search).toBe("?balise=1");
-    const cle = await tiroir.findByLabelText<HTMLInputElement>(/^Clé/);
-    expect(cle.value).toBe("date_signature");
+    const titre = await tiroir.findByLabelText<HTMLInputElement>(/^Titre/);
+    expect(titre.value).toBe("Signature du contrat");
+    expect(tiroir.getByLabelText<HTMLInputElement>(/^Clé/).value).toBe("date_signature");
     // Le focus va au premier champ, pas à la croix.
-    await waitFor(() => expect(document.activeElement).toBe(cle));
+    await waitFor(() => expect(document.activeElement).toBe(titre));
     // Sans titre de section partiel.
     expect(tiroir.queryByText("Clé et description")).toBeNull();
     // Les types se lisent aussi dans le tiroir : la liste les tait au téléphone.
@@ -334,10 +340,11 @@ describe("tiroir d'une balise", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Nouvelle balise" }));
     const tiroir = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
     expect(router.state.location.search).toBe("?balise=nouvelle");
-    const cle = await tiroir.findByLabelText<HTMLInputElement>(/^Clé/);
+    const titre = await tiroir.findByLabelText<HTMLInputElement>(/^Titre/);
+    const cle = tiroir.getByLabelText<HTMLInputElement>(/^Clé/);
     // Ni une clé qui existe déjà en texte indicatif, ni le focus sur la croix.
     expect(cle.placeholder).toBe("");
-    await waitFor(() => expect(document.activeElement).toBe(cle));
+    await waitFor(() => expect(document.activeElement).toBe(titre));
     fireEvent.change(cle, {
       target: { value: "{{date_contrat}}" },
     });
@@ -347,10 +354,20 @@ describe("tiroir d'une balise", () => {
       inputType: "insertText",
     });
     fireEvent.click(await screen.findByRole("option", { name: "Date de signature" }));
-    fireEvent.click(tiroir.getByRole("button", { name: "Créer" }));
+    // Sans titre, rien ne part.
+    const creer = tiroir.getByRole("button", { name: "Créer" });
+    expect(creer.getAttribute("aria-disabled") ?? String(creer.hasAttribute("disabled"))).toBe(
+      "true",
+    );
+    fireEvent.change(titre, { target: { value: " Date du contrat " } });
+    fireEvent.click(creer);
 
     await waitFor(() => expect(corps).toHaveLength(1));
-    expect(corps[0]).toMatchObject({ cle: "date_contrat", source: "dates.signature" });
+    expect(corps[0]).toMatchObject({
+      cle: "date_contrat",
+      titre: "Date du contrat",
+      source: "dates.signature",
+    });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -373,7 +390,7 @@ describe("tiroir d'une balise", () => {
     });
     rendrePage(<BalisesPage />, "/balises?balise=1");
 
-    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{date_signature}}" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Signature du contrat" }));
     fireEvent.change(await tiroir.findByLabelText("Description"), { target: { value: "Date" } });
     fireEvent.click(tiroir.getByRole("button", { name: "Enregistrer" }));
 
@@ -385,7 +402,7 @@ describe("tiroir d'une balise", () => {
     simuler();
     const { router } = rendrePage(<BalisesPage />, "/balises?balise=1");
 
-    const tiroir = within(await screen.findByRole("dialog", { name: "Balise {{date_signature}}" }));
+    const tiroir = within(await screen.findByRole("dialog", { name: "Signature du contrat" }));
     fireEvent.change(await tiroir.findByLabelText("Description"), {
       target: { value: "Brouillon" },
     });
