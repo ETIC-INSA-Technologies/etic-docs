@@ -166,7 +166,6 @@ describe('carte de la barre latérale : aperçu des documents', () => {
             id: 1,
             statut: 'signe',
             statut_libelle: 'Signé',
-            lien_pdf: 'https://drive.example/3732_CE.pdf',
           }),
         ],
       }),
@@ -178,23 +177,17 @@ describe('carte de la barre latérale : aperçu des documents', () => {
     rendu.find(Text, avecTexte('Étude 3732'));
     // Plus récent d'abord, tel que servi ; l'avenant sous son document d'origine. Chacun est
     // désigné comme servi et ouvre son fichier sur le Drive.
-    expect(
-      rendu
-        .findAll(Link)
-        .map((lien) => lien.text)
-        .filter((texte) => texte !== 'Ouvrir le PDF'),
-    ).toEqual(['RM2', 'CE', 'CE AV1']);
+    expect(rendu.findAll(Link).map((lien) => lien.text)).toEqual([
+      'RM2',
+      'CE',
+      'CE AV1',
+    ]);
     expect(rendu.find(Link, avecTexte('CE AV1')).props.href).toMatchObject({
       url: 'https://drive.example/3732_CE_AV1',
     });
     expect(rendu.findAll(StatusTag).map((etiquette) => etiquette.text)).toEqual(
       ['Brouillon', 'Signé', 'Brouillon'],
     );
-    // Le PDF d'un document exporté s'ouvre ; aucun export n'est proposé pour les autres.
-    expect(rendu.findAll(Link, avecTexte('Ouvrir le PDF'))).toHaveLength(1);
-    expect(
-      rendu.find(Link, avecTexte('Ouvrir le PDF')).props.href,
-    ).toMatchObject({ url: 'https://drive.example/3732_CE.pdf' });
     // L'aperçu ne porte pas les droits du compte : aucune écriture, même pour un `write`.
     expect(rendu.maybeFind(Button)).toBeNull();
     expect(rendu.maybeFind(LoadingButton)).toBeNull();

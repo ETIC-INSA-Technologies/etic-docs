@@ -2,11 +2,12 @@
  * Liste des documents de l'aperçu de la barre latérale (§7.1) : une table étroite à deux colonnes.
  *
  * Chaque entrée affiche sa **désignation** servie (`RM2`, `CE AV1`…), qui ouvre le fichier sur le
- * Drive, le lien de son PDF s'il est exporté, le membre qui l'a ajouté quand son nom est connu, et
- * son **statut**. Les avenants (§15.14) s'affichent sous leur document d'origine (`avenants.ts`).
+ * Drive, le membre qui l'a ajouté quand son nom est connu, et son **statut**. Les avenants
+ * (§15.14) s'affichent sous leur document d'origine (`avenants.ts`).
  *
- * **Aucune action** : l'aperçu ne tire pas la génération. Les cellules (statut, lien Drive, PDF)
- * sont celles des tableaux de la carte d'étude (`CellulesDocument.tsx`, `LienPdf.tsx`).
+ * **Aucune action** : l'aperçu ne tire pas la génération. Pas de lien vers le PDF non plus : il
+ * s'ouvre depuis la carte d'étude. Les cellules (statut, lien Drive) sont celles des tableaux de
+ * la carte d'étude (`CellulesDocument.tsx`).
  */
 
 import {
@@ -26,9 +27,8 @@ import type { DocumentResume } from '../api/types.ts';
 import { ordonnerAvecAvenants, type LigneDocument } from '../avenants.ts';
 import { LienDocument, StatutDocument } from './CellulesDocument.tsx';
 import { EtatVide } from './EtatVide.tsx';
-import { LienPdf } from './LienPdf.tsx';
 
-/** Désignation et lien du PDF d'un document : la cellule principale de la liste. */
+/** Désignation et auteur d'un document : la cellule principale de la liste. */
 function IdentiteDocument({ ligne }: { ligne: LigneDocument }) {
   const { document } = ligne;
   const lien = (
@@ -44,9 +44,6 @@ function IdentiteDocument({ ligne }: { ligne: LigneDocument }) {
       ) : (
         lien
       )}
-      <Flex direction="row" gap="small" align="center" wrap="wrap">
-        <LienPdf document={document} />
-      </Flex>
       {document.cree_par_nom ? (
         <Text variant="microcopy">{`Ajouté par ${document.cree_par_nom}`}</Text>
       ) : null}

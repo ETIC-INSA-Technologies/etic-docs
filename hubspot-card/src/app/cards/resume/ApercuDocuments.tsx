@@ -1,8 +1,8 @@
 /**
  * Aperçu des documents de l'étude (§7.1) : numéro de l'étude, lien du phasage technique s'il a
- * été déposé (§15.40), puis chaque document — code, nom et lien Drive, statut, lien du PDF s'il
- * existe —, plus récent d'abord, les avenants sous leur origine (`ListeDocuments`). Aucune
- * action : elles se font dans la carte d'étude.
+ * été déposé (§15.40), puis chaque document — code, nom et lien Drive, statut —, plus récent
+ * d'abord, les avenants sous leur origine (`ListeDocuments`). Ni action ni PDF des documents :
+ * ils se trouvent dans la carte d'étude.
  */
 
 import { Flex, Link, Text } from '@hubspot/ui-extensions';

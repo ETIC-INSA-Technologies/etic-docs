@@ -8,8 +8,8 @@
  * Les documents d'un intervenant tiennent chacun sur une ligne de la colonne Documents de son
  * tableau (`DocumentsCompacts`) : le code du type porte le lien Drive, le statut se réduit à sa
  * pastille (le détail en infobulle) et toutes les actions, premier export compris, sont dans le
- * menu « … ». Le statut, le lien Drive et celui du PDF sont ceux de l'aperçu de la barre latérale
- * (`components/CellulesDocument.tsx`, `LienPdf.tsx`).
+ * menu « … ». Le statut et le lien Drive sont ceux de l'aperçu de la barre latérale
+ * (`components/CellulesDocument.tsx`) ; le lien du PDF (`components/LienPdf.tsx`) n'est qu'ici.
  *
  * Ce qu'un document propose, le serveur le décide : seul un document `genere` s'exporte (GEN-05),
  * un avenant ne se propose que parmi `types_avenant_possibles`, une action de signature que
@@ -88,7 +88,7 @@ function CellulePdf({ document }: ProprietesDocument) {
     return <ExportPdfEnCours />;
   }
   if (document.lien_pdf !== null) {
-    return <LienPdf document={document} libelle="PDF" />;
+    return <LienPdf document={document} />;
   }
   // Un seul export à la fois : les autres attendent, grisés.
   if (premierExportPossible(document, ecritureOuverte)) {
@@ -387,7 +387,7 @@ function LigneDocumentCompacte({
       {exportPdfEnCours === document.id ? (
         <ExportPdfEnCours />
       ) : (
-        <LienPdf document={document} libelle="PDF" />
+        <LienPdf document={document} />
       )}
       <LienPdfSigne document={document} />
       <MenuDocument document={document} exportPdf />
