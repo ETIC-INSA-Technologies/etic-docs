@@ -14,7 +14,7 @@ export function ResumeSource({ balise, libelles }: { balise: Balise; libelles: L
   const propriete = balise.propriete_hubspot;
 
   // Source que le code ne connaît plus (renommée, retirée du catalogue) : montrée telle quelle.
-  if (balise.provenance === null || (propriete === null && balise.source_libelle === null)) {
+  if (sourceInconnue(balise)) {
     return (
       <span className="inline-flex min-w-0 items-center gap-2">
         <StatusBadge ton="warning">Source inconnue</StatusBadge>
@@ -36,5 +36,24 @@ export function ResumeSource({ balise, libelles }: { balise: Balise; libelles: L
         </span>
       )}
     </span>
+  );
+}
+
+/** La provenance seule de la donnée, ou l'alerte d'une source que le code ne connaît plus. */
+export function ProvenanceSource({
+  balise,
+  libelles,
+}: {
+  balise: Balise;
+  libelles: LibellesBalises;
+}) {
+  if (sourceInconnue(balise)) return <StatusBadge ton="warning">Source inconnue</StatusBadge>;
+  return <Badge variant="outline">{libelles.provenance(balise.provenance)}</Badge>;
+}
+
+function sourceInconnue(balise: Balise): boolean {
+  return (
+    balise.provenance === null ||
+    (balise.propriete_hubspot === null && balise.source_libelle === null)
   );
 }

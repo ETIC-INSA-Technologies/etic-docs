@@ -19,7 +19,7 @@ import {
   useDocumentTitle,
 } from "@etic-insa/ui";
 import { TitreEtCle } from "../components/balises/ListeBalises";
-import { ResumeSource } from "../components/balises/SourceBalise";
+import { ProvenanceSource } from "../components/balises/SourceBalise";
 import { TiroirBalise } from "../components/balises/TiroirBalise";
 import { BadgesTypes, typesDe, useTypesParId } from "../components/balises/TypesBalise";
 import { useTiroirBalise } from "../components/balises/useTiroirBalise";
@@ -82,8 +82,8 @@ function CelluleBalise({ balise }: { balise: Balise }) {
   );
 }
 
-function CelluleDonnee({ balise }: { balise: Balise }) {
-  return <ResumeSource balise={balise} libelles={useContexteListe().libelles} />;
+function CelluleProvenance({ balise }: { balise: Balise }) {
+  return <ProvenanceSource balise={balise} libelles={useContexteListe().libelles} />;
 }
 
 function ActionsBalise({ balise }: { balise: Balise }) {
@@ -109,11 +109,11 @@ const COLONNES = aide.columns([
     cell: ({ row }) => <CelluleBalise balise={row.original} />,
   }),
   aide.display({
-    id: "donnee",
-    header: "Donnée",
-    cell: ({ row }) => <CelluleDonnee balise={row.original} />,
+    id: "provenance",
+    header: "Provenance",
+    cell: ({ row }) => <CelluleProvenance balise={row.original} />,
   }),
-  // Au téléphone, la liste ne garde que la balise et sa donnée : le format et les types se
+  // Au téléphone, la liste ne garde que la balise et sa provenance : le format et les types se
   // lisent dans le tiroir.
   aide.accessor("format_libelle", { header: "Format", meta: { className: "max-sm:hidden" } }),
   aide.display({

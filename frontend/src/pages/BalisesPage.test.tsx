@@ -165,14 +165,15 @@ async function choisir(liste: HTMLElement, option: string | RegExp) {
 }
 
 describe("liste des balises", () => {
-  it("montre titre, clé, donnée, format et types, ceux-ci en liens vers leur page", async () => {
+  it("montre titre, clé, provenance, format et types, ceux-ci en liens vers leur page", async () => {
     simuler();
     rendrePage(<BalisesPage />, "/balises");
 
     const signature = await ligne("date_signature");
     expect(signature.getByRole("link", { name: "Signature du contrat" })).toBeDefined();
     expect(signature.getByText("Transaction")).toBeDefined();
-    expect(signature.getByText("Date de signature")).toBeDefined();
+    // La provenance seule : la donnée se lit dans le tiroir.
+    expect(signature.queryByText("Date de signature")).toBeNull();
     expect(signature.getByText("Date")).toBeDefined();
     // Codes triés, résolus depuis le référentiel des types, chacun un lien vers son type.
     await waitFor(() =>
@@ -203,17 +204,20 @@ describe("liste des balises", () => {
     expect(router.state.location.search).toContain("emploi=aucun");
   });
 
-  it("nomme la propriété par son libellé HubSpot, lu une fois par provenance employée", async () => {
+  it("cherche la propriété par son libellé HubSpot, lu une fois par provenance employée", async () => {
     const simulation = simuler();
     rendrePage(<BalisesPage />, "/balises");
 
     const client = await ligne("prenom_client");
-    expect(await client.findByText("Prénom")).toBeDefined();
+    expect(client.getByText("Client")).toBeDefined();
+    await waitFor(() =>
+      expect(simulation.appels.some((appel) => appel.url.includes("proprietes-hubspot"))).toBe(true),
+    );
     // Seule la provenance d'une propriété du portail est lue — pas « transaction ».
     const lectures = simulation.appels.filter((appel) => appel.url.includes("proprietes-hubspot"));
     expect(lectures.map((appel) => appel.url.split("/").pop())).toEqual(["client"]);
 
-    // La recherche porte sur ce que la ligne affiche.
+    // La recherche porte aussi sur la donnée, que la ligne tait.
     fireEvent.change(screen.getByLabelText("Rechercher une balise"), {
       target: { value: "prénom" },
     });
@@ -221,7 +225,7 @@ describe("liste des balises", () => {
     expect((await tableau()).getByText("{{prenom_client}}")).toBeDefined();
   });
 
-  it("garde le nom interne, sans alerte, quand HubSpot ne répond pas", async () => {
+  it("garde la liste, sans alerte, quand HubSpot ne répond pas", async () => {
     const simulation = simuler({
       proprietes: () => reponseErreur("external_service_unavailable", 502, { service: "hubspot" }),
     });
@@ -231,7 +235,7 @@ describe("liste des balises", () => {
     await waitFor(() =>
       expect(simulation.appels.some((appel) => appel.url.includes("proprietes-hubspot"))).toBe(true),
     );
-    expect(client.getByText("firstname")).toBeDefined();
+    expect(client.getByText("Client")).toBeDefined();
     expect(screen.queryByText("HubSpot ne répond pas.")).toBeNull();
   });
 
@@ -305,7 +309,7 @@ describe("liste des balises", () => {
         "max-sm:hidden",
       );
     }
-    expect(table.getByRole("columnheader", { name: "Donnée" }).className).not.toContain(
+    expect(table.getByRole("columnheader", { name: "Provenance" }).className).not.toContain(
       "max-sm:hidden",
     );
   });
