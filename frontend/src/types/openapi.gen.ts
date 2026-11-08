@@ -1317,7 +1317,9 @@ export interface paths {
          *     Le `statut` est **obligatoire** et sans présélection (ADM-02, décision §15.3) : un import
          *     qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive. Il en va de même de
          *     l'intervenant : absent d'un RM, posé sur une facture, ou étranger à l'étude, l'import est
-         *     refusé sans que rien ne soit déposé.
+         *     refusé sans que rien ne soit déposé. Un document importé signé porte sa date de signature
+         *     (`signe_le`, §15.16) : absente, posée sur un autre statut ou postérieure au jour, l'import
+         *     est refusé (`422` sur ce champ).
          *
          *     Un **avenant** (§5.3, §15.14) désigne son document d'origine par `document_parent_id`,
          *     contrôlé comme à la génération : `422` sur ce champ (absent, non attendu, avenant d'un
@@ -3492,6 +3494,11 @@ export interface components {
              * @description Livrable désigné par le document, par son identifiant dans le JSON d'étude (`livrables[].id`). Obligatoire pour un type qui désigne un livrable (PVFR), refusé pour les autres.
              */
             livrable_id?: string | null;
+            /**
+             * Signe Le
+             * @description Date de signature portée par le document (AAAA-MM-JJ). Obligatoire pour un document importé `signe`, refusée pour les autres ; pas après aujourd'hui.
+             */
+            signe_le?: string | null;
             /**
              * Statut
              * @description Statut du document importé, choisi par l'utilisateur.

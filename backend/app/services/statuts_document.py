@@ -126,8 +126,11 @@ def signe_le(statut: str, horodatage: datetime | None = None) -> date | None:
 
     - `horodatage` donné — celui du fournisseur de signature (`DossierSignature.horodatage`),
       voie automatique : la date **réelle**, date civile à Paris de cet instant ;
-    - sinon — voie manuelle, import déjà signé : la date du jour (UTC), **présumée**, celle où
-      ETIC Docs apprend la signature, pas celle que porte le document.
+    - sinon — voie manuelle (`PATCH /documents/{id}/statut`) : la date du jour (UTC),
+      **présumée**, celle où ETIC Docs apprend la signature, pas celle que porte le document.
+
+    L'import d'un document déjà signé ne passe pas par ici : sa date est saisie
+    (`services/documents.py::_verifier_signe_le`).
 
     Le service de signature passe l'instant de la dernière signature
     (`services/signature/suivi.py::horodatage_signature`, SIG-06).

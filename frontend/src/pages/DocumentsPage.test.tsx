@@ -333,6 +333,13 @@ async function choisirStatut(modale: Modale, statut: string) {
   await choisir(modale.getByRole("combobox", { name: /Statut du document/ }), statut);
 }
 
+/** Tape la date au clavier (jj/mm/aaaa) : le champ la lit en le quittant. */
+function saisirDateSignature(modale: Modale, date: string) {
+  const champ = modale.getByRole("textbox", { name: /Date de signature/ });
+  fireEvent.change(champ, { target: { value: date } });
+  fireEvent.blur(champ);
+}
+
 type Route = [string, (url: string, init?: RequestInit) => Response];
 
 /** Simulation commune de l'import : le POST garde le multipart envoyé. */
@@ -360,12 +367,13 @@ function simulerImport(
   ]);
 }
 
-/** Ce qu'un import demande toujours : fichier, étude 0421, statut « Signé ». */
+/** Ce qu'un import demande toujours : fichier, étude 0421, statut « Signé » et sa date. */
 async function remplirCommun(modale: Modale) {
   choisirFichier();
   await modale.findByText("convention.pdf");
   await choisirEtude(modale, "0421");
   await choisirStatut(modale, "Signé");
+  saisirDateSignature(modale, "02/03/2026");
 }
 
 describe("import d'un document (ADM-02)", () => {
@@ -504,6 +512,67 @@ describe("import : le statut est choisi, jamais deviné (décision §15.3)", () 
 
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]?.get("statut")).toBe("envoye");
+    // Seul un document signé porte une date de signature : le champ n'est ni montré ni envoyé.
+    expect(modale.queryByRole("textbox", { name: /Date de signature/ })).toBeNull();
+    expect(corps[0]?.has("signe_le")).toBe(false);
+  });
+});
+
+describe("import d'un document signé : sa date de signature est demandée (§15.16)", () => {
+  it("n'importe pas sans la date, puis l'envoie au format ISO", async () => {
+    const corps: FormData[] = [];
+    simulerImport(corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    choisirFichier();
+    await choisirEtude(modale, "0421");
+    await choisirType(modale, /Convention d'étude/);
+    await choisirStatut(modale, "Signé");
+
+    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(modale.getByText("Indiquez la date de signature.")).toBeDefined();
+
+    saisirDateSignature(modale, "02/03/2026");
+    await waitFor(() => expect(estBloque(boutonImporter(modale))).toBe(false));
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("statut")).toBe("signe");
+    expect(corps[0]?.get("signe_le")).toBe("2026-03-02");
+  });
+
+  it("refuse une date future sans l'envoyer", async () => {
+    const simulation = simulerImport([]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await remplirCommun(modale);
+    await choisirType(modale, /Convention d'étude/);
+    saisirDateSignature(modale, `01/01/${new Date().getFullYear() + 1}`);
+
+    await waitFor(() => expect(estBloque(boutonImporter(modale))).toBe(true));
+    fireEvent.click(boutonImporter(modale));
+    expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(false);
+  });
+
+  it("dit sous le champ le refus du serveur", async () => {
+    const message = "La date de signature ne peut pas être postérieure à aujourd'hui.";
+    simulerImport([], {
+      reponsePost: () =>
+        reponseErreur("validation_error", 422, {
+          errors: [{ loc: ["body", "signe_le"], type: "signe_le_futur", msg: message }],
+        }),
+    });
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await remplirCommun(modale);
+    await choisirType(modale, /Convention d'étude/);
+    fireEvent.click(boutonImporter(modale));
+
+    expect(await modale.findByText(message)).toBeDefined();
+    expect(screen.getByRole("dialog")).toBeDefined();
   });
 });
 

@@ -364,6 +364,7 @@ def _importer(client, entetes, etude, type_document, **champs):
             "etude_id": etude.id,
             "type_document_id": type_document.id,
             "statut": "signe",
+            "signe_le": "2026-01-15",
             **champs,
         },
     )

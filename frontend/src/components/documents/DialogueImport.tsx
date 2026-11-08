@@ -2,10 +2,13 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
+  DatePicker,
   FileDropZone,
   FormDialog,
   FormField,
   SearchSelect,
+  ecrireDateIso,
+  lireDateIso,
 } from "@etic-insa/ui";
 import { ErreurApi } from "@etic-insa/auth";
 import { useState } from "react";
@@ -120,7 +123,8 @@ function refusDocumentParent(erreur: unknown): string | null {
  *
  * Le fichier d'abord, puis l'étude (cherchée par son numéro ou son nom, jamais tapée), le type,
  * le champ que le type demande, et le statut, choisi sans présélection (décision §15.3) : le
- * statut atteste l'état réel du document importé, il ne se devine pas.
+ * statut atteste l'état réel du document importé, il ne se devine pas. Signé, il demande sa
+ * date de signature (§15.16), celle que citeront ses avenants : ni future, ni présumée.
  *
  * Selon le type : l'INTERVENANT pour la famille intervenant hors avenant (MET-16), le LIVRABLE
  * pour un document de livrable (MET-20), le DOCUMENT D'ORIGINE pour un avenant (§5.3). Changer
@@ -151,6 +155,10 @@ export function DialogueImport({
   const [typeId, setTypeId] = useState("");
   // Aucune présélection : `""` n'est pas un statut, c'est l'absence de choix.
   const [statut, setStatut] = useState<StatutDocument | "">("");
+  // Date ISO (`2026-03-02`), `""` sans date ; une saisie illisible ou future bloque l'envoi.
+  const [signeLe, setSigneLe] = useState("");
+  const [aujourdhui] = useState(() => new Date());
+  const signe = statut === "signe";
   const [intervenant, setIntervenant] = useState<IntervenantConnu | null>(null);
   const [parentId, setParentId] = useState("");
   const [livrableId, setLivrableId] = useState("");
@@ -182,9 +190,11 @@ export function DialogueImport({
   const refusParent = refusDocumentParent(importation.error);
   const refusLivrable = refusChamp(importation.error, "livrable_id");
   const refusPersonne = refusIntervenant(importation.error, documentIntervenant);
+  const refusSigneLe = refusChamp(importation.error, "signe_le");
   const estRefusTraduit = (erreur: unknown) =>
     refusDocumentParent(erreur) !== null ||
     refusChamp(erreur, "livrable_id") !== null ||
+    refusChamp(erreur, "signe_le") !== null ||
     refusIntervenant(erreur, documentIntervenant) !== null;
 
   const modifie =
@@ -192,6 +202,7 @@ export function DialogueImport({
     (etudeChoisie !== undefined && etudeChoisie?.id !== etudeInitiale?.id) ||
     typeId !== "" ||
     statut !== "" ||
+    (signe && signeLe !== "") ||
     intervenant !== null;
 
   function verrou(): string | undefined {
@@ -202,6 +213,7 @@ export function DialogueImport({
     if (documentLivrable && !livrableChoisi) return "Choisissez le livrable.";
     if (avenant && !parentChoisi) return "Choisissez le document d'origine.";
     if (statut === "") return "Choisissez le statut du document.";
+    if (signe && signeLe === "") return "Indiquez la date de signature.";
     return undefined;
   }
 
@@ -228,6 +240,7 @@ export function DialogueImport({
     formulaire.append("type_document_id", typeId);
     // Valeur SANS accent (`envoye`, `signe`) : le libellé accentué est un affichage.
     formulaire.append("statut", statut);
+    if (signe) formulaire.append("signe_le", signeLe);
     // Chaque champ conditionnel n'est ENVOYÉ que pour le type qui l'attend : sur un autre,
     // même vide, il ferait refuser l'import.
     if (documentIntervenant && intervenant) {
@@ -375,15 +388,26 @@ export function DialogueImport({
         libelle="Statut du document"
         obligatoire
         description={
-          statut === ""
-            ? "À choisir\xa0: un document ne s'importe pas sans son statut."
-            : "Modifiable ensuite depuis la liste des documents."
+          statut === "" ? "À choisir\xa0: un document ne s'importe pas sans son statut." : undefined
         }
         valeur={statut || null}
         onChange={setStatut}
         options={STATUTS_DOCUMENT.map((valeur) => ({ valeur, libelle: libelleStatut(valeur) }))}
         placeholder="Choisir un statut…"
       />
+
+      {signe && (
+        <FormField libelle="Date de signature" obligatoire erreur={refusSigneLe}>
+          <DatePicker
+            valeur={lireDateIso(signeLe)}
+            dateMax={aujourdhui}
+            listesMoisAnnee
+            onValeurChange={(date, details) =>
+              setSigneLe(details.invalide ? "" : (ecrireDateIso(date) ?? ""))
+            }
+          />
+        </FormField>
+      )}
 
       {refusPersonne && (
         <Alert variant="destructive">

@@ -128,16 +128,15 @@ def type_ce(db: Session, type_reference, drive_simule):
 
 
 def _importer(client, entetes, etude, type_document, **champs):
+    donnees = {"etude_id": etude.id, "type_document_id": type_document.id, "statut": "brouillon"}
+    donnees |= champs
+    if donnees["statut"] == "signe":
+        donnees.setdefault("signe_le", "2026-01-15")
     return client.post(
         DOCUMENTS,
         headers=entetes,
         files={"fichier": ("pv.pdf", b"%PDF-1.7 pv", "application/pdf")},
-        data={
-            "etude_id": etude.id,
-            "type_document_id": type_document.id,
-            "statut": "brouillon",
-            **champs,
-        },
+        data=donnees,
     )
 
 

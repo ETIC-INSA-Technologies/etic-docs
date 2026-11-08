@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import Document, Incoherence
-from app.services import statuts_document
+from app.services import audit, documents
 from tests.aides import base_contient, erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
@@ -161,17 +161,70 @@ def test_adm02_le_document_porte_le_statut_choisi(
     Une facture déjà signée ne doit pas apparaître comme une action en attente, et une
     convention à envoyer ne doit pas être comptée comme signée.
     """
-    monkeypatch.setattr(
-        statuts_document, "maintenant", lambda: datetime(2026, 10, 19, 23, 59, tzinfo=UTC)
-    )
+    monkeypatch.setattr(documents, "maintenant", lambda: datetime(2026, 10, 19, 23, 59, tzinfo=UTC))
+    etude, type_document = etude_et_type
+    champs = {"signe_le": "2026-03-02"} if statut == "signe" else {}
+
+    reponse = _importer(client, entetes_manage, etude, type_document, statut=statut, **champs)
+
+    assert reponse.status_code == 201, reponse.text
+    assert reponse.json()["statut"] == statut
+    # §15.16 : un document importé déjà signé porte la date saisie, pas celle de l'import.
+    document = db.get(Document, reponse.json()["id"])
+    assert document is not None
+    assert document.signe_le == (date(2026, 3, 2) if statut == "signe" else None)
+    details = evenements_audit(db, action=audit.ACTION_DOCUMENT_IMPORT)[-1].details
+    assert details["signe_le"] == ("2026-03-02" if statut == "signe" else None)
+
+
+@pytest.mark.parametrize(
+    ("statut", "signe_le", "type_refus"),
+    [
+        ("signe", None, "missing"),
+        ("brouillon", "2026-03-02", "signe_le_non_attendu"),
+        ("envoye", "2026-03-02", "signe_le_non_attendu"),
+        # 21 octobre à Paris dès 22 h UTC le 20 : le lendemain de « aujourd'hui » à Paris.
+        ("signe", "2026-10-21", "signe_le_futur"),
+    ],
+)
+def test_1516_la_date_de_signature_d_un_import_est_controlee_sans_rien_deposer(
+    client,
+    entetes_manage,
+    etude_et_type,
+    drive_simule,
+    db: Session,
+    monkeypatch,
+    statut: str,
+    signe_le: str | None,
+    type_refus: str,
+):
+    """§15.16 : exigée d'un document signé, refusée de tout autre, jamais postérieure au jour
+    à Paris — chaque refus avant le dépôt Drive, sur le champ `signe_le`."""
+    monkeypatch.setattr(documents, "maintenant", lambda: datetime(2026, 10, 19, 22, 30, tzinfo=UTC))
+    etude, type_document = etude_et_type
+    champs = {} if signe_le is None else {"signe_le": signe_le}
+
+    reponse = _importer(client, entetes_manage, etude, type_document, statut=statut, **champs)
+
+    assert reponse.status_code == 422, reponse.text
+    refus = erreur(reponse)["details"]["errors"][0]
+    assert (refus["loc"], refus["type"]) == (["body", "signe_le"], type_refus)
+    assert drive_simule.fichiers == []
+    assert list(evenements_audit(db)) == []
+
+
+def test_1516_un_document_signe_le_jour_meme_a_paris_est_accepte(
+    client, entetes_manage, etude_et_type, drive_simule, monkeypatch
+):
+    """La borne est le jour **à Paris** : à 22 h 30 UTC le 19, il est déjà le 20 à Paris."""
+    monkeypatch.setattr(documents, "maintenant", lambda: datetime(2026, 10, 19, 22, 30, tzinfo=UTC))
     etude, type_document = etude_et_type
 
-    corps = _importer(client, entetes_manage, etude, type_document, statut=statut).json()
+    reponse = _importer(
+        client, entetes_manage, etude, type_document, statut="signe", signe_le="2026-10-20"
+    )
 
-    assert corps["statut"] == statut
-    # §15.16 : un document importé déjà signé est daté, par présomption, du jour de l'import.
-    signe_le = db.get(Document, corps["id"]).signe_le  # type: ignore[union-attr]
-    assert signe_le == (date(2026, 10, 19) if statut == "signe" else None)
+    assert reponse.status_code == 201, reponse.text
 
 
 def test_adm02_un_import_sans_statut_est_refuse_sans_rien_deposer(

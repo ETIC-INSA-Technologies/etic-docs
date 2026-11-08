@@ -8,6 +8,7 @@ d'une création.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Path, Query, Request, UploadFile, status
@@ -115,6 +116,13 @@ async def importer_document(
         StatutDocument,
         Form(description="Statut du document importé, choisi par l'utilisateur."),
     ],
+    signe_le: Annotated[
+        date | None,
+        Form(
+            description="Date de signature portée par le document (AAAA-MM-JJ). Obligatoire "
+            "pour un document importé `signe`, refusée pour les autres ; pas après aujourd'hui.",
+        ),
+    ] = None,
     hubspot_contact_id: Annotated[
         str | None,
         Form(
@@ -152,7 +160,9 @@ async def importer_document(
     Le `statut` est **obligatoire** et sans présélection (ADM-02, décision §15.3) : un import
     qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive. Il en va de même de
     l'intervenant : absent d'un RM, posé sur une facture, ou étranger à l'étude, l'import est
-    refusé sans que rien ne soit déposé.
+    refusé sans que rien ne soit déposé. Un document importé signé porte sa date de signature
+    (`signe_le`, §15.16) : absente, posée sur un autre statut ou postérieure au jour, l'import
+    est refusé (`422` sur ce champ).
 
     Un **avenant** (§5.3, §15.14) désigne son document d'origine par `document_parent_id`,
     contrôlé comme à la génération : `422` sur ce champ (absent, non attendu, avenant d'un
@@ -176,6 +186,7 @@ async def importer_document(
         nom_fichier=fichier.filename,
         flux=fichier.file,
         statut=statut,
+        signe_le=signe_le,
         hubspot_contact_id=hubspot_contact_id,
         document_parent_id=document_parent_id,
         livrable_id=livrable_id,

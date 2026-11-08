@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import date
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Final
 
@@ -40,6 +41,7 @@ from app.core.errors import (
     invalid_request,
     not_found,
 )
+from app.core.horloge import date_a_paris, maintenant
 from app.integrations.drive import (
     DriveClient,
     FichierDrive,
@@ -837,6 +839,7 @@ async def importer(
     flux: BinaryIO,
     statut: str,
     principal: Principal,
+    signe_le: date | None = None,
     hubspot_contact_id: str | None = None,
     document_parent_id: int | None = None,
     livrable_id: str | None = None,
@@ -862,7 +865,8 @@ async def importer(
     Le `statut` est **choisi par l'utilisateur** (décision §15.3) : il n'a ni présélection ni
     valeur de repli, et un import qui n'en porte pas est refusé. Deviner le statut d'un
     document qu'ETIC Docs n'a pas produit, c'est afficher une facture signée comme une action
-    en attente — ou l'inverse.
+    en attente — ou l'inverse. Signé, il porte de même la date de signature saisie
+    (`_verifier_signe_le`).
 
     `hubspot_contact_id` désigne l'**intervenant** du document (MET-16) : obligatoire pour un
     type qui a l'intervenant pour cible (RM, RMAV, RMRU), refusé pour tout autre, et vérifié dans
@@ -904,6 +908,7 @@ async def importer(
     etude, type_document, statut_effectif = await run_in_threadpool(
         _verifier_import, db, etude_id=etude_id, type_document_id=type_document_id, statut=statut
     )
+    _verifier_signe_le(statut_effectif, signe_le)
     nom = nom_fichier_sur(nom_fichier)
     type_mime = type_mime_controle(nom, flux)
 
@@ -979,6 +984,7 @@ async def importer(
         fichier=fichier,
         nom=nom,
         statut=statut_effectif,
+        signe_le=signe_le,
         hubspot_contact_id=intervenant,
         livrable=livrable,
         document_parent_id=None if parent is None else parent.id,
@@ -1247,6 +1253,29 @@ def _verifier_import(
     return etude, type_document, statuts_document.exiger_statut_connu(statut, champ="statut")
 
 
+def _verifier_signe_le(statut: str, signe_le: date | None) -> None:
+    """Date de signature d'un import (§15.16), comme le statut sans présélection : exigée d'un
+    document signé, refusée de tout autre, jamais postérieure au jour (à Paris). Chaque refus
+    est un `422` sur le champ `signe_le`, avant tout dépôt sur le Drive."""
+    signe = statut == statuts_document.STATUT_SIGNE
+    if not signe and signe_le is not None:
+        raise champ_refuse(
+            "signe_le",
+            "Seul un document signé porte une date de signature.",
+            type_="signe_le_non_attendu",
+        )
+    if signe and signe_le is None:
+        raise champ_refuse(
+            "signe_le", "Indiquez la date de signature du document.", type_="missing"
+        )
+    if signe_le is not None and signe_le > date_a_paris(maintenant()):
+        raise champ_refuse(
+            "signe_le",
+            "La date de signature ne peut pas être postérieure à aujourd'hui.",
+            type_="signe_le_futur",
+        )
+
+
 def _referencer(
     db: Session,
     *,
@@ -1255,6 +1284,7 @@ def _referencer(
     fichier: FichierDrive,
     nom: str,
     statut: str,
+    signe_le: date | None,
     hubspot_contact_id: str | None,
     livrable: ContexteLivrable | None,
     document_parent_id: int | None,
@@ -1279,7 +1309,7 @@ def _referencer(
         drive_file_id=fichier.id,
         nom_fichier=fichier.nom or nom,
         statut=statut,
-        signe_le=statuts_document.signe_le(statut),
+        signe_le=signe_le,
         hubspot_contact_id=hubspot_contact_id,
         livrable_id=livrable_id,
         origine=ORIGINE_DOCUMENT_IMPORTE,

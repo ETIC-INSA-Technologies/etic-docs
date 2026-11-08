@@ -150,9 +150,9 @@ class Document(TimestampMixin, Base):
     )
 
     #: Date de signature (§15.16) : renseignée exactement pour un document `signe`, ce que la
-    #: base garantit. **Présumée** aux Lots 1 et 2 — date du passage à `signe`, ou de l'import
-    #: d'un document déjà signé (`services/documents.py`) —, pas celle portée par le document ;
-    #: le fournisseur de signature la donnera au Lot 3. Citée par les avenants
+    #: base garantit. Saisie à l'import d'un document déjà signé (`services/documents.py`) ;
+    #: **présumée** au passage manuel à `signe` — date du jour, pas celle portée par le
+    #: document ; réelle par la signature électronique. Citée par les avenants
     #: (`avenant.date_origine`).
     signe_le: Mapped[date | None] = mapped_column(sa.Date, nullable=True)
 
