@@ -197,6 +197,74 @@ describe('erreurs de l’API (NFR-06)', () => {
   });
 });
 
+describe('chronométrage des appels', () => {
+  const releve = (seuil: number) => ({
+    etapes: { signature: 1.2, coherence: 40 },
+    total_ms: 50,
+    requete: 'req-1',
+    seuil_lent_ms: seuil,
+  });
+
+  it('journalise chaque appel quand le serveur abaisse le seuil, relevé retiré du corps', async () => {
+    const journalInfo = vi.spyOn(logger, 'info').mockReturnValue(undefined);
+    const contexte = contexteCarte();
+    fetchSimule.mockResolvedValue(
+      reponseJson({ ...contexte, chronometrage: releve(0) }),
+    );
+
+    await expect(chargerContexte('42')).resolves.toEqual(contexte);
+
+    expect(journalInfo).toHaveBeenCalledOnce();
+    const message = String(journalInfo.mock.calls[0]?.[0]);
+    expect(message).toContain('GET /contexte : ');
+    expect(message).toContain('serveur 50 ms (signature 1.2, coherence 40)');
+    expect(message).toContain('requete req-1');
+    expect(journalWarn).not.toHaveBeenCalled();
+  });
+
+  it('se tait sous le seuil de production', async () => {
+    const journalInfo = vi.spyOn(logger, 'info').mockReturnValue(undefined);
+    fetchSimule.mockResolvedValue(
+      reponseJson({ ...contexteCarte(), chronometrage: releve(1500) }),
+    );
+
+    await chargerContexte('42');
+
+    expect(journalInfo).not.toHaveBeenCalled();
+    expect(journalWarn).not.toHaveBeenCalled();
+  });
+
+  it('mesure aussi un refus, avec le relevé joint à l’enveloppe d’erreur', async () => {
+    const journalInfo = vi.spyOn(logger, 'info').mockReturnValue(undefined);
+    fetchSimule.mockResolvedValue(
+      reponseJson(
+        {
+          error: { code: CODE_CONFLICT, message: 'Conflit.', details: null },
+          chronometrage: releve(0),
+        },
+        409,
+      ),
+    );
+
+    await expect(chargerContexte('42')).rejects.toMatchObject({
+      statut: 409,
+      code: CODE_CONFLICT,
+    });
+
+    expect(String(journalInfo.mock.calls[0]?.[0])).toContain('statut 409');
+  });
+
+  it('donne la durée d’un appel injoignable', async () => {
+    fetchSimule.mockRejectedValue(new Error('timeout'));
+
+    await expect(chargerContexte('42')).rejects.toBeInstanceOf(ErreurApi);
+
+    expect(journalError).toHaveBeenCalledWith(
+      expect.stringMatching(/injoignable apres \d+ ms : timeout/),
+    );
+  });
+});
+
 describe('normaliserErreur', () => {
   it('garde une ErreurApi telle quelle', () => {
     const erreur = erreurApi(CODE_CONFLICT);

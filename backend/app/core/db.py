@@ -67,7 +67,21 @@ def creer_engine(url: str) -> Engine:
         pool_pre_ping=True,
         pool_size=5,
         max_overflow=10,
-        pool_recycle=1800,
+        # Comme ETIC Members : une erreur franche en 5 s plutot qu'une requete qui attend 30 s
+        # (defaut) une connexion du pool, quand la carte abandonne a 15 s.
+        pool_timeout=5,
+        # Le reseau overlay de Docker Swarm (Dokploy) oublie une connexion TCP inactive au bout
+        # d'environ 900 s : une connexion du pool est remplacee avant, et les keepalives TCP
+        # l'entretiennent entre-temps (sonde apres 60 s d'inactivite) ou la declarent morte en
+        # moins de deux minutes, au lieu de laisser une requete pendre sur une socket morte.
+        pool_recycle=600,
+        connect_args={
+            "connect_timeout": 5,
+            "keepalives": 1,
+            "keepalives_idle": 60,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+        },
     )
 
 

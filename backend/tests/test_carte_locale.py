@@ -76,3 +76,32 @@ def test_le_relais_ne_touche_pas_aux_routes_hors_carte(carte_locale: ModuleType)
     preparer = carte_locale.preparateur(PORTAIL_HUBSPOT, SECRET_HUBSPOT)
 
     assert preparer("GET", "/health", entetes, None) == ("/health", entetes)
+
+
+def test_les_mesures_resument_le_journal_par_route(
+    carte_locale: ModuleType, tmp_path: Path
+) -> None:
+    """`carte-locale.sh mesures` : les relevés `carte.chronometrage`, le reste ignoré."""
+    journal = tmp_path / "api.log"
+    releves = [
+        {"message": "carte.chronometrage", "route": "contexte", "etapes_ms": etapes}
+        for etapes in (
+            {"signature": 2.0, "noms": 300.0, "total": 400.0},
+            {"signature": 4.0, "noms": 500.0, "total": 600.0},
+            {"signature": 3.0, "masquee": "***", "total": 900.0},
+        )
+    ]
+    lignes = [json.dumps(r) for r in releves] + ["pas du JSON", json.dumps({"message": "autre"})]
+    journal.write_text("\n".join(lignes), encoding="utf-8")
+
+    (_entete, contexte) = carte_locale.resumer_mesures(journal).splitlines()
+
+    assert contexte.split()[:4] == ["contexte", "3", "600", "900"]
+    assert contexte.endswith("noms 400, signature 3")
+
+
+def test_les_mesures_d_un_journal_sans_releve(carte_locale: ModuleType, tmp_path: Path) -> None:
+    journal = tmp_path / "api.log"
+    journal.write_text("", encoding="utf-8")
+
+    assert carte_locale.resumer_mesures(journal).startswith("Aucun relevé")

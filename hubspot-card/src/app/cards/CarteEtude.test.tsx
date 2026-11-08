@@ -25,6 +25,7 @@ import {
   chargerCanalSlack,
   chargerContenu,
   chargerContexte,
+  chargerContexteEnBase,
   chargerDossierDrive,
   chargerPhasage,
   confirmerRetribution,
@@ -90,6 +91,7 @@ vi.mock('./api/client.ts', async (importOriginal) => ({
   chargerContenu: vi.fn(),
   corrigerContenu: vi.fn(),
   chargerContexte: vi.fn(),
+  chargerContexteEnBase: vi.fn(),
   chargerDossierDrive: vi.fn(),
   chargerPhasage: vi.fn(),
   creerEtude: vi.fn(),
@@ -272,6 +274,11 @@ function incoherence(
 beforeEach(() => {
   vi.mocked(chargerPhasage).mockResolvedValue(etatPhasageVide());
   vi.mocked(chargerDossierDrive).mockResolvedValue({ lien: null });
+  // Le contexte lu en base seule ne répond pas : la carte suit le seul contexte vérifié, sauf
+  // dans les tests de l'affichage progressif.
+  vi.mocked(chargerContexteEnBase).mockReturnValue(
+    new Promise(() => undefined),
+  );
 });
 
 const rendre = () => rendreCarte(CarteEtude, 'crm.record.tab');
@@ -908,6 +915,58 @@ describe('carte d’étude', () => {
     expect(rendu.findByTestId(Text, 'motif-actions').text).toBe(
       'Modifications suspendues tant que l’incohérence n’est pas levée, sauf la synchro.',
     );
+  });
+
+  it('s’affiche avec le contexte lu en base, écritures masquées jusqu’à la vérification', async () => {
+    let verifier: (contexte: ContexteCarte) => void = () => undefined;
+    vi.mocked(chargerContexte).mockReturnValue(
+      new Promise((resolve) => {
+        verifier = resolve;
+      }),
+    );
+    vi.mocked(chargerContexteEnBase).mockResolvedValue(
+      contexteCarte({ verifie: false, types_generables: [PC, CE] }),
+    );
+
+    const rendu = rendre();
+    await rendu.waitFor(() => rendu.findByTestId(Heading, 'titre-etude'));
+
+    expect(rendu.findByTestId(Text, 'motif-actions').text).toBe(
+      'Vérification avec HubSpot en cours…',
+    );
+    expect(
+      rendu.maybeFindByTestId(LoadingButton, 'rafraichir-synchro'),
+    ).toBeNull();
+    expect(
+      rendu.maybeFindByTestId(Button, 'nouveau-document-etude'),
+    ).toBeNull();
+
+    verifier(contexteCarte({ types_generables: [PC, CE] }));
+    await rendu.waitFor(() =>
+      rendu.findByTestId(LoadingButton, 'rafraichir-synchro'),
+    );
+    expect(rendu.maybeFindByTestId(Text, 'motif-actions')).toBeNull();
+    rendu.findByTestId(Button, 'nouveau-document-etude');
+  });
+
+  it('ignore le contexte lu en base arrivé après le contexte vérifié', async () => {
+    let lireEnBase: (contexte: ContexteCarte) => void = () => undefined;
+    vi.mocked(chargerContexteEnBase).mockReturnValue(
+      new Promise((resolve) => {
+        lireEnBase = resolve;
+      }),
+    );
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+
+    const rendu = rendre();
+    await rendu.waitFor(() =>
+      rendu.findByTestId(LoadingButton, 'rafraichir-synchro'),
+    );
+    lireEnBase(contexteCarte({ verifie: false }));
+    await new Promise((fin) => setTimeout(fin, 0));
+
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro');
+    expect(rendu.maybeFindByTestId(Text, 'motif-actions')).toBeNull();
   });
 
   it('avertit d’une vérification des montants impossible sans rien suspendre (§15.37)', async () => {

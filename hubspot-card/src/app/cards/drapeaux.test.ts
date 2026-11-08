@@ -29,6 +29,8 @@ describe('drapeauxEcriture', () => {
   it('ferme tout sans contexte (défaut fermé)', () => {
     expect(drapeauxEcriture(null)).toEqual({
       peutEcrire: false,
+      verificationEnCours: false,
+      synchroOuverte: false,
       ecritureOuverte: false,
       generationOuverte: false,
       phasageOuvert: false,
@@ -40,6 +42,8 @@ describe('drapeauxEcriture', () => {
       drapeauxEcriture(contexteCarte({ permissions: ['eticdocs.read'] })),
     ).toEqual({
       peutEcrire: false,
+      verificationEnCours: false,
+      synchroOuverte: false,
       ecritureOuverte: false,
       generationOuverte: false,
       phasageOuvert: false,
@@ -54,6 +58,8 @@ describe('drapeauxEcriture', () => {
       }),
     ).toEqual({
       peutEcrire: false,
+      verificationEnCours: false,
+      synchroOuverte: false,
       ecritureOuverte: false,
       generationOuverte: false,
       phasageOuvert: false,
@@ -65,9 +71,26 @@ describe('drapeauxEcriture', () => {
       drapeauxEcriture(contexteCarte({ permissions: [PERMISSION_WRITE] })),
     ).toEqual({
       peutEcrire: true,
+      verificationEnCours: false,
+      synchroOuverte: true,
       ecritureOuverte: true,
       generationOuverte: true,
       phasageOuvert: true,
+    });
+  });
+
+  it('ferme tout tant que le contexte lu en base n’est pas vérifié', () => {
+    expect(
+      drapeauxEcriture(
+        contexteCarte({ permissions: [PERMISSION_WRITE], verifie: false }),
+      ),
+    ).toEqual({
+      peutEcrire: true,
+      verificationEnCours: true,
+      synchroOuverte: false,
+      ecritureOuverte: false,
+      generationOuverte: false,
+      phasageOuvert: false,
     });
   });
 
@@ -117,6 +140,8 @@ describe('drapeauxEcriture', () => {
   ])('$cas', ({ actions, ecriture, generation, phasage }) => {
     expect(drapeauxEcriture(avecIncoherence(actions))).toEqual({
       peutEcrire: true,
+      verificationEnCours: false,
+      synchroOuverte: true,
       ecritureOuverte: ecriture,
       generationOuverte: generation,
       phasageOuvert: phasage,

@@ -39,7 +39,9 @@ parce qu'ils peuvent changer sans nous prévenir.
   et du budget restant (1 s au moins). Ce délai borne chaque attente du transport (connexion,
   envoi, lecture), pas leur somme : un serveur très lent peut encore déborder un peu, jamais d'un
   délai externe entier. Un délai imposé par l'appel (transfert d'un PDF) n'est pas réduit.
-  Au-delà, un `502` lisible plutôt qu'une requête que la carte abandonne à 15 s.
+  Au-delà, un `502` lisible plutôt qu'une requête que la carte abandonne à 15 s. Google n'a pas
+  ce découpage par tentative (§3.3) : seule sa lecture interactive, la recherche du dossier d'une
+  étude (lien de la carte et de l'admin), est bornée en bloc par ce budget, rejeux compris.
 - **Dégradation lisible** (NFR-06) : toute défaillance externe devient une `IntegrationError`
   portant le nom du service, traduite au bord en `AppError("external_service_unavailable", 502)`.
   L'admin et la carte affichent un état dégradé explicite ; **aucune écriture partielle** n'est

@@ -319,6 +319,12 @@ export interface ContexteCarte {
    */
   canal_slack_disponible: boolean;
   /**
+   * Faux pour le contexte lu en base seule (`chargerContexteEnBase`), affiche en attendant la
+   * verification de coherence : incoherences deja connues, sans correction ni noms
+   * d'intervenants, ecritures masquees (`drapeaux.ts`). Vrai pour tout autre contexte.
+   */
+  verifie: boolean;
+  /**
    * Ce que la generation qui vient d'aboutir laisse a reprendre a la main (GEN-12) : une
    * diapositive dont le texte deborde de son cadre. Vide pour toute autre reponse.
    */

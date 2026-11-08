@@ -9,7 +9,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ErreurApi, chargerContexte, normaliserErreur } from '../api/client.ts';
+import {
+  ErreurApi,
+  chargerContexte,
+  chargerContexteEnBase,
+  normaliserErreur,
+} from '../api/client.ts';
 import type {
   ContexteCarte,
   CorrectionCarte,
@@ -70,7 +75,12 @@ export interface EtatContexteCarte
 }
 
 export function useContexteCarte(hubspotDealId: string): EtatContexteCarte {
-  const lecture = useLectureCarte(hubspotDealId, chargerContexte);
+  // Le contexte lu en base seule s'affiche en attendant la vérification de cohérence.
+  const lecture = useLectureCarte(
+    hubspotDealId,
+    chargerContexte,
+    chargerContexteEnBase,
+  );
   const { contexte, appliquer, recharger: relire } = lecture;
   const [erreurRafraichissement, setErreurRafraichissement] =
     useState<ErreurApi | null>(null);

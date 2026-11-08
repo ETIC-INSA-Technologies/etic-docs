@@ -212,28 +212,87 @@ const TIMEOUT_MS = 15_000;
 const TIMEOUT_GENERATION_MS = 90_000;
 
 /**
- * Au-dela de cette duree, un appel est journalise comme lent, avec le chronometrage du serveur
- * (`Server-Timing`) et son `X-Request-ID`. L'ecart entre la duree vue ici et le `total` du
- * serveur est le cout du relais HubSpot : c'est ce qui permet de savoir ou chercher.
+ * Au-dela de cette duree, un appel est journalise en avertissement « lent ». Le serveur fixe
+ * le seuil de journalisation (`seuil_lent_ms` de son releve) : abaisse (0 dans l'environnement
+ * de test), chaque appel est journalise, en information sous ce seuil-ci ; releve, il retarde
+ * aussi l'avertissement.
  */
 const SEUIL_APPEL_LENT_MS = 1_500;
 
-function journaliserSiLent(
+/**
+ * Releve du chronometrage que le serveur joint au corps de chaque reponse de la carte
+ * (`backend/app/core/chronometrage.py`) : le relais de HubSpot ne rend pas les en-tetes.
+ */
+interface ReleveServeur {
+  etapes: Record<string, number>;
+  total_ms: number;
+  requete: string | null;
+  seuil_lent_ms: number;
+}
+
+/**
+ * Retire du corps (muté) le releve du serveur et le rend, s'il est present et bien forme : la
+ * suite de la carte ne voit jamais ce champ de transport.
+ */
+function extraireReleve(corps: unknown): ReleveServeur | null {
+  if (typeof corps !== 'object' || corps === null || Array.isArray(corps)) {
+    return null;
+  }
+  const objet = corps as Record<string, unknown>;
+  const releve = objet.chronometrage as Partial<ReleveServeur> | undefined;
+  delete objet.chronometrage;
+  if (
+    typeof releve !== 'object' ||
+    releve === null ||
+    typeof releve.total_ms !== 'number' ||
+    typeof releve.seuil_lent_ms !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    etapes:
+      typeof releve.etapes === 'object' && releve.etapes ? releve.etapes : {},
+    total_ms: releve.total_ms,
+    requete: typeof releve.requete === 'string' ? releve.requete : null,
+    seuil_lent_ms: releve.seuil_lent_ms,
+  };
+}
+
+/** « serveur 640 ms (signature 3, …), relais 180 ms ; requete <id> », ou son absence. */
+function formaterReleve(releve: ReleveServeur | null, duree: number): string {
+  if (!releve) {
+    return 'releve du serveur non transmis';
+  }
+  const etapes = Object.entries(releve.etapes)
+    .map(([etape, ms]) => `${etape} ${ms}`)
+    .join(', ');
+  const relais = Math.max(0, Math.round(duree - releve.total_ms));
+  return `serveur ${releve.total_ms} ms (${etapes}), relais ${relais} ms ; requete ${releve.requete ?? 'inconnue'}`;
+}
+
+/**
+ * Journalise la duree vue par la carte, jointe au releve du serveur : l'ecart entre les deux
+ * est le cout du relais HubSpot, c'est ce qui permet de savoir ou chercher.
+ */
+function journaliserDuree(
   methode: Methode,
   chemin: string,
-  debut: number,
-  reponse: Response,
+  duree: number,
+  statut: number,
+  releve: ReleveServeur | null,
 ): void {
-  const duree = Date.now() - debut;
-  if (duree < SEUIL_APPEL_LENT_MS) {
+  const seuil = releve?.seuil_lent_ms ?? SEUIL_APPEL_LENT_MS;
+  if (duree < seuil) {
     return;
   }
-  // Lecture defensive : rien ne garantit que le relais HubSpot transmette ces en-tetes.
-  const serveur = reponse.headers?.get?.('server-timing') ?? 'non transmis';
-  const correlation = reponse.headers?.get?.('x-request-id') ?? 'non transmis';
-  logger.warn(
-    `[ETIC Docs] ${methode} ${chemin} lent : ${duree} ms vus par la carte ; serveur : ${serveur} ; requete ${correlation}`,
-  );
+  // Un seuil abaissé (test) ajoute des `info` ; relevé, il retarde aussi l'avertissement.
+  const lent = duree >= Math.max(seuil, SEUIL_APPEL_LENT_MS);
+  const message = `[ETIC Docs] ${methode} ${chemin}${lent ? ' lent' : ''} : ${duree} ms vus par la carte (statut ${statut}) ; ${formaterReleve(releve, duree)}`;
+  if (lent) {
+    logger.warn(message);
+  } else {
+    logger.info(message);
+  }
 }
 
 type Methode = 'GET' | 'POST';
@@ -270,20 +329,23 @@ function construireUrl(
  * corps vide, 502 du proxy HubSpot) ne doit jamais faire planter la carte : on retombe sur un
  * code local explicite plutot que de propager une erreur brute (NFR-06).
  */
-async function lireErreur(reponse: Response): Promise<ErreurApi> {
-  let enveloppe: EnveloppeErreur | null = null;
-  try {
-    enveloppe = (await reponse.json()) as EnveloppeErreur;
-  } catch {
-    enveloppe = null;
-  }
-  const erreur = enveloppe?.error;
+function lireErreur(statut: number, contenu: unknown): ErreurApi {
+  const erreur = (contenu as EnveloppeErreur | undefined)?.error;
   return new ErreurApi(
-    reponse.status,
+    statut,
     erreur?.code ?? CODE_REPONSE_ILLISIBLE,
     erreur?.message ?? 'Le service ETIC Docs n’a pas pu être contacté.',
     erreur?.details ?? null,
   );
+}
+
+/** Corps JSON de la réponse, `undefined` s'il est illisible (vide, HTML d'un proxy…). */
+async function lireCorps(reponse: Response): Promise<unknown> {
+  try {
+    return (await reponse.json()) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 async function appeler<T>(
@@ -293,6 +355,7 @@ async function appeler<T>(
   const { methode = 'GET', corps, parametres, timeout = TIMEOUT_MS } = options;
 
   let reponse: Response;
+  let contenu: unknown;
   const debut = Date.now();
   try {
     reponse = await hubspot.fetch(construireUrl(chemin, parametres), {
@@ -300,7 +363,7 @@ async function appeler<T>(
       timeout,
       ...(corps ? { body: corps } : {}),
     });
-    journaliserSiLent(methode, chemin, debut, reponse);
+    contenu = await lireCorps(reponse);
   } catch (cause) {
     // Echec avant meme d'obtenir une reponse : timeout, URL absente de `permittedUrls.fetch`,
     // indisponibilite du proxy. Traite comme une indisponibilite de service (NFR-06).
@@ -310,8 +373,9 @@ async function appeler<T>(
     // fiche de l'app privee (app.hubspot.com/private-apps/{portalId}/{appId}) ; l'utilisateur
     // ne voit qu'un message neutre. Sans cette trace, une URL absente de `permittedUrls.fetch`
     // et une panne du backend sont indiscernables cote support.
+    // La duree distingue un delai depasse d'un refus immediat.
     logger.error(
-      `[ETIC Docs] ${methode} ${chemin} injoignable : ${
+      `[ETIC Docs] ${methode} ${chemin} injoignable apres ${Date.now() - debut} ms : ${
         cause instanceof Error ? cause.message : String(cause)
       }`,
     );
@@ -323,8 +387,16 @@ async function appeler<T>(
     );
   }
 
+  journaliserDuree(
+    methode,
+    chemin,
+    Date.now() - debut,
+    reponse.status,
+    extraireReleve(contenu),
+  );
+
   if (!reponse.ok) {
-    const erreur = await lireErreur(reponse);
+    const erreur = lireErreur(reponse.status, contenu);
     // Un 4xx est un refus attendu du backend — droits insuffisants, compte non lie, nom de
     // transaction non conforme. Le journaliser en `error` noierait les vraies pannes : le
     // premier affichage de la carte par un nouvel utilisateur produit legitimement un 401
@@ -338,9 +410,7 @@ async function appeler<T>(
     throw erreur;
   }
 
-  try {
-    return (await reponse.json()) as T;
-  } catch {
+  if (contenu === undefined) {
     logger.error(
       `[ETIC Docs] ${methode} ${chemin} -> corps de reponse illisible (statut ${reponse.status})`,
     );
@@ -351,19 +421,34 @@ async function appeler<T>(
       null,
     );
   }
+  return contenu as T;
 }
 
 /**
  * Contexte de l'etude rattachee a la transaction (HUB-01 a HUB-06), **documents compris**.
  *
- * C'est le seul appel de l'ouverture de la carte : chaque `hubspot.fetch()` est relaye par les
- * serveurs de HubSpot et coute a lui seul une fraction de seconde, avant meme que le backend ne
- * reponde — enchainer deux appels doublait ce temps a chaque affichage.
+ * Tout ce que la carte affiche tient dans cette reponse : chaque `hubspot.fetch()` est relaye
+ * par les serveurs de HubSpot et coute a lui seul une fraction de seconde, avant meme que le
+ * backend ne reponde — enchainer deux appels doublait ce temps a chaque affichage. Seul
+ * `chargerContexteEnBase` part avec lui, en parallele, pour un premier affichage.
  * Une transaction sans etude renvoie `200 { etude: null }` — un etat vide, pas une erreur.
  */
 export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
   return appeler<ContexteCarte>('/contexte', {
     parametres: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Le meme contexte lu en base seule (`verifie: false`), demande en meme temps que
+ * `chargerContexte` a l'ouverture : la carte s'affiche sans attendre les lectures HubSpot de la
+ * verification de coherence, ecritures masquees jusqu'au contexte verifie.
+ */
+export function chargerContexteEnBase(
+  hubspotDealId: string,
+): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/contexte', {
+    parametres: { hubspot_deal_id: hubspotDealId, verifier: 'false' },
   });
 }
 

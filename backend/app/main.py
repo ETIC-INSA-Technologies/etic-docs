@@ -23,6 +23,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1 import api_v1
 from app.auth.sso import construire_auth
+from app.core.chronometrage import ChronometrageCarteMiddleware
 from app.core.config import check_startup_configuration, get_settings
 from app.core.errors import (
     CODE_PAYLOAD_TOO_LARGE,
@@ -333,8 +334,8 @@ def create_app() -> FastAPI:
 
     # Middlewares — `add_middleware` empile en tete : le DERNIER ajoute est le PLUS EXTERNE.
     # L'ordre ci-dessous produit donc, de l'exterieur vers l'interieur (§7) :
-    #   en-tetes de securite > CORS > correlation > session > controle d'origine > limiteur de
-    #   debit > limite de taille > filet > routeur.
+    #   en-tetes de securite > CORS > correlation > chronometrage de la carte > session >
+    #   controle d'origine > limiteur de debit > limite de taille > filet > routeur.
     #
     # La limite de taille est la plus interne des cinq de §7 a dessein : la reponse 413 traverse
     # ainsi CORS et recoit ses en-tetes, sans quoi le navigateur afficherait une erreur reseau
@@ -355,6 +356,9 @@ def create_app() -> FastAPI:
     # traverse CORS.
     app.state.auth = auth
     auth.installer(app)
+    # Chronométrage de la carte (`core/chronometrage.py`) : juste à l'intérieur de la
+    # corrélation, pour que son relevé porte l'identifiant de la requête et couvre tout le reste.
+    app.add_middleware(ChronometrageCarteMiddleware, seuil_lent_ms=settings.CARTE_SEUIL_LENT_MS)
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
         CORSMiddleware,

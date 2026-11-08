@@ -101,6 +101,15 @@ def chemin_avec_params(chemin: str, **params: str | None) -> str:
     return f"{chemin}?{query}" if query else chemin
 
 
+def corps_carte(reponse: Any) -> Any:
+    """Corps JSON d'une réponse de `/api/v1/carte/*`, sans le relevé que le chronométrage y
+    ajoute (`core/chronometrage.py`) : les durées varient d'un appel à l'autre."""
+    corps = reponse.json()
+    if isinstance(corps, dict):
+        corps.pop("chronometrage", None)
+    return corps
+
+
 # --- Lecture de l'audit (NFR-04) --------------------------------------------------------
 
 

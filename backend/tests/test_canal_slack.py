@@ -20,7 +20,7 @@ from app.integrations.base import IntegrationError
 from app.integrations.slack import SlackClient
 from app.services import audit, notifications_slack
 from tests import HOTE_HUBSPOT
-from tests.aides import erreur, evenements_audit
+from tests.aides import corps_carte, erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, MOTIF_TRANSACTION_HUBSPOT
 
 CHEMIN = "/api/v1/carte/canal-slack"
@@ -259,7 +259,7 @@ def test_hub14_cree_le_canal_l_enregistre_et_invite(
     reponse = _agir(requete_carte, entetes_write, etude)
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {
+    assert corps_carte(reponse) == {
         "nom": "intervenant0421",
         "lien": "https://slack.com/app_redirect?channel=C0001",
         "cree": True,
@@ -532,5 +532,5 @@ def test_hub14_la_carte_lit_le_lien_du_canal_enregistre(
 
     assert contexte.json()["canal_slack_disponible"] is True
     assert lecture.status_code == 200, lecture.text
-    assert lecture.json() == {"lien": "https://slack.com/app_redirect?channel=C-EXISTANT"}
+    assert corps_carte(lecture) == {"lien": "https://slack.com/app_redirect?channel=C-EXISTANT"}
     assert slack.appels == []

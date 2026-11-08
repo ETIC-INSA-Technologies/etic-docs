@@ -11,6 +11,8 @@
 # Oublié sans `stop`, tout s'arrête seul à la fin de la session Claude (ou du terminal) qui a
 # lancé `start` : un gardien surveille ce processus.
 #   scripts/carte-locale.sh status            # état de chacun
+#   scripts/carte-locale.sh mesures           # chronométrage du serveur, par route (la durée
+#                                             # vue par la carte est dans la console)
 #
 # Secrets : `.env.carte-test.local` à la racine du checkout principal. Journaux et base dans
 # ${CARTE_DIR:-${TMPDIR:-/tmp}/etic-docs-carte}. `ecoute`, `attendre` et l'arrêt par port
@@ -294,8 +296,9 @@ case "${1:-}" in
   start) start "${2:-}" ;;
   stop) stop ;;
   status) status ;;
+  mesures) "$PYTHON" "$SCRIPT" mesures --journal "$ETAT/api.log" ;;
   *)
-    echo "Usage : $0 {start [--reinit]|stop|status}" >&2
+    echo "Usage : $0 {start [--reinit]|stop|status|mesures}" >&2
     exit 2
     ;;
 esac

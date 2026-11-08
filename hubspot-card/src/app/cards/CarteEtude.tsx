@@ -121,6 +121,7 @@ export function CarteEtude({
       sansEtude={
         <SansEtude
           peutEcrire={carte.peutEcrire}
+          verificationEnCours={carte.verificationEnCours}
           ecritureOuverte={carte.ecritureOuverte}
           creationEnCours={carte.creationEnCours}
           erreurCreation={carte.erreurCreation}

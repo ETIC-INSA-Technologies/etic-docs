@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,13 +18,16 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.api.v1 import carte
+from app.core import chronometrage
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
-from app.integrations.drive import SOUS_DOSSIER_ETUDES
+from app.core.logging import cle_sensible
+from app.integrations import drive
+from app.integrations.drive import SOUS_DOSSIER_ETUDES, DriveClient
 from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspondance
 from app.models import AnalysePhasage, Document, EtudeJson
 from app.services import noms_intervenants
 from tests import VARIABLES
-from tests.aides import erreur, evenements_audit, requetes_sql
+from tests.aides import corps_carte, erreur, evenements_audit, requetes_sql
 from tests.conftest import (
     CHEMIN_CARTE_CONTENU,
     CHEMIN_CARTE_CONTEXTE,
@@ -227,8 +231,8 @@ def test_le_contexte_publie_son_chronometrage(
 ) -> None:
     """Diagnostic de latence : chaque étape du traitement est mesurée et publiée.
 
-    La carte relit `Server-Timing` quand un appel est lent : l'écart avec sa propre mesure est
-    le coût du relais HubSpot, que le serveur ne voit pas.
+    Le relais de HubSpot ne rend pas les en-têtes à la carte : le relevé part aussi dans le
+    corps, que la carte joint à sa propre mesure — l'écart est le coût du relais.
     """
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot()
@@ -245,11 +249,65 @@ def test_le_contexte_publie_son_chronometrage(
     etapes = {
         mesure.split(";")[0].strip() for mesure in reponse.headers["Server-Timing"].split(",")
     }
-    assert {"signature", "coherence", "lecture", "total"} <= etapes
+    assert {"verification_hubspot", "coherence", "lecture", "total"} <= etapes
+    # Une étape au nom sensible sortirait masquée (`***`) de la ligne JSON des logs.
+    assert not any(cle_sensible(etape) for etape in etapes)
     (releve,) = [r for r in caplog.records if r.getMessage() == "carte.chronometrage"]
     assert releve.route == "contexte"
+    assert releve.statut == 200
     assert set(releve.etapes_ms) == etapes
     assert "correction" not in etapes
+    corps = reponse.json()["chronometrage"]
+    assert set(corps["etapes"]) | {"total"} == etapes
+    assert corps["total_ms"] == releve.etapes_ms["total"]
+    assert corps["requete"] == reponse.headers["X-Request-ID"]
+    assert corps["seuil_lent_ms"] == 1500
+
+
+def test_un_refus_de_la_carte_porte_aussi_son_chronometrage(
+    requete_carte, entetes_read, make_liaison, make_etude, caplog
+) -> None:
+    """Un appel lent qui finit en refus ou en panne doit rester mesurable : relevé journalisé
+    et joint à l'enveloppe d'erreur, comme pour une réponse réussie."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+
+    with caplog.at_level("INFO", logger="app.core.chronometrage"):
+        reponse = requete_carte(
+            CHEMIN_CARTE_RESYNC,
+            corps={"hubspot_deal_id": etude.hubspot_deal_id},
+            entetes_droits=entetes_read,
+        )
+
+    assert reponse.status_code == 403, reponse.text
+    corps = reponse.json()
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_WRITE
+    assert {"verification_hubspot", "liaison"} <= set(corps["chronometrage"]["etapes"])
+    (releve,) = [r for r in caplog.records if r.getMessage() == "carte.chronometrage"]
+    assert releve.statut == 403
+    assert releve.route == "resynchroniser"
+
+
+@pytest.mark.parametrize(
+    ("corps", "attendu"),
+    [
+        (b'{"a":1}', {"a": 1, "chronometrage": {"total_ms": 1.0}}),
+        (b"{}", {"chronometrage": {"total_ms": 1.0}}),
+        (b"[1]", [1]),
+    ],
+)
+def test_le_releve_s_insere_dans_les_octets_d_un_objet(corps: bytes, attendu: Any) -> None:
+    """Le relevé rejoint un objet JSON sans réencodage ; tout autre corps reste tel quel."""
+    assert json.loads(chronometrage._avec_releve(corps, {"total_ms": 1.0})) == attendu
+    assert chronometrage._avec_releve(b"pas du JSON", {}) == b"pas du JSON"
+
+
+def test_le_chronometrage_ne_touche_que_la_carte(client) -> None:
+    """Hors `/api/v1/carte/*`, ni champ ajouté ni en-tête : l'admin n'en a pas l'usage."""
+    reponse = client.get("/health")
+
+    assert "chronometrage" not in reponse.json()
+    assert "server-timing" not in reponse.headers
 
 
 def test_la_recherche_de_correction_a_sa_propre_etape(
@@ -273,6 +331,40 @@ def test_la_recherche_de_correction_a_sa_propre_etape(
         mesure.split(";")[0].strip() for mesure in reponse.headers["Server-Timing"].split(",")
     }
     assert "correction" in etapes
+
+
+def test_contexte_en_base_seule_sans_hubspot_ni_correction(
+    requete_carte, entetes_write, make_liaison, make_etude, transaction_hubspot, respx_router
+) -> None:
+    """`verifier=false` : ce que la carte affiche en attendant la vérification — incohérences
+    déjà connues, aucune lecture HubSpot, ni correction ni noms, et `verifie` faux pour que la
+    carte masque ses écritures."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421", type_contrat="CE")
+    transaction_hubspot("0421 - EDF", type_contrat="CC")
+    verifie = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
+    ).json()
+    assert verifie["verifie"] is True
+    assert verifie["incoherences"]
+    assert verifie["correction"] is not None
+    respx_router.calls.clear()
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        verifier="false",
+        entetes_droits=entetes_write,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    en_base = reponse.json()
+    assert en_base["verifie"] is False
+    assert en_base["incoherences"] == verifie["incoherences"]
+    assert en_base["correction"] is None
+    assert en_base["etude"] == verifie["etude"]
+    assert "coherence" not in en_base["chronometrage"]["etapes"]
+    assert respx_router.calls.call_count == 0
 
 
 def test_hub05_lien_profond_vers_l_admin(
@@ -868,7 +960,7 @@ def test_contexte_lit_transaction_et_noms_en_meme_temps(
     )
 
     assert reponse.status_code == 200, reponse.text
-    charge = reponse.json()
+    charge = corps_carte(reponse)
     assert abouties == {"transaction", "noms"}
     assert [i["nom"] for i in charge["intervenants"]] == ["Léa Martin"]
     assert [i["nature_libelle"] for i in charge["incoherences"]], charge
@@ -1122,7 +1214,7 @@ def test_resume_documents_a_plat_plus_recents_d_abord_sans_tresorerie(
         )
 
     assert reponse.status_code == 200, reponse.text
-    charge = reponse.json()
+    charge = corps_carte(reponse)
     assert set(charge) == {"etude", "documents", "lien_phasage"}
     assert charge["etude"] == {"numero": "0421"}
     assert charge["lien_phasage"] is None
@@ -1227,7 +1319,7 @@ def test_resume_transaction_sans_etude_etat_vide(
         )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {"etude": None, "documents": [], "lien_phasage": None}
+    assert corps_carte(reponse) == {"etude": None, "documents": [], "lien_phasage": None}
     assert not [requete for requete in requetes if "FROM documents" in requete]
     assert respx_router.calls.call_count == 0
 
@@ -1323,7 +1415,7 @@ def test_contenu_etude_sans_json_est_vide(
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {"contenu": None, "corrections": None}
+    assert corps_carte(reponse) == {"contenu": None, "corrections": None}
 
 
 def test_contenu_transaction_sans_etude_404(requete_carte, entetes_read, make_liaison) -> None:
@@ -1371,7 +1463,7 @@ def test_dossier_drive_lien_du_dossier_de_l_etude(
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {"lien": f"https://drive.google.com/open?id={dossier}"}
+    assert corps_carte(reponse) == {"lien": f"https://drive.google.com/open?id={dossier}"}
 
 
 def test_dossier_drive_absent_lien_nul_et_rien_n_est_cree(
@@ -1386,8 +1478,41 @@ def test_dossier_drive_absent_lien_nul_et_rien_n_est_cree(
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {"lien": None}
+    assert corps_carte(reponse) == {"lien": None}
     assert drive_simule.dossiers_crees() == []
+
+
+def test_dossier_drive_lent_502_au_bout_du_budget(
+    requete_carte, entetes_read, make_liaison, make_etude, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un Drive qui ne répond pas sort en `502 service=drive` au bout du budget interactif :
+    ni faux `lien: null`, ni réponse après les 15 s où la carte abandonne."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    make_etude(numero="3732", hubspot_deal_id="DEAL-0421")
+    liberer = threading.Event()
+
+    class _ServiceBloque:
+        def files(self) -> _ServiceBloque:
+            return self
+
+        def list(self, **_kw: Any) -> _ServiceBloque:
+            return self
+
+        def execute(self, num_retries: int = 0) -> dict[str, Any]:
+            liberer.wait(timeout=5)
+            return {"files": []}
+
+    monkeypatch.setattr(DriveClient, "_service", lambda self, delai=None: _ServiceBloque())
+    monkeypatch.setattr(drive, "BUDGET_APPEL_INTERACTIF_SECONDES", 0.05)
+    try:
+        reponse = requete_carte(
+            CHEMIN_CARTE_DOSSIER_DRIVE, hubspot_deal_id="DEAL-0421", entetes_droits=entetes_read
+        )
+    finally:
+        liberer.set()
+
+    assert reponse.status_code == 502, reponse.text
+    assert erreur(reponse)["details"]["service"] == "drive"
 
 
 def test_dossier_drive_transaction_sans_etude_404(
@@ -1447,5 +1572,5 @@ def test_dossier_drive_depuis_l_admin_meme_lien_que_la_carte(
     assert refus.status_code == 403, refus.text
     assert absente.status_code == 404, absente.text
     assert admin.status_code == 200, admin.text
-    assert admin.json() == carte.json()
+    assert admin.json() == corps_carte(carte)
     assert admin.json()["lien"] is not None

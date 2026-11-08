@@ -278,7 +278,8 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
     à usage unique et de courte durée : en émettre un à chaque refus revient à en émettre un à
     chaque affichage de l'écran de liage.
     """
-    with mesurer(request, "signature"):
+    # Pas « signature » : le masquage des journaux (`CLES_SENSIBLES`) en cacherait la durée.
+    with mesurer(request, "verification_hubspot"):
         await verifier_requete_carte(request)
         # Le plafond global de la carte ne compte que les requêtes signées : un anonyme ne peut
         # pas le saturer (`core/limitation_debit.py`). Le plafond par IP est déjà passé.

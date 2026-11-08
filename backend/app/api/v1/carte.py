@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -492,12 +492,14 @@ def _contexte_out(
     ouvertes: Sequence[Incoherence],
     correction: CorrectionOut | None,
     identites: Mapping[str, noms_intervenants.IdentiteIntervenant] | None = None,
+    *,
+    verifie: bool = True,
 ) -> CarteContexteOut:
     """Contexte complet de la carte, construit sans lecture : la base est déjà lue
     (`_lire_contexte`, `_correction_out`) et les incohérences ouvertes, connues.
 
     `identites` : nom et validité des intervenants, s'ils sont déjà connus (sinon `nom` et
-    `validite` restent `null`)."""
+    `validite` restent `null`). `verifie` : faux pour le contexte lu en base seule."""
     etude = lecture.etude
     return CarteContexteOut(
         etude=None if etude is None else EtudeCarteOut.model_validate(etude),
@@ -515,6 +517,18 @@ def _contexte_out(
         types_generables=lecture.types_generables,
         phasage_attendu=etude is not None and analyse_phasage.attend_un_phasage(etude),
         canal_slack_disponible=get_settings().slack_disponible,
+        verifie=verifie,
+    )
+
+
+def _lire_en_base(
+    db: Session, hubspot_deal_id: str
+) -> tuple[_LectureContexte, Sequence[Incoherence]]:
+    """Le contexte et les incohérences déjà connues, lus en base en un seul passage
+    (`GET /carte/contexte?verifier=false`)."""
+    return (
+        _lire_contexte(db, hubspot_deal_id),
+        incoherences.ouvertes_pour_transaction(db, hubspot_deal_id),
     )
 
 
@@ -580,7 +594,14 @@ def _identifies(
 
 @router.get("/contexte", summary="Contexte de la carte pour une transaction (HUB-01/05/06)")
 async def contexte(
-    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+    db: SessionDb,
+    principal: Carte,
+    request: Request,
+    hubspot_deal_id: DealId,
+    verifier: Annotated[
+        bool,
+        Query(description="Faux : contexte lu en base seule, sans vérification ni HubSpot."),
+    ] = True,
 ) -> CarteContexteOut:
     """État vide explicite si la transaction n'a pas d'étude (HUB-06), jamais une erreur.
 
@@ -603,26 +624,36 @@ async def contexte(
     session pendant ce temps (la lecture des noms n'accède pas à la base). La sortie n'est
     construite qu'une fois tout connu ; la correction n'est cherchée en base que si elle est
     proposable (`_correction_proposable`).
+
+    `verifier=false` : le même contexte lu **en base seule** (`verifie: false`), que la carte
+    demande en même temps pour s'afficher sans attendre HubSpot — incohérences déjà connues, ni
+    correction ni noms d'intervenants. Il n'écrit rien et n'ouvre aucune écriture : la carte les
+    masque jusqu'au contexte vérifié.
     """
     _exiger(principal, PERMISSION_READ)
+
+    if not verifier:
+        with chronometrage.mesurer(request, "lecture"):
+            lecture, connues = await run_in_threadpool(_lire_en_base, db, hubspot_deal_id)
+        return _contexte_out(principal, lecture, connues, None, verifie=False)
 
     with chronometrage.mesurer(request, "lecture"):
         lecture = await run_in_threadpool(_lire_contexte, db, hubspot_deal_id)
 
-    async def verifier() -> Sequence[Incoherence]:
+    async def verifier_coherence() -> Sequence[Incoherence]:
         with chronometrage.mesurer(request, "coherence"):
             return await etudes.verifier_pour_carte(
                 db, hubspot_deal_id=hubspot_deal_id, etude=lecture.etude, request=request
             )
 
-    ouvertes, identites = await ensemble(verifier(), _lire_identites(request, lecture.intervenants))
+    ouvertes, identites = await ensemble(
+        verifier_coherence(), _lire_identites(request, lecture.intervenants)
+    )
     correction = None
     if _correction_proposable(principal, ouvertes):
         with chronometrage.mesurer(request, "correction"):
             correction = await run_in_threadpool(_correction_out, db, lecture, ouvertes)
-    sortie = _contexte_out(principal, lecture, ouvertes, correction, identites)
-    chronometrage.publier(request, response, route="contexte")
-    return sortie
+    return _contexte_out(principal, lecture, ouvertes, correction, identites)
 
 
 def _documents_resume(db: Session, hubspot_deal_id: str) -> tuple[Etude | None, list[Document]]:
@@ -679,7 +710,7 @@ def _resume_out(
 
 @router.get("/resume", summary="Aperçu des documents de l'étude d'une transaction (§7.1)")
 async def resume(
-    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+    db: SessionDb, principal: Carte, request: Request, hubspot_deal_id: DealId
 ) -> ResumeCarteOut:
     """Carte de la barre latérale : l'étude et ses documents, lus en base, et le nom de leurs
     auteurs, lu dans l'annuaire ETIC Members (jamais levant, `services/noms_membres.py`).
@@ -692,19 +723,17 @@ async def resume(
     with chronometrage.mesurer(request, "lecture"):
         etude, lignes = await run_in_threadpool(_documents_resume, db, hubspot_deal_id)
     if etude is None:
-        chronometrage.publier(request, response, route="resume")
         return ResumeCarteOut(etude=None, documents=[])
     with chronometrage.mesurer(request, "auteurs"):
         auteurs = await noms_membres.lire(ligne.cree_par for ligne in lignes)
     with chronometrage.mesurer(request, "sortie"):
         sortie = await run_in_threadpool(_resume_out, db, etude, lignes, auteurs)
-    chronometrage.publier(request, response, route="resume")
     return sortie
 
 
 @router.get("/dossier-drive", summary="Lien du dossier Drive de l'étude d'une transaction")
 async def dossier_drive(
-    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+    db: SessionDb, principal: Carte, request: Request, hubspot_deal_id: DealId
 ) -> DossierDriveCarteOut:
     """Dossier `Etudes/<identifiant> - <type>` de l'étude (INT-03), **cherché, jamais créé**.
 
@@ -718,7 +747,6 @@ async def dossier_drive(
         etude = await run_in_threadpool(_etude_de, db, hubspot_deal_id)
     with chronometrage.mesurer(request, "drive"):
         lien = await documents.lien_dossier_etude(etude)
-    chronometrage.publier(request, response, route="dossier-drive")
     return DossierDriveCarteOut(lien=lien)
 
 
@@ -731,7 +759,6 @@ async def creer_etude(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: TransactionHubSpotIn,
 ) -> CarteContexteOut:
     """Création depuis l'état vide de la carte (HUB-06) — `eticdocs.write` requis.
@@ -748,7 +775,6 @@ async def creer_etude(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
     sortie = await _identifier(request, sortie)
-    chronometrage.publier(request, response, route="etudes")
     return sortie
 
 
@@ -757,7 +783,6 @@ async def resynchroniser(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: TransactionHubSpotIn,
 ) -> CarteContexteOut:
     """Resynchronise le JSON d'étude depuis HubSpot et rend le contexte, fraîcheur à jour (MET-09).
@@ -776,7 +801,6 @@ async def resynchroniser(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
     sortie = await _identifier(request, sortie)
-    chronometrage.publier(request, response, route="resynchroniser")
     return sortie
 
 
@@ -788,7 +812,6 @@ async def corriger(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: TransactionHubSpotIn,
 ) -> CarteContexteOut:
     """Lève une incohérence en faisant suivre à l'étude ce que porte HubSpot.
@@ -829,7 +852,6 @@ async def corriger(
     with chronometrage.mesurer(request, "lecture"):
         sortie = await run_in_threadpool(_contexte_apres_ecriture, db, principal, hubspot_deal_id)
     sortie = await _identifier(request, sortie)
-    chronometrage.publier(request, response, route="corriger")
     return sortie
 
 
@@ -849,7 +871,7 @@ def _contenu_de(contenu: correction_generation.ContenuACorriger) -> dict[str, An
 
 @router.get("/contenu", summary="Phases, livrables et éléments client de l'étude (onglet Contenu)")
 async def contenu(
-    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+    db: SessionDb, principal: Carte, request: Request, hubspot_deal_id: DealId
 ) -> ContenuEtudeCarteOut:
     """Contenu **en vigueur** du JSON d'étude : synthèse, phases, livrables, éléments à fournir
     par le client et totaux — ce que l'aperçu d'une analyse montre avant application —, et
@@ -861,7 +883,6 @@ async def contenu(
     _exiger(principal, PERMISSION_READ)
     with chronometrage.mesurer(request, "lecture"):
         sortie = await run_in_threadpool(_contenu_out, db, hubspot_deal_id)
-    chronometrage.publier(request, response, route="contenu")
     return sortie
 
 
@@ -905,7 +926,7 @@ async def contenu_correction(
 
 @router.get("/phasage", summary="État de l'analyse d'une transaction (HUB-07)")
 async def phasage(
-    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+    db: SessionDb, principal: Carte, request: Request, hubspot_deal_id: DealId
 ) -> EtatPhasageCarteOut:
     """État courant de l'analyse, ses manques, ses écarts et — si elle est `prete` — l'aperçu.
 
@@ -921,7 +942,6 @@ async def phasage(
     with chronometrage.mesurer(request, "lecture"):
         etude = await run_in_threadpool(_etude_de, db, hubspot_deal_id)
         sortie = await etat_phasage.etat_carte(db, etude_id=etude.id)
-    chronometrage.publier(request, response, route="phasage")
     return sortie
 
 
@@ -1260,7 +1280,6 @@ async def generation_document(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: GenerationCarteIn,
 ) -> CarteContexteOut:
     """Copie le template, remplace ses balises, référence le document en `brouillon` (GEN-03).
@@ -1302,7 +1321,6 @@ async def generation_document(
     sortie.avertissements = [
         AvertissementGenerationOut.model_validate(a) for a in generee.avertissements
     ]
-    chronometrage.publier(request, response, route="generation")
     return sortie
 
 
@@ -1437,7 +1455,6 @@ async def exporter_pdf(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: ExportPdfCarteIn,
 ) -> CarteContexteOut:
     """Produit le PDF à côté du document et rend le contexte : le lien apparaît à côté du fichier.
@@ -1456,7 +1473,7 @@ async def exporter_pdf(
         await generation.exporter_pdf(
             db, document_id=donnees.document_id, principal=principal, request=request
         )
-    return await _contexte_document(db, principal, request, response, donnees, "documents_pdf")
+    return await _contexte_document(db, principal, request, donnees)
 
 
 @router.post("/documents/suppression", summary="Supprime un document non signé")
@@ -1464,7 +1481,6 @@ async def supprimer_document(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: DocumentCarteIn,
 ) -> CarteContexteOut:
     """Supprime un document non signé de l'étude de la transaction, son fichier et son PDF mis
@@ -1480,9 +1496,7 @@ async def supprimer_document(
     await suppression_document.supprimer(
         db, document_id=donnees.document_id, principal=principal, request=request
     )
-    return await _contexte_document(
-        db, principal, request, response, donnees, "documents_suppression"
-    )
+    return await _contexte_document(db, principal, request, donnees)
 
 
 @router.post(
@@ -1509,7 +1523,6 @@ async def envoyer_en_signature(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: SignatureCarteIn,
 ) -> CarteContexteOut:
     """Resynchronise l'étude (MET-10), exporte le PDF à jour, crée la demande chez le prestataire
@@ -1517,9 +1530,7 @@ async def envoyer_en_signature(
 
     Refus identiques à ceux de l'admin (`POST /documents/{id}/signature`)."""
     _exiger(principal, PERMISSION_WRITE)
-    return await _agir_signature(
-        db, principal, request, response, donnees, envoi_signature.envoyer, "signature"
-    )
+    return await _agir_signature(db, principal, request, donnees, envoi_signature.envoyer)
 
 
 @router.post(
@@ -1529,15 +1540,12 @@ async def annuler_signature(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: SignatureCarteIn,
 ) -> CarteContexteOut:
     """La demande est abandonnée chez le prestataire, le document revient en `brouillon`.
     Refus identiques à ceux de l'admin."""
     _exiger(principal, PERMISSION_WRITE)
-    return await _agir_signature(
-        db, principal, request, response, donnees, envoi_signature.annuler, "signature_annulation"
-    )
+    return await _agir_signature(db, principal, request, donnees, envoi_signature.annuler)
 
 
 @router.post("/documents/signature/relance", summary="Relance les signataires d'un envoi (SIG-08)")
@@ -1545,15 +1553,12 @@ async def relancer_signature(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    response: Response,
     donnees: SignatureCarteIn,
 ) -> CarteContexteOut:
     """Nouvelle notification aux signataires, validité prolongée. Refus identiques à ceux de
     l'admin."""
     _exiger(principal, PERMISSION_WRITE)
-    return await _agir_signature(
-        db, principal, request, response, donnees, envoi_signature.relancer, "signature_relance"
-    )
+    return await _agir_signature(db, principal, request, donnees, envoi_signature.relancer)
 
 
 async def _controler_document(db: Session, donnees: DocumentCarteIn) -> None:
@@ -1568,34 +1573,26 @@ async def _agir_signature(
     db: Session,
     principal: Principal,
     request: Request,
-    response: Response,
     donnees: SignatureCarteIn,
     action: Callable[..., Awaitable[Document]],
-    route: str,
 ) -> CarteContexteOut:
     """Envoi, annulation ou relance (`envoi_signature`) après la garde, puis le contexte."""
     await _controler_document(db, donnees)
-    with chronometrage.mesurer(request, "signature"):
+    # Pas « signature » : le masquage des journaux (`CLES_SENSIBLES`) en cacherait la durée.
+    with chronometrage.mesurer(request, "prestataire"):
         await action(db, document_id=donnees.document_id, principal=principal, request=request)
-    return await _contexte_document(db, principal, request, response, donnees, route)
+    return await _contexte_document(db, principal, request, donnees)
 
 
 async def _contexte_document(
-    db: Session,
-    principal: Principal,
-    request: Request,
-    response: Response,
-    donnees: DocumentCarteIn,
-    route: str,
+    db: Session, principal: Principal, request: Request, donnees: DocumentCarteIn
 ) -> CarteContexteOut:
     """Le contexte rendu par une action sur un document, comme par toute écriture de la carte."""
     with chronometrage.mesurer(request, "lecture"):
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
-    sortie = await _identifier(request, sortie)
-    chronometrage.publier(request, response, route=route)
-    return sortie
+    return await _identifier(request, sortie)
 
 
 def _document_de_l_etude(db: Session, etude: Etude, document_id: int) -> None:

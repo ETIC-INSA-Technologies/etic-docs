@@ -321,6 +321,13 @@ class CarteContexteOut(BaseModel):
     #: des intervenants (`GET /carte/canal-slack`) et propose « Canal Slack » (HUB-14).
     canal_slack_disponible: bool = False
 
+    #: Faux pour le contexte lu en base seule (`GET /carte/contexte?verifier=false`), que la
+    #: carte affiche en attendant la vérification de cohérence (§5.1.1) : les incohérences sont
+    #: celles déjà connues, sans correction proposée, et les intervenants sans nom. La carte y
+    #: masque toute écriture jusqu'au contexte vérifié, qu'elle lit en même temps. Vrai sinon,
+    #: écritures comprises : chacune a resynchronisé l'étude, ce qui contrôle sa cohérence.
+    verifie: bool = True
+
     #: Avertissements de la génération que cette réponse conclut (GEN-12) : une diapositive à
     #: reprendre à la main. Vide pour toute autre réponse.
     avertissements: list[AvertissementGenerationOut] = []

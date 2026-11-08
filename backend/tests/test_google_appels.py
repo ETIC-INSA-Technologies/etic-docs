@@ -147,6 +147,21 @@ async def test_nfr07_les_appels_google_ont_leur_propre_executeur(drive_simule, s
     assert [nom.startswith("google") for *_debut, nom in services_observes] == [True]
 
 
+async def test_la_recherche_du_dossier_d_etude_a_son_propre_executeur(
+    drive_simule, services_observes
+):
+    """Abandonnée au bout de son budget, la recherche du lien de la carte garde son thread :
+    elle tourne à part, sans prendre ceux des générations ; l'appel suivant revient à
+    l'exécuteur commun."""
+    client = _client_drive()
+    await client.chercher_dossier_etude("4117", "CE")
+    await client.fichier("INCONNU")
+
+    noms = [nom for *_debut, nom in services_observes]
+    assert noms[0].startswith("google-lecture")
+    assert not noms[-1].startswith("google-lecture")
+
+
 def test_nfr07_un_service_par_thread_et_par_delai(monkeypatch: pytest.MonkeyPatch) -> None:
     """Même thread et même délai : le même service. Autre thread ou autre délai : un autre."""
     construits: list[tuple[str, float]] = []

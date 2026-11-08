@@ -178,6 +178,11 @@ class Settings(BaseSettings):
     GOOGLE_TIMEOUT_LOT_SECONDS: float = Field(default=20.0, gt=0, lt=90)
     GOOGLE_TIMEOUT_EXPORT_SECONDS: float = Field(default=40.0, gt=0, lt=90)
 
+    # --- Diagnostic de latence de la carte (`core/chronometrage.py`) ----------------------
+    # Durée, vue par la carte, à partir de laquelle elle journalise un appel avec le relevé du
+    # serveur. 0 : tout appel est journalisé (environnement de test, `scripts/carte-locale.sh`).
+    CARTE_SEUIL_LENT_MS: int = Field(default=1500, ge=0)
+
     # --- Mode d'authentification -----------------------------------------------------------
     # `mock` est reserve aux tests et au poste de developpement : refuse hors `APP_ENV=dev` par
     # la garde de demarrage (NFR-01), `staging` compris. Il ne fixe que les droits d'une requete

@@ -35,12 +35,17 @@ export interface EtatLecture<TLecture extends LectureCarte> {
 }
 
 /**
- * `charger` doit être stable (une fonction de module de `api/client.ts`) : l'effet de lecture ne
- * dépend que de la transaction et des relances.
+ * `charger` et `chargerPremier` doivent être stables (des fonctions de module de
+ * `api/client.ts`) : l'effet de lecture ne dépend que de la transaction et des relances.
+ *
+ * `chargerPremier`, s'il est donné, part en même temps que `charger` : une lecture plus rapide
+ * que la carte affiche en attendant la réponse de `charger`, jamais après elle. Son échec est
+ * tu : `charger` décide de l'état de la carte.
  */
 export function useLectureCarte<TLecture extends LectureCarte>(
   hubspotDealId: string,
   charger: (hubspotDealId: string) => Promise<TLecture>,
+  chargerPremier?: (hubspotDealId: string) => Promise<TLecture>,
 ): EtatLecture<TLecture> & {
   /**
    * Remplace la réponse lue, sans relecture : ce qu'une écriture vient de rendre. Liée à la
@@ -67,6 +72,19 @@ export function useLectureCarte<TLecture extends LectureCarte>(
     // lecture) pendant qu'une requête est en vol ne doit pas écraser l'état courant avec les
     // données de la requête précédente.
     let actif = true;
+    let complet = false;
+    if (chargerPremier) {
+      chargerPremier(hubspotDealId).then(
+        (premier) => {
+          if (actif && !complet) {
+            setContexte(premier);
+            setErreur(null);
+            setStatut('pret');
+          }
+        },
+        () => undefined,
+      );
+    }
     void (async () => {
       try {
         // Une transaction sans étude renvoie `etude: null` : un état vide (HUB-06), pas une
@@ -83,12 +101,14 @@ export function useLectureCarte<TLecture extends LectureCarte>(
           setErreur(normaliserErreur(cause));
           setStatut('erreur');
         }
+      } finally {
+        complet = true;
       }
     })();
     return () => {
       actif = false;
     };
-  }, [hubspotDealId, charger, jetonChargement]);
+  }, [hubspotDealId, charger, chargerPremier, jetonChargement]);
 
   const recharger = useCallback(() => {
     setStatut('chargement');

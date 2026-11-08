@@ -4,6 +4,7 @@
     python scripts/carte_locale.py init    [--db CHEMIN]             # (ré)initialise la base
     python scripts/carte_locale.py servir  [--db CHEMIN] [--port N]  # lance l'API dessus
     python scripts/carte_locale.py relayer [--port N] [--amont H:P]  # relais signant
+    python scripts/carte_locale.py mesures [--journal CHEMIN]        # chronométrage, par route
 
 L'environnement est celui de la démo locale (`demo_locale.poser_environnement` : `APP_ENV=dev`,
 `AUTH_MODE=mock`, SQLite, hôtes externes en `.test`), **sauf HubSpot** : `HUBSPOT_PORTAL_ID`,
@@ -26,10 +27,12 @@ Procédure et secrets : `hubspot-card/README.md` § 4 ; orchestration : `scripts
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
 from pathlib import Path
+from statistics import median
 from urllib.parse import quote
 
 from demo_locale import MEMBRE_DEMO, RACINE_BACKEND, creer_base, lancer_api, poser_environnement
@@ -62,7 +65,11 @@ def poser_environnement_carte(base: Path) -> None:
         )
     # `poser_environnement` écrase HUBSPOT_* par les valeurs de la suite de tests : relues après.
     poser_environnement(base)
-    os.environ.update(hubspot | {"HUBSPOT_API_BASE": "https://api.hubapi.com"})
+    # Seuil 0 : la carte journalise chaque appel avec le relevé du serveur (mesure de bout en
+    # bout, `hubspot-card/README.md` § « Diagnostic — la carte est lente »).
+    os.environ.update(
+        hubspot | {"HUBSPOT_API_BASE": "https://api.hubapi.com", "CARTE_SEUIL_LENT_MS": "0"}
+    )
 
 
 def initialiser(base: Path) -> None:
@@ -122,9 +129,46 @@ def preparateur(portail: str, secret: str) -> Preparation:
     return preparer
 
 
+def resumer_mesures(journal: Path) -> str:
+    """Les relevés `carte.chronometrage` du journal de l'API, par route : nombre d'appels, total
+    médian et maximal, puis la médiane de chaque étape, en millisecondes."""
+    par_route: dict[str, list[dict[str, float]]] = {}
+    for ligne in journal.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            entree = json.loads(ligne)
+        except ValueError:
+            continue
+        if not isinstance(entree, dict) or entree.get("message") != "carte.chronometrage":
+            continue
+        brutes = entree.get("etapes_ms")
+        # Une durée masquée par le formateur des logs (`***`) n'est pas une mesure.
+        etapes = {
+            nom: duree
+            for nom, duree in (brutes.items() if isinstance(brutes, dict) else ())
+            if isinstance(duree, int | float)
+        }
+        if "total" in etapes:
+            par_route.setdefault(str(entree.get("route")), []).append(etapes)
+    if not par_route:
+        return f"Aucun relevé dans {journal} : ouvrir la carte dans une fiche du compte de test."
+    lignes = [f"{'route':<34} {'appels':>6} {'médiane':>8} {'max':>8}  étapes (médiane)"]
+    for route, releves in sorted(par_route.items()):
+        totaux = [releve["total"] for releve in releves]
+        noms = sorted({nom for releve in releves for nom in releve} - {"total"})
+        etapes = ", ".join(
+            f"{nom} {median(r[nom] for r in releves if nom in r):.0f}" for nom in noms
+        )
+        lignes.append(
+            f"{route:<34} {len(releves):>6} {median(totaux):>8.0f} {max(totaux):>8.0f}  {etapes}"
+        )
+    return "\n".join(lignes)
+
+
 def main(argv: list[str] | None = None) -> int:
     parseur = argparse.ArgumentParser(prog="carte_locale", description=__doc__.splitlines()[0])
     sous = parseur.add_subparsers(dest="commande", required=True)
+    mesures = sous.add_parser("mesures", help="Résume le chronométrage du journal de l'API.")
+    mesures.add_argument("--journal", type=Path, default=BASE_PAR_DEFAUT.parent / "api.log")
     for nom, aide in (
         ("init", "Crée ou réinitialise la base, sans étude."),
         ("servir", "Lance l'API (uvicorn --factory) sur la base."),
@@ -139,6 +183,10 @@ def main(argv: list[str] | None = None) -> int:
             commande.add_argument("--port", type=int, default=PORT_RELAIS_PAR_DEFAUT)
             commande.add_argument("--amont", default=f"127.0.0.1:{PORT_API_PAR_DEFAUT}")
     arguments = parseur.parse_args(argv)
+    if arguments.commande == "mesures":
+        # Lecture du journal seule : ni secrets ni environnement de l'API.
+        print(resumer_mesures(arguments.journal))
+        return 0
 
     base: Path = getattr(arguments, "db", BASE_PAR_DEFAUT).expanduser().resolve()
     base.parent.mkdir(parents=True, exist_ok=True)

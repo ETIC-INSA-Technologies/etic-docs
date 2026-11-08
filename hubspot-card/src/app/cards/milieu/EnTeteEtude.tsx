@@ -8,13 +8,14 @@
  * ouverts, sans génération possible (§7.1, MET-10).
  *
  * « Rafraîchir la synchro » ne demande que le droit d'écrire, comme côté serveur : c'est elle qui
- * lève une incohérence corrigée dans HubSpot.
+ * lève une incohérence corrigée dans HubSpot. Comme toute écriture, elle attend le contexte
+ * vérifié : celui lu en base seule s'affiche avant la vérification de cohérence.
  */
 
 import { Flex, Heading, LoadingButton, Text } from '@hubspot/ui-extensions';
 
 import type { EtudeCarte, Fraicheur } from '../api/types.ts';
-import type { DrapeauxEcriture } from '../drapeaux.ts';
+import { MOTIF_VERIFICATION, type DrapeauxEcriture } from '../drapeaux.ts';
 import { formaterHorodatage } from '../format.ts';
 import { LienAdmin } from './Communs.tsx';
 
@@ -22,6 +23,9 @@ import { LienAdmin } from './Communs.tsx';
 function motifActionsMasquees(drapeaux: DrapeauxEcriture): string | null {
   if (!drapeaux.peutEcrire) {
     return 'Consultation seule : votre compte ne permet pas de modifier cette étude.';
+  }
+  if (drapeaux.verificationEnCours) {
+    return MOTIF_VERIFICATION;
   }
   if (drapeaux.ecritureOuverte) {
     return null;
@@ -78,7 +82,7 @@ export function EnTeteEtude({
           </Text>
         </Flex>
         <Flex direction="row" align="center" gap="medium" wrap="wrap">
-          {drapeaux.peutEcrire ? (
+          {drapeaux.synchroOuverte ? (
             <LoadingButton
               variant="secondary"
               size="sm"

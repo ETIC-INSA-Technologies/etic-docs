@@ -24,7 +24,7 @@ from app.models import EtudeJson, Incoherence
 from app.schemas.etude_json import RegleFrais
 from app.services import audit, coherence_json, etudes_json, montants_hubspot
 from tests import HOTE_HUBSPOT
-from tests.aides import erreur, evenements_audit
+from tests.aides import corps_carte, erreur, evenements_audit
 from tests.conftest import MOTIF_TRANSACTION_HUBSPOT
 from tests.test_montants_hubspot import _modele
 
@@ -159,7 +159,7 @@ def test_la_lecture_sert_les_frais_leur_base_et_les_defauts(lire, hubspot):
     reponse = lire()
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json() == {
+    assert corps_carte(reponse) == {
         "prix_sans_frais": 1000.0,
         "source_prix_sans_frais": "hubspot",
         "montant_transaction": None,

@@ -288,35 +288,52 @@ Le temps d'affichage additionne trois coûts : le chargement de l'extension par 
 de chaque `hubspot.fetch()` par les serveurs de HubSpot, et le traitement par l'API. Les deux
 derniers sont mesurés.
 
-- **Côté carte** : tout appel de plus de 1,5 s produit un `warn` « lent » dans les traces de l'app
-  privée (même emplacement que ci-dessus). Il donne la durée vue par la carte, le chronométrage du
-  serveur et l'identifiant de requête.
-- **Côté serveur** : chaque réponse de la carte porte l'en-tête `Server-Timing`, et les logs du
-  conteneur `api` une ligne `carte.chronometrage`, étape par étape :
+- **Côté serveur** : toute réponse de la carte, refus et pannes compris, porte son relevé étape
+  par étape — champ `chronometrage` du corps JSON (le relais de HubSpot ne rend pas les en-têtes
+  à la carte), en-tête `Server-Timing` pour un appel direct, et une ligne `carte.chronometrage`
+  (`route`, `statut`, `etapes_ms`) dans les logs du conteneur `api`.
+- **Côté carte** : `api/client.ts` joint ce relevé à la durée qu'elle a vue. Au-delà de 1,5 s, un
+  `warn` « lent » part dans les traces de l'app privée (même emplacement que ci-dessus) :
+  `[ETIC Docs] GET /contexte lent : 2300 ms vus par la carte (statut 200) ; serveur 640 ms
+  (verification_hubspot 3, liaison 2, droits 90, lecture 25, coherence 600, noms 410), relais 1660 ms ;
+  requete <X-Request-ID>`. Un appel injoignable donne sa durée (délai dépassé ou refus immédiat).
+  Le serveur fixe le seuil de journalisation (`CARTE_SEUIL_LENT_MS`, `.env.example`) : à 0,
+  chaque appel est journalisé, en `info` sous 1,5 s.
 
 | Étape | Ce qu'elle couvre |
 |---|---|
-| `signature` | Vérification de la signature HubSpot v3 |
+| `verification_hubspot` | Vérification de la signature HubSpot v3 (une étape nommée « signature » sortirait masquée des logs) |
 | `liaison` | Résolution du compte lié, en base (rapprochement automatique la première fois) |
 | `droits` | `/authz/permissions` d'ETIC Members, en cache 30 s par membre |
 | `coherence` | Relecture de la transaction dans HubSpot (bornée à 4 s), puis mise à jour des incohérences |
-| `lecture` | Étude, JSON d'étude et documents, en base |
+| `lecture` | Étude, JSON d'étude et documents, en base (et, pour `/contexte?verifier=false`, les incohérences déjà connues) |
 | `correction` | `/contexte` : correction proposée, en base — seulement s'il y a des incohérences ouvertes et un compte `eticdocs.write`, après `coherence` |
 | `noms` | `/contexte` : noms et validité des intervenants (nom et type de contact), lus dans HubSpot — **en même temps** que `coherence` |
-| `total` | Du début de la vérification de signature à la fin du traitement |
+| `total` | De l'entrée dans l'API (session, limiteur de débit, base comprises) au départ de la réponse |
 
-Chaque ligne `carte.chronometrage` porte sa `route`. `resume` (carte de la barre latérale) n'a
-que `signature`, `liaison`, `droits` et `lecture` (étude et documents) : ni `coherence`, ni
-`noms` — elle ne lit rien dans HubSpot. `phasage` (lu au premier affichage de l'onglet Analyse,
-puis toutes les 6 s pendant une analyse) n'a, de même, que `lecture` après la garde.
+`resume` (carte de la barre latérale) n'a que `verification_hubspot`, `liaison`, `droits` et `lecture`
+(étude et documents) : ni `coherence`, ni `noms` — elle ne lit rien dans HubSpot. `phasage` (lu
+au premier affichage de l'onglet Analyse, puis toutes les 6 s pendant une analyse) n'a, de même,
+que `lecture` après la garde.
 
 Dans `/contexte`, la relecture de la transaction (`coherence`) et celle des noms (`noms`) partent
 ensemble, après la lecture en base qui donne les intervenants : leurs durées se recouvrent, et la
-somme des étapes dépasse alors `total`. Une ouverture de fiche fait **deux** `hubspot.fetch()`,
-en parallèle : `/contexte` (carte du milieu) et `/resume` (carte de droite).
+somme des étapes dépasse alors `total`. Une ouverture de fiche fait **trois** `hubspot.fetch()`
+en parallèle : `/contexte` et `/contexte?verifier=false` (carte du milieu, qui s'affiche dès le
+second, écritures masquées jusqu'au premier) et `/resume` (carte de droite) ; puis
+`/dossier-drive` si l'étude a des documents.
 
 Lecture : si la durée vue par la carte dépasse largement le `total` du serveur, le temps se perd
 dans le relais HubSpot, hors de portée de l'API. Sinon, l'étape la plus longue désigne la cause.
+
+**Mesurer de bout en bout sur le compte de test.** `scripts/carte-locale.sh start` (§ 4) lance
+l'API avec `CARTE_SEUIL_LENT_MS=0` : ouvrir des fiches du compte de test, puis lire chaque appel
+dans la console du navigateur (lignes `[ETIC Docs]`) et le résumé du serveur par route avec
+`scripts/carte-locale.sh mesures` (appels, médiane, maximum, médiane de chaque étape). Le
+« relais » y est celui du serveur de `hs project dev` et du relais local, pas celui de HubSpot ;
+ETIC Members n'y est pas appelé (`droits` nul) et la base est SQLite. Les lectures HubSpot
+(`coherence`, `noms`) sont celles du vrai compte de test. Le relais de HubSpot ne se mesure
+qu'en production, par les `warn` « lent » ci-dessus.
 
 ---
 
@@ -558,8 +575,8 @@ terminal, soit en attente d'une action humaine : l'interrogation s'arrête.
 
 Deux garde-fous, dans `hooks/usePhasage.ts` :
 
-- la carte **ne bloque jamais** sur cet appel (NFR-10). L'ouverture de la carte tient toujours en
-  un seul aller-retour (`/contexte`) ; l'état du phasage n'est lu qu'au **premier affichage de
+- la carte **ne bloque jamais** sur cet appel (NFR-10). L'ouverture de la carte ne lit que
+  `/contexte` (et sa lecture en base seule) ; l'état du phasage n'est lu qu'au **premier affichage de
   l'onglet Analyse**, avec son propre indicateur, puis reste suivi même si l'on change d'onglet.
   L'onglet n'existe que si le contexte dit `phasage_attendu` (CE, BC ; ni convention cadre, ni
   transaction sans étude) ;
@@ -672,7 +689,9 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 
 | Appel | Route | Ce que la carte en lit |
 |---|---|---|
-| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | le **contexte** : `etude.numero`, `fraicheur` (date de la dernière synchronisation, `null` si jamais synchronisée, HUB-04), `intervenants` (HUB-03 : identifiant de contact, `nom` lu dans HubSpot à chaque contexte servi — `null` si HubSpot est muet —, `validite` et `validite_libelle` lus avec lui — `valide`, `alumni` ou `invalide`, affichés en étiquette dans la colonne « Validité » ; `null` si HubSpot est muet, rien ne s'affiche —, `nb_jeh` — `null` sans phasage — et `documents`), `permissions` (AUTH-06), `incoherences` (titre et message rédigés, §5.1.1), `verification_montants` (`null`, ou `message` rédigé : ce que HubSpot ne renseigne pas aux contrôles des montants, §15.37 — affiché sous le bandeau, il ne retire aucune écriture), `correction.libelle` (comptes `write`), `lien_admin` (comptes `manage`, HUB-05), `phasage_attendu` (l'onglet Analyse n'existe que s'il est vrai), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
+| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | le **contexte** : `etude.numero`, `fraicheur` (date de la dernière synchronisation, `null` si jamais synchronisée, HUB-04), `intervenants` (HUB-03 : identifiant de contact, `nom` lu dans HubSpot à chaque contexte servi — `null` si HubSpot est muet —, `validite` et `validite_libelle` lus avec lui — `valide`, `alumni` ou `invalide`, affichés en étiquette dans la colonne « Validité » ; `null` si HubSpot est muet, rien ne s'affiche —, `nb_jeh` — `null` sans phasage — et `documents`), `permissions` (AUTH-06), `incoherences` (titre et message rédigés, §5.1.1), `verification_montants` (`null`, ou `message` rédigé : ce que HubSpot ne renseigne pas aux contrôles des montants, §15.37 — affiché sous le bandeau, il ne retire aucune écriture), `correction.libelle` (comptes `write`), `lien_admin` (comptes `manage`, HUB-05), `phasage_attendu` (l'onglet Analyse n'existe que s'il est vrai), `documents` (ci-dessous), `verifie` — **un seul aller-retour** porte tout ce que la carte affiche : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
+| Premier affichage de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=&verifier=false`, en parallèle du précédent | le même contexte **lu en base seule** (`verifie: false`) : incohérences déjà connues, `correction` et `nom` des intervenants à `null`. Affiché s'il arrive avant le contexte vérifié, jamais après ; toute écriture (synchro, création, génération, analyse, réglages) y est masquée, l'en-tête dit « Vérification avec HubSpot en cours… » (`drapeaux.ts`). Son échec est tu : le contexte vérifié décide de l'état de la carte |
+| Toute réponse | champ `chronometrage` du corps JSON | relevé du serveur (`etapes`, `total_ms`, `requete`, `seuil_lent_ms`), retiré par `api/client.ts` avant usage et joint à la durée vue par la carte (§ « Diagnostic — la carte est lente ») |
 | Documents référencés | champ `documents` du contexte, toujours présent | `commerciaux` + `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** ; par document, `document_parent_id` range les avenants sous leur origine et `rang_avenant` les ordonne et les numérote, `types_avenant_possibles` (`id`, `code`, `libelle`) décide seul du menu « Faire un … » (`types_avenant_acceptes`, propre à l’import, n’est pas lu), `signature` (ci-dessous) ; les documents intervenants n'y sont pas, ils arrivent sous leur intervenant (`intervenants[].documents`, HUB-03) mais comptent dans `total` ; `statut_libelle` affiché, `statut` pour la couleur ; `tronque` et `total` quand la liste est bornée |
 | Ouverture de l'aperçu des documents (barre latérale, §7.1) | `GET /api/v1/carte/resume?hubspot_deal_id=` | `etude.numero` (`null` sans étude) et `documents` : ceux de l'étude, des intervenants et des livrables, **à plat, plus récents d'abord**, trésorerie exclue dans la requête (la borne ne compte qu'eux) ; par document (`DocumentResume`) : `designation` (le document tel que son nom de fichier le désigne, numéro compris : `CE`, `RM2`, `PVFR L2`, `CE AV1`, `RM2 RU` — texte du lien Drive, à la place du nom de fichier et du code, qui ne sont pas servis ; numéro de livrable : sa place actuelle dans le JSON d'étude), `statut` et son libellé, `lien_drive`, `lien_pdf`, `document_parent_id` et `rang_avenant` — ni `origine` ni types d'avenant. **Lu en base seule** : aucun appel à HubSpot, aucune incohérence, aucun droit servi — la carte n'offre aucune action. Le seul appel de cette carte, à son ouverture |
 | Dossier Drive de l'étude (INT-03) | `GET /api/v1/carte/dossier-drive?hubspot_deal_id=` | `lien`, affiché « Ouvrir le dossier Drive » dans les actions de l'onglet Documents ; `null` tant qu'aucun document n'est déposé (le dossier n'existe pas encore) — rien ne s'affiche ; sans document, l'appel n'est pas fait, et la lecture est refaite quand le nombre de documents du contexte change. Lu après le contexte, sans le retarder ; un échec laisse le lien absent, sans alerte (`hooks/useDossierDrive.ts`) |

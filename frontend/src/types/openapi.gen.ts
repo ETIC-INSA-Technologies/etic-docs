@@ -442,6 +442,11 @@ export interface paths {
          *     session pendant ce temps (la lecture des noms n'accède pas à la base). La sortie n'est
          *     construite qu'une fois tout connu ; la correction n'est cherchée en base que si elle est
          *     proposable (`_correction_proposable`).
+         *
+         *     `verifier=false` : le même contexte lu **en base seule** (`verifie: false`), que la carte
+         *     demande en même temps pour s'afficher sans attendre HubSpot — incohérences déjà connues, ni
+         *     correction ni noms d'intervenants. Il n'écrit rien et n'ouvre aucune écriture : la carte les
+         *     masque jusqu'au contexte vérifié.
          */
         get: operations["contexte_api_v1_carte_contexte_get"];
         put?: never;
@@ -3580,6 +3585,11 @@ export interface components {
             /** Types Generables */
             types_generables: components["schemas"]["TypeGenerableOut"][];
             verification_montants: components["schemas"]["VerificationMontantsOut"] | null;
+            /**
+             * Verifie
+             * @default true
+             */
+            verifie: boolean;
         };
         /**
          * CarteDocumentsOut
@@ -8959,6 +8969,8 @@ export interface operations {
             query: {
                 /** @description Transaction HubSpot. */
                 hubspot_deal_id: string;
+                /** @description Faux : contexte lu en base seule, sans vérification ni HubSpot. */
+                verifier?: boolean;
             };
             header?: never;
             path?: never;

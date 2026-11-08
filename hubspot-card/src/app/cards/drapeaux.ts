@@ -14,6 +14,9 @@ import {
 } from './api/types.ts';
 import { PERMISSION_WRITE } from './config.ts';
 
+/** Motif des écritures masquées tant que le contexte lu en base n'est pas vérifié. */
+export const MOTIF_VERIFICATION = 'Vérification avec HubSpot en cours…';
+
 export interface DrapeauxEcriture {
   /**
    * AUTH-06 — le compte lié détient `eticdocs.write`. **Défaut fermé** : permissions inconnues
@@ -21,7 +24,17 @@ export interface DrapeauxEcriture {
    */
   peutEcrire: boolean;
   /**
-   * `peutEcrire` et aucune incohérence ouverte qui ferme une action (`actions_fermees`) : la
+   * Le contexte affiché est celui lu en base seule (`verifie: false`), en attendant la
+   * vérification de cohérence (§5.1.1) : toute écriture reste masquée jusqu'au contexte vérifié.
+   */
+  verificationEnCours: boolean;
+  /**
+   * `peutEcrire` et contexte vérifié : « Rafraîchir la synchro », qu'aucune incohérence ne ferme
+   * — c'est elle qui lève une incohérence corrigée dans HubSpot.
+   */
+  synchroOuverte: boolean;
+  /**
+   * `peutEcrire`, contexte vérifié, et aucune incohérence ouverte qui ferme une action (`actions_fermees`) : la
    * carte reste consultable pendant une incohérence mais n'offre plus d'écriture. La correction,
    * elle, reste offerte : c'est précisément l'action qui débloque les écritures. Une incohérence
    * qui ne ferme aucune action (livrable à rattacher) se signale sans fermer l'écriture.
@@ -46,21 +59,25 @@ export function drapeauxEcriture(
   contexte: ContexteCarte | null,
 ): DrapeauxEcriture {
   const peutEcrire = (contexte?.permissions ?? []).includes(PERMISSION_WRITE);
+  const verificationEnCours = contexte?.verifie === false;
+  const ouvrable = peutEcrire && !verificationEnCours;
   const incoherences = contexte?.incoherences ?? [];
   return {
     peutEcrire,
+    verificationEnCours,
+    synchroOuverte: ouvrable,
     ecritureOuverte:
-      peutEcrire &&
+      ouvrable &&
       !incoherences.some(
         (incoherence) => incoherence.actions_fermees.length > 0,
       ),
     generationOuverte:
-      peutEcrire &&
+      ouvrable &&
       !incoherences.some((incoherence) =>
         incoherence.actions_fermees.includes(ACTION_APERCU),
       ),
     phasageOuvert:
-      peutEcrire &&
+      ouvrable &&
       !incoherences.some((incoherence) =>
         incoherence.actions_fermees.includes(ACTION_PHASAGE),
       ),

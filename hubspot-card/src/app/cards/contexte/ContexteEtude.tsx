@@ -22,7 +22,10 @@ import type { DrapeauxEcriture } from '../drapeaux.ts';
 export type Onglet =
   'documents' | 'intervenants' | 'contenu' | 'phasage' | 'tresorerie';
 
-export interface ValeurEtude extends Omit<DrapeauxEcriture, 'peutEcrire'> {
+export interface ValeurEtude extends Omit<
+  DrapeauxEcriture,
+  'peutEcrire' | 'verificationEnCours' | 'synchroOuverte'
+> {
   /** Transaction affichée : la génération et l'export ne connaissent que HubSpot. */
   hubspotDealId: string;
   /** Identifiant du portail, pour les liens vers les fiches contact (HUB-03). */

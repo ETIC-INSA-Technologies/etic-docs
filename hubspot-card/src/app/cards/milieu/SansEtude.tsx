@@ -16,9 +16,26 @@ import type { ReactNode } from 'react';
 import type { ErreurApi } from '../api/client.ts';
 import { AlerteErreur } from '../components/erreurs.tsx';
 import { LARGEUR_ILLUSTRATION } from '../components/EtatVide.tsx';
+import { MOTIF_VERIFICATION } from '../drapeaux.ts';
+
+/** Pourquoi « Créer l'étude » manque. */
+function motifCreation(
+  peutEcrire: boolean,
+  verificationEnCours: boolean,
+): string {
+  if (!peutEcrire) {
+    return 'Création réservée aux gestionnaires ETIC Docs.';
+  }
+  if (verificationEnCours) {
+    return MOTIF_VERIFICATION;
+  }
+  return 'Création suspendue tant que l’incohérence n’est pas levée.';
+}
 
 interface ProprietesSansEtude {
   peutEcrire: boolean;
+  /** Contexte lu en base seule : la création attend la vérification de cohérence. */
+  verificationEnCours: boolean;
   ecritureOuverte: boolean;
   creationEnCours: boolean;
   erreurCreation: ErreurApi | null;
@@ -28,6 +45,7 @@ interface ProprietesSansEtude {
 
 export function SansEtude({
   peutEcrire,
+  verificationEnCours,
   ecritureOuverte,
   creationEnCours,
   erreurCreation,
@@ -57,9 +75,7 @@ export function SansEtude({
             </Flex>
           ) : (
             <Text variant="microcopy" testId="motif-actions">
-              {peutEcrire
-                ? 'Création suspendue tant que l’incohérence n’est pas levée.'
-                : 'Création réservée aux gestionnaires ETIC Docs.'}
+              {motifCreation(peutEcrire, verificationEnCours)}
             </Text>
           )}
         </Flex>

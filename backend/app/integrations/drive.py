@@ -66,6 +66,7 @@ from app.core.constants import (
     TYPES_CONTRAT,
 )
 from app.integrations.base import (
+    BUDGET_APPEL_INTERACTIF_SECONDES,
     SERVICE_DRIVE,
     STATUTS_ACCES_REFUSE,
     IntegrationError,
@@ -140,6 +141,19 @@ TAILLE_EXECUTEUR_GOOGLE: Final[int] = 8
 
 _executeur_google: Final[ThreadPoolExecutor] = ThreadPoolExecutor(
     max_workers=TAILLE_EXECUTEUR_GOOGLE, thread_name_prefix="google"
+)
+
+#: Exécuteur des lectures interactives bornées (`chercher_dossier_etude`). Abandonnée au bout de
+#: son budget, une recherche garde son thread jusqu'à son propre délai : à part, ces threads
+#: orphelins ne prennent pas la place des générations, exports et dépôts pendant une lenteur
+#: de Drive, et ce qui attend ici tombe avec son budget.
+_executeur_lectures_bornees: Final[ThreadPoolExecutor] = ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="google-lecture"
+)
+
+#: L'exécuteur de `_appeler`, celui des lectures bornées le temps de `chercher_dossier_etude`.
+_executeur_courant: contextvars.ContextVar[ThreadPoolExecutor] = contextvars.ContextVar(
+    "executeur_google", default=_executeur_google
 )
 
 
@@ -403,7 +417,7 @@ class ClientGoogle:
         boucle = asyncio.get_running_loop()
         contexte = contextvars.copy_context()
         try:
-            return await boucle.run_in_executor(_executeur_google, contexte.run, fonction)
+            return await boucle.run_in_executor(_executeur_courant.get(), contexte.run, fonction)
         except http_error as exc:  # googleapiclient.errors.HttpError
             status = getattr(getattr(exc, "resp", None), "status", None)
             erreur = IntegrationError(
@@ -568,8 +582,26 @@ class DriveClient(ClientGoogle):
 
     async def chercher_dossier_etude(self, numero: str, type_contrat: str) -> str | None:
         """Identifiant du dossier d'une étude, ou `None` s'il n'existe pas — **ne crée rien** :
-        une lecture (le lien de la carte) n'a pas à faire naître un dossier vide."""
-        trouve = await self._chercher_dossier_etude(nom_dossier_etude(numero, type_contrat))
+        une lecture (le lien de la carte) n'a pas à faire naître un dossier vide.
+
+        Lecture interactive (lien de la carte et de l'admin) : bornée, rejeux compris, par
+        `BUDGET_APPEL_INTERACTIF_SECONDES`. Sans ce budget, deux recherches rejouées par
+        `googleapiclient` dépassaient les 15 s après lesquelles la carte abandonne. Au-delà, une
+        `IntegrationError` `timeout` — jamais un faux « dossier absent » ; le thread Google, qu'on
+        ne peut interrompre, finit sa recherche sans que rien n'en soit retenu, dans l'exécuteur
+        des lectures bornées (`_executeur_lectures_bornees`).
+        """
+        nom = nom_dossier_etude(numero, type_contrat)
+        jeton = _executeur_courant.set(_executeur_lectures_bornees)
+        try:
+            async with asyncio.timeout(BUDGET_APPEL_INTERACTIF_SECONDES):
+                trouve = await self._chercher_dossier_etude(nom)
+        except TimeoutError as exc:
+            raise IntegrationError(
+                SERVICE_DRIVE, "timeout", f"Délai dépassé sur Drive (chercher dossier {nom})."
+            ) from exc
+        finally:
+            _executeur_courant.reset(jeton)
         if trouve is None:
             return None
         _, dossier_id = trouve
