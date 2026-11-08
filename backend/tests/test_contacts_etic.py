@@ -20,7 +20,7 @@ import httpx
 import pytest
 import respx
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import IntegrationError
@@ -32,7 +32,7 @@ from app.integrations.hubspot import (
 from app.models import Base, EtudeJson
 from app.schemas.contexte import ContexteEtude, TransactionHubSpot
 from app.schemas.etude import EtudeOut
-from app.services import contexte_etude, resolution_balises
+from app.services import contexte_etude, etudes_json, resolution_balises
 from app.services.resolution_balises import (
     CONTACT_ETIC_CHEF_PROJET,
     CONTACT_ETIC_RESPONSABLE_SUIVI,
@@ -46,8 +46,10 @@ from tests.aides import (
     evenements_audit,
     lectures_transaction,
     rattacher_balise,
+    resynchronisation_de,
 )
 from tests.conftest import CHEMIN_MEMBRES
+from tests.reglages_generation import contexte_generation
 
 CHEMIN_OWNERS = "/crm/owners/2026-09/"
 RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
@@ -148,8 +150,12 @@ def membres_annuaire(respx_router: respx.MockRouter):
 
 def _contexte(make_etude, **proprietes: str) -> ContexteEtude:
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    db = object_session(etude)
+    assert db is not None
+    resynchronisation = resynchronisation_de(db, etude)
     return ContexteEtude(
         etude=EtudeOut.model_validate(etude),
+        json_etude=etudes_json.sortie(resynchronisation.ligne, resynchronisation.modele),
         transaction=TransactionHubSpot(
             hubspot_deal_id="DEAL-0421", dealname="0421 - Étude", proprietes=dict(proprietes)
         ),
@@ -392,7 +398,9 @@ class _Balise:
 def _resoudre(make_etude, contacts: ContactsEtic, *sources: str):
     contexte = _contexte(make_etude)
     balises = [_Balise(f"b{rang}", source) for rang, source in enumerate(sources)]
-    return resolution_balises.resoudre(contexte, balises, contacts_etic=contacts)
+    return resolution_balises.resoudre(
+        contexte, balises, contacts_etic=contacts, generation=contexte_generation()
+    )
 
 
 def test_gen19_le_catalogue_porte_les_deux_contacts_sans_photo():
@@ -512,6 +520,7 @@ def test_met18_les_contacts_etic_ne_sont_ni_persistes_ni_journalises(
             contexte,
             [_Balise("tel", "contacts.chef_projet.telephone")],
             contacts_etic=lus,
+            generation=contexte_generation(),
         )
 
     db.expire_all()

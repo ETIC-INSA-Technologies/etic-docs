@@ -1,8 +1,9 @@
 """Seed idempotent d'ETIC Docs — joué au démarrage du conteneur `api` (DEP, §12).
 
-**Délibérément minimal**, et *create-only* : il pose les paramètres applicatifs dont le code
-porte déjà le repli (ADM-04) et les seize **types de référence** (MET-04 amendée, §15.19), un par
-nature de `core/natures.py`, avec leurs liens d'avenant de départ. Rien d'autre : ni balise, ni
+**Délibérément minimal**, et *create-only* : il pose les seize **types de référence** (MET-04
+amendée, §15.19), un par nature de `core/natures.py`, avec leurs liens d'avenant de départ. Rien
+d'autre : ni paramètre — un réglage vaut son défaut tant qu'il n'est pas enregistré, et
+l'enregistrer au défaut le figerait (`services/parametres.py::REGLAGES`) —, ni balise, ni
 template, ni donnée de démonstration, ni étude — une base d'exemple qui se réinstalle à chaque
 démarrage est une base qu'on n'ose plus nettoyer.
 
@@ -27,69 +28,6 @@ from sqlalchemy.orm import Session
 from app.core.natures import NATURES
 
 logger = logging.getLogger("eticdocs.seed")
-
-
-#: Paramètres applicatifs posés à l'initialisation (ADM-04).
-#:
-#: **Règle du seed** : il pose les réglages dont le code a déjà une valeur de repli, et
-#: n'invente pas ceux qui n'en ont pas.
-#:
-#: - `seuil.fraicheur_heures` porte le seuil au-delà duquel un JSON d'étude est signalé
-#:   périmé (MET-08). 24 h est la valeur de repli du code
-#:   (`services/etudes_json.py::SEUIL_FRAICHEUR_SECONDES`) ;
-#: - `ia.modele` et `ia.effort` portent le modèle et l'effort du fournisseur d'IA (INT-09),
-#:   eux aussi replis du code (`services/parametres.py::MODELE_IA_DEFAUT`, `EFFORT_IA_DEFAUT`) ;
-#: - `pourcentage.frais_gestion_defaut` et `pourcentage.eco_participation_defaut` portent les
-#:   frais par défaut, en % du prix total signé (§5.4.4) : 15 % et 3 %, replis du code
-#:   (`services/parametres.py::POURCENTAGE_*_DEFAUT`) ;
-#: - `montant.prix_jeh_defaut` porte le prix du JEH d'une phase dont le phasage ne donne pas le
-#:   prix (PHA-04) : 450 €, repli du code (`services/parametres.py::PRIX_JEH_DEFAUT`).
-#:
-#: Dans tous les cas, le seed rend le réglage **visible et modifiable** sans en changer
-#: l'effet. À l'inverse, la **clé API** du fournisseur d'IA n'est pas semée : un secret ne
-#: s'invente pas, et l'analyse qui en dépend est refusée tant qu'il n'est pas réglé.
-#:
-#: Les rendre paramétrables suppose qu'ils **existent** ; sans ce seed, la page Paramètres
-#: afficherait « Aucun paramètre enregistré » sur une base neuve et une valeur ne serait
-#: modifiable qu'en créant sa clé à la main (ADM-04 exige « modifier au moins un paramètre
-#: persisté »). Clés recopiées en littéral : le seed peut tourner hors de l'application, et
-#: `tests/test_seed.py` vérifie qu'elles restent celles de `services/parametres.py`.
-PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
-    ("seuil.fraicheur_heures", 24),
-    ("ia.modele", "claude-sonnet-5-5"),
-    ("ia.effort", "low"),
-    ("pourcentage.frais_gestion_defaut", 15.0),
-    ("pourcentage.eco_participation_defaut", 3.0),
-    ("pourcentage.acompte_defaut", 30.0),
-    ("montant.prix_jeh_defaut", 450.0),
-    ("duree_recette_intermediaire_semaines", 1),
-    ("duree_recette_finale_semaines", 2),
-    ("delai_validite_proposition_jours", 30),
-)
-
-
-def appliquer_parametres(connexion: Connection) -> list[str]:
-    """Insère les paramètres manquants et rend la liste des clés créées.
-
-    *Create-only* : une valeur déjà réglée par un administrateur n'est **jamais** réécrite
-    par un redéploiement.
-    """
-    table = sa.table(
-        "parametres",
-        sa.column("cle", sa.Text),
-        sa.column("valeur", sa.JSON),
-        sa.column("updated_at", sa.DateTime(timezone=True)),
-    )
-    existantes = {ligne[0] for ligne in connexion.execute(sa.select(table.c.cle)).fetchall()}
-    crees: list[str] = []
-    for cle, valeur in PARAMETRES_INITIAUX:
-        if cle in existantes:
-            continue
-        connexion.execute(
-            table.insert().values(cle=cle, valeur=valeur, updated_at=datetime.now(UTC))
-        )
-        crees.append(cle)
-    return crees
 
 
 _TYPES = sa.table(
@@ -124,7 +62,7 @@ def _a_des_documents(db: Connection | Session, type_id: int) -> bool:
 def semer_types_reference(db: Connection | Session) -> dict[str, list[str]]:
     """Crée les types de référence manquants (MET-04 amendée, §15.19) ; rend ce qui a changé.
 
-    *Create-only*, comme les paramètres : un type de référence **existant** n'est jamais
+    *Create-only* : un type de référence **existant** n'est jamais
     réécrit — libellé, rôle destinataire, archivage et liens restent ceux que l'admin a réglés
     (MET-05, ADM-03). Pour chaque nature :
 
@@ -269,10 +207,7 @@ def executer_seed(connexion: Connection) -> dict[str, list[str]]:
     Prend une connexion en paramètre pour rester testable et réutilisable (transaction
     portée par l'appelant, y compris depuis les tests sur SQLite en mémoire).
     """
-    return {
-        "parametres_crees": appliquer_parametres(connexion),
-        **semer_types_reference(connexion),
-    }
+    return semer_types_reference(connexion)
 
 
 def _moteur() -> Engine:
@@ -326,11 +261,6 @@ def main(argv: list[str] | None = None) -> int:
             transaction.commit()
 
     suffixe = " (dry-run, annulé)" if arguments.dry_run else ""
-    cles = resultat["parametres_crees"]
-    if cles:
-        logger.info("seed : %d paramètre(s) créé(s) : %s%s", len(cles), ", ".join(cles), suffixe)
-    else:
-        logger.info("seed : paramètres déjà complets, aucune écriture")
     for cle, quoi in (
         ("types_crees", "type(s) de référence créé(s)"),
         ("types_adoptes", "type(s) libre(s) adopté(s) comme type de référence"),

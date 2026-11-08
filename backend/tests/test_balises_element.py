@@ -33,6 +33,7 @@ from app.services.resolution_balises import (
     manquante_liste_vide,
     texte_element,
 )
+from tests.reglages_generation import contexte_generation
 from tests.test_resolution_balises import INTERVENANT, Balise, _payload, contexte
 
 LISTES = ("phases", "livrables", "elements_client", "intervenants")
@@ -64,7 +65,9 @@ def _contacts(*, avec_intervenant: bool = True) -> list[ContactHubSpot]:
 
 def _vue(etude: ContexteEtude | None = None) -> Any:
     """La vue d'une résolution, comme la génération la tient : celle de `resoudre`."""
-    vue = resolution_balises.resoudre(etude or contexte(contacts=_contacts()), []).vue
+    vue = resolution_balises.resoudre(
+        etude or contexte(contacts=_contacts()), [], generation=contexte_generation()
+    ).vue
     assert vue is not None
     return vue
 
@@ -171,17 +174,12 @@ def test_gen14_une_liste_vide_compte_zero_et_l_executeur_decide() -> None:
 def test_gen04_une_liste_vide_non_facultative_dit_ce_que_dit_la_source_entiere() -> None:
     """Le refus d'une liste vide est celui de la balise `{{phases}}` sur une étude sans phase."""
     resolution = resolution_balises.resoudre(
-        contexte(payload=_payload(phases=[])), [Balise("phases", "phases", "liste")]
+        contexte(payload=_payload(phases=[])),
+        [Balise("phases", "phases", "liste")],
+        generation=contexte_generation(),
     )
     (attendue,) = resolution.manquantes
     assert manquante_liste_vide("phases") == attendue
-
-
-@pytest.mark.parametrize("liste", LISTES)
-def test_gen04_une_etude_sans_json_n_a_aucune_liste_lisible(liste: str) -> None:
-    manquante = elements(liste, _vue(contexte(sans_json=True, contacts=_contacts())))
-    assert isinstance(manquante, DonneeManquante)
-    assert manquante.cle == liste
 
 
 def test_gen04_hubspot_indisponible_rend_l_equipe_illisible_pas_vide() -> None:
@@ -224,7 +222,9 @@ def test_gen09_un_champ_d_element_se_lit_comme_la_source_indexee(liste: str) -> 
         for champ, entree in collection.champs.items():
             source = f"{liste}[{index + 1}].{champ}"
             resolution = resolution_balises.resoudre(
-                vue.contexte, [Balise("b", source, entree.format_defaut)]
+                vue.contexte,
+                [Balise("b", source, entree.format_defaut)],
+                generation=contexte_generation(),
             )
             obtenu = texte_element(liste, index, champ, vue)
             if resolution.manquantes:
@@ -327,9 +327,10 @@ def test_gen09_un_champ_que_la_liste_ne_declare_pas_est_une_faute_de_l_appelant(
 
 
 def test_gen04_un_champ_d_une_liste_illisible_dit_pourquoi_la_liste_manque() -> None:
-    manquante = texte_element("phases", 0, "titre", _vue(contexte(sans_json=True)))
+    vue = _vue(contexte(contacts=[], sources_indisponibles=[SERVICE_HUBSPOT]))
+    manquante = texte_element("intervenants", 0, "nom", vue)
     assert isinstance(manquante, DonneeManquante)
-    assert manquante.cle == "phases"
+    assert manquante.cle == "intervenants"
 
 
 # --------------------------------------------------------------------------------------
@@ -338,7 +339,9 @@ def test_gen04_un_champ_d_une_liste_illisible_dit_pourquoi_la_liste_manque() -> 
 
 
 def test_gen09_la_resolution_fournit_les_elements_sans_relire_le_contexte() -> None:
-    resolution = resolution_balises.resoudre(contexte(contacts=_contacts()), [])
+    resolution = resolution_balises.resoudre(
+        contexte(contacts=_contacts()), [], generation=contexte_generation()
+    )
     fournisseur = resolution.fournisseur()
 
     assert fournisseur.nombre("phases") == 2
@@ -347,19 +350,25 @@ def test_gen09_la_resolution_fournit_les_elements_sans_relire_le_contexte() -> N
 
 
 def test_gen04_l_adaptateur_leve_la_donnee_manquante_au_lieu_de_la_rendre() -> None:
-    fournisseur = resolution_balises.resoudre(contexte(), []).fournisseur()
+    fournisseur = resolution_balises.resoudre(
+        contexte(), [], generation=contexte_generation()
+    ).fournisseur()
     with pytest.raises(ElementManquantError) as leve:
         fournisseur.texte("livrables", 1, "format")
     assert leve.value.manquante.cle == "livrable.format"
 
-    sans_json = resolution_balises.resoudre(contexte(sans_json=True), []).fournisseur()
+    hubspot_muet = resolution_balises.resoudre(
+        contexte(contacts=[], sources_indisponibles=[SERVICE_HUBSPOT]),
+        [],
+        generation=contexte_generation(),
+    ).fournisseur()
     with pytest.raises(ElementManquantError) as leve:
-        sans_json.nombre("phases")
-    assert leve.value.manquante.cle == "phases"
+        hubspot_muet.nombre("intervenants")
+    assert leve.value.manquante.cle == "intervenants"
 
 
 def test_gen04_ajouter_une_donnee_manquante_garde_la_vue() -> None:
-    resolution = resolution_balises.resoudre(contexte(), [])
+    resolution = resolution_balises.resoudre(contexte(), [], generation=contexte_generation())
     ajoutee = DonneeManquante(
         cle="x", source=None, libelle="X", origine=ORIGINE_DONNEE_HUBSPOT, message="m"
     )
@@ -419,6 +428,7 @@ def test_gen16_une_phase_offerte_s_imprime_offert_dans_tous_ses_formats() -> Non
             Balise("projection", "phases[].prix_phase", FORMAT_BALISE_LISTE),
             Balise("liste", "phases", FORMAT_BALISE_LISTE),
         ],
+        generation=contexte_generation(),
     )
 
     assert resolution.manquantes == ()
@@ -469,6 +479,7 @@ def test_15_26_une_phase_offerte_porte_offert_et_des_cases_vides_sans_donnee_man
             Balise("prix", "phases[2].prix_jeh_budget", FORMAT_BALISE_MONTANT),
             Balise("prix_lettres", "phases[2].prix_jeh_budget", FORMAT_BALISE_MONTANT_LETTRES),
         ],
+        generation=contexte_generation(),
     )
 
     assert resolution.manquantes == ()
@@ -494,7 +505,7 @@ def test_gen16_une_phase_a_0_jeh_s_imprime_offerte() -> None:
     assert texte_element("phases", 0, "nb_jeh_budget", vue) == ""
     assert texte_element("phases", 0, "prix_jeh_budget", vue) == ""
     resolution = resolution_balises.resoudre(
-        etude, [Balise("liste", "phases", FORMAT_BALISE_LISTE)]
+        etude, [Balise("liste", "phases", FORMAT_BALISE_LISTE)], generation=contexte_generation()
     )
     assert resolution.valeurs["liste"] == "Phase 1 — Cadrage : OFFERT"
 
@@ -554,7 +565,7 @@ def test_gen16_une_phase_facturee_a_0_euro_s_imprime_offerte() -> None:
     assert texte_element("phases", 0, "prix_phase", _vue(etude)) == "OFFERT"
 
     resolution = resolution_balises.resoudre(
-        etude, [Balise("liste", "phases", FORMAT_BALISE_LISTE)]
+        etude, [Balise("liste", "phases", FORMAT_BALISE_LISTE)], generation=contexte_generation()
     )
     assert not resolution.manquantes
 

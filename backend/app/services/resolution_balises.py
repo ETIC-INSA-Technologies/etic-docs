@@ -114,9 +114,6 @@ from typing import Any, Final, Protocol
 
 from app.core import libelles, natures, references
 from app.core.constants import (
-    DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
-    DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
-    DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
     FORMAT_BALISE_DATE,
     FORMAT_BALISE_LISTE,
     FORMAT_BALISE_MONTANT,
@@ -611,11 +608,12 @@ class ModificationSignee:
 class ContexteGeneration:
     """Ce que la génération lit **en base** pour les balises, hors du contexte d'étude : les
     paramètres (ADM-04) et la chaîne des documents d'origine (§15.14, §15.27). Construit par
-    `contexte_etude.lire_contexte_generation` ; les défauts sont les replis des paramètres."""
+    `contexte_etude.lire_contexte_generation`. Les paramètres n'ont pas de défaut ici : il n'est
+    écrit qu'au registre des paramètres (`parametres.REGLAGES`)."""
 
-    duree_recette_intermediaire_semaines: int = DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT
-    duree_recette_finale_semaines: int = DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
-    delai_validite_proposition_jours: int = DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT
+    duree_recette_intermediaire_semaines: int
+    duree_recette_finale_semaines: int
+    delai_validite_proposition_jours: int
     #: Dernier avenant (CEAV, CCAV, BCAV) signé au document d'origine de l'étude, après le
     #: dernier bon de commande rectificatif signé ; `None` s'il n'y en a aucun.
     dernier_avenant: ModificationSignee | None = None
@@ -652,9 +650,9 @@ class ProprietesPortail:
     """Propriétés du portail HubSpot que les balises désignent (`hubspot.<provenance>.<nom>`),
     lues **sous leur nom du portail**, à la génération seulement (§15.15).
 
-    Hors de `ContexteEtude`, qu'une route de l'admin sert : ces valeurs sont celles que l'admin a
-    choisi d'imprimer — l'adresse d'un intervenant, une propriété sensible — et n'ont rien à faire
-    dans une réponse de consultation (NFR-05, MET-18). Construites par
+    Hors de `ContexteEtude` : ces valeurs sont celles que l'admin a choisi d'imprimer — l'adresse
+    d'un intervenant, une propriété sensible — et ne doivent vivre que dans le document produit
+    (NFR-05, MET-18). Construites par
     `contexte_etude.proprietes_portail`, vivent le temps de la génération.
 
     `options` : pour une propriété à **liste de choix**, valeur interne → libellé, par objet
@@ -712,8 +710,8 @@ class MembreEtic:
 class ContactsEtic:
     """Les contacts ETIC que les balises d'un type emploient (GEN-19), lus à la génération.
 
-    Hors de `ContexteEtude`, comme `ProprietesPortail` : e-mail et téléphone d'un membre n'ont
-    rien à faire dans une réponse de consultation. Construits par
+    Hors de `ContexteEtude`, comme `ProprietesPortail` : e-mail et téléphone d'un membre ne
+    vivent que dans le document produit. Construits par
     `contexte_etude.lire_contacts_etic`, jamais persistés ni journalisés (NFR-05, MET-18).
 
     Un rôle est dans `membres` (lu) ou dans `manques` (motif `MOTIF_*`), jamais dans les deux ;
@@ -730,17 +728,17 @@ class _Vue:
     le document d'origine d'un avenant et les propriétés du portail lues pour les balises."""
 
     contexte: ContexteEtude
+    generation: ContexteGeneration
     intervenant: ContexteIntervenant | None = None
     avenant: ContexteAvenant | None = None
     portail: ProprietesPortail = field(default_factory=ProprietesPortail)
     livrable: ContexteLivrable | None = None
     contacts_etic: ContactsEtic = field(default_factory=ContactsEtic)
-    generation: ContexteGeneration = field(default_factory=ContexteGeneration)
 
     @property
-    def payload(self) -> Any:
-        """JSON d'étude validé, ou `None` si l'étude n'en a pas encore."""
-        return None if self.contexte.json_etude is None else self.contexte.json_etude.payload
+    def payload(self) -> EtudeJsonV7:
+        """JSON d'étude validé du contexte."""
+        return self.contexte.json_etude.payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -764,7 +762,7 @@ class _Collection:
 
     libelle: str
     origine: str
-    extraire: Callable[[_Vue], Any]
+    extraire: Callable[[_Vue], Sequence[Any] | _Absence]
     ligne: Callable[[Any], str | None]
     champs: dict[str, _Champ]
     element: str | None = None
@@ -1103,8 +1101,7 @@ def _champs_coordonnees_president() -> dict[str, _Champ]:
 
 def _bloc(nom_bloc: str, champ: str) -> Callable[[_Vue], Any]:
     def extraire(vue: _Vue) -> Any:
-        payload = vue.payload
-        return None if payload is None else getattr(getattr(payload, nom_bloc), champ)
+        return getattr(getattr(vue.payload, nom_bloc), champ)
 
     return extraire
 
@@ -1139,8 +1136,7 @@ def _total(champ: str) -> Callable[[_Vue], Any]:
 
     def extraire(vue: _Vue) -> Any:
         payload = vue.payload
-        realisees = payload is not None and payload.phases_realisees
-        return getattr(payload.totaux, champ) if realisees else None
+        return getattr(payload.totaux, champ) if payload.phases_realisees else None
 
     return extraire
 
@@ -1259,15 +1255,9 @@ def _montant_transaction(champ: str, absence: _Absence) -> Callable[[_Vue], Any]
 
     def extraire(vue: _Vue) -> Any:
         valeur = lire(vue)
-        return absence if valeur is None and vue.payload is not None else valeur
+        return absence if valeur is None else valeur
 
     return extraire
-
-
-def _choix_acompte(vue: _Vue) -> Any:
-    """Le choix d'acompte enregistré dans le JSON d'étude, `None` sans JSON ou sans choix."""
-    payload = vue.payload
-    return None if payload is None else payload.acompte
 
 
 def _acompte(lecture: Callable[[MontantsAcompte, float], Any]) -> Callable[[_Vue], Any]:
@@ -1278,7 +1268,7 @@ def _acompte(lecture: Callable[[MontantsAcompte, float], Any]) -> Callable[[_Vue
     """
 
     def extraire(vue: _Vue) -> Any:
-        choix = _choix_acompte(vue)
+        choix = vue.payload.acompte
         if choix is None:
             return None
         calcul = montants_acompte(vue.payload, actif=choix.actif, pourcentage=choix.pourcentage)
@@ -1310,7 +1300,7 @@ def _acompte_actif(vue: _Vue) -> Any:
     """« Oui » si l'acompte enregistré est actif, « Non » sinon ; sans choix, manquant. Ce que
     `{{#if acompte.actif is Oui}}` interroge pour retirer les paragraphes d'un acompte que la
     PC ou la CE ne demande pas (décision du 2026-10-20)."""
-    choix = _choix_acompte(vue)
+    choix = vue.payload.acompte
     return None if choix is None else _oui_non(choix.actif)
 
 
@@ -1318,7 +1308,7 @@ def _nombre_factures(vue: _Vue) -> Any:
     """« 2 factures » avec un acompte actif (l'acompte, puis le solde), « 1 facture » sans ;
     sans choix, manquant. Le nom suit le nombre : un template Slides ne conditionne pas un mot
     (modalités de paiement d'une PC, §15.25)."""
-    choix = _choix_acompte(vue)
+    choix = vue.payload.acompte
     if choix is None:
         return None
     return "2 factures" if choix.actif else "1 facture"
@@ -1359,10 +1349,7 @@ def _montant_etude(lecture: Callable[[MontantsEtude], float]) -> Callable[[_Vue]
     de l'acompte ; manquant si cette base n'est pas connue."""
 
     def extraire(vue: _Vue) -> Any:
-        payload = vue.payload
-        if payload is None:
-            return None
-        calcul = montants_etude(payload)
+        calcul = montants_etude(vue.payload)
         return _ACOMPTE_SANS_TOTAL if calcul is None else lecture(calcul)
 
     return extraire
@@ -1373,12 +1360,10 @@ def _duree_etude_semaines(vue: _Vue) -> int | None:
     fin de la dernière phase non optionnelle, recette comprise, depuis la signature. Les durées
     de recette sont celles des paramètres (ADM-04).
 
-    Manquante sans JSON, sans phase non optionnelle, ou si l'une d'elles n'est pas planifiée en
-    semaines : une durée qui l'ignorerait serait fausse. Les phases optionnelles n'y comptent
-    pas : elles ne sont pas lues, semaines ou non (`phase_finale` est la même sans elles)."""
+    Manquante sans phase non optionnelle, ou si l'une d'elles n'est pas planifiée en semaines :
+    une durée qui l'ignorerait serait fausse. Les phases optionnelles n'y comptent pas : elles
+    ne sont pas lues, semaines ou non (`phase_finale` est la même sans elles)."""
     payload = vue.payload
-    if payload is None:
-        return None
     phases = []
     for phase in payload.phases:
         if phase.optionnelle:
@@ -1922,12 +1907,9 @@ def _livrable_lu(numerote: ContexteLivrable, vue: _Vue) -> _LivrableLu:
     return _LivrableLu(numerote=numerote, duree_recette=_duree_recette(numerote, vue))
 
 
-def _livrables_numerotes(vue: _Vue) -> Any:
-    """`livrables_numerotes` du JSON d'étude de la vue, lus (`_LivrableLu`) ; `None` sans JSON."""
-    payload = vue.payload
-    if payload is None:
-        return None
-    return [_livrable_lu(numerote, vue) for numerote in livrables_numerotes(payload)]
+def _livrables_numerotes(vue: _Vue) -> list[_LivrableLu]:
+    """`livrables_numerotes` du JSON d'étude de la vue, lus (`_LivrableLu`)."""
+    return [_livrable_lu(numerote, vue) for numerote in livrables_numerotes(vue.payload)]
 
 
 def _du_livrable(lecture: Callable[[Any], Any]) -> Callable[[_LivrableLu], Any]:
@@ -1978,11 +1960,9 @@ class _ElementClientEtude:
     premiere_phase: Phase | None
 
 
-def _elements_client(vue: _Vue) -> Any:
-    """Les éléments à fournir par le client, chacun avec sa première phase ; `None` sans JSON."""
+def _elements_client(vue: _Vue) -> list[_ElementClientEtude]:
+    """Les éléments à fournir par le client, chacun avec sa première phase."""
     payload = vue.payload
-    if payload is None:
-        return None
     return [
         _ElementClientEtude(
             element=element,
@@ -2061,12 +2041,10 @@ class _IntervenantEtude:
     nb_jeh: int
 
 
-def _intervenants_etude(vue: _Vue) -> Any:
+def _intervenants_etude(vue: _Vue) -> list[_IntervenantEtude] | _Absence:
     """Les intervenants du bloc Personnes, dans son ordre (celui de HubSpot), avec leur identité
     lue sur la transaction et leurs JEH calculés (MET-06)."""
     payload = vue.payload
-    if payload is None:
-        return None
     if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
         return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
     identites = {
@@ -2149,11 +2127,9 @@ class _PhaseLue:
     taux_retribution: float | None = None
 
 
-def _phases_lues(vue: _Vue) -> list[_PhaseLue] | None:
-    """Les phases du JSON d'étude, chacune avec ses livrables ; `None` sans JSON."""
+def _phases_lues(vue: _Vue) -> list[_PhaseLue]:
+    """Les phases du JSON d'étude, chacune avec ses livrables."""
     livrables = _livrables_numerotes(vue)
-    if livrables is None:
-        return None
     return [
         _PhaseLue(
             phase=phase,
@@ -2163,7 +2139,7 @@ def _phases_lues(vue: _Vue) -> list[_PhaseLue] | None:
     ]
 
 
-def _phases_intervenant(vue: _Vue) -> Any:
+def _phases_intervenant(vue: _Vue) -> list[_PhaseLue] | _Absence:
     """Les phases où figure l'intervenant désigné, dans l'ordre du JSON, avec ses JEH sur chacune.
 
     Les seules phases **rétribuées** (`Phase.retribuee`) : une optionnelle, proposée sans être
@@ -2173,8 +2149,6 @@ def _phases_intervenant(vue: _Vue) -> Any:
     if vue.intervenant is None:
         return _HORS_DOCUMENT_INTERVENANT
     lues = _phases_lues(vue)
-    if lues is None:
-        return None
     contact = vue.intervenant.hubspot_contact_id
     retenues: list[_PhaseLue] = []
     for lue in lues:
@@ -2370,7 +2344,7 @@ def _retribution_totale(vue: _Vue) -> Any:
     """Rétribution brute totale de l'intervenant désigné : la somme de celle de ses phases, au
     centime près de chacune — le total est celui des lignes qu'un RM imprimerait."""
     phases = _phases_intervenant(vue)
-    if isinstance(phases, _Absence) or phases is None:
+    if isinstance(phases, _Absence):
         return phases
     if not phases:
         return _Absence(ORIGINE_DONNEE_PHASAGE, libelles.ACTIONS_ORIGINE_DONNEE["phasage"])
@@ -3000,7 +2974,7 @@ def _analyser_collection(
         # Liste entière : `phases`. Rendue ligne par ligne, format `liste` obligatoire.
         def lire_tout(vue: _Vue) -> Any:
             valeurs = collection.extraire(vue)
-            if isinstance(valeurs, _Absence) or valeurs is None:
+            if isinstance(valeurs, _Absence):
                 return valeurs
             return [collection.ligne(element) for element in valeurs]
 
@@ -3024,7 +2998,7 @@ def _analyser_collection(
 
         def lire_projection(vue: _Vue) -> Any:
             valeurs = collection.extraire(vue)
-            if isinstance(valeurs, _Absence) or valeurs is None:
+            if isinstance(valeurs, _Absence):
                 return valeurs
             extraites = [entree.extraire(element) for element in valeurs]
             # Un champ qui sait pourquoi il manque (une civilité) le dit pour toute la liste.
@@ -3050,7 +3024,7 @@ def _analyser_collection(
 
     def lire_element(vue: _Vue) -> Any:
         valeurs = collection.extraire(vue)
-        if isinstance(valeurs, _Absence) or valeurs is None:
+        if isinstance(valeurs, _Absence):
             return valeurs
         if rang > len(valeurs):
             return None
@@ -3313,18 +3287,19 @@ def resoudre(
     contexte: ContexteEtude,
     balises: Iterable[DefinitionBalise],
     *,
+    generation: ContexteGeneration,
     intervenant: ContexteIntervenant | None = None,
     avenant: ContexteAvenant | None = None,
     portail: ProprietesPortail | None = None,
     cles_template: Sequence[str] | None = None,
     livrable: ContexteLivrable | None = None,
     contacts_etic: ContactsEtic | None = None,
-    generation: ContexteGeneration | None = None,
 ) -> Resolution:
     """Résout toutes les balises d'un type de document (GEN-02).
 
     `generation` : ce que la génération a lu en base pour les balises — paramètres (ADM-04) et
-    dernier avenant signé (§15.14) ; à défaut, les replis des paramètres et aucun avenant.
+    dernier avenant signé (§15.14). Toujours passé : ce module ne connaît le défaut d'aucun
+    paramètre.
 
     **Pure** : pas de session, pas d'appel réseau, pas d'horloge. Le contexte d'étude
     (GEN-01), pour un document intervenant le contexte intervenant (GEN-07), les propriétés
@@ -3356,7 +3331,7 @@ def resoudre(
         portail=portail or ProprietesPortail(),
         livrable=livrable,
         contacts_etic=contacts_etic or ContactsEtic(),
-        generation=generation or ContexteGeneration(),
+        generation=generation,
     )
     valeurs: dict[str, str] = {}
     manquantes: list[DonneeManquante] = []
@@ -3537,7 +3512,8 @@ def elements(nom_liste: str, vue: _Vue) -> int | DonneeManquante:
 
     Vide n'est pas illisible : une liste vide est facultative sous un bloc conditionnel
     (GEN-14), et c'est l'exécuteur qui sait si elle l'est (`manquante_liste_vide` sinon). Une
-    liste illisible — étude sans JSON, HubSpot indisponible — est toujours manquante.
+    liste illisible — HubSpot indisponible, liste d'intervenant hors d'un document intervenant —
+    est toujours manquante.
     """
     collection = _collection_element(nom_liste)
     valeurs = collection.extraire(vue)
@@ -3545,8 +3521,6 @@ def elements(nom_liste: str, vue: _Vue) -> int | DonneeManquante:
         return _manquante(
             nom_liste, nom_liste, collection.libelle, valeurs.origine, valeurs.message
         )
-    if valeurs is None:
-        return _manquante(nom_liste, nom_liste, collection.libelle, collection.origine)
     return len(valeurs)
 
 
@@ -3612,8 +3586,8 @@ class ElementsResolus:
 
     def optionnel(self, liste: str, index: int) -> bool:
         """Une phase optionnelle (GEN-16) ; aucun élément d'une autre liste ne l'est. Lu dans
-        la même vue que `texte`, après `nombre` : une étude sans JSON n'arrive pas ici."""
-        if liste != "phases" or self.vue.payload is None:
+        la même vue que `texte`, après `nombre`."""
+        if liste != "phases":
             return False
         return bool(self.vue.payload.phases[index].optionnelle)
 

@@ -263,7 +263,7 @@ seule.**
     lue comme un nombre), date (`AAAA-MM-JJ`, ISO 8601 ou millisecondes depuis l'époque, ramenés à
     la date UTC). Jamais `liste`.
   - **Minimisation** (NFR-05, MET-18) : ces valeurs ne sont **ni persistées ni journalisées**, ni
-    servies par `GET /api/v1/etudes/{id}/contexte` ; elles ne vivent que le temps de la
+    servies par aucune route ; elles ne vivent que le temps de la
     génération, puis dans le document produit (`DATABASE.md` §10). Absente ou vide : **donnée
     manquante** (GEN-04).
 
@@ -303,9 +303,7 @@ seule.**
   intervenant ; les deux contacts ETIC en ajoutent au plus **2 HubSpot** (aucun en cache) et
   **2 annuaire**. Les lectures de contacts du contexte et de l'intervenant restent **deux** : une
   lecture groupée demande un seul jeu de propriétés pour tous ses contacts, et les fusionner ferait
-  lire l'adresse ou le numéro de sécurité sociale de chaque contact de la transaction (NFR-05). Là
-  où l'entreprise est lue sans la transaction (`GET /api/v1/etudes/{id}/contexte`, les deux partant
-  ensemble), son association est lue à part.
+  lire l'adresse ou le numéro de sécurité sociale de chaque contact de la transaction (NFR-05).
 - **Libellés d'association**, source des rôles métier (MET-03). L'API sert le libellé **affiché**
   (`associationTypes[].label` : « Client.e », « Intervenant.e », « Signataire », « payeur »), jamais
   le nom interne (`signataire`, `signataire_decideur`…), que seuls les paramètres de HubSpot

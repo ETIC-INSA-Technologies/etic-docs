@@ -25,6 +25,7 @@ import httpx
 import pytest
 from fastapi import Depends, FastAPI
 from sqlalchemy import event, text
+from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
 from app.auth.deps import Principal, get_principal_carte
@@ -32,8 +33,10 @@ from app.auth.sso import construire_auth
 from app.core.config import get_settings
 from app.core.constants import PERMISSION_READ
 from app.core.db import SessionDb, engine
+from app.integrations.hubspot import HubSpotClient
+from app.services import contexte_etude
 from tests import PORTAIL_HUBSPOT
-from tests.aides import chemin_avec_params
+from tests.aides import chemin_avec_params, resynchronisation_de
 from tests.conftest import (
     CHEMIN_CARTE_CONTEXTE,
     CHEMIN_CARTE_CORRIGER,
@@ -252,15 +255,23 @@ def test_resynchronisation_admin_hors_de_la_boucle(
     )
 
 
-def test_contexte_d_etude_hors_de_la_boucle(
-    client, entetes_manage, make_etude, sources_externes
-) -> None:
+def test_contexte_d_etude_hors_de_la_boucle(db: Session, make_etude, sources_externes) -> None:
+    """L'agrégation du contexte (GEN-01), que la génération attend sur la boucle, lit la base
+    dans le threadpool."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
-
-    _hors_de_la_boucle(
-        lambda: client.get(f"/api/v1/etudes/{etude.id}/contexte", headers=entetes_manage), 200
+    agregation = contexte_etude.agreger(
+        db,
+        etude_id=etude.id,
+        hubspot=HubSpotClient(),
+        resynchronisation=resynchronisation_de(db, etude),
     )
+
+    with _releve_sql() as releve:
+        asyncio.run(agregation)
+
+    assert releve.toutes, "l'agrégation n'a rien lu en base : le test ne mesure rien"
+    assert releve.sur_la_boucle == []
 
 
 def test_import_de_document_hors_de_la_boucle(

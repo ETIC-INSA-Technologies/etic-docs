@@ -2,7 +2,6 @@ import { useState } from "react";
 import { FormDialog, FormField, Input } from "@etic-insa/ui";
 import { useCreerParametre } from "../../hooks/useParametres";
 import {
-  CLES_REGLAGES,
   LONGUEUR_MAX_CLE_PARAMETRE,
   cleParametreValide,
 } from "../../lib/parametres";
@@ -18,10 +17,13 @@ export function DialogueNouveauParametre({
   ouvert,
   onOuvertChange,
   clesExistantes,
+  clesPresentees,
 }: {
   ouvert: boolean;
   onOuvertChange: (ouvert: boolean) => void;
   clesExistantes: string[];
+  /** Les clés que la page règle dans leur propre champ. */
+  clesPresentees: readonly string[];
 }) {
   const creation = useCreerParametre();
   const [cle, setCle] = useState("");
@@ -42,7 +44,7 @@ export function DialogueNouveauParametre({
     erreurCle =
       "Clé invalide\xa0: minuscules, chiffres et « _ », segments séparés par des points, " +
       `${LONGUEUR_MAX_CLE_PARAMETRE} caractères au plus.`;
-  } else if (CLES_REGLAGES.includes(cleSaisie)) {
+  } else if (clesPresentees.includes(cleSaisie)) {
     // Ces clés ont leur champ, leur unité et leur validation : les créer en JSON brut
     // contournerait tout cela.
     erreurCle = "Ce réglage se modifie dans son propre champ, plus haut sur la page.";

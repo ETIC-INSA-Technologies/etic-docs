@@ -293,7 +293,7 @@ def _valeurs_enregistrees(db: Session) -> dict[str, Any]:
 def _en_vigueur(enregistrees: Mapping[str, Any]) -> dict[str, str]:
     """Valeur en vigueur de chaque entrée : la valeur enregistrée si elle est admise, sinon le
     défaut. Une valeur non admise n'a pu être écrite que hors de l'API : ignorée et journalisée,
-    comme un pourcentage par défaut illisible (`parametres._reel_regle`). Une catégorie
+    comme un réglage illisible (`parametres._lire`). Une catégorie
     dont deux noms coïncident retombe entièrement sur ses défauts : la traduire serait deviner.
     """
     valeurs: dict[str, str] = {}
@@ -588,10 +588,16 @@ def _ecrire(
     avertissements: list[str],
 ) -> Correspondance:
     """Écrit les seules entrées modifiées (une entrée d'audit `parametre.modification` chacune)
-    et met la nouvelle correspondance en vigueur **au commit** de la session."""
+    et met la nouvelle correspondance en vigueur **au commit** de la session. Une entrée remise
+    à son nom par défaut perd son réglage plutôt que de l'y figer (`definir_reservee`)."""
     for cle, valeur in preparation.modifiees.items():
         parametres.definir_reservee(
-            db, cle=cle, valeur=valeur, principal=principal, request=request
+            db,
+            cle=cle,
+            valeur=valeur,
+            defaut=_PAR_CLE[cle].defaut,
+            principal=principal,
+            request=request,
         )
     nouvelle = _correspondance(preparation.proposees)
     event.listen(db, "after_commit", lambda _session: installer_correspondance(nouvelle), once=True)

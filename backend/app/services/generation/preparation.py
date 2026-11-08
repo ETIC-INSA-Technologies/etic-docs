@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Final
 
 from sqlalchemy import ColumnElement, select
@@ -136,6 +136,10 @@ class Preparation:
     #: manquante, et la génération est refusée avant la copie.
     nom_dossier: str | None
     regeneration: Regeneration | None
+    #: Ce que l'échéancier d'un Slides lit hors des listes (GEN-13) : les durées de recette
+    #: lues **une fois** avec les balises `livrable.*` (`ContexteGeneration`), et la date de
+    #: signature du JSON d'étude. L'aperçu et la composition lisent les mêmes.
+    echeancier: ParametresEcheancier
     #: Document d'origine d'un avenant (§15.14) ; `None` pour tout autre document.
     parent: Document | None = None
     #: Rang de l'avenant (AV1, AV2…) décidé à la préparation et porté par `nom_fichier`.
@@ -152,10 +156,6 @@ class Preparation:
     #: Livrable désigné par un document de livrable (MET-20), avec son numéro L<n> ; `None`
     #: pour tout autre document.
     livrable: ContexteLivrable | None = None
-    #: Ce que l'échéancier d'un Slides lit hors des listes (GEN-13) : les durées de recette
-    #: lues **une fois** avec les balises `livrable.*` (`ContexteGeneration`), et la date de
-    #: signature du JSON d'étude. L'aperçu et la composition lisent les mêmes.
-    echeancier: ParametresEcheancier = field(default_factory=ParametresEcheancier)
 
     @property
     def livrable_id(self) -> str | None:
@@ -464,13 +464,13 @@ class _ControlesBase:
     nomme: Designation
     #: Désignations du type, répondues (`demandes.designations`).
     designations: tuple[Demande, ...]
+    #: Paramètres et dernier avenant signé que les balises lisent
+    #: (`contexte_etude.lire_contexte_generation`).
+    generation: ContexteGeneration
     #: Livrable désigné (MET-20) ; `None` hors document de livrable.
     livrable: ContexteLivrable | None = None
     #: Fenêtre d'acompte d'une PC, CE ou BC (`demandes.demande_acompte`, GEN-18).
     acompte: tuple[Demande, ...] = ()
-    #: Paramètres et dernier avenant signé que les balises lisent
-    #: (`contexte_etude.lire_contexte_generation`).
-    generation: ContexteGeneration = field(default_factory=ContexteGeneration)
 
 
 @dataclass(frozen=True, slots=True)

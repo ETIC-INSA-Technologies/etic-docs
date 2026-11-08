@@ -11,6 +11,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
+  ResetButton,
   StatusBadge,
   Switch,
 } from "@etic-insa/ui";
@@ -22,12 +23,13 @@ import {
   apercuSecret,
   secretARessaisir,
 } from "../../lib/parametres";
-import type { Parametre } from "../../types/api";
+import type { Parametre, ReglageParametre } from "../../types/api";
 import { ChampChoix } from "../ChampChoix";
 import {
+  defautAffiche,
   effortEnregistre,
+  defautNombre,
   valeurInexploitable,
-  nombreParDefaut,
   texteEnregistre,
   type ReglageNombre,
   type SaisieAdresse,
@@ -37,32 +39,48 @@ import {
  *  le refus du serveur, en lignes. */
 export type ErreurReglage = string | string[] | null;
 
+/** Le ↶ d'un réglage qui a un défaut : toujours rendu (l'ajouter pendant la frappe ferait
+ *  perdre le focus au champ), masqué tant que la saisie vaut le défaut. */
+function retour(valeur: string, auDefaut: boolean, onRetablir: () => void) {
+  return <ResetButton valeur={valeur} masque={auDefaut} onRetablir={onRetablir} />;
+}
+
 /** Un réglage chiffré, avec son unité dans le champ. */
 export function ChampNombre({
   reglage,
+  regle,
   texte,
   parametre,
+  auDefaut,
   erreur,
   onChange,
 }: {
   reglage: ReglageNombre;
+  /** Ce que le registre du serveur en dit : défaut (`null` : ni défaut, ni ↶), bornes. */
+  regle: ReglageParametre;
   texte: string;
   parametre: Parametre | undefined;
+  /** La saisie vaut le défaut : le ↶ est masqué. */
+  auDefaut: boolean;
   erreur: ErreurReglage;
   onChange: (texte: string) => void;
 }) {
   // Une valeur enregistrée inexploitable laisse le champ vide : le dire, plutôt que de faire
   // croire à un réglage absent. Le serveur refuse cette écriture ; il n'en subsiste qu'une
-  // posée hors de l'API, qu'il ignore. Sans réglage, le champ montre le repli du serveur.
-  const inexploitable =
-    parametre !== undefined && valeurInexploitable(reglage, parametre.valeur);
-  const description = inexploitable
-    ? reglage.indiceInexploitable
-    : nombreParDefaut(reglage, texte, parametre)
-      ? "Valeur par défaut."
-      : undefined;
+  // posée hors de l'API, qu'il ignore. Sans réglage, le champ montre le défaut du serveur.
+  const inexploitable = parametre !== undefined && valeurInexploitable(regle, parametre.valeur);
+  const defaut = defautNombre(regle);
   return (
-    <FormField libelle={reglage.libelle} description={description} erreur={erreur}>
+    <FormField
+      libelle={reglage.libelle}
+      description={inexploitable ? reglage.indiceInexploitable : undefined}
+      erreur={erreur}
+      action={
+        defaut === null
+          ? undefined
+          : retour(defautAffiche(reglage, defaut), auDefaut, () => onChange(reglage.depuis(defaut)))
+      }
+    >
       <InputGroup>
         <InputGroupInput
           value={texte}
@@ -71,7 +89,7 @@ export function ChampNombre({
           onChange={(e) => onChange(e.target.value)}
         />
         <InputGroupAddon align="inline-end">
-          <InputGroupText>{reglage.unite}</InputGroupText>
+          <InputGroupText>{reglage.unite.pluriel}</InputGroupText>
         </InputGroupAddon>
       </InputGroup>
     </FormField>
@@ -169,12 +187,18 @@ export function ChampCleApi({
 export function ChampModele({
   texte,
   parametre,
+  defaut,
+  auDefaut,
   cleLisible,
   erreur,
   onChange,
 }: {
   texte: string;
   parametre: Parametre | undefined;
+  /** Le modèle par défaut du serveur ; `null` : ni défaut, ni ↶. */
+  defaut: string | null;
+  /** La saisie vaut le défaut : le ↶ est masqué. */
+  auDefaut: boolean;
   /** Une clé API est enregistrée, et le serveur sait la lire. */
   cleLisible: boolean;
   erreur: ErreurReglage;
@@ -183,15 +207,10 @@ export function ChampModele({
   const modeles = useModelesIa(cleLisible);
   const saisieLibre = !cleLisible || modeles.isError;
   const enregistre = texteEnregistre(parametre);
-  // Saisi à la main, le champ vide le dit lui-même (« Modèle par défaut »).
   const description =
-    parametre === undefined
-      ? saisieLibre
-        ? undefined
-        : "Aucun modèle enregistré\xa0: l'application utilise son modèle par défaut."
-      : typeof parametre.valeur !== "string"
-        ? "La valeur enregistrée n'est pas un modèle\xa0: l'application utilise son modèle par défaut."
-        : undefined;
+    parametre !== undefined && typeof parametre.valeur !== "string"
+      ? "La valeur enregistrée n'est pas un modèle\xa0: elle est ignorée tant qu'elle n'est pas corrigée ici."
+      : undefined;
 
   // Le modèle enregistré reste affiché même quand le fournisseur ne le propose plus : l'écran
   // dit ce qui est réglé. De même pour un identifiant saisi à la main avant que la liste
@@ -200,15 +219,21 @@ export function ChampModele({
   const horsListe = [...new Set([enregistre, texte])].filter(
     (valeur) => valeur !== "" && !options.some((modele) => modele.id === valeur),
   );
+  // L'infobulle dit le modèle comme la liste le nomme, sinon par son identifiant.
+  const action =
+    defaut === null
+      ? undefined
+      : retour(options.find((modele) => modele.id === defaut)?.nom ?? defaut, auDefaut, () =>
+          onChange(defaut),
+        );
 
   if (saisieLibre) {
     return (
-      <FormField libelle="Modèle" description={description} erreur={erreur}>
+      <FormField libelle="Modèle" description={description} erreur={erreur} action={action}>
         <Input
           value={texte}
           autoComplete="off"
           spellCheck={false}
-          placeholder="Modèle par défaut"
           onChange={(e) => onChange(e.target.value)}
         />
       </FormField>
@@ -228,11 +253,12 @@ export function ChampModele({
       description={description}
       erreur={erreur}
       options={choix}
-      // Sans réglage, rien n'est présélectionné : rien ne part sans un choix.
+      // Une valeur enregistrée qui n'est pas un modèle : rien n'est présélectionné.
       valeur={texte || null}
       placeholder="Choisir un modèle"
       desactive={modeles.isPending}
       onChange={onChange}
+      action={action}
     />
   );
 }
@@ -241,26 +267,39 @@ export function ChampModele({
 export function ChampEffort({
   choix,
   parametre,
+  defaut,
+  auDefaut,
   erreur,
   onChange,
 }: {
   choix: string;
   parametre: Parametre | undefined;
+  /** L'effort par défaut du serveur ; `null` : ni défaut, ni ↶. */
+  defaut: string | null;
+  /** Le choix vaut le défaut : le ↶ est masqué. */
+  auDefaut: boolean;
   erreur: ErreurReglage;
   onChange: (choix: string) => void;
 }) {
+  const inexploitable = parametre !== undefined && effortEnregistre(parametre) === null;
+  const libelleDefaut = EFFORTS_IA.find((effort) => effort.valeur === defaut)?.court;
   return (
     <ChampChoix
       libelle="Effort"
       description={
-        effortEnregistre(parametre) === null
-          ? "Aucun effort valable enregistré\xa0: l'application utilise « Faible »."
+        inexploitable
+          ? "La valeur enregistrée n'est pas un effort admis\xa0: l'effort par défaut s'applique."
           : "Un effort plus élevé rend l'analyse plus lente, pas forcément plus juste."
       }
       erreur={erreur}
       options={EFFORTS_IA}
-      valeur={choix}
+      valeur={choix || null}
       onChange={onChange}
+      action={
+        defaut === null
+          ? undefined
+          : retour(libelleDefaut ?? defaut, auDefaut, () => onChange(defaut))
+      }
     />
   );
 }

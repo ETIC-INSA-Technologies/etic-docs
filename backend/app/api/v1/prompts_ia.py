@@ -26,19 +26,10 @@ def definir_prompt(
     db: SessionDb, principal: Gestion, request: Request, cle: CleChemin, donnees: PromptIAIn
 ) -> PromptIAOut:
     """Vaut pour la prochaine analyse lancée. Clé inconnue : 404 ; texte vide ou trop long :
-    422. Un texte identique au défaut supprime le réglage. Journalisé (NFR-04)."""
+    422. Le texte par défaut rétablit le défaut : le réglage est supprimé, et le texte du code
+    s'applique de nouveau, y compris s'il évolue. Journalisé (NFR-04) s'il change quelque
+    chose."""
     etat = prompts_ia.definir(
         db, cle=cle, texte=donnees.texte, principal=principal, request=request
     )
     return PromptIAOut.model_validate(etat)
-
-
-@router.delete("/{cle}", summary="Rétablit le texte par défaut d'un prompt IA (ADM-04)")
-def reinitialiser_prompt(
-    db: SessionDb, principal: Gestion, request: Request, cle: CleChemin
-) -> PromptIAOut:
-    """Supprime le réglage : le texte par défaut du code s'applique de nouveau, y compris
-    s'il évolue. Clé inconnue : 404. Journalisé (NFR-04) s'il y avait un réglage."""
-    return PromptIAOut.model_validate(
-        prompts_ia.reinitialiser(db, cle=cle, principal=principal, request=request)
-    )

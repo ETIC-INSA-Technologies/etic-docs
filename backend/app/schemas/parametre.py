@@ -33,6 +33,30 @@ class ParametreOut(BaseModel):
         return vue_publique(valeur)
 
 
+class BornesOut(BaseModel):
+    """Bornes d'un réglage chiffré, celles du refus `422` ; une borne absente ne contraint pas."""
+
+    minimum: float | None = None
+    minimum_exclu: float | None = None
+    maximum: float | None = None
+    maximum_exclu: float | None = None
+
+
+class ReglageOut(BaseModel):
+    """Une clé du registre des réglages (`services/parametres.py::REGLAGES`).
+
+    `defaut` : la valeur qui s'applique tant que la clé n'est pas enregistrée — `null` pour un
+    réglage qui n'en a pas. `refus` : le message d'une valeur non admise. `bornes` et `entier` :
+    ce qu'admet un nombre ; la forme d'un texte (identifiant, adresse) reste à l'écran.
+    """
+
+    cle: str
+    defaut: float | int | str | None
+    refus: str
+    bornes: BornesOut
+    entier: bool
+
+
 class ModeleIAOut(BaseModel):
     """Un modèle proposé au réglage `ia.modele` : `id` s'enregistre, `nom` s'affiche."""
 

@@ -110,13 +110,15 @@ RAISON_JSON_MODIFIE_ENTRE_TEMPS: Final[str] = "json_modifie_entre_temps"
 #: `details.errors[0].type` d'une édition sans `updated_at_lu` alors que l'étude a un JSON.
 TYPE_VERSION_LUE_REQUISE: Final[str] = "version_lue_requise"
 
-#: Seuil de fraîcheur **par défaut** (MET-08) : 24 h, réglable par le paramètre
+#: Seuil de fraîcheur **par défaut** (MET-08), réglable par le paramètre
 #: `seuil.fraicheur_heures` (ADM-04, voir `seuil_fraicheur_secondes`).
 #:
 #: Ce seuil ne sert qu'à *signaler* une donnée périmée (HUB-04, ADM-05), jamais à la rafraîchir
 #: tout seul : le JSON se resynchronise à l'action (MET-10) ou sur demande, jamais
 #: automatiquement (§5.4.4).
-SEUIL_FRAICHEUR_SECONDES: Final[float] = 24 * 3600.0
+SEUIL_FRAICHEUR_SECONDES: Final[float] = (
+    float(parametres.defauts()[parametres.CLE_SEUIL_FRAICHEUR_HEURES]) * 3600.0
+)
 
 # --- Lecture ----------------------------------------------------------------------------
 
@@ -158,24 +160,15 @@ def modele_valide(ligne: EtudeJson) -> EtudeJsonV7:
 
 
 def seuil_fraicheur_secondes(db: Session | None) -> float:
-    """Seuil de péremption en secondes : le paramètre `seuil.fraicheur_heures`, sinon 24 h.
+    """Seuil de péremption en secondes : le paramètre `seuil.fraicheur_heures`, sinon son défaut.
 
     Une valeur illisible en base (écrite hors API : `PUT /parametres` la refuse) est journalisée
-    et remplacée par le défaut — le contrôle de fraîcheur ne doit pas tomber en panne pour un
-    réglage.
+    et remplacée par le défaut (`parametres.seuil_fraicheur_heures`) — le contrôle de fraîcheur
+    ne doit pas tomber en panne pour un réglage. Sans session (ligne détachée), le défaut.
     """
     if db is None:
         return SEUIL_FRAICHEUR_SECONDES
-    heures = parametres.valeur(db, parametres.CLE_SEUIL_FRAICHEUR_HEURES)
-    if heures is None:
-        return SEUIL_FRAICHEUR_SECONDES
-    if not parametres.seuil_heures_valide(heures):
-        logger.warning(
-            "seuil de fraîcheur paramétré illisible, repli sur 24 h",
-            extra={"cle": parametres.CLE_SEUIL_FRAICHEUR_HEURES},
-        )
-        return SEUIL_FRAICHEUR_SECONDES
-    return float(heures) * 3600.0
+    return parametres.seuil_fraicheur_heures(db) * 3600.0
 
 
 def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> FraicheurOut:

@@ -47,6 +47,7 @@ from tests.faux_docs_slides_structure import (
     tableau,
 )
 from tests.faux_elements import FauxElements
+from tests.reglages_generation import parametres_echeancier
 
 #: Hauteur d'une ligne de tableau, en EMU.
 H = 300_000
@@ -65,7 +66,9 @@ def _composer(
 ) -> tuple[CompositionSlides, StructurePresentation]:
     analyse = analyser_presentation(lire_presentation(brute))
     assert analyse.constats == ()
-    composition = requetes_slides(analyse, FauxElements(listes), donnees or {}, parametres)
+    composition = requetes_slides(
+        analyse, FauxElements(listes), donnees or {}, parametres or parametres_echeancier()
+    )
     travail = copy.deepcopy(brute)
     compteur = itertools.count()
     appliquer_requetes(
@@ -243,7 +246,7 @@ def test_gen04_une_grille_sans_phase_refuse():
     analyse = analyser_presentation(lire_presentation(_grille()))
 
     with pytest.raises(ElementManquantError):
-        requetes_slides(analyse, FauxElements({"phases": []}), {})
+        requetes_slides(analyse, FauxElements({"phases": []}), {}, parametres_echeancier())
 
 
 # --- Échéancier (GEN-13) -----------------------------------------------------------------
@@ -386,7 +389,7 @@ def test_gen13_chaque_recette_suit_sa_phase_avec_la_duree_parametree():
         presentation(_planning()),
         etude,
         # La phase 1 livre un livrable intermédiaire : la phase 2, la dernière, ne livre rien.
-        parametres=ParametresEcheancier(duree_recette_intermediaire=3),
+        parametres=parametres_echeancier(duree_recette_intermediaire=3),
     )
 
     assert _barres(composee.diapositives[0]) == [
@@ -442,7 +445,7 @@ def test_gen13_les_dates_suivent_la_signature():
     _, composee = _composer(
         presentation(_planning()),
         _etude([(1, 1)]),
-        parametres=ParametresEcheancier(date_signature=date(2026, 1, 7)),
+        parametres=parametres_echeancier(date_signature=date(2026, 1, 7)),
     )
 
     entete = _lignes(composee.diapositives[0])[0]
@@ -459,9 +462,9 @@ def test_gen13_le_garde_fou_refuse_un_livrable_sans_phase_a_la_composition():
     phase_inconnue["livrables"] = [{"nom": "Rapport", "phase": "4"}]
 
     with pytest.raises(ElementManquantError):
-        requetes_slides(analyse, FauxElements(sans_phase), {})
+        requetes_slides(analyse, FauxElements(sans_phase), {}, parametres_echeancier())
     with pytest.raises(ElementManquantError) as refus:
-        requetes_slides(analyse, FauxElements(phase_inconnue), {})
+        requetes_slides(analyse, FauxElements(phase_inconnue), {}, parametres_echeancier())
     assert refus.value.manquante.cle == "livrable.phase"  # type: ignore[attr-defined]
 
 
@@ -565,6 +568,7 @@ async def test_nfr10_une_ce_entiere_se_compose_en_un_seul_lot():
         analyse=analyse,
         fournisseur=FauxElements({"phases": _phases(12), "livrables": []}),
         donnees={},
+        parametres=parametres_echeancier(),
     )
 
     assert len(client.lots) == 1

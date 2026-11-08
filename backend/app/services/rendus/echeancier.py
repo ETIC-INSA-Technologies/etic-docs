@@ -11,9 +11,9 @@ template donne aux phases, aux recettes et aux options ; les jalons « livrable 
 écrits dans le JSON. Une phase à laquelle au moins un livrable est rattaché porte le jalon
 « envoyé » à sa fin, est suivie d'une recette, et le jalon « validé » marque la fin de la
 recette. Une phase sans livrable n'a ni recette ni jalon. La recette dure
-`duree_recette_finale` semaines (paramètre, 2 par défaut) après la phase qui livre le **livrable
-final** — la dernière phase non optionnelle, `phase_finale` —, `duree_recette_intermediaire`
-(1 par défaut) après toute autre (décision du 2026-10-20).
+`duree_recette_finale` semaines après la phase qui livre le **livrable final** — la dernière
+phase non optionnelle, `phase_finale` —, `duree_recette_intermediaire` après toute autre : deux
+réglages (ADM-04) que l'appelant passe toujours, ce module pur n'en connaît pas le défaut.
 
 **Semaines.** Une phase des semaines 2 à 4 occupe l'intervalle [1, 4) en semaines écoulées
 depuis le début de la semaine 1, qui commence le lundi suivant la signature (§5.4.2,
@@ -40,10 +40,6 @@ from datetime import date, timedelta
 from enum import StrEnum
 from typing import Final, Protocol
 
-from app.core.constants import (
-    DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
-    DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
-)
 from app.schemas.etude_json.v7 import dates_des_semaines
 from app.services.rendus.commun import TOLERANCE, GeometrieImpossibleError, pages_necessaires
 
@@ -329,8 +325,8 @@ def planifier_echeancier(
     rattachements: Sequence[int],
     zone: ZoneEcheancier,
     *,
-    duree_recette_intermediaire: int = DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
-    duree_recette_finale: int = DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
+    duree_recette_intermediaire: int,
+    duree_recette_finale: int,
     date_signature: date | None = None,
 ) -> PlanEcheancier:
     """Plan de l'échéancier (GEN-13).
@@ -435,8 +431,8 @@ def duree_etude(
     phases: Sequence[PhaseEcheancier],
     rattachements: Iterable[int],
     *,
-    duree_recette_intermediaire: int = DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
-    duree_recette_finale: int = DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
+    duree_recette_intermediaire: int,
+    duree_recette_finale: int,
 ) -> int:
     """Durée de l'étude en semaines, celle de l'échéancier (`PlanEcheancier.duree_etude`) :
     recettes incluses, phases optionnelles exclues (§15.17, §15.20) ; `0` sans phase non

@@ -102,11 +102,14 @@ _PAR_CLE: Final[Mapping[str, PromptIA]] = {entree.cle: entree for entree in PROM
 
 def _etat(entree: PromptIA, regles: Mapping[str, Any]) -> EtatPromptIA:
     """L'entrée et son texte réglé, ou le défaut — aussi pour une valeur illisible, écrite hors
-    de ce module. `modifie` dit qu'un réglage existe, même égal au défaut du moment : c'est
-    lui qui empêche un défaut amélioré de s'appliquer, et seul `reinitialiser` le retire."""
+    de ce module. `modifie` dit que le texte en vigueur s'écarte du défaut (aux espaces de bord
+    près, comme `definir`). Un réglage égal au défaut du moment n'en change rien ; si le défaut
+    du code évolue, il s'en écarte de nouveau, se montre modifié, et le PUT du texte par
+    défaut le retire."""
     reglee = regles.get(entree.cle)
-    modifie = isinstance(reglee, str) and bool(reglee.strip())
-    valeur = reglee if modifie else entree.defaut
+    lisible = isinstance(reglee, str) and bool(reglee.strip())
+    valeur = reglee if lisible else entree.defaut
+    modifie = valeur.strip() != entree.defaut.strip()
     return EtatPromptIA(**asdict(entree), valeur=valeur, modifie=modifie)
 
 
@@ -134,23 +137,18 @@ def definir(
     db: Session, *, cle: str, texte: str, principal: Principal, request: Any = None
 ) -> EtatPromptIA:
     """Remplace un texte. Vide : `422` sur `texte` (la longueur est bornée par le schéma).
-    Identique au défaut aux espaces de bord près : le réglage est supprimé, comme par
-    `reinitialiser` — le défaut du code reste suivi."""
+
+    Identique au défaut aux espaces de bord près, c'est le retour au défaut : le réglage est
+    supprimé plutôt que d'y recopier le défaut, si bien qu'un défaut amélioré dans le code
+    s'applique de nouveau (§15.42)."""
     entree = _entree(cle)
     if not texte.strip():
         raise champ_refuse(
             "texte", "Le texte ne peut pas être vide.", type_=_TYPE_VALEUR_NON_ADMISE
         )
     if texte.strip() == entree.defaut.strip():
-        return reinitialiser(db, cle=cle, principal=principal, request=request)
-    parametres.definir_reservee(db, cle=cle, valeur=texte, principal=principal, request=request)
-    return _etat(entree, {cle: texte})
-
-
-def reinitialiser(
-    db: Session, *, cle: str, principal: Principal, request: Any = None
-) -> EtatPromptIA:
-    """Rétablit le texte par défaut en supprimant le réglage."""
-    entree = _entree(cle)
-    parametres.supprimer_reservee(db, cle=cle, principal=principal, request=request)
-    return _etat(entree, {})
+        texte = entree.defaut
+    reglage = parametres.definir_reservee(
+        db, cle=cle, valeur=texte, defaut=entree.defaut, principal=principal, request=request
+    )
+    return _etat(entree, {} if reglage is None else {cle: texte})

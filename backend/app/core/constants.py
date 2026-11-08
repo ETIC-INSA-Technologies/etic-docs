@@ -426,25 +426,10 @@ VALIDITE_ALUMNI: Final[ValiditeIntervenant] = "alumni"
 VALIDITE_INVALIDE: Final[ValiditeIntervenant] = "invalide"
 VALIDITES_INTERVENANT: Final[tuple[ValiditeIntervenant, ...]] = get_args(ValiditeIntervenant)
 
-# --- Replis des parametres que lisent les balises et l'echeancier (ADM-04) -------------
-# Declares ici, et non dans `services/parametres.py` qui les reexporte : la resolution des
-# balises et les planificateurs des rendus, purs, les lisent sans charger la base. Une seule
-# valeur par defaut, partagee par les balises `livrable.*` et l'echeancier (GEN-13).
-
-#: Durees de la recette d'un livrable, en semaines (decision du 2026-10-20) : celle d'un
-#: livrable **intermediaire**, 1 semaine, et celle d'un livrable **final** — rattache a la
-#: derniere phase non optionnelle de l'etude —, 2 semaines.
-DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT: Final[int] = 1
-DUREE_RECETTE_FINALE_SEMAINES_DEFAUT: Final[int] = 2
-
 #: Plus haut prix unitaire d'un JEH qu'un reglage ou une correction admet, en euros : bien
 #: au-dela des prix pratiques (450 EUR en mediane), assez bas pour qu'un zero de trop soit
 #: refuse plutot que facture.
 PRIX_JEH_MAXIMUM: Final[float] = 5000.0
-
-#: Delai de validite d'une proposition commerciale, en jours depuis sa generation : la balise
-#: `etude.date_validite_proposition` imprime la date de generation plus ce delai.
-DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT: Final[int] = 30
 
 # Cles de role **metier** (MET-03). La base ne stocke jamais les noms internes des libelles
 # d'association HubSpot (`signataire_decideur`, ...) : la traduction passe exclusivement par le

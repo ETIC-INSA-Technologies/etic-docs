@@ -54,6 +54,7 @@ from app.schemas.contexte import (
 from app.schemas.etude import EtudeJsonOut, EtudeOut, FraicheurOut
 from app.schemas.etude_json import SCHEMA_VERSION_COURANTE, valider_payload
 from app.services import resolution_balises
+from tests.reglages_generation import contexte_generation
 from tests.test_messages_utilisateur import MOTIF_INTERDIT
 
 #: Intervenant du JSON et du contexte intervenant : un seul identifiant, partout (MET-11).
@@ -135,7 +136,6 @@ def _officier(prenom: str, nom: str, code: str, libelle: str, categorie: str) ->
 def contexte(
     *,
     payload: dict[str, object] | None = None,
-    sans_json: bool = False,
     contacts: list[ContactHubSpot] | None = None,
     entreprise: EntrepriseHubSpot | None = None,
     officiers: OfficiersAnnuaire | None = None,
@@ -143,21 +143,18 @@ def contexte(
 ) -> ContexteEtude:
     """Contexte d'étude construit de bout en bout, sans base ni réseau."""
     maintenant = datetime(2026, 9, 26, 8, 0, tzinfo=UTC)
-    json_etude = None
-    if not sans_json:
-        valide = valider_payload(payload or _payload())
-        json_etude = EtudeJsonOut(
-            etude_id=1,
-            schema_version=SCHEMA_VERSION_COURANTE,
-            payload=valide,
-            fraicheur=FraicheurOut(
-                sync_at=maintenant,
-                age_secondes=0.0,
-                perimee=False,
-                seuil_secondes=86400.0,
-            ),
-            updated_at=maintenant,
-        )
+    json_etude = EtudeJsonOut(
+        etude_id=1,
+        schema_version=SCHEMA_VERSION_COURANTE,
+        payload=valider_payload(payload or _payload()),
+        fraicheur=FraicheurOut(
+            sync_at=maintenant,
+            age_secondes=0.0,
+            perimee=False,
+            seuil_secondes=86400.0,
+        ),
+        updated_at=maintenant,
+    )
     defaut_contacts = [
         ContactHubSpot(
             hubspot_contact_id="C-1",
@@ -239,6 +236,7 @@ def intervenant(**remplacements: object) -> ContexteIntervenant:
 
 
 def resoudre(*balises: Balise, **kw: object) -> resolution_balises.Resolution:
+    kw.setdefault("generation", contexte_generation())
     return resolution_balises.resoudre(kw.pop("contexte", None) or contexte(), balises, **kw)  # type: ignore[arg-type]
 
 
@@ -546,16 +544,6 @@ def test_gen04_une_source_indisponible_dit_qu_elle_n_a_pas_repondu() -> None:
     )
 
 
-def test_gen04_une_etude_sans_fiche_de_suivi_ne_remplit_aucun_bloc_du_json() -> None:
-    sans = contexte(sans_json=True)
-    for source, format_ in (
-        ("dates.signature", FORMAT_BALISE_DATE),
-        ("transaction.montant", FORMAT_BALISE_MONTANT),
-        ("phases", FORMAT_BALISE_LISTE),
-    ):
-        assert manque(source, format_, contexte=sans).source == source
-
-
 #: Sources qu'une étude sans avenant ni BC Rectificatif signé imprime vides : sans objet, pas
 #: manquantes.
 _SANS_OBJET_SANS_AVENANT = frozenset(
@@ -568,7 +556,7 @@ _SANS_OBJET_SANS_AVENANT = frozenset(
 )
 
 
-@pytest.mark.parametrize("cas", ["complet", "sans_json", "sans_phase"])
+@pytest.mark.parametrize("cas", ["complet", "depouille", "sans_phase"])
 def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
     cas: str,
 ) -> None:
@@ -581,7 +569,7 @@ def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
     """
     vue = {
         "complet": lambda: contexte(),
-        "sans_json": lambda: contexte(sans_json=True, contacts=[], officiers=OfficiersAnnuaire()),
+        "depouille": lambda: contexte(contacts=[], officiers=OfficiersAnnuaire()),
         "sans_phase": lambda: contexte(payload=_payload(phases=[])),
     }[cas]()
     catalogue = resolution_balises.catalogue()
@@ -590,7 +578,10 @@ def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
         for rang, source in enumerate(catalogue)
     ]
     resolution = resolution_balises.resoudre(
-        vue, balises, intervenant=intervenant() if cas == "complet" else None
+        vue,
+        balises,
+        intervenant=intervenant() if cas == "complet" else None,
+        generation=contexte_generation(),
     )
     assert len(resolution.valeurs) + len(resolution.manquantes) == len(catalogue)
     sources = {balise.cle: balise.source for balise in balises}

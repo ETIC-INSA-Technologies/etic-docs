@@ -1,9 +1,9 @@
 """Contexte d'étude agrégé — GEN-01, AUTH-07, MET-03, NFR-06.
 
 Critère d'acceptation de GEN-01 : « pour une étude de test, le service retourne un contexte
-complet et typé, couvert par des tests, prêt à être consommé par la génération future ».
-Ces tests l'exercent **par HTTP**, sources externes simulées au niveau réseau (`respx`) : ce
-sont les vrais clients HubSpot et annuaire qui sont traversés, pas des doublures.
+complet et typé, couvert par des tests, prêt à être consommé par la génération ». Ces tests
+appellent le service comme la génération, sources externes simulées au niveau réseau (`respx`) :
+ce sont les vrais clients HubSpot et annuaire qui sont traversés, pas des doublures.
 
 Le second axe est NFR-06 : une source indisponible dégrade le contexte, elle ne le fait pas
 échouer — et surtout, elle n'est jamais remplacée par une valeur par défaut.
@@ -19,12 +19,14 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
+from app.core.errors import AppError
 from app.integrations.annuaire import Officiers
 from app.integrations.base import IntegrationError
+from app.integrations.hubspot import HubSpotClient
+from app.models import Etude
+from app.schemas.contexte import ContexteEtude
 from app.services import contexte_etude
-from tests.aides import erreur
-
-CHEMIN = "/api/v1/etudes/{etude_id}/contexte"
+from tests.aides import resynchronisation_de
 
 
 def _dirigeant(
@@ -85,8 +87,18 @@ CONTACTS = (
 )
 
 
-def _contexte(client, entetes, etude_id: int):
-    return client.get(CHEMIN.format(etude_id=etude_id), headers=entetes)
+def _contexte(db: Session, etude: Etude, *, etude_id: int | None = None) -> dict[str, Any]:
+    """Le contexte tel que le service le rend à la génération, en JSON : la forme typée qu'on
+    affirme, sources externes traversées par leurs vrais clients. Le client HubSpot est neuf :
+    n'ayant pas lu la transaction pour la resynchronisation, il relit tout — c'est ce qui
+    permet de simuler une panne de HubSpot (NFR-06)."""
+    contexte = contexte_etude.agreger(
+        db,
+        etude_id=etude.id if etude_id is None else etude_id,
+        hubspot=HubSpotClient(),
+        resynchronisation=resynchronisation_de(db, etude),
+    )
+    return asyncio.run(contexte).model_dump(mode="json")
 
 
 def _texte(corps: Any) -> str:
@@ -95,8 +107,7 @@ def _texte(corps: Any) -> str:
 
 
 def test_gen01_contexte_complet_et_type(
-    client,
-    entetes_manage,
+    db: Session,
     make_etude,
     sources_externes,
     contacts_hubspot,
@@ -110,10 +121,7 @@ def test_gen01_contexte_complet_et_type(
     entreprise_hubspot("E-9", proprietes={"name": "Cliente SAS", "city": "Lyon"})
     officiers_annuaire(PRESIDENT, SECRETAIRE, TRESORIER)
 
-    reponse = _contexte(client, entetes_manage, etude.id)
-
-    assert reponse.status_code == 200, reponse.text
-    corps = reponse.json()
+    corps = _contexte(db, etude)
     assert corps["etude"]["numero"] == "0421"
     assert corps["transaction"]["dealname"] == "0421 - Transaction"
     assert corps["entreprise"]["nom"] == "Cliente SAS"
@@ -133,7 +141,7 @@ def test_gen01_contexte_complet_et_type(
 
 
 def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
-    client, entetes_manage, make_etude, sources_externes, contacts_hubspot
+    db: Session, make_etude, sources_externes, contacts_hubspot
 ):
     """§5.2 : « Client.e » est le **client**, « Signataire » le signataire des documents.
 
@@ -144,7 +152,7 @@ def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
     sources_externes()
     contacts_hubspot(CONTACTS)
 
-    corps = _contexte(client, entetes_manage, etude.id).json()
+    corps = _contexte(db, etude)
 
     par_contact = {
         (contact["hubspot_contact_id"], contact["role_metier"]) for contact in corps["contacts"]
@@ -161,14 +169,14 @@ def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
 
 
 def test_auth07_un_siege_vacant_vaut_null_et_non_une_erreur(
-    client, entetes_manage, make_etude, sources_externes, officiers_annuaire
+    db: Session, make_etude, sources_externes, officiers_annuaire
 ):
     """AUTH-07 : un poste non pourvu est un état normal de l'annuaire."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
     officiers_annuaire(PRESIDENT, None, TRESORIER)
 
-    corps = _contexte(client, entetes_manage, etude.id).json()
+    corps = _contexte(db, etude)
 
     assert corps["officiers"]["secretaire_general"] is None
     assert corps["sources_indisponibles"] == []
@@ -179,8 +187,7 @@ def test_auth07_un_siege_vacant_vaut_null_et_non_une_erreur(
     [("hubspot", "hubspot"), ("annuaire", "annuaire")],
 )
 def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
-    client,
-    entetes_manage,
+    db: Session,
     make_etude,
     transaction_hubspot,
     contacts_hubspot,
@@ -200,10 +207,7 @@ def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
     entreprise_hubspot()
     officiers_annuaire(PRESIDENT, statut_http=503 if source_en_panne == "annuaire" else None)
 
-    reponse = _contexte(client, entetes_manage, etude.id)
-
-    assert reponse.status_code == 200, reponse.text
-    corps = reponse.json()
+    corps = _contexte(db, etude)
     assert corps["sources_indisponibles"] == [attendu]
     if attendu == "hubspot":
         assert corps["transaction"] is None
@@ -213,8 +217,7 @@ def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
 
 
 def test_nfr06_les_deux_sources_en_panne_donnent_un_contexte_vide_mais_valide(
-    client,
-    entetes_manage,
+    db: Session,
     make_etude,
     transaction_hubspot,
     contacts_hubspot,
@@ -228,7 +231,7 @@ def test_nfr06_les_deux_sources_en_panne_donnent_un_contexte_vide_mais_valide(
     entreprise_hubspot()
     officiers_annuaire(statut_http=503)
 
-    corps = _contexte(client, entetes_manage, etude.id).json()
+    corps = _contexte(db, etude)
 
     assert sorted(corps["sources_indisponibles"]) == ["annuaire", "hubspot"]
     assert corps["etude"]["numero"] == "0421"
@@ -244,7 +247,7 @@ def test_nfr06_les_deux_sources_en_panne_donnent_un_contexte_vide_mais_valide(
     ],
 )
 def test_nfr06_une_reponse_d_annuaire_mal_formee_degrade_sans_500(
-    client, entetes_manage, make_etude, sources_externes, officiers_annuaire, caplog, siege
+    db: Session, make_etude, sources_externes, officiers_annuaire, caplog, siege
 ):
     """C2 : une réponse d'annuaire hors contrat faisait répondre `500` au contexte entier.
 
@@ -257,10 +260,7 @@ def test_nfr06_une_reponse_d_annuaire_mal_formee_degrade_sans_500(
     officiers_annuaire(siege, SECRETAIRE, TRESORIER)
 
     with caplog.at_level(logging.WARNING, logger="app.services.contexte_etude"):
-        reponse = _contexte(client, entetes_manage, etude.id)
-
-    assert reponse.status_code == 200, reponse.text
-    corps = reponse.json()
+        corps = _contexte(db, etude)
     assert corps["sources_indisponibles"] == ["annuaire"]
     assert corps["officiers"] == {"president": None, "secretaire_general": None, "tresorier": None}
     assert corps["transaction"]["dealname"] == "0421 - Transaction"
@@ -269,10 +269,11 @@ def test_nfr06_une_reponse_d_annuaire_mal_formee_degrade_sans_500(
     assert journal.code == "invalid_response"
 
 
-def test_gen01_le_json_d_etude_est_joint_quand_il_existe(
-    client, entetes_manage, make_etude, sources_externes
+def test_gen01_le_json_d_etude_est_joint(
+    client, entetes_manage, db: Session, make_etude, sources_externes
 ):
-    """Le contexte porte le JSON d'étude et sa fraîcheur (MET-08) : la génération en dépendra."""
+    """Le contexte porte le JSON d'étude et sa fraîcheur (MET-08), lue sur la ligne : la
+    génération en dépendra."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
     client.put(
@@ -281,29 +282,17 @@ def test_gen01_le_json_d_etude_est_joint_quand_il_existe(
         json={"payload": {"synthese": {"description": "Refonte"}}, "confirmation": True},
     )
 
-    corps = _contexte(client, entetes_manage, etude.id).json()
+    corps = _contexte(db, etude)
 
     assert corps["json_etude"]["payload"]["synthese"]["description"] == "Refonte"
     assert corps["json_etude"]["fraicheur"]["sync_at"] is None
 
 
-def test_gen01_une_etude_sans_json_donne_un_contexte_sans_json(
-    client, entetes_manage, make_etude, sources_externes
-):
-    """`null` explicite plutôt qu'un JSON vide inventé."""
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    sources_externes()
+def test_gen01_une_etude_inexistante_est_introuvable(db: Session, make_etude):
+    with pytest.raises(AppError) as refus:
+        _contexte(db, make_etude(), etude_id=999999)
 
-    corps = _contexte(client, entetes_manage, etude.id).json()
-
-    assert corps["json_etude"] is None
-
-
-def test_gen01_une_etude_inexistante_repond_404(client, entetes_manage):
-    reponse = _contexte(client, entetes_manage, 999999)
-
-    assert reponse.status_code == 404
-    assert erreur(reponse)["code"] == "not_found"
+    assert refus.value.code == "not_found"
 
 
 # --- Performance : lectures externes en parallèle ------------------------------------------
@@ -342,13 +331,25 @@ class _Rendezvous:
         return Officiers(president=None, secretary_general=None, treasurer=None)
 
 
-async def test_gen01_les_quatre_lectures_partent_ensemble(make_etude, db: Session) -> None:
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    sources = _Rendezvous()
-
-    contexte = await contexte_etude.agreger(
-        db, etude_id=etude.id, hubspot=sources, annuaire=sources
+async def _agreger_au_rendezvous(
+    db: Session, etude: Etude, sources: _Rendezvous, monkeypatch: pytest.MonkeyPatch
+) -> ContexteEtude:
+    """Le contexte, HubSpot **et** annuaire servis par le même rendez-vous."""
+    monkeypatch.setattr(contexte_etude, "AnnuaireClient", lambda: sources)
+    return await contexte_etude.agreger(
+        db,
+        etude_id=etude.id,
+        hubspot=sources,  # type: ignore[arg-type]
+        resynchronisation=resynchronisation_de(db, etude),
     )
+
+
+async def test_gen01_les_quatre_lectures_partent_ensemble(
+    make_etude, db: Session, monkeypatch
+) -> None:
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    contexte = await _agreger_au_rendezvous(db, etude, _Rendezvous(), monkeypatch)
 
     assert contexte.sources_indisponibles == []
     assert contexte.transaction is not None
@@ -356,16 +357,14 @@ async def test_gen01_les_quatre_lectures_partent_ensemble(make_etude, db: Sessio
 
 
 async def test_nfr06_une_lecture_hubspot_en_panne_rend_hubspot_indisponible(
-    make_etude, db: Session
+    make_etude, db: Session, monkeypatch
 ) -> None:
     """Une seule des trois lectures HubSpot échoue : HubSpot est indisponible en bloc — pas de
     transaction servie sans son entreprise —, l'annuaire reste servi."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources = _Rendezvous(entreprise_en_panne=True)
 
-    contexte = await contexte_etude.agreger(
-        db, etude_id=etude.id, hubspot=sources, annuaire=sources
-    )
+    contexte = await _agreger_au_rendezvous(db, etude, sources, monkeypatch)
 
     assert contexte.sources_indisponibles == ["hubspot"]
     assert contexte.transaction is None

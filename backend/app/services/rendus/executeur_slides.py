@@ -83,11 +83,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Final
 
-from app.core.constants import (
-    DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
-    DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
-    ORIGINE_DONNEE_PHASAGE,
-)
+from app.core.constants import ORIGINE_DONNEE_PHASAGE
 from app.integrations.docs_slides import DocsSlidesClient, occurrences_remplacees
 from app.integrations.docs_slides_requetes import (
     MAX_LIGNES_PAR_INSERTION,
@@ -183,8 +179,8 @@ class ParametresEcheancier:
     livrable intermédiaire et du livrable final, et la date de signature, origine des semaines
     (MET-06) — `None` tant qu'elle est inconnue."""
 
-    duree_recette_intermediaire: int = DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT
-    duree_recette_finale: int = DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
+    duree_recette_intermediaire: int
+    duree_recette_finale: int
     date_signature: date | None = None
 
 
@@ -904,21 +900,20 @@ def requetes_slides(
     analyse: AnalysePresentation,
     fournisseur: FournisseurElements,
     donnees: Mapping[str, str | None],
-    parametres: ParametresEcheancier | None = None,
+    parametres: ParametresEcheancier,
 ) -> CompositionSlides:
     """Le lot qui compose un Google Slides, diapositive après diapositive, puis sa pagination
     (GEN-10 à GEN-15).
 
     `donnees` : valeurs imprimées des balises ordinaires (la résolution), que les conditions
     `is` interrogent et que l'estimation de la place d'un texte remplace. `parametres` : ce que
-    l'échéancier lit hors des listes, défauts sinon. Lève `ElementManquantError` (liste
+    l'échéancier lit hors des listes, les réglages compris. Lève `ElementManquantError` (liste
     obligatoire vide, élément sans valeur requise, livrable sans phase d'un échéancier) et
     `DonneeConditionManquanteError` (condition sur une donnée absente), comme l'exécuteur Docs.
 
     `ValueError` sur une analyse qui porte des constats : un template mal formé est refusé
     avant la copie, il n'arrive jamais ici.
     """
-    parametres = parametres or ParametresEcheancier()
     memoire = _Memoire(fournisseur)
     nombres, decision = decider_analyse(analyse, memoire, donnees)
     supprimes = set(decision.supprimes)
@@ -1000,7 +995,7 @@ async def composer_slides(
     analyse: AnalysePresentation,
     fournisseur: FournisseurElements,
     donnees: Mapping[str, str | None],
-    parametres: ParametresEcheancier | None = None,
+    parametres: ParametresEcheancier,
 ) -> CompositionSlides:
     """Compose la copie d'un Google Slides en **un** `batchUpdate` (GEN-09, NFR-10).
 

@@ -1707,29 +1707,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/etudes/{etude_id}/contexte": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Contexte d'étude agrégé (GEN-01)
-         * @description Transaction, contacts, entreprise, JSON d'étude et officiers (AUTH-07).
-         *
-         *     Une source externe indisponible est nommée dans `sources_indisponibles` : le contexte
-         *     est servi partiel et explicitement marqué, jamais complété par des valeurs inventées.
-         */
-        get: operations["contexte_api_v1_etudes__etude_id__contexte_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/etudes/{etude_id}/corrections": {
         parameters: {
             query?: never;
@@ -2253,7 +2230,8 @@ export interface paths {
         /**
          * Crée un paramètre, 409 si la clé existe déjà (ADM-04)
          * @description Création stricte : deux administrateurs ne peuvent pas s'écraser l'un l'autre. Clé mal
-         *     formée : 400 ; valeur non admise d'une clé connue : 422. Journalisée (NFR-04).
+         *     formée : 400 ; valeur non admise d'une clé connue, ou son défaut, qui ne s'enregistre pas :
+         *     422. Journalisée (NFR-04).
          */
         post: operations["creer_parametre_api_v1_parametres_post"];
         delete?: never;
@@ -2284,6 +2262,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/parametres/reglages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Registre des réglages que le code consomme (ADM-04)
+         * @description Chaque clé du registre : sa valeur par défaut, que la page Paramètres propose de
+         *     rétablir, et ce qu'elle admet — bornes d'un nombre, message de refus —, que la page contrôle
+         *     avant l'envoi. Les autres clés sont libres.
+         */
+        get: operations["lister_reglages_api_v1_parametres_reglages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parametres/{cle}": {
         parameters: {
             query?: never;
@@ -2296,10 +2296,11 @@ export interface paths {
          * Crée ou met à jour un paramètre (ADM-04)
          * @description `PUT` idempotent : la clé vient du chemin, la valeur du corps. Le changement est
          *     journalisé avec l'ancienne et la nouvelle valeur (NFR-04) — sauf celle d'un secret, qui
-         *     n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé connue
-         *     (`seuil.fraicheur_heures`, `pourcentage.frais_gestion_defaut`,
-         *     `pourcentage.eco_participation_defaut`, `montant.prix_jeh_defaut`,
-         *     `ia.cle_api`, `ia.modele`) : 422.
+         *     n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé du registre
+         *     (`GET /parametres/reglages`) : 422.
+         *
+         *     Le **défaut** d'une clé du registre la supprime : le retour au défaut, qui suivra le code si
+         *     le défaut change. La réponse est alors `null`.
          *
          *     La clé API du fournisseur d'IA est en **écriture seule** : enregistrée chiffrée, elle
          *     n'est plus jamais restituée en clair — la réponse n'en porte que l'aperçu.
@@ -2647,16 +2648,13 @@ export interface paths {
         /**
          * Remplace le texte d'un prompt IA (ADM-04)
          * @description Vaut pour la prochaine analyse lancée. Clé inconnue : 404 ; texte vide ou trop long :
-         *     422. Un texte identique au défaut supprime le réglage. Journalisé (NFR-04).
+         *     422. Le texte par défaut rétablit le défaut : le réglage est supprimé, et le texte du code
+         *     s'applique de nouveau, y compris s'il évolue. Journalisé (NFR-04) s'il change quelque
+         *     chose.
          */
         put: operations["definir_prompt_api_v1_prompts_ia__cle__put"];
         post?: never;
-        /**
-         * Rétablit le texte par défaut d'un prompt IA (ADM-04)
-         * @description Supprime le réglage : le texte par défaut du code s'applique de nouveau, y compris
-         *     s'il évolue. Clé inconnue : 404. Journalisé (NFR-04) s'il y avait un réglage.
-         */
-        delete: operations["reinitialiser_prompt_api_v1_prompts_ia__cle__delete"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3509,6 +3507,20 @@ export interface components {
             type_document_id: number;
         };
         /**
+         * BornesOut
+         * @description Bornes d'un réglage chiffré, celles du refus `422` ; une borne absente ne contraint pas.
+         */
+        BornesOut: {
+            /** Maximum */
+            maximum?: number | null;
+            /** Maximum Exclu */
+            maximum_exclu?: number | null;
+            /** Minimum */
+            minimum?: number | null;
+            /** Minimum Exclu */
+            minimum_exclu?: number | null;
+        };
+        /**
          * CanalSlackCarteOut
          * @description Bilan de « Canal Slack » (HUB-14) : le canal, créé ou repris, et qui n'a pas pu y entrer.
          *
@@ -3681,20 +3693,6 @@ export interface components {
             message: string;
         };
         /**
-         * ContactHubSpot
-         * @description Contact associé à la transaction, avec son rôle métier (§5.2).
-         */
-        ContactHubSpot: {
-            /** Hubspot Contact Id */
-            hubspot_contact_id: string;
-            /** Proprietes */
-            proprietes?: {
-                [key: string]: unknown;
-            };
-            /** Role Metier */
-            role_metier?: string | null;
-        };
-        /**
          * ContenuCarteOut
          * @description Blocs de provenance phasage d'un JSON d'étude, tels que la carte les affiche.
          *
@@ -3759,31 +3757,6 @@ export interface components {
             contexte: string | null;
             /** Natures */
             natures: ("phasage" | "PC" | "CE" | "BC")[];
-        };
-        /**
-         * ContexteEtude
-         * @description Tout ce qu'il faut pour générer un document d'étude (GEN-01).
-         *
-         *     `sources_indisponibles` porte l'état dégradé exigé par NFR-06 : si HubSpot ou l'annuaire
-         *     ne répond pas, le contexte est servi **partiel et explicitement marqué comme tel**,
-         *     plutôt qu'échoué en bloc ou — pire — complété par des valeurs par défaut qui
-         *     finiraient imprimées dans une convention signée.
-         */
-        ContexteEtude: {
-            /** Contacts */
-            contacts?: components["schemas"]["ContactHubSpot"][];
-            entreprise?: components["schemas"]["EntrepriseHubSpot"] | null;
-            etude: components["schemas"]["EtudeOut"];
-            /**
-             * Genere Le
-             * Format: date-time
-             */
-            genere_le: string;
-            json_etude?: components["schemas"]["EtudeJsonOut"] | null;
-            officiers?: components["schemas"]["OfficiersAnnuaire"];
-            /** Sources Indisponibles */
-            sources_indisponibles?: string[];
-            transaction?: components["schemas"]["TransactionHubSpot"] | null;
         };
         /**
          * ContexteIn
@@ -4810,20 +4783,6 @@ export interface components {
             propriete: string | null;
             /** Valeur */
             valeur: string;
-        };
-        /**
-         * EntrepriseHubSpot
-         * @description Entreprise associée à la transaction (INT-01).
-         */
-        EntrepriseHubSpot: {
-            /** Hubspot Company Id */
-            hubspot_company_id: string;
-            /** Nom */
-            nom?: string | null;
-            /** Proprietes */
-            proprietes?: {
-                [key: string]: unknown;
-            };
         };
         /**
          * ErreurAnalyseOut
@@ -6073,38 +6032,6 @@ export interface components {
             /** Message */
             message: string | null;
         };
-        /**
-         * Officier
-         * @description Titulaire d'un siège de l'annuaire ETIC Members (AUTH-07).
-         *
-         *     Traduction d'un `ExtDirectoryMember` restreint aux champs demandés par
-         *     `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) est
-         *     servi tel que l'annuaire le rend ; les balises de civilité le lisent (`president.civilite`,
-         *     `services/resolution_balises.py`, section « Civilité des personnes ») ; `nom_affiche`
-         *     est le libellé prêt à afficher calculé par ETIC Members, jamais vide quand il est servi.
-         */
-        Officier: {
-            /** Genre */
-            genre?: string | null;
-            /** Membre Id */
-            membre_id?: string | null;
-            /** Nom */
-            nom?: string | null;
-            /** Nom Affiche */
-            nom_affiche?: string | null;
-            poste?: components["schemas"]["PosteAnnuaire"] | null;
-            /** Prenom */
-            prenom?: string | null;
-        };
-        /**
-         * OfficiersAnnuaire
-         * @description Les trois sièges exigés par AUTH-07. Un siège vacant vaut `null`.
-         */
-        OfficiersAnnuaire: {
-            president?: components["schemas"]["Officier"] | null;
-            secretaire_general?: components["schemas"]["Officier"] | null;
-            tresorier?: components["schemas"]["Officier"] | null;
-        };
         /** OkOut */
         OkOut: {
             /**
@@ -6532,25 +6459,6 @@ export interface components {
             titre: string;
         };
         /**
-         * PosteAnnuaire
-         * @description Poste tenu sur l'année de mandat — `ExtPositionBrief` d'ETIC Members (AUTH-07).
-         *
-         *     ETIC Members le sert en **objet** `{code, name, category, is_board}` (`DIRECTORY_API.md` §2),
-         *     jamais en chaîne : c'est ce modèle, champ pour champ, sous les noms français du contexte.
-         *     Les quatre champs sont requis, comme côté ETIC Members : un poste incomplet est une réponse
-         *     hors contrat, traitée en indisponibilité de l'annuaire (NFR-06), pas complétée à l'aveugle.
-         */
-        PosteAnnuaire: {
-            /** Categorie */
-            categorie: string;
-            /** Code */
-            code: string;
-            /** Libelle */
-            libelle: string;
-            /** Membre Du Ca */
-            membre_du_ca: boolean;
-        };
-        /**
          * Preferences
          * @description Préférences d'interface partagées par toute la suite (§3.6).
          */
@@ -6602,7 +6510,8 @@ export interface components {
          * PromptIAOut
          * @description Un texte donné à l'IA : ce qu'il est, son texte par défaut, celui en vigueur.
          *
-         *     `modifie` : un réglage remplace le défaut. `groupe` nomme l'analyse qui l'emploie.
+         *     `modifie` : le texte en vigueur s'écarte du défaut (aux espaces de bord près). `groupe` nomme
+         *     l'analyse qui l'emploie.
          */
         PromptIAOut: {
             /** Cle */
@@ -6690,6 +6599,25 @@ export interface components {
             issue: "remplacement" | "confirmation";
             /** Message */
             message: string;
+        };
+        /**
+         * ReglageOut
+         * @description Une clé du registre des réglages (`services/parametres.py::REGLAGES`).
+         *
+         *     `defaut` : la valeur qui s'applique tant que la clé n'est pas enregistrée — `null` pour un
+         *     réglage qui n'en a pas. `refus` : le message d'une valeur non admise. `bornes` et `entier` :
+         *     ce qu'admet un nombre ; la forme d'un texte (identifiant, adresse) reste à l'écran.
+         */
+        ReglageOut: {
+            bornes: components["schemas"]["BornesOut"];
+            /** Cle */
+            cle: string;
+            /** Defaut */
+            defaut: number | string | null;
+            /** Entier */
+            entier: boolean;
+            /** Refus */
+            refus: string;
         };
         /**
          * RegleFrais
@@ -7271,20 +7199,6 @@ export interface components {
             montant_total_sans_frais?: number | null;
             /** Nombre De Jeh */
             nombre_de_jeh?: number | null;
-        };
-        /**
-         * TransactionHubSpot
-         * @description Transaction HubSpot rattachée à l'étude (INT-01).
-         */
-        TransactionHubSpot: {
-            /** Dealname */
-            dealname?: string | null;
-            /** Hubspot Deal Id */
-            hubspot_deal_id: string;
-            /** Proprietes */
-            proprietes?: {
-                [key: string]: unknown;
-            };
         };
         /**
          * TransactionHubSpotIn
@@ -13851,92 +13765,6 @@ export interface operations {
             };
         };
     };
-    contexte_api_v1_etudes__etude_id__contexte_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Identifiant technique de l'étude. */
-                etude_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContexteEtude"];
-                };
-            };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     lister_corrections_api_v1_etudes__etude_id__corrections_get: {
         parameters: {
             query?: never;
@@ -15855,6 +15683,89 @@ export interface operations {
             };
         };
     };
+    lister_reglages_api_v1_parametres_reglages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReglageOut"][];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     definir_parametre_api_v1_parametres__cle__put: {
         parameters: {
             query?: never;
@@ -15877,7 +15788,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ParametreOut"];
+                    "application/json": components["schemas"]["ParametreOut"] | null;
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -17008,92 +16919,6 @@ export interface operations {
                 "application/json": components["schemas"]["PromptIAIn"];
             };
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PromptIAOut"];
-                };
-            };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    reinitialiser_prompt_api_v1_prompts_ia__cle__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Clé du prompt. */
-                cle: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

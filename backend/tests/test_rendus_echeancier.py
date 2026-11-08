@@ -6,7 +6,6 @@ from datetime import date
 
 import pytest
 
-from app.core.constants import DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
 from app.services.rendus.commun import GeometrieImpossibleError
 from app.services.rendus.echeancier import (
     COLONNES_MAXIMUM,
@@ -22,6 +21,10 @@ from app.services.rendus.echeancier import (
     phase_finale,
     planifier_echeancier,
 )
+from tests.reglages_generation import recettes
+
+#: Durées de recette réglées par défaut (registre des paramètres), sauf où un test les règle.
+RECETTES = recettes()
 
 #: 640 pt de large, colonnes de 30 pt au moins : 21 colonnes par la largeur, 20 par la borne.
 ZONE = ZoneEcheancier(largeur=640, largeur_minimale_colonne=30, capacite_lignes=10)
@@ -41,7 +44,7 @@ def _sans_debordement(plan, zone: ZoneEcheancier = ZONE) -> None:
 
 def test_gen13_etude_de_trois_semaines_a_l_echelle_de_la_semaine() -> None:
     phases = [PhaseEcheancier(1, 1, 1), PhaseEcheancier(2, 2, 3)]
-    plan = planifier_echeancier(phases, [2], ZONE)
+    plan = planifier_echeancier(phases, [2], ZONE, **RECETTES)
     assert plan.echelle.nature is NatureEchelle.SEMAINE
     assert plan.duree_affichee == 5
     assert [c.libelle for c in plan.colonnes] == ["S1", "S2", "S3", "S4", "S5", "S6"]
@@ -50,16 +53,16 @@ def test_gen13_etude_de_trois_semaines_a_l_echelle_de_la_semaine() -> None:
 
 def test_gen13_etude_de_douze_semaines_a_l_echelle_de_la_semaine() -> None:
     phases = [PhaseEcheancier(1, 1, 4), PhaseEcheancier(2, 5, 8), PhaseEcheancier(3, 9, 12)]
-    plan = planifier_echeancier(phases, [3], ZONE)
+    plan = planifier_echeancier(phases, [3], ZONE, **RECETTES)
     assert plan.echelle.nature is NatureEchelle.SEMAINE
-    assert plan.duree_affichee == 12 + DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
+    assert plan.duree_affichee == 12 + RECETTES["duree_recette_finale"]
     assert len(plan.colonnes) == 14
     _sans_debordement(plan)
 
 
 def test_gen13_etude_de_vingt_cinq_semaines_par_groupes_de_semaines() -> None:
     phases = [PhaseEcheancier(1, 1, 10), PhaseEcheancier(2, 11, 25)]
-    plan = planifier_echeancier(phases, [2], ZONE)
+    plan = planifier_echeancier(phases, [2], ZONE, **RECETTES)
     assert plan.echelle.nature in (NatureEchelle.GROUPE, NatureEchelle.MOIS)
     assert plan.echelle.semaines == 2
     assert plan.colonnes[0].libelle == "S1–S2"
@@ -77,11 +80,11 @@ def test_gen13_etude_de_vingt_cinq_semaines_par_groupes_de_semaines() -> None:
 
 
 def test_gen13_groupes_de_quatre_puis_mois() -> None:
-    plan = planifier_echeancier([PhaseEcheancier(1, 1, 80)], [], ZONE)
+    plan = planifier_echeancier([PhaseEcheancier(1, 1, 80)], [], ZONE, **RECETTES)
     assert (plan.echelle.nature, plan.echelle.semaines) == (NatureEchelle.GROUPE, 4)
     assert len(plan.colonnes) == 20
 
-    plan = planifier_echeancier([PhaseEcheancier(1, 1, 85)], [], ZONE)
+    plan = planifier_echeancier([PhaseEcheancier(1, 1, 85)], [], ZONE, **RECETTES)
     assert plan.echelle.nature is NatureEchelle.MOIS
     assert plan.echelle.semaines == pytest.approx(SEMAINES_PAR_MOIS)
     assert plan.colonnes[0].libelle == "M1"
@@ -91,7 +94,7 @@ def test_gen13_groupes_de_quatre_puis_mois() -> None:
 
 def test_gen13_la_largeur_borne_le_nombre_de_colonnes() -> None:
     etroite = ZoneEcheancier(largeur=300, largeur_minimale_colonne=30, capacite_lignes=10)
-    plan = planifier_echeancier([PhaseEcheancier(1, 1, 12)], [], etroite)
+    plan = planifier_echeancier([PhaseEcheancier(1, 1, 12)], [], etroite, **RECETTES)
     assert plan.echelle.semaines == 2
     assert len(plan.colonnes) == 6
     _sans_debordement(plan, etroite)
@@ -128,7 +131,7 @@ def test_gen13_recettes_par_defaut_une_semaine_puis_deux_pour_le_livrable_final(
         PhaseEcheancier(2, 3, 4),
         PhaseEcheancier(3, 5, 6, optionnelle=True),
     ]
-    plan = planifier_echeancier(phases, [1, 2, 3], ZONE)
+    plan = planifier_echeancier(phases, [1, 2, 3], ZONE, **RECETTES)
     recettes = [
         (lg.numero_phase, lg.semaine_debut, lg.semaine_fin)
         for lg in plan.lignes
@@ -141,7 +144,7 @@ def test_gen13_recettes_par_defaut_une_semaine_puis_deux_pour_le_livrable_final(
 
 
 def test_gen13_jalons_envoye_et_valide() -> None:
-    plan = planifier_echeancier([PhaseEcheancier(1, 2, 3)], [1], ZONE)
+    plan = planifier_echeancier([PhaseEcheancier(1, 2, 3)], [1], ZONE, **RECETTES)
     phase, recette = plan.lignes
     assert phase.jalon is not None
     assert recette.jalon is not None
@@ -152,7 +155,7 @@ def test_gen13_jalons_envoye_et_valide() -> None:
 
 
 def test_gen13_phase_sans_livrable_n_a_ni_recette_ni_jalon() -> None:
-    plan = planifier_echeancier([PhaseEcheancier(1, 1, 4)], [], ZONE)
+    plan = planifier_echeancier([PhaseEcheancier(1, 1, 4)], [], ZONE, **RECETTES)
     (ligne,) = plan.lignes
     assert ligne.nature is NatureLigne.PHASE
     assert ligne.jalon is None
@@ -163,7 +166,7 @@ def test_gen13_aucune_recette_ne_suit_une_phase_sans_livrable_entre_deux_qui_liv
     """La recette vérifie un livrable : la phase 2, qui n'en produit aucun, n'en a pas, ni de
     jalon, même entourée de phases qui livrent."""
     phases = [PhaseEcheancier(1, 1, 2), PhaseEcheancier(2, 3, 4), PhaseEcheancier(3, 5, 6)]
-    plan = planifier_echeancier(phases, [1, 3], ZONE)
+    plan = planifier_echeancier(phases, [1, 3], ZONE, **RECETTES)
     assert [(lg.nature, lg.numero_phase) for lg in plan.lignes] == [
         (NatureLigne.PHASE, 1),
         (NatureLigne.RECETTE, 1),
@@ -176,7 +179,7 @@ def test_gen13_aucune_recette_ne_suit_une_phase_sans_livrable_entre_deux_qui_liv
 
 def test_gen13_phase_optionnelle_a_la_couleur_option_et_hors_de_la_duree() -> None:
     phases = [PhaseEcheancier(1, 1, 4), PhaseEcheancier(2, 5, 10, optionnelle=True)]
-    plan = planifier_echeancier(phases, [1, 2], ZONE)
+    plan = planifier_echeancier(phases, [1, 2], ZONE, **RECETTES)
     assert [lg.style for lg in plan.lignes] == [
         StyleBarre.PHASE,
         StyleBarre.RECETTE,
@@ -200,13 +203,13 @@ def test_la_duree_de_l_etude_est_celle_du_plan() -> None:
     reglages = {"duree_recette_intermediaire": 2, "duree_recette_finale": 3}
     plan = planifier_echeancier(phases, [1, 2, 3], ZONE, **reglages)
     assert duree_etude(phases, [1, 2, 3], **reglages) == plan.duree_etude == 8
-    assert duree_etude(phases, [1, 2, 7]) == 5 + DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
-    assert duree_etude([PhaseEcheancier(1, 1, 2, optionnelle=True)], [1]) == 0
+    assert duree_etude(phases, [1, 2, 7], **RECETTES) == 5 + RECETTES["duree_recette_finale"]
+    assert duree_etude([PhaseEcheancier(1, 1, 2, optionnelle=True)], [1], **RECETTES) == 0
 
 
 def test_gen13_douze_lignes_font_deux_diapositives() -> None:
     phases = [PhaseEcheancier(n, 2 * n - 1, 2 * n) for n in range(1, 7)]
-    plan = planifier_echeancier(phases, list(range(1, 7)), ZONE)
+    plan = planifier_echeancier(phases, list(range(1, 7)), ZONE, **RECETTES)
     assert len(plan.lignes) == 12
     assert [len(p.lignes) for p in plan.pages] == [6, 6]
     assert [p.mention for p in plan.pages] == ["(1/2)", "(2/2)"]
@@ -215,7 +218,7 @@ def test_gen13_douze_lignes_font_deux_diapositives() -> None:
 
 def test_gen13_exactement_la_capacite_tient_sur_une_diapositive() -> None:
     phases = [PhaseEcheancier(n, n, n) for n in range(1, 6)]
-    plan = planifier_echeancier(phases, list(range(1, 6)), ZONE)
+    plan = planifier_echeancier(phases, list(range(1, 6)), ZONE, **RECETTES)
     assert len(plan.lignes) == 10
     (page,) = plan.pages
     assert page.mention == ""
@@ -224,7 +227,7 @@ def test_gen13_exactement_la_capacite_tient_sur_une_diapositive() -> None:
 def test_gen13_une_phase_n_est_pas_separee_de_sa_recette() -> None:
     phases = [PhaseEcheancier(n, n, n) for n in range(1, 12)]
     livrent = [n for n in range(1, 12) if n != 5]
-    plan = planifier_echeancier(phases, livrent, ZONE)
+    plan = planifier_echeancier(phases, livrent, ZONE, **RECETTES)
     assert len(plan.lignes) == 21
     for page in plan.pages:
         assert len(page.lignes) <= ZONE.capacite_lignes
@@ -238,27 +241,31 @@ def test_gen13_une_phase_n_est_pas_separee_de_sa_recette() -> None:
 
 def test_gen13_capacite_d_une_ligne_separe_phase_et_recette() -> None:
     zone = ZoneEcheancier(largeur=640, largeur_minimale_colonne=30, capacite_lignes=1)
-    plan = planifier_echeancier([PhaseEcheancier(1, 1, 2)], [1], zone)
+    plan = planifier_echeancier([PhaseEcheancier(1, 1, 2)], [1], zone, **RECETTES)
     assert [len(p.lignes) for p in plan.pages] == [1, 1]
 
 
 def test_gen13_dates_des_colonnes_depuis_la_signature() -> None:
     signature = date(2026, 10, 7)  # mercredi : semaine 1 le lundi 2026-10-12 (§5.4.2)
-    plan = planifier_echeancier([PhaseEcheancier(1, 2, 3)], [], ZONE, date_signature=signature)
+    plan = planifier_echeancier(
+        [PhaseEcheancier(1, 2, 3)], [], ZONE, date_signature=signature, **RECETTES
+    )
     assert plan.colonnes[0].date_debut == date(2026, 10, 12)
     assert plan.colonnes[1].date_debut == date(2026, 10, 19)
 
-    mois = planifier_echeancier([PhaseEcheancier(1, 1, 85)], [], ZONE, date_signature=signature)
+    mois = planifier_echeancier(
+        [PhaseEcheancier(1, 1, 85)], [], ZONE, date_signature=signature, **RECETTES
+    )
     assert mois.colonnes[1].date_debut == date(2026, 11, 11)
 
 
 def test_gen13_sans_signature_les_colonnes_n_ont_pas_de_date() -> None:
-    plan = planifier_echeancier([PhaseEcheancier(1, 1, 3)], [], ZONE)
+    plan = planifier_echeancier([PhaseEcheancier(1, 1, 3)], [], ZONE, **RECETTES)
     assert all(c.date_debut is None for c in plan.colonnes)
 
 
 def test_gen13_aucune_phase() -> None:
-    plan = planifier_echeancier([], [], ZONE)
+    plan = planifier_echeancier([], [], ZONE, **RECETTES)
     assert plan.lignes == ()
     assert len(plan.pages) == 1
     assert plan.pages[0].lignes == ()
@@ -268,7 +275,7 @@ def test_gen13_aucune_phase() -> None:
 
 def test_gen13_livrable_rattache_a_une_phase_absente() -> None:
     with pytest.raises(ValueError, match="phase absente"):
-        planifier_echeancier([PhaseEcheancier(1, 1, 3)], [2], ZONE)
+        planifier_echeancier([PhaseEcheancier(1, 1, 3)], [2], ZONE, **RECETTES)
 
 
 def test_gen13_semaines_incoherentes() -> None:
@@ -278,10 +285,10 @@ def test_gen13_semaines_incoherentes() -> None:
 
 def test_gen13_etude_trop_longue_pour_la_zone() -> None:
     with pytest.raises(GeometrieImpossibleError, match="ne tient pas"):
-        planifier_echeancier([PhaseEcheancier(1, 1, 200)], [], ZONE)
+        planifier_echeancier([PhaseEcheancier(1, 1, 200)], [], ZONE, **RECETTES)
 
 
 def test_gen13_zone_trop_etroite_pour_le_minimum_de_colonnes() -> None:
     etroite = ZoneEcheancier(largeur=100, largeur_minimale_colonne=30, capacite_lignes=10)
     with pytest.raises(GeometrieImpossibleError, match="trop étroite"):
-        planifier_echeancier([PhaseEcheancier(1, 1, 3)], [], etroite)
+        planifier_echeancier([PhaseEcheancier(1, 1, 3)], [], etroite, **RECETTES)

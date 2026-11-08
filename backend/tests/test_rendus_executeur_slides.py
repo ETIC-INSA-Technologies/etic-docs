@@ -40,6 +40,7 @@ from tests.faux_docs_slides_structure import (
     tableau,
 )
 from tests.faux_elements import FauxElements
+from tests.reglages_generation import parametres_echeancier
 
 #: Hauteur d'une ligne de tableau du template, en EMU (23,6 pt).
 H = 300_000
@@ -67,7 +68,9 @@ def _composer(
     """Analyse, lot, application : la présentation composée, relue comme la génération la lit."""
     analyse = analyser_presentation(lire_presentation(brute))
     assert analyse.constats == ()
-    composition = requetes_slides(analyse, FauxElements(listes), donnees or {})
+    composition = requetes_slides(
+        analyse, FauxElements(listes), donnees or {}, parametres_echeancier()
+    )
     travail = copy.deepcopy(brute)
     compteur = itertools.count()
     reponses = appliquer_requetes(
@@ -192,7 +195,7 @@ def test_gen04_une_liste_vide_hors_condition_refuse():
     analyse = analyser_presentation(lire_presentation(presentation(_budget())))
 
     with pytest.raises(ElementManquantError):
-        requetes_slides(analyse, FauxElements({"phases": []}), {})
+        requetes_slides(analyse, FauxElements({"phases": []}), {}, parametres_echeancier())
 
 
 def test_gen10_vingt_cinq_lignes_s_inserent_par_paquets_de_vingt():
@@ -521,7 +524,7 @@ def test_gen14_la_phrase_de_recette_suit_les_livrables_de_chaque_phase():
     elements = FauxElements({"phases": _phases_et_livrables()})
     analyse = analyser_presentation(lire_presentation(brute))
     assert analyse.constats == ()
-    composition = requetes_slides(analyse, elements, {})
+    composition = requetes_slides(analyse, elements, {}, parametres_echeancier())
     travail = copy.deepcopy(brute)
     appliquer_requetes(
         travail,

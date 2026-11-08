@@ -1,12 +1,9 @@
 /** Règles de l'écran des paramètres, alignées sur le serveur (ADM-04). */
 import { describe, expect, it } from "vitest";
+import type { ReglageParametre } from "../types/api";
 import {
   analyserNombre,
   canalSlackValide,
-  delaiValiditeValide,
-  signatureRappelValide,
-  signatureValiditeValide,
-  dureeRecetteValide,
   apercuSecret,
   secretARessaisir,
   cleApiValide,
@@ -14,8 +11,8 @@ import {
   formeCanonique,
   modeleIaValide,
   arrondiAuCentieme,
+  nombreAdmis,
   nombreAuCentieme,
-  pourcentageValide,
   prixJehValide,
 } from "./parametres";
 
@@ -62,15 +59,6 @@ describe("pourcentages de frais par défaut (ADM-04, §5.4.4)", () => {
     }
   });
 
-  it("accepte de 0 inclus à 100 exclu, comme le serveur", () => {
-    expect(pourcentageValide(0)).toBe(true);
-    expect(pourcentageValide(15)).toBe(true);
-    expect(pourcentageValide(99.99)).toBe(true);
-    expect(pourcentageValide(100)).toBe(false);
-    expect(pourcentageValide(-1)).toBe(false);
-    expect(pourcentageValide(Number.NaN)).toBe(false);
-  });
-
   it("arrondit au centième ce qui part au serveur", () => {
     expect(arrondiAuCentieme(15)).toBe(15);
     expect(arrondiAuCentieme(2.556)).toBe(2.56);
@@ -87,18 +75,36 @@ describe("pourcentages de frais par défaut (ADM-04, §5.4.4)", () => {
   });
 });
 
-describe("durée de recette par défaut (ADM-04, GEN-13)", () => {
-  it("accepte un entier de 1 à 52 semaines, comme le serveur", () => {
+/** Un réglage du registre tel que le serveur le sert. */
+function regle(bornes: ReglageParametre["bornes"], entier = false): ReglageParametre {
+  return { cle: "essai", defaut: null, refus: "Refusé.", bornes, entier };
+}
+
+describe("nombre admis par le registre du serveur (ADM-04)", () => {
+  it("respecte des bornes incluses ou exclues", () => {
+    const pourcentage = regle({ minimum: 0, maximum_exclu: 100 });
+    for (const n of [0, 15, 99.99]) expect(nombreAdmis(pourcentage, n), String(n)).toBe(true);
+    for (const n of [100, -1, Number.NaN]) expect(nombreAdmis(pourcentage, n), String(n)).toBe(false);
+
+    const prix = regle({ minimum_exclu: 0, maximum: 5000 });
+    for (const n of [0.01, 5000]) expect(nombreAdmis(prix, n), String(n)).toBe(true);
+    for (const n of [0, 5000.01]) expect(nombreAdmis(prix, n), String(n)).toBe(false);
+  });
+
+  it("exige un entier quand le registre le dit", () => {
     expect(analyserNombre(" 2 ")).toBe(2);
     expect(analyserNombre("deux")).toBeNull();
-    for (const semaines of [1, 2, 52]) expect(dureeRecetteValide(semaines)).toBe(true);
-    for (const semaines of [0, -1, 1.5, 53, Number.NaN]) {
-      expect(dureeRecetteValide(semaines), String(semaines)).toBe(false);
-    }
+    const semaines = regle({ minimum: 1, maximum: 52 }, true);
+    for (const n of [1, 2, 52]) expect(nombreAdmis(semaines, n), String(n)).toBe(true);
+    for (const n of [0, 1.5, 53]) expect(nombreAdmis(semaines, n), String(n)).toBe(false);
+  });
+
+  it("n'impose rien sans borne", () => {
+    expect(nombreAdmis(regle({}), -12.5)).toBe(true);
   });
 });
 
-describe("prix du JEH par défaut (ADM-04, PHA-04)", () => {
+describe("prix du JEH d'une phase (éditeur de corrections)", () => {
   it("accepte de plus de 0 à 5000 €, une fois arrondi au centime, comme le serveur", () => {
     for (const prix of [0.01, 450, 412.5, 5000, 5000.004]) {
       expect(prixJehValide(prix), String(prix)).toBe(true);
@@ -115,27 +121,7 @@ describe("prix du JEH par défaut (ADM-04, PHA-04)", () => {
   });
 });
 
-describe("délai de validité d'une proposition commerciale (ADM-04)", () => {
-  it("accepte un entier de 1 à 365 jours, comme le serveur", () => {
-    for (const jours of [1, 30, 365]) expect(delaiValiditeValide(jours)).toBe(true);
-    for (const jours of [0, -1, 1.5, 366, Number.NaN]) {
-      expect(delaiValiditeValide(jours), String(jours)).toBe(false);
-    }
-  });
-});
-
-describe("signature électronique et alertes Slack", () => {
-  it("accepte une validité de 1 à 365 jours et un rappel de 1 à 30 jours", () => {
-    for (const jours of [1, 30, 365]) expect(signatureValiditeValide(jours)).toBe(true);
-    for (const jours of [0, 1.5, 366, Number.NaN]) {
-      expect(signatureValiditeValide(jours), String(jours)).toBe(false);
-    }
-    for (const jours of [1, 5, 30]) expect(signatureRappelValide(jours)).toBe(true);
-    for (const jours of [0, 2.5, 31, Number.NaN]) {
-      expect(signatureRappelValide(jours), String(jours)).toBe(false);
-    }
-  });
-
+describe("alertes Slack", () => {
   it("n'admet comme canal Slack qu'un identifiant, ou le vide", () => {
     for (const canal of ["", "C0123ABCD", "G0123ABCD"]) expect(canalSlackValide(canal)).toBe(true);
     for (const canal of ["c0123abcd", "C0123", "D0123ABCD", "#general", "C0123 ABCD"]) {

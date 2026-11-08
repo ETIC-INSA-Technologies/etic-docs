@@ -80,6 +80,18 @@ const OPTIONS: OptionsCorrespondance = {
   avertissements: [],
 };
 
+/** Le contrôle d'un champ par son libellé, saisie ou liste — sans son ↶, dont le nom cite
+ *  aussi le libellé. */
+function controle<T extends HTMLElement = HTMLElement>(nom: string): T {
+  const [element] = screen
+    .getAllByLabelText(nom)
+    .filter((candidat) => !candidat.getAttribute("aria-label")?.startsWith("Rétablir"));
+  if (!element) throw new Error(`Aucun champ « ${nom} »`);
+  return element as T;
+}
+
+const trouverControle = (nom: string) => waitFor(() => controle(nom));
+
 function corpsDe(init?: RequestInit): unknown {
   return JSON.parse(String(init?.body));
 }
@@ -110,10 +122,13 @@ describe("correspondance HubSpot", () => {
         name: "Vérifier sur le portail",
       }),
     ).toBeDefined();
-    // Rien à enregistrer : pas de barre d'enregistrement.
-    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
+    // Rien à enregistrer (la barre ne reste que pour le ↶ général : « Convention cadre »
+    // s'écarte de son défaut).
+    expect(
+      screen.getByRole("button", { name: "Enregistrer" }).getAttribute("aria-disabled"),
+    ).toBe("true");
 
-    fireEvent.change(screen.getByLabelText("Frais de gestion"), {
+    fireEvent.change(controle("Frais de gestion"), {
       target: { value: " management_fees " },
     });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
@@ -127,12 +142,12 @@ describe("correspondance HubSpot", () => {
     ]);
     rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
 
-    fireEvent.change(await screen.findByLabelText("Frais de gestion"), {
+    fireEvent.change(await trouverControle("Frais de gestion"), {
       target: { value: "Frais De Gestion" },
     });
 
     expect(screen.getByText(/Minuscules/)).toBeDefined();
-    expect(screen.getByLabelText("Frais de gestion").getAttribute("aria-invalid")).toBe("true");
+    expect(controle("Frais de gestion").getAttribute("aria-invalid")).toBe("true");
     expect(
       screen.getByRole("button", { name: "Enregistrer" }).getAttribute("aria-disabled"),
     ).toBe("true");
@@ -169,7 +184,7 @@ describe("correspondance HubSpot", () => {
     rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
 
     fireEvent.click(await screen.findByRole("button", VALEURS_DU_TYPE));
-    const champ = screen.getByLabelText("Convention d'étude");
+    const champ = controle("Convention d'étude");
     fireEvent.change(champ, { target: { value: "Etude" } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
@@ -195,7 +210,7 @@ describe("correspondance HubSpot", () => {
     ]);
     rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
 
-    fireEvent.change(await screen.findByLabelText("Adresse"), { target: { value: "adresse_postale" } });
+    fireEvent.change(await trouverControle("Adresse"), { target: { value: "adresse_postale" } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     expect(await screen.findByText("Les propriétés n'ont pas pu être vérifiées.")).toBeDefined();
@@ -220,7 +235,7 @@ describe("correspondance HubSpot", () => {
     ]);
     rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
 
-    const champ = await screen.findByLabelText("Frais de gestion");
+    const champ = await trouverControle("Frais de gestion");
     fireEvent.click(screen.getByRole("button", { name: "Vérifier sur le portail" }));
 
     expect(await screen.findByText(/« frais_de_gestion » n'existe pas/)).toBeDefined();
@@ -272,7 +287,7 @@ describe("correspondance HubSpot", () => {
 
     fireEvent.click(deroulement);
     expect(deroulement.getAttribute("aria-expanded")).toBe("true");
-    const cc = await screen.findByLabelText("Convention cadre");
+    const cc = await trouverControle("Convention cadre");
     await waitFor(() => expect(cc.getAttribute("role")).toBe("combobox"));
     // Le libellé du portail, et la valeur quand elle diffère ; la valeur en vigueur absente
     // du portail reste choisie, et se dit absente.
@@ -302,14 +317,14 @@ describe("correspondance HubSpot", () => {
 
     fireEvent.click(await screen.findByRole("button", VALEURS_DU_TYPE));
     await waitFor(() =>
-      expect(screen.getByLabelText("Convention d'étude").getAttribute("role")).toBe("combobox"),
+      expect(controle("Convention d'étude").getAttribute("role")).toBe("combobox"),
     );
 
-    fireEvent.change(screen.getByLabelText("Type de contrat"), {
+    fireEvent.change(controle("Type de contrat"), {
       target: { value: "nature_contrat" },
     });
 
-    expect(screen.getByLabelText("Convention d'étude").tagName).toBe("INPUT");
+    expect(controle("Convention d'étude").tagName).toBe("INPUT");
   });
 
   it("fait saisir les valeurs quand les options n'ont pas pu être lues", async () => {
@@ -328,7 +343,7 @@ describe("correspondance HubSpot", () => {
 
     expect(await screen.findByText(/n'ont pas pu être lues sur le portail HubSpot/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", VALEURS_DU_TYPE));
-    expect(screen.getByLabelText("Convention d'étude").tagName).toBe("INPUT");
+    expect(controle("Convention d'étude").tagName).toBe("INPUT");
   });
 
   it("retient la navigation qui perdrait une correspondance modifiée", async () => {
@@ -340,7 +355,7 @@ describe("correspondance HubSpot", () => {
       "/parametres/correspondance-hubspot",
     );
 
-    fireEvent.change(await screen.findByLabelText("Adresse"), {
+    fireEvent.change(await trouverControle("Adresse"), {
       target: { value: "adresse_postale" },
     });
     await act(() => router.navigate("/parametres"));
@@ -349,7 +364,7 @@ describe("correspondance HubSpot", () => {
     fireEvent.click(dialogue.getByRole("button", { name: "Rester sur la page" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(router.state.location.pathname).toBe("/parametres/correspondance-hubspot");
-    expect(screen.getByLabelText<HTMLInputElement>("Adresse").value).toBe("adresse_postale");
+    expect(controle<HTMLInputElement>("Adresse").value).toBe("adresse_postale");
   });
 
   it("déroule d'office une liste dont une valeur est en écart", async () => {
@@ -370,6 +385,104 @@ describe("correspondance HubSpot", () => {
 
     expect(await screen.findByText(/« Ancien » n'est pas une valeur/)).toBeDefined();
     expect(screen.getByRole("button", VALEURS_DU_TYPE).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByLabelText("Convention cadre").getAttribute("aria-invalid")).toBe("true");
+    expect(controle("Convention cadre").getAttribute("aria-invalid")).toBe("true");
+  });
+});
+
+describe("retour aux noms enregistrés et aux noms par défaut", () => {
+  const RETOUR_FRAIS = "Rétablir la valeur par défaut (frais_de_gestion) du champ Frais de gestion";
+
+  it("le ↶ est invisible au défaut, apparaît dès qu'on s'en écarte, et le rétablit", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/correspondance-hubspot", () => reponseJson(CORRESPONDANCE)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    const champ = await trouverControle("Frais de gestion");
+    expect(screen.queryByRole("button", { name: RETOUR_FRAIS })).toBeNull();
+    // Le défaut n'est dit que par l'infobulle du ↶.
+    expect(screen.queryByText(/Par défaut/)).toBeNull();
+
+    fireEvent.change(champ, { target: { value: "management_fees" } });
+    fireEvent.click(screen.getByRole("button", { name: RETOUR_FRAIS }));
+
+    expect((champ as HTMLInputElement).value).toBe("frais_de_gestion");
+    await waitFor(() => expect(document.activeElement).toBe(champ));
+    expect(screen.queryByRole("button", { name: RETOUR_FRAIS })).toBeNull();
+    expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
+  });
+
+  it("dit le défaut d'une valeur de liste comme la liste le montre", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/correspondance-hubspot/options", () => reponseJson(OPTIONS)],
+      ["/api/v1/correspondance-hubspot", () => reponseJson(CORRESPONDANCE)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    fireEvent.click(await screen.findByRole("button", VALEURS_DU_TYPE));
+    // « Convention cadre » vaut « Ancien », enregistré : son ↶ est offert.
+    expect(
+      await screen.findByRole("button", {
+        name: "Rétablir la valeur par défaut (CC) du champ Convention cadre",
+      }),
+    ).toBeDefined();
+  });
+
+  it("« Annuler » revient au nom enregistré, pas au défaut, et efface l'erreur", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/correspondance-hubspot",
+        (_url, init) =>
+          init?.method === "PUT"
+            ? reponseJson({ error: { code: "internal_error", message: "Panne du serveur." } }, 500)
+            : reponseJson(CORRESPONDANCE),
+      ],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    fireEvent.click(await screen.findByRole("button", VALEURS_DU_TYPE));
+    const champ = controle<HTMLInputElement>("Convention cadre");
+    fireEvent.change(champ, { target: { value: "Nouveau" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(await screen.findByText(/Panne du serveur/)).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(champ.value).toBe("Ancien");
+    await waitFor(() => expect(screen.queryByText(/Panne du serveur/)).toBeNull());
+  });
+
+  it("le ↶ général rétablit tous les noms sans rien écrire", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/correspondance-hubspot", () => reponseJson(CORRESPONDANCE)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    fireEvent.click(await screen.findByRole("button", VALEURS_DU_TYPE));
+    fireEvent.click(screen.getByRole("button", { name: "Rétablir toutes les valeurs par défaut" }));
+
+    expect(controle<HTMLInputElement>("Convention cadre").value).toBe("CC");
+    expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Enregistrer" })),
+    );
+  });
+
+  it("n'offre pas le ↶ général quand seule la saisie s'écarte des défauts", async () => {
+    const auDefaut = {
+      ...CORRESPONDANCE,
+      entrees: CORRESPONDANCE.entrees.map((entree) => ({ ...entree, valeur: entree.defaut })),
+    };
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/correspondance-hubspot", () => reponseJson(auDefaut)],
+    ]);
+    rendrePage(<CorrespondanceHubSpotPage />, "/correspondance-hubspot");
+
+    fireEvent.change(await trouverControle("Frais de gestion"), {
+      target: { value: "management_fees" },
+    });
+    expect(screen.getByRole("button", { name: "Annuler" })).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: "Rétablir toutes les valeurs par défaut" }),
+    ).toBeNull();
   });
 });

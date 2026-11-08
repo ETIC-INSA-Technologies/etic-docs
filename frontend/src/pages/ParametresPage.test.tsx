@@ -11,6 +11,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ParametresPage } from "./ParametresPage";
+import type { ReglageParametre } from "../types/api";
 import { choisir, optionsDe, valeurAffichee } from "../test/controles";
 import {
   MEMBRE_MANAGE,
@@ -31,6 +32,105 @@ const PARAMETRE = {
 const SANS_CATALOGUE: [string, () => Response] = [
   "/api/v1/parametres/ia/modeles",
   () => reponseErreur("not_found", 404),
+];
+
+/** Une entrée du registre du serveur, telle que `GET /parametres/reglages` la sert. */
+function regle(
+  cle: string,
+  defaut: number | string | null,
+  refus: string,
+  bornes: ReglageParametre["bornes"] = {},
+  entier = false,
+): ReglageParametre {
+  return {
+    cle,
+    defaut,
+    refus,
+    bornes: { minimum: null, minimum_exclu: null, maximum: null, maximum_exclu: null, ...bornes },
+    entier,
+  };
+}
+
+const POURCENTAGE = "Ce pourcentage se règle de 0 à moins de 100 : 15 pour 15 %.";
+
+/** Le registre du serveur (`services/parametres.py::REGLAGES`). */
+const REGLAGES: ReglageParametre[] = [
+  regle(
+    "seuil.fraicheur_heures",
+    24,
+    "Le seuil de fraîcheur est un nombre d'heures strictement positif (ex. 24).",
+    { minimum_exclu: 0 },
+  ),
+  regle("pourcentage.frais_gestion_defaut", 15, POURCENTAGE, { minimum: 0, maximum_exclu: 100 }),
+  regle("pourcentage.eco_participation_defaut", 3, POURCENTAGE, { minimum: 0, maximum_exclu: 100 }),
+  regle("pourcentage.acompte_defaut", 30, "De 1 % à 99 %, au centième.", { minimum: 1, maximum: 99 }),
+  regle(
+    "montant.prix_jeh_defaut",
+    450,
+    "Le prix du JEH est un montant en euros, au centime, de plus de 0 à 5000 : 450 pour 450 €.",
+    { minimum_exclu: 0, maximum: 5000 },
+  ),
+  regle(
+    "duree_recette_intermediaire_semaines",
+    1,
+    "La durée de recette est un nombre entier de semaines, de 1 à 52 : 1 pour 1 semaine.",
+    { minimum: 1, maximum: 52 },
+    true,
+  ),
+  regle(
+    "duree_recette_finale_semaines",
+    2,
+    "La durée de recette est un nombre entier de semaines, de 1 à 52 : 2 pour 2 semaines.",
+    { minimum: 1, maximum: 52 },
+    true,
+  ),
+  regle(
+    "delai_validite_proposition_jours",
+    30,
+    "Le délai de validité est un nombre entier de jours, de 1 à 365 : 30 pour 30 jours.",
+    { minimum: 1, maximum: 365 },
+    true,
+  ),
+  regle("ia.cle_api", null, "La clé API se saisit en entier, telle que le fournisseur l'a délivrée."),
+  regle(
+    "ia.modele",
+    "claude-sonnet-5-5",
+    "Le modèle se désigne par son identifiant, sans espace (ex. claude-sonnet-5-5).",
+  ),
+  regle("ia.effort", "low", "L'effort est l'un des niveaux low, medium, high."),
+  regle(
+    "signature.adresse_president",
+    null,
+    "L'adresse de signature du président est une adresse e-mail valide (ex. signature@etic-insa.com), obligatoire quand elle est activée.",
+  ),
+  regle(
+    "signature.validite_jours",
+    30,
+    "La validité d'une demande de signature est un nombre entier de jours, de 1 à 365 : 30 pour 30 jours.",
+    { minimum: 1, maximum: 365 },
+    true,
+  ),
+  regle(
+    "signature.rappel_expiration_jours",
+    5,
+    "Le rappel avant expiration est un nombre entier de jours, de 1 à 30 : 5 pour 5 jours.",
+    { minimum: 1, maximum: 30 },
+    true,
+  ),
+  regle(
+    "slack.canal_alertes",
+    null,
+    "L'identifiant d'un canal Slack commence par C ou G, suivi de lettres majuscules et de chiffres (C0123ABCD) — dans Slack, détails du canal, en bas. Vide : aucune alerte.",
+  ),
+];
+
+/** Le défaut d'une clé du registre. */
+const defautDe = (cle: string) => REGLAGES.find((r) => r.cle === cle)?.defaut ?? null;
+
+/** Avant la route des paramètres, dont l'URL est un préfixe. */
+const DEFAUTS_SERVIS: [string, () => Response] = [
+  "/api/v1/parametres/reglages",
+  () => reponseJson(REGLAGES),
 ];
 
 /** Le « Enregistrer » de la page, unique. */
@@ -69,7 +169,7 @@ async function boutonNouveauParametre() {
 describe("écran des paramètres", () => {
   it("enregistre une valeur modifiée (ADM-04)", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       ["/api/v1/parametres", (_url, init) => reponseJson(init?.method === "PUT" ? PARAMETRE : [PARAMETRE])],
     ]);
     rendrePage(<ParametresPage />, "/parametres");
@@ -91,7 +191,7 @@ describe("écran des paramètres", () => {
 
   it("refuse localement une valeur qui n'est pas du JSON", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       ["/api/v1/parametres", () => reponseJson([PARAMETRE])],
     ]);
     rendrePage(<ParametresPage />, "/parametres");
@@ -105,7 +205,7 @@ describe("écran des paramètres", () => {
   });
 
   it("n'affirme pas que les valeurs par défaut viennent du fichier .env", async () => {
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
     await ouvrirAvances();
@@ -117,10 +217,10 @@ describe("écran des paramètres", () => {
   });
 
   it("range les réglages par domaine, sous un seul « Enregistrer » montré dès qu'un réglage change", async () => {
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    await screen.findByLabelText("Prix du JEH");
+    await screen.findByRole("textbox", { name: "Prix du JEH" });
     expect(screen.getAllByRole("heading", { level: 2 }).map((titre) => titre.textContent)).toEqual([
       "Montants par défaut",
       "Documents générés",
@@ -134,13 +234,13 @@ describe("écran des paramètres", () => {
     // Les clés sans champ propre sont repliées.
     expect(screen.queryByRole("button", { name: "Nouveau paramètre" })).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("Prix du JEH"), { target: { value: "500" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Prix du JEH" }), { target: { value: "500" } });
     expect(screen.getAllByRole("button", { name: "Enregistrer" })).toHaveLength(1);
     expect(inactif(boutonEnregistrer())).toBe(false);
   });
 
   it("déplie d'office les paramètres avancés quand l'un est à corriger", async () => {
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const champ = await champAvance(PARAMETRE.cle);
@@ -153,7 +253,7 @@ describe("écran des paramètres", () => {
   it("crée une clé depuis l'écran, par la route de création stricte (ADM-04)", async () => {
     const corps: unknown[] = [];
     const simulation = simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       [
         "/api/v1/parametres",
         (_url, init) => {
@@ -199,7 +299,7 @@ describe("écran des paramètres", () => {
   it("affiche le refus du serveur quand la clé a été créée entre-temps (409)", async () => {
     let listes = 0;
     simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       [
         "/api/v1/parametres",
         (_url, init) => {
@@ -240,7 +340,7 @@ describe("écran des paramètres", () => {
 
   it("refuse localement une clé que le serveur rejetterait", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       ["/api/v1/parametres", () => reponseJson([PARAMETRE])],
     ]);
     rendrePage(<ParametresPage />, "/parametres");
@@ -258,7 +358,7 @@ describe("écran des paramètres", () => {
   it("signale localement une clé déjà listée, sans attendre le refus du serveur", async () => {
     // Confort : le serveur refuserait de toute façon (409), mais la liste
     // affichée suffit à le dire avant l'envoi.
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
     fireEvent.click(await boutonNouveauParametre());
@@ -271,7 +371,7 @@ describe("écran des paramètres", () => {
   });
 
   it("ne ferme pas d'un geste distrait le dialogue de création déjà rempli", async () => {
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
     fireEvent.click(await boutonNouveauParametre());
@@ -285,7 +385,7 @@ describe("écran des paramètres", () => {
 
   it("ne garde pas « Enregistrer » actif sur une valeur équivalente autrement formatée", async () => {
     const objet = { ...PARAMETRE, cle: "exemple.objet", valeur: { a: 2, b: 1 } };
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([PARAMETRE, objet])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([PARAMETRE, objet])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const champ = await champAvance(PARAMETRE.cle);
@@ -305,7 +405,7 @@ describe("écran des paramètres", () => {
   it("désactive « Enregistrer » une fois la valeur enregistrée, même saisie avec des espaces", async () => {
     let stockee: unknown = PARAMETRE.valeur;
     simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       [
         "/api/v1/parametres",
         (_url, init) => {
@@ -330,7 +430,7 @@ describe("écran des paramètres", () => {
 
   it("présente un refus de validation du serveur sous le champ, comme une saisie à corriger", async () => {
     simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       [
         "/api/v1/parametres",
         (_url, init) =>
@@ -371,7 +471,7 @@ describe("écran des paramètres", () => {
 
   it("liste les motifs d'un refus de schéma (details.errors)", async () => {
     simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       [
         "/api/v1/parametres",
         (_url, init) =>
@@ -395,7 +495,7 @@ describe("écran des paramètres", () => {
 
   it("dit une panne du serveur en bandeau, sans code technique", async () => {
     simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
+      SANS_CATALOGUE, DEFAUTS_SERVIS,
       [
         "/api/v1/parametres",
         (_url, init) =>
@@ -454,6 +554,7 @@ function simulerReglages(
 ) {
   const ecritures: Ecriture[] = [];
   const simulation = simulerApi(MEMBRE_MANAGE, [
+    DEFAUTS_SERVIS,
     catalogue === undefined
       ? SANS_CATALOGUE
       : [
@@ -470,9 +571,14 @@ function simulerReglages(
         const cle = decodeURIComponent(url.split("/parametres/")[1] ?? "");
         const valeur = (JSON.parse(String(init.body)) as { valeur: unknown }).valeur;
         ecritures.push({ cle, valeur });
+        const index = lignes.findIndex((existante) => existante.cle === cle);
+        // Le défaut d'une clé du registre la supprime : la réponse est `null`.
+        if (valeur === defautDe(cle)) {
+          if (index !== -1) lignes.splice(index, 1);
+          return reponseJson(null);
+        }
         const servie = cle === CLE_API.cle ? { secret: true, apercu: APERCU } : valeur;
         const ligne = { cle, valeur: servie, updated_at: "2026-09-23T09:00:00Z" };
-        const index = lignes.findIndex((existante) => existante.cle === cle);
         if (index === -1) lignes.push(ligne);
         else lignes[index] = ligne;
         return reponseJson(ligne);
@@ -487,7 +593,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await screen.findByLabelText("Frais de gestion");
+    const champ = await screen.findByRole("textbox", { name: "Frais de gestion" });
     fireEvent.change(champ, { target: { value: "12,5" } });
     fireEvent.click(boutonEnregistrer());
 
@@ -500,10 +606,10 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    fireEvent.change(await screen.findByLabelText("Frais de gestion"), {
+    fireEvent.change(await screen.findByRole("textbox", { name: "Frais de gestion" }), {
       target: { value: "12" },
     });
-    fireEvent.change(screen.getByLabelText("Acompte"), { target: { value: "40" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Acompte" }), { target: { value: "40" } });
     fireEvent.click(boutonEnregistrer());
 
     await waitFor(() => expect(ecritures).toHaveLength(2));
@@ -517,7 +623,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { simulation } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await screen.findByLabelText("Éco-participation");
+    const champ = await screen.findByRole("textbox", { name: "Éco-participation" });
     fireEvent.change(champ, { target: { value: texte } });
 
     expect(screen.getByText(/de 0 à moins de 100/)).toBeDefined();
@@ -530,11 +636,11 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const acompte = await screen.findByLabelText<HTMLInputElement>("Acompte");
-    const intermediaire = screen.getByLabelText<HTMLInputElement>(
-      "Recette d'un livrable intermédiaire",
-    );
-    const finale = screen.getByLabelText<HTMLInputElement>("Recette du livrable final");
+    const acompte = await screen.findByRole<HTMLInputElement>("textbox", { name: "Acompte" });
+    const intermediaire = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Recette d'un livrable intermédiaire",
+    });
+    const finale = screen.getByRole<HTMLInputElement>("textbox", { name: "Recette du livrable final" });
     expect([acompte.value, intermediaire.value, finale.value]).toEqual([
       "30",
       "1",
@@ -554,7 +660,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    fireEvent.change(await screen.findByLabelText("Acompte"), { target: { value: saisie } });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Acompte" }), { target: { value: saisie } });
     expect(screen.getByText("De 1 % à 99 %, au centième.")).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
   });
@@ -567,7 +673,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    fireEvent.change(await screen.findByLabelText("Acompte"), { target: { value: saisie } });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Acompte" }), { target: { value: saisie } });
     fireEvent.click(boutonEnregistrer());
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
@@ -578,7 +684,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const delai = await screen.findByLabelText<HTMLInputElement>("Validité d'une proposition");
+    const delai = await screen.findByRole<HTMLInputElement>("textbox", { name: "Validité d'une proposition" });
     expect(delai.value).toBe("30");
 
     fireEvent.change(delai, { target: { value: "400" } });
@@ -594,10 +700,10 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const validite = await screen.findByLabelText<HTMLInputElement>(
-      "Validité d'une demande de signature",
-    );
-    const rappel = screen.getByLabelText<HTMLInputElement>("Rappel avant expiration");
+    const validite = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Validité d'une demande de signature",
+    });
+    const rappel = screen.getByRole<HTMLInputElement>("textbox", { name: "Rappel avant expiration" });
     expect(validite.value).toBe("30");
     expect(rappel.value).toBe("5");
 
@@ -627,7 +733,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(rienAEnregistrer()).toBe(true);
 
     fireEvent.change(canal, { target: { value: "#alertes" } });
-    expect(screen.getByText(/identifiant, comme C0123ABCD/)).toBeDefined();
+    expect(screen.getByText(/commence par C ou G/)).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
 
     fireEvent.change(canal, { target: { value: "  g0456efgh " } });
@@ -646,11 +752,11 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const prix = await screen.findByLabelText<HTMLInputElement>("Prix du JEH");
+    const prix = await screen.findByRole<HTMLInputElement>("textbox", { name: "Prix du JEH" });
     expect(prix.value).toBe("450");
 
     fireEvent.change(prix, { target: { value: "0" } });
-    expect(screen.getByText(/de plus de 0 à 5000 €/)).toBeDefined();
+    expect(screen.getByText(/de plus de 0 à 5000 : 450 pour 450 €/)).toBeDefined();
     fireEvent.change(prix, { target: { value: "412,5" } });
     fireEvent.click(boutonEnregistrer());
 
@@ -658,22 +764,18 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(ecritures[0]).toEqual({ cle: "montant.prix_jeh_defaut", valeur: 412.5 });
   });
 
-  it("montre la valeur par défaut quand rien n'est réglé, et la dit telle", async () => {
+  it("montre le défaut du serveur quand rien n'est réglé, sans texte qui le dise", async () => {
     const { ecritures } = simulerReglages([FRAIS_GESTION]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const frais = await screen.findByLabelText<HTMLInputElement>("Frais de gestion");
-    const eco = screen.getByLabelText<HTMLInputElement>("Éco-participation");
+    const frais = await screen.findByRole<HTMLInputElement>("textbox", { name: "Frais de gestion" });
+    const eco = screen.getByRole<HTMLInputElement>("textbox", { name: "Éco-participation" });
     // Une vraie valeur, pas un texte indicatif qui passerait pour une saisie.
     expect(eco.value).toBe("3");
     expect(eco.placeholder).toBe("");
-    expect(eco.getAttribute("aria-describedby")).toBeTruthy();
-    expect(
-      document.getElementById(eco.getAttribute("aria-describedby") ?? "")?.textContent,
-    ).toBe("Valeur par défaut.");
-    // Le réglage enregistré, lui, ne se dit pas « par défaut ».
     expect(frais.value).toBe("15");
-    expect(frais.getAttribute("aria-describedby")).toBeNull();
+    // Ni « Valeur par défaut » ni « Défaut : … » : le défaut ne se lit que dans l'infobulle du ↶.
+    expect(screen.queryByText(/par défaut\.|Défaut\s*:|Rétablir/)).toBeNull();
 
     // La valeur par défaut ressaisie ne part pas : c'est déjà elle qui s'applique.
     fireEvent.change(eco, { target: { value: "4" } });
@@ -689,13 +791,13 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const seuil = await screen.findByLabelText<HTMLInputElement>("Synchronisation périmée après");
+    const seuil = await screen.findByRole<HTMLInputElement>("textbox", { name: "Synchronisation périmée après" });
     expect(seuil.value).toBe("24");
     fireEvent.change(seuil, { target: { value: "0" } });
-    expect(screen.getByText(/supérieur à 0/)).toBeDefined();
+    expect(screen.getByText(/strictement positif/)).toBeDefined();
     // Jugé arrondi au centième, comme il partirait : 0,004 ferait 0.
     fireEvent.change(seuil, { target: { value: "0,004" } });
-    expect(screen.getByText(/supérieur à 0/)).toBeDefined();
+    expect(screen.getByText(/strictement positif/)).toBeDefined();
     fireEvent.change(seuil, { target: { value: "12,5" } });
     fireEvent.click(boutonEnregistrer());
 
@@ -710,7 +812,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     simulerReglages([FRAIS_GESTION]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    fireEvent.change(await screen.findByLabelText("Frais de gestion"), { target: { value: "" } });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Frais de gestion" }), { target: { value: "" } });
     expect(rienAEnregistrer()).toBe(true);
   });
 
@@ -718,7 +820,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     simulerReglages([FRAIS_GESTION]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await screen.findByLabelText<HTMLInputElement>("Frais de gestion");
+    const champ = await screen.findByRole<HTMLInputElement>("textbox", { name: "Frais de gestion" });
     expect(champ.value).toBe("15");
     expect(rienAEnregistrer()).toBe(true);
     // Un réglage à champ propre ne se modifie pas aussi en JSON brut.
@@ -739,7 +841,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     simulerReglages([{ ...FRAIS_GESTION, valeur: "15 %" }]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await screen.findByLabelText<HTMLInputElement>("Frais de gestion");
+    const champ = await screen.findByRole<HTMLInputElement>("textbox", { name: "Frais de gestion" });
     expect(champ.value).toBe("");
     expect(screen.getByText(/n'est pas un pourcentage : elle est ignorée/)).toBeDefined();
   });
@@ -753,15 +855,15 @@ describe("valeurs enregistrées inexploitables", () => {
     ]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const validite = await screen.findByLabelText<HTMLInputElement>(
-      "Validité d'une demande de signature",
-    );
+    const validite = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Validité d'une demande de signature",
+    });
     expect(validite.value).toBe("");
     expect(screen.getByText(/n'est pas un délai admis/)).toBeDefined();
     expect(screen.getByText(/La valeur enregistrée est inexploitable/)).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
 
-    fireEvent.change(screen.getByLabelText("Frais de gestion"), { target: { value: "12" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Frais de gestion" }), { target: { value: "12" } });
     fireEvent.click(boutonEnregistrer());
     await waitFor(() => expect(ecritures).toHaveLength(1));
     // Seul le réglage touché part : l'adresse inexploitable n'est pas réécrite en silence.
@@ -821,7 +923,7 @@ describe("clé API du fournisseur d'IA : écriture seule (ADM-04, NFR-02)", () =
     expect(await screen.findByText("Aucune clé enregistrée")).toBeDefined();
     fireEvent.change(screen.getByLabelText("Clé API"), { target: { value: "sk-ant" } });
 
-    expect(screen.getByText(/collez-la en entier/)).toBeDefined();
+    expect(screen.getByText(/se saisit en entier/)).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
   });
@@ -862,7 +964,7 @@ describe("modèle du fournisseur d'IA, choisi dans la liste du fournisseur (ADM-
         "Claude Opus 5",
       ),
     );
-    fireEvent.change(screen.getByLabelText("Frais de gestion"), { target: { value: "12" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Frais de gestion" }), { target: { value: "12" } });
     fireEvent.click(boutonEnregistrer());
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(lectures()).toBe(1);
@@ -905,15 +1007,27 @@ describe("modèle du fournisseur d'IA, choisi dans la liste du fournisseur (ADM-
     expect(await optionsDe(liste)).toContain("claude-opus-4-1 (indisponible)");
   });
 
-  it("ne présélectionne aucun modèle quand rien n'est réglé", async () => {
-    simulerReglages([CLE_API], CATALOGUE);
+  it("sans réglage, présélectionne le modèle par défaut, qui s'applique sans rien enregistrer", async () => {
+    simulerReglages([CLE_API], [
+      ...CATALOGUE,
+      { id: "claude-sonnet-5-5", nom: "Claude Sonnet 5.5" },
+    ]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const liste = await screen.findByRole("combobox", { name: "Modèle" });
     await waitFor(() => expect(inactif(liste)).toBe(false));
-    // Rien n'est choisi, et « Choisir un modèle » n'est pas une entrée de la liste.
-    expect(valeurAffichee(liste)).toBe("Choisir un modèle");
-    expect(await optionsDe(liste)).toEqual(["Claude Opus 5.5", "Claude Opus 5"]);
+    expect(valeurAffichee(liste)).toBe("Claude Sonnet 5.5");
+    expect(screen.queryByRole("button", { name: /du champ Modèle/ })).toBeNull();
+    expect(rienAEnregistrer()).toBe(true);
+
+    // Un autre modèle : le ↶ le dit par le nom de la liste.
+    await choisir(liste, "Claude Opus 5");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Rétablir la valeur par défaut (Claude Sonnet 5.5) du champ Modèle",
+      }),
+    );
+    expect(valeurAffichee(liste)).toBe("Claude Sonnet 5.5");
     expect(rienAEnregistrer()).toBe(true);
   });
 });
@@ -924,9 +1038,9 @@ describe("modèle du fournisseur d'IA, saisi quand la liste est indisponible (AD
     rendrePage(<ParametresPage />, "/parametres");
 
     const champ = await screen.findByRole<HTMLInputElement>("textbox", { name: "Modèle" });
-    // Sans réglage, le champ vide le dit en clair.
-    expect(champ.value).toBe("");
-    expect(champ.placeholder).toBe("Modèle par défaut");
+    // Sans réglage, le champ montre le modèle par défaut, celui qui s'applique.
+    expect(champ.value).toBe("claude-sonnet-5-5");
+    expect(rienAEnregistrer()).toBe(true);
     expect(simulation.appels.some((appel) => appel.url.endsWith("/parametres/ia/modeles"))).toBe(
       false,
     );
@@ -1018,12 +1132,22 @@ describe("effort du fournisseur d'IA, choisi dans une liste fermée (ADM-04)", (
 
     const liste = await screen.findByRole("combobox", { name: "Effort" });
     expect(valeurAffichee(liste)).toBe("Faible — le plus rapide");
-    expect(screen.getByText(/Aucun effort valable enregistré/)).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
 
     await choisir(liste, "Élevé — le plus lent");
+    // Le ↶ dit le défaut par son libellé, sans sa précision.
+    expect(
+      screen.getByRole("button", { name: "Rétablir la valeur par défaut (Faible) du champ Effort" }),
+    ).toBeDefined();
     fireEvent.click(boutonEnregistrer());
     await waitFor(() => expect(ecritures).toEqual([{ cle: "ia.effort", valeur: "high" }]));
+  });
+
+  it("dit qu'un effort enregistré hors de la liste est ignoré", async () => {
+    simulerReglages([{ ...EFFORT, valeur: "max" }]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    expect(await screen.findByText(/n'est pas un effort admis/)).toBeDefined();
   });
 });
 
@@ -1038,7 +1162,7 @@ describe("adresse de signature du président (SIG-02)", () => {
     expect(screen.queryByLabelText("Adresse de signature")).toBeNull();
 
     fireEvent.click(interrupteur);
-    expect(await screen.findByText(/Saisissez l'adresse à laquelle envoyer/)).toBeDefined();
+    expect(await screen.findByText(/Saisissez l.adresse à laquelle envoyer/)).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
 
     fireEvent.change(screen.getByLabelText("Adresse de signature"), {
@@ -1088,7 +1212,7 @@ describe("navigation retenue tant qu'un réglage n'est pas enregistré", () => {
     const { ecritures } = simulerReglages([]);
     const { router } = rendrePage(<ParametresPage />, "/parametres");
 
-    const prix = await screen.findByLabelText<HTMLInputElement>("Prix du JEH");
+    const prix = await screen.findByRole<HTMLInputElement>("textbox", { name: "Prix du JEH" });
     fireEvent.change(prix, { target: { value: "412,5" } });
     await act(() => router.navigate("/ailleurs"));
 
@@ -1134,11 +1258,151 @@ describe("navigation retenue tant qu'un réglage n'est pas enregistré", () => {
     simulerReglages([FRAIS_GESTION]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await screen.findByLabelText<HTMLInputElement>("Frais de gestion");
+    const champ = await screen.findByRole<HTMLInputElement>("textbox", { name: "Frais de gestion" });
     fireEvent.change(champ, { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
 
     expect(champ.value).toBe("15");
     expect(rienAEnregistrer()).toBe(true);
+  });
+});
+
+/** Le ↶ général de la barre d'enregistrement, s'il est offert (masqué, il est caché). */
+function retourGeneral() {
+  return screen.queryByRole("button", { name: "Rétablir toutes les valeurs par défaut" });
+}
+
+describe("registre servi par le serveur", () => {
+  it("garde modifiable, en JSON, une clé du registre que la page ne présente pas", async () => {
+    const nouvelle = regle("essai.nouveau_reglage", 7, "Refusé.", { minimum: 1 });
+    simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
+      ["/api/v1/parametres/reglages", () => reponseJson([...REGLAGES, nouvelle])],
+      [
+        "/api/v1/parametres",
+        () =>
+          reponseJson([{ cle: nouvelle.cle, valeur: 9, updated_at: "2026-11-08T09:00:00Z" }]),
+      ],
+    ]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const champ = await champAvance(nouvelle.cle);
+    expect((champ as HTMLInputElement).value).toBe("9");
+  });
+
+  it("reste utilisable quand le registre servi n'a pas une clé que la page présente", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
+      [
+        "/api/v1/parametres/reglages",
+        () => reponseJson(REGLAGES.filter((r) => r.cle !== "ia.effort")),
+      ],
+      ["/api/v1/parametres", () => reponseJson([])],
+    ]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    expect(await screen.findByRole("textbox", { name: "Prix du JEH" })).toBeDefined();
+    // Sans règle, pas de défaut : ni présélection ni ↶ pour l'effort.
+    expect(screen.queryByRole("button", { name: /du champ Effort/ })).toBeNull();
+  });
+});
+
+describe("retour aux valeurs enregistrées et aux valeurs par défaut", () => {
+  const RETOUR_FRAIS = "Rétablir la valeur par défaut (15\xa0%) du champ Frais de gestion";
+
+  it("le ↶ d'un champ est invisible au défaut, apparaît dès qu'on s'en écarte, et le rétablit", async () => {
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const champ = await screen.findByRole<HTMLInputElement>("textbox", { name: "Frais de gestion" });
+    expect(screen.queryByRole("button", { name: RETOUR_FRAIS })).toBeNull();
+
+    fireEvent.change(champ, { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: RETOUR_FRAIS }));
+
+    expect(champ.value).toBe("15");
+    await waitFor(() => expect(document.activeElement).toBe(champ));
+    expect(screen.queryByRole("button", { name: RETOUR_FRAIS })).toBeNull();
+    // Le défaut rétabli quand rien n'est réglé : rien à enregistrer.
+    expect(rienAEnregistrer()).toBe(true);
+    expect(ecritures).toHaveLength(0);
+  });
+
+  it("le ↶ reste à côté d'une valeur enregistrée qui s'écarte du défaut", async () => {
+    simulerReglages([{ ...FRAIS_GESTION, valeur: 12 }]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    expect(await screen.findByRole("button", { name: RETOUR_FRAIS })).toBeDefined();
+  });
+
+  it("dit un défaut de 1 au singulier", async () => {
+    simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    fireEvent.change(
+      await screen.findByRole("textbox", { name: "Recette d'un livrable intermédiaire" }),
+      { target: { value: "3" } },
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "Rétablir la valeur par défaut (1\xa0semaine) du champ Recette d'un livrable intermédiaire",
+      }),
+    ).toBeDefined();
+  });
+
+  it("« Annuler » revient à la valeur enregistrée, pas au défaut", async () => {
+    simulerReglages([{ ...FRAIS_GESTION, valeur: 12 }]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const champ = await screen.findByRole<HTMLInputElement>("textbox", { name: "Frais de gestion" });
+    fireEvent.change(champ, { target: { value: "20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+
+    expect(champ.value).toBe("12");
+  });
+
+  it("le ↶ général remplit le formulaire des défauts, sans rien enregistrer avant « Enregistrer »", async () => {
+    const { simulation, ecritures } = simulerReglages([
+      { ...FRAIS_GESTION, valeur: 12 },
+      { ...EFFORT, valeur: "high" },
+    ]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const champ = await screen.findByRole<HTMLInputElement>("textbox", { name: "Frais de gestion" });
+    // Offert au repos : ce qui est enregistré s'écarte des défauts.
+    const general = retourGeneral();
+    expect(general).not.toBeNull();
+    fireEvent.click(general!);
+
+    expect(champ.value).toBe("15");
+    expect(valeurAffichee(screen.getByRole("combobox", { name: "Effort" }))).toBe(
+      "Faible — le plus rapide",
+    );
+    expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(boutonEnregistrer()));
+    expect(retourGeneral()).toBeNull();
+
+    fireEvent.click(boutonEnregistrer());
+    await waitFor(() => expect(ecritures).toHaveLength(2));
+    expect(ecritures).toEqual([
+      { cle: "pourcentage.frais_gestion_defaut", valeur: 15 },
+      { cle: "ia.effort", valeur: "low" },
+    ]);
+    // Le serveur a supprimé les deux clés : la page est au repos, au défaut, sans ↶ à offrir.
+    await waitFor(() => expect(rienAEnregistrer()).toBe(true));
+    expect(champ.value).toBe("15");
+    expect(retourGeneral()).toBeNull();
+  });
+
+  it("le ↶ général n'est pas offert quand seule la saisie s'écarte des défauts", async () => {
+    simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    fireEvent.change(await screen.findByRole("textbox", { name: "Frais de gestion" }), {
+      target: { value: "12" },
+    });
+    // « Annuler » y revient déjà.
+    expect(screen.getByRole("button", { name: "Annuler" })).toBeDefined();
+    expect(retourGeneral()).toBeNull();
   });
 });

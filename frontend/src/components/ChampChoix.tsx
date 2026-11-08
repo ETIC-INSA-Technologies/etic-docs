@@ -31,6 +31,7 @@ export function ChampChoix<V extends string>({
   desactive,
   className,
   vide,
+  action,
 }: {
   libelle: string;
   valeur: V | null;
@@ -46,6 +47,8 @@ export function ChampChoix<V extends string>({
   className?: string;
   /** Affiché à la place des options quand il n'y en a aucune. */
   vide?: ReactNode;
+  /** Bouton à droite de la liste : le ↶ d'un champ qui a une valeur par défaut. */
+  action?: ReactNode;
 }) {
   return (
     <Select
@@ -64,6 +67,7 @@ export function ChampChoix<V extends string>({
         erreur={erreur ?? undefined}
         obligatoire={obligatoire}
         className={className}
+        action={action}
       >
         <SelectTrigger className="w-full">
           <SelectValue placeholder={placeholder} />

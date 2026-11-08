@@ -38,9 +38,10 @@ from app.models import Base, EtudeJson
 from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import EtudeOut
 from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
-from app.services import contexte_etude, etudes_json, resolution_balises
+from app.services import contexte_etude, documents, etudes_json, resolution_balises
 from tests import HOTE_HUBSPOT
 from tests.conftest import CHEMIN_BATCH_CONTACTS
+from tests.reglages_generation import contexte_generation
 from tests.test_resolution_balises import Balise
 
 INTERVENANT = "C-INT"
@@ -164,6 +165,7 @@ def _phases(contexte: ContexteEtude, intervenant: Any) -> list[tuple[int, int]]:
             Balise("j", "intervenant.phases[].jeh_intervenant", FORMAT_BALISE_LISTE),
         ],
         intervenant=intervenant,
+        generation=contexte_generation(),
     )
     if resolution.manquantes:
         return []
@@ -174,10 +176,9 @@ def _phases(contexte: ContexteEtude, intervenant: Any) -> list[tuple[int, int]]:
 def _agreger(contexte: ContexteEtude, *, contact_id: str = INTERVENANT):
     import asyncio
 
-    modele = None if contexte.json_etude is None else contexte.json_etude.payload
     return asyncio.run(
         contexte_etude.agreger_intervenant(
-            modele, hubspot_contact_id=contact_id, hubspot=HubSpotClient()
+            contexte.json_etude.payload, hubspot_contact_id=contact_id, hubspot=HubSpotClient()
         )
     ).contexte
 
@@ -223,7 +224,6 @@ def test_gen16_une_phase_optionnelle_n_entre_ni_dans_les_phases_ni_dans_les_jeh(
         )
     ).contexte
 
-    assert contexte.json_etude is not None
     modifie = contexte.model_copy(
         update={"json_etude": contexte.json_etude.model_copy(update={"payload": payload})}
     )
@@ -321,16 +321,13 @@ def test_met16_un_contact_qui_n_est_pas_intervenant_de_l_etude_est_refuse(
     assert not route.called
 
 
-def test_gen07_une_etude_sans_fiche_de_suivi_est_refusee(contexte, contact_hubspot):
-    route = contact_hubspot()
-    sans_json = contexte.model_copy(update={"json_etude": None})
-
+def test_met16_une_etude_sans_json_n_a_aucun_intervenant() -> None:
+    """L'import relit le JSON en base (`verifier_intervenant`) : sans JSON, même refus."""
     with pytest.raises(AppError) as leve:
-        _agreger(sans_json)
+        documents.intervenant_de_l_etude(None, "C-1", etude_numero="0421")
 
     assert leve.value.code == CODE_VALIDATION_ERROR
     assert leve.value.details["errors"][0]["type"] == "intervenant_hors_etude"
-    assert not route.called
 
 
 def test_nfr06_hubspot_indisponible_ne_produit_pas_un_contexte_a_trous(contexte, contact_hubspot):
@@ -437,10 +434,6 @@ def test_met18_les_proprietes_du_portail_ne_sont_ni_persistees_ni_journalisees(
 
 
 def test_met18_le_contexte_intervenant_n_est_expose_par_aucune_route(client, entetes_manage):
-    """Aucun schéma de sortie de l'API ne porte ces champs : le contexte ne fuit pas par HTTP.
-
-    Le contexte d'étude (GEN-01), lui, reste exposé — il ne contient aucune de ces données.
-    """
+    """Aucun schéma de sortie de l'API ne porte ces champs : le contexte ne fuit pas par HTTP."""
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
-    assert "ContexteEtude" in schemas
     assert "ContexteIntervenant" not in schemas

@@ -1,11 +1,14 @@
 /**
  * Règles partagées de l'écran des paramètres applicatifs (ADM-04).
  *
- * Ces fonctions reproduisent ce que fait le serveur, pour que l'écran refuse ou
- * compare EXACTEMENT comme lui — un écart ici se traduirait par un refus en
- * `400` inattendu, ou par un bouton « Enregistrer » qui reste actif sur une
- * valeur déjà enregistrée.
+ * Ce qu'admet un réglage du registre — bornes d'un nombre, message de refus, défaut — est servi
+ * par le serveur (`GET /parametres/reglages`, `nombreAdmis`). Ce module ne garde que l'analyse de
+ * la saisie (nombre à la française, forme d'un identifiant ou d'une adresse) et la comparaison
+ * avec ce qui est enregistré : un écart ici se traduirait par un refus inattendu, ou par un
+ * bouton « Enregistrer » qui reste actif sur une valeur déjà enregistrée.
  */
+
+import type { ReglageParametre } from "../types/api";
 
 /** Copie de `_MOTIF_CLE` et `_LONGUEUR_MAX_CLE` (`backend/app/services/parametres.py`) :
  *  `snake_case`, segments éventuellement séparés par des points (`pourcentage.frais_gestion_defaut`). */
@@ -42,10 +45,9 @@ function trierCles(valeur: unknown): unknown {
 
 /* -- Réglages à libellé et validation propres (ADM-04) ---------------------- */
 
-/** Clés lues par le backend (`backend/app/services/parametres.py`) et présentées
- *  avec leur propre champ, hors du tableau générique : leur valeur a un sens
- *  métier qu'un JSON brut n'exprime pas — et celle d'un secret ne se réécrit
- *  même pas telle qu'elle s'affiche. */
+/** Clés du registre que la page présente chacune dans son champ, hors du tableau générique :
+ *  leur valeur a un sens métier qu'un JSON brut n'exprime pas — et celle d'un secret ne se
+ *  réécrit même pas telle qu'elle s'affiche. Le registre lui-même est servi par le serveur. */
 export const CLE_POURCENTAGE_FRAIS_GESTION = "pourcentage.frais_gestion_defaut";
 export const CLE_POURCENTAGE_ECO_PARTICIPATION = "pourcentage.eco_participation_defaut";
 export const CLE_IA_CLE_API = "ia.cle_api";
@@ -62,35 +64,18 @@ export const CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS = "signature.rappel_expiratio
 export const CLE_SLACK_CANAL_ALERTES = "slack.canal_alertes";
 export const CLE_SEUIL_FRAICHEUR_HEURES = "seuil.fraicheur_heures";
 
-export const CLES_REGLAGES: readonly string[] = [
-  CLE_SEUIL_FRAICHEUR_HEURES,
-  CLE_SIGNATURE_ADRESSE_PRESIDENT,
-  CLE_POURCENTAGE_FRAIS_GESTION,
-  CLE_POURCENTAGE_ECO_PARTICIPATION,
-  CLE_PRIX_JEH_DEFAUT,
-  CLE_IA_CLE_API,
-  CLE_IA_MODELE,
-  CLE_IA_EFFORT,
-  CLE_POURCENTAGE_ACOMPTE,
-  CLE_DUREE_RECETTE_INTERMEDIAIRE,
-  CLE_DUREE_RECETTE_FINALE,
-  CLE_DELAI_VALIDITE_PROPOSITION,
-  CLE_SIGNATURE_VALIDITE_JOURS,
-  CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
-  CLE_SLACK_CANAL_ALERTES,
-];
-
-/** Copie de `DUREE_RECETTE_SEMAINES_MAX` : une recette dure de 1 à 52 semaines entières. */
-export const DUREE_RECETTE_MAX_SEMAINES = 52;
-
-/** Copie de `DELAI_VALIDITE_PROPOSITION_JOURS_MAX` : une proposition vaut de 1 à 365 jours. */
-export const DELAI_VALIDITE_MAX_JOURS = 365;
-
-/** Copie de `SIGNATURE_VALIDITE_JOURS_MAX` : une demande de signature reste signable de 1 à 365 jours. */
-export const SIGNATURE_VALIDITE_MAX_JOURS = 365;
-
-/** Copie de `SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX` : le rappel part de 1 à 30 jours avant l'échéance. */
-export const SIGNATURE_RAPPEL_MAX_JOURS = 30;
+/** Le nombre est admis par le registre du serveur : dans ses bornes, et entier s'il le faut. */
+export function nombreAdmis(regle: ReglageParametre, nombre: number): boolean {
+  const { minimum, minimum_exclu, maximum, maximum_exclu } = regle.bornes;
+  return (
+    Number.isFinite(nombre) &&
+    (!regle.entier || Number.isInteger(nombre)) &&
+    (minimum == null || nombre >= minimum) &&
+    (minimum_exclu == null || nombre > minimum_exclu) &&
+    (maximum == null || nombre <= maximum) &&
+    (maximum_exclu == null || nombre < maximum_exclu)
+  );
+}
 
 /** Nombre lu dans une saisie libre, ou `null` si ce n'est pas un nombre.
  *  Tolère la virgule décimale et les espaces ; avec `pourcentage`, un « % » final. */
@@ -101,36 +86,6 @@ export function analyserNombre(texte: string, pourcentage = false): number | nul
   if (saisie === "") return null;
   const nombre = Number(saisie);
   return Number.isFinite(nombre) ? nombre : null;
-}
-
-/** Copie de `duree_recette_valide` : un entier de 1 à 52. */
-export function dureeRecetteValide(semaines: number): boolean {
-  return entierEntre(semaines, DUREE_RECETTE_MAX_SEMAINES);
-}
-
-/** Copie de `_entier_entre` : un entier de 1 à `maximum`. */
-export function entierEntre(nombre: number, maximum: number): boolean {
-  return Number.isInteger(nombre) && nombre >= 1 && nombre <= maximum;
-}
-
-/** Copie de `delai_validite_valide` : un entier de 1 à 365. */
-export function delaiValiditeValide(jours: number): boolean {
-  return entierEntre(jours, DELAI_VALIDITE_MAX_JOURS);
-}
-
-/** Copie de `validite_signature_valide` : un entier de 1 à 365. */
-export function signatureValiditeValide(jours: number): boolean {
-  return entierEntre(jours, SIGNATURE_VALIDITE_MAX_JOURS);
-}
-
-/** Copie de `rappel_expiration_valide` : un entier de 1 à 30. */
-export function signatureRappelValide(jours: number): boolean {
-  return entierEntre(jours, SIGNATURE_RAPPEL_MAX_JOURS);
-}
-
-/** Copie de `seuil_heures_valide` : un nombre d'heures strictement positif. */
-export function seuilFraicheurValide(heures: number): boolean {
-  return Number.isFinite(heures) && heures > 0;
 }
 
 /** Copie de `_MOTIF_CANAL_SLACK` : identifiant de canal (`C0123ABCD`) ; vide, les alertes sont coupées. */
@@ -216,38 +171,16 @@ export function modeleIaValide(texte: string): boolean {
   return MOTIF_MODELE_IA.test(texte);
 }
 
-/** Copie de `EFFORTS_IA`, du plus rapide au plus approfondi, avec leur libellé. */
-export const EFFORTS_IA: readonly { valeur: string; libelle: string }[] = [
-  { valeur: "low", libelle: "Faible — le plus rapide" },
-  { valeur: "medium", libelle: "Moyen" },
-  { valeur: "high", libelle: "Élevé — le plus lent" },
+/** Copie de `EFFORTS_IA`, du plus rapide au plus approfondi : le libellé de la liste, et le
+ *  nom court que cite l'infobulle du ↶ (« Faible »). */
+export const EFFORTS_IA: readonly { valeur: string; libelle: string; court: string }[] = [
+  { valeur: "low", libelle: "Faible — le plus rapide", court: "Faible" },
+  { valeur: "medium", libelle: "Moyen", court: "Moyen" },
+  { valeur: "high", libelle: "Élevé — le plus lent", court: "Élevé" },
 ];
 
-/** Copie de `EFFORT_IA_DEFAUT`. */
-export const EFFORT_IA_DEFAUT = "low";
-
-/**
- * Frais par défaut : saisis et stockés en POURCENTAGE du montant total
- * de l'étude, frais compris (ADM-04, §5.4.4) — 15 pour 15 %.
- *
- * La transaction HubSpot porte, elle, des montants en euros, qu'ETIC Docs y
- * écrit depuis ce réglage à l'import du phasage, pour un frais sans règle fixée
- * dans la carte que la transaction ne porte pas (§15.39). Le serveur exige un nombre fini, de 0 inclus à
- * 100 exclu (`pourcentage_valide`) — ce que ce module reproduit à l'identique.
- */
+/** Pourcentages et prix vont au centième. */
 const DECIMALES_POURCENTAGE = 2;
-
-/** Copie de `pourcentage_valide` : de 0 inclus à 100 exclu. Des frais négatifs
- *  allégeraient le devis, et 100 % ne laisserait rien aux phases. */
-export function pourcentageValide(pourcentage: number): boolean {
-  return Number.isFinite(pourcentage) && pourcentage >= 0 && pourcentage < 100;
-}
-
-/** Acompte par défaut : de 1 à 99 inclus — ce que le serveur accepte pour
- *  `pourcentage.acompte_defaut`, au centième (la saisie est arrondie avant l'envoi). */
-export function pourcentageAcompteValide(pourcentage: number): boolean {
-  return Number.isFinite(pourcentage) && pourcentage >= 1 && pourcentage <= 99;
-}
 
 /** Pourcentage ou prix à envoyer au serveur : arrondi au centième, pour qu'une
  *  décimale flottante parasite ne rallume pas « Enregistrer » sur une valeur
@@ -268,11 +201,10 @@ export function nombreAuCentieme(valeur: unknown): string {
 }
 
 /**
- * Prix du JEH par défaut (ADM-04, PHA-04), en euros : celui d'une phase dont
- * le phasage technique ne donne pas le prix. Copie de `prix_jeh_valide` :
- * strictement positif, au centime, au plus `PRIX_JEH_MAXIMUM`
- * (`backend/app/core/constants.py`) — la saisie est arrondie au centime avant
- * l'envoi.
+ * Prix du JEH d'une phase du JSON d'étude, saisi dans l'éditeur de corrections : copie de
+ * `prix_jeh_admis` (`schemas/etude_json`) — strictement positif, au centime, au plus
+ * `PRIX_JEH_MAXIMUM` (`backend/app/core/constants.py`). La saisie est arrondie au centime avant
+ * l'envoi. (Le réglage du prix par défaut, lui, suit le registre : `nombreAdmis`.)
  */
 export const PRIX_JEH_MAXIMUM = 5000;
 

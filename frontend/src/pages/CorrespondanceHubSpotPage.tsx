@@ -11,6 +11,7 @@ import {
   FormField,
   Input,
   QueryBoundary,
+  ResetButton,
   SaveBar,
   SectionCard,
   SkeletonCard,
@@ -25,6 +26,7 @@ import {
   useVerifierCorrespondance,
 } from "../hooks/useCorrespondanceHubspot";
 import { erreursChamps } from "../lib/erreurs";
+import { retourGeneralMasque } from "../lib/retourDefauts";
 import type {
   CategorieCorrespondance,
   CorrespondanceHubSpot,
@@ -160,6 +162,25 @@ function Formulaire({
     });
   }
 
+  /** « Annuler » : la saisie revient à ce qui est enregistré, et l'erreur d'un enregistrement
+   *  raté disparaît avec elle. */
+  function annuler() {
+    setSaisies({});
+    enregistrement.reset();
+  }
+
+  const retourGeneralCache = retourGeneralMasque(
+    entrees,
+    (entree) => saisie(entree) === entree.defaut,
+    (entree) => entree.valeur === entree.defaut,
+  );
+
+  /** Rétablir ne fait que remplir le formulaire : rien ne part sans « Enregistrer ». */
+  function toutRetablir() {
+    setEnregistre(false);
+    setSaisies(Object.fromEntries(entrees.map((entree) => [entree.cle, entree.defaut])));
+  }
+
   function erreurDe(entree: EntreeCorrespondance): string | undefined {
     // Une saisie modifiée depuis l'envoi n'est plus celle que le serveur a refusée.
     const refusee = enregistrement.variables?.[entree.cle] === saisie(entree);
@@ -190,18 +211,22 @@ function Formulaire({
     };
     const libelle = entree.libelle;
     const erreur = erreurDe(entree);
-    const description =
-      saisie(entree) !== entree.defaut ? (
-        <>
-          Par défaut : <code className="font-mono">{entree.defaut}</code>
-        </>
-      ) : undefined;
+    // Toujours rendu : l'ajouter pendant la frappe ferait perdre le focus au champ. Le nom
+    // par défaut se dit comme la liste le montre.
+    const option = choix?.find((candidate) => candidate.valeur === entree.defaut);
+    const action = (
+      <ResetButton
+        valeur={option ? libelleOption(option) : entree.defaut}
+        masque={saisie(entree) === entree.defaut}
+        disabled={enAttente}
+        onRetablir={() => changer(entree.defaut)}
+      />
+    );
     if (!choix) {
       return (
-        <FormField key={entree.cle} libelle={libelle} erreur={erreur} description={description}>
+        <FormField key={entree.cle} libelle={libelle} erreur={erreur} action={action}>
           <Input
             value={valeur}
-            placeholder={entree.defaut}
             disabled={enAttente}
             spellCheck={false}
             autoComplete="off"
@@ -222,10 +247,10 @@ function Formulaire({
         key={entree.cle}
         libelle={libelle}
         erreur={erreur}
-        description={description}
         options={options}
         valeur={valeur}
         onChange={changer}
+        action={action}
       />
     );
   }
@@ -320,12 +345,14 @@ function Formulaire({
         <Avertissements avertissements={enregistrement.data?.avertissements ?? []} />
         <SaveBar
           collante
-          masqueeAuRepos
+          // Au repos, la barre ne reste que pour offrir le ↶ général.
+          masqueeAuRepos={retourGeneralCache}
           modifie={nombreModifiees > 0}
           enCours={enregistrement.isPending}
           desactive={nombreModifiees === 0 || erreursLocales.size > 0}
           enregistre={enregistre && nombreModifiees === 0}
-          onAnnuler={Object.keys(saisies).length > 0 ? () => setSaisies({}) : undefined}
+          onAnnuler={Object.keys(saisies).length > 0 ? annuler : undefined}
+          retablirDefauts={{ onRetablir: toutRetablir, masque: retourGeneralCache }}
         />
       </form>
 

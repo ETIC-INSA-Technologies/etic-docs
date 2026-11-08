@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ErreurApi } from "@etic-insa/auth";
-import { enregistrerPromptIa, listerPromptsIa, reinitialiserPromptIa } from "../api/promptsIa";
+import { enregistrerPromptIa, listerPromptsIa } from "../api/promptsIa";
 import type { PromptIA } from "../types/api";
 
 const clePrompts = ["prompts-ia"] as const;
@@ -25,14 +25,6 @@ export function useEnregistrerPromptIa() {
   const remplacer = useRemplacerEnCache();
   return useMutation<PromptIA, ErreurApi, { cle: string; texte: string }>({
     mutationFn: ({ cle, texte }) => enregistrerPromptIa(cle, texte),
-    onSuccess: remplacer,
-  });
-}
-
-export function useReinitialiserPromptIa() {
-  const remplacer = useRemplacerEnCache();
-  return useMutation<PromptIA, ErreurApi, string>({
-    mutationFn: (cle) => reinitialiserPromptIa(cle),
     onSuccess: remplacer,
   });
 }

@@ -288,6 +288,8 @@ export type ParamsTypesDocument = Query<"lister_types_api_v1_types_document_get"
 export type Parametre = S["ParametreOut"];
 export type ParametreEcriture = S["ParametreMajIn"];
 export type ParametreCreation = S["ParametreCreationIn"];
+/** Une clé du registre des réglages : son défaut, ses bornes, son refus (ADM-04). */
+export type ReglageParametre = S["ReglageOut"];
 /** Un modèle d'IA accessible à la clé enregistrée, lu chez le fournisseur (ADM-04). */
 export type ModeleIA = S["ModeleIAOut"];
 /** Noms propres au portail HubSpot (§15.12) : la correspondance entière, et ce que

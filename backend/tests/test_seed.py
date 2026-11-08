@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core import natures
 from app.core.db import engine
 from app.models import EvenementAudit, Parametre, TypeDocument
-from app.services import etudes_json, parametres
+from app.services import parametres
 from seeds.seed import executer_seed
 
 
@@ -91,7 +91,6 @@ def test_met04_le_seed_des_types_est_idempotent_et_ne_reecrit_pas_l_admin(db: Se
     second = _seeder()
 
     assert second == {
-        "parametres_crees": [],
         "types_crees": [],
         "types_adoptes": [],
         "liens_crees": [],
@@ -158,83 +157,16 @@ def test_met04_le_seed_journalise_chaque_type_cree_par_l_acteur_systeme(db: Sess
     assert db.query(EvenementAudit).count() == len(entrees)
 
 
-def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Session) -> None:
-    """ADM-04 / MET-08, INT-09, §5.4.4 : seuil de fraîcheur, modèle d'IA et pourcentages de
-    frais par défaut doivent exister.
-
-    Sans eux, la page Paramètres afficherait « Aucun paramètre enregistré » sur une base neuve et
-    le critère d'ADM-04 — « modifier au moins un paramètre persisté » — ne serait démontrable que
-    par un appel hors interface. Les valeurs posées sont celles du repli du code : le seed rend
-    le réglage visible sans en changer l'effet.
-    """
-    resultat = _seeder()
-
-    db.expire_all()
-    seuil = db.get(Parametre, parametres.CLE_SEUIL_FRAICHEUR_HEURES)
-    assert seuil is not None
-    assert seuil.valeur * 3600 == etudes_json.SEUIL_FRAICHEUR_SECONDES
-    modele = db.get(Parametre, parametres.CLE_IA_MODELE)
-    assert modele is not None
-    assert modele.valeur == parametres.MODELE_IA_DEFAUT
-    assert db.get(Parametre, parametres.CLE_IA_EFFORT).valeur == parametres.EFFORT_IA_DEFAUT
-    assert parametres.pourcentage_frais_gestion_defaut(db) == (
-        parametres.POURCENTAGE_FRAIS_GESTION_DEFAUT
-    )
-    assert db.get(Parametre, parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT).valeur == 15
-    assert db.get(Parametre, parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT).valeur == 3
-    # Génération composée (GEN-13, GEN-18) : 30 % d'acompte, 2 semaines de recette.
-    assert parametres.pourcentage_acompte_defaut(db) == parametres.POURCENTAGE_ACOMPTE_DEFAUT
-    assert db.get(Parametre, parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT).valeur == 30
-    # Phasage (PHA-04) : 450 € le JEH d'une phase dont le phasage ne donne pas le prix.
-    assert parametres.prix_jeh_defaut(db) == parametres.PRIX_JEH_DEFAUT
-    assert db.get(Parametre, parametres.CLE_PRIX_JEH_DEFAUT).valeur == 450
-    assert parametres.duree_recette_intermediaire_semaines(db) == (
-        parametres.DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT
-    )
-    assert db.get(Parametre, parametres.CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES).valeur == 1
-    assert parametres.duree_recette_finale_semaines(db) == (
-        parametres.DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
-    )
-    assert db.get(Parametre, parametres.CLE_DUREE_RECETTE_FINALE_SEMAINES).valeur == 2
-    # Proposition commerciale : valable 30 jours après sa génération.
-    assert parametres.delai_validite_proposition_jours(db) == (
-        parametres.DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT
-    )
-    assert db.get(Parametre, parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS).valeur == 30
-    assert resultat["parametres_crees"] == [
-        parametres.CLE_SEUIL_FRAICHEUR_HEURES,
-        parametres.CLE_IA_MODELE,
-        parametres.CLE_IA_EFFORT,
-        parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
-        parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
-        parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT,
-        parametres.CLE_PRIX_JEH_DEFAUT,
-        parametres.CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES,
-        parametres.CLE_DUREE_RECETTE_FINALE_SEMAINES,
-        parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS,
-    ]
-
-
-def test_adm04_le_seed_ne_seme_pas_de_secret(db: Session) -> None:
-    """Un secret ne se sème pas : la clé API se règle dans la page Paramètres, et tant qu'elle
-    ne l'est pas, l'analyse qui en dépend est refusée explicitement."""
-    _seeder()
-
-    db.expire_all()
-    assert db.get(Parametre, parametres.CLE_IA_CLE_API) is None
-
-
-def test_le_seed_est_idempotent_et_n_ecrase_jamais_une_valeur_administree(db: Session) -> None:
-    """*Create-only* : un redéploiement ne défait pas ce qu'un administrateur a réglé."""
-    _seeder()
-
-    db.expire_all()
-    parametre = db.get(Parametre, parametres.CLE_SEUIL_FRAICHEUR_HEURES)
-    parametre.valeur = 48
+def test_adm04_le_seed_ne_pose_aucun_parametre(db: Session) -> None:
+    """Un réglage vaut son défaut tant qu'il n'est pas enregistré : le poser au défaut le
+    figerait, et un défaut changé dans le code ne s'appliquerait plus. Un secret, lui, ne
+    s'invente pas. Un réglage d'administrateur n'est pas touché par un redéploiement."""
+    db.add(Parametre(cle=parametres.CLE_SEUIL_FRAICHEUR_HEURES, valeur=48))
     db.commit()
 
-    second = _seeder()
+    _seeder()
 
-    assert second["parametres_crees"] == []
     db.expire_all()
-    assert db.get(Parametre, parametres.CLE_SEUIL_FRAICHEUR_HEURES).valeur == 48
+    assert [(p.cle, p.valeur) for p in db.query(Parametre).all()] == [
+        (parametres.CLE_SEUIL_FRAICHEUR_HEURES, 48)
+    ]

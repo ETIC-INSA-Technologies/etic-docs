@@ -22,6 +22,7 @@ from app.services.resolution_balises import ContexteLivrable
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, rattacher_balise
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESUME
+from tests.reglages_generation import contexte_generation
 
 DOCUMENTS = "/api/v1/documents"
 GENERATION = "/api/v1/generation"
@@ -751,7 +752,11 @@ def test_met20_les_balises_de_livrable_lisent_le_livrable_designe() -> None:
     livrable = ContexteLivrable(
         numero=3, livrable=Livrable(nom="Rapport", format="PDF", phase=2, id="0000abcd")
     )
-    vue = resolution_balises._Vue(contexte=None, livrable=livrable)  # type: ignore[arg-type]
+    vue = resolution_balises._Vue(
+        contexte=None,  # type: ignore[arg-type]
+        generation=contexte_generation(),
+        livrable=livrable,
+    )
 
     lus = {
         chemin: resolution_balises.CHAMPS[chemin].extraire(vue)
@@ -785,6 +790,7 @@ def test_met20_balise_de_livrable_et_balise_d_element_sont_une_meme_grammaire() 
     vue = resolution_balises.resoudre(
         contexte(payload=_payload(livrables=[{"nom": "Maquettes"}, {"nom": "Site", "phase": 1}])),
         [],
+        generation=contexte_generation(),
     ).vue
     assert vue is not None
     assert resolution_balises.texte_element("livrables", 1, "numero", vue) == "2"

@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 class PromptIAOut(BaseModel):
     """Un texte donné à l'IA : ce qu'il est, son texte par défaut, celui en vigueur.
 
-    `modifie` : un réglage remplace le défaut. `groupe` nomme l'analyse qui l'emploie.
+    `modifie` : le texte en vigueur s'écarte du défaut (aux espaces de bord près). `groupe` nomme
+    l'analyse qui l'emploie.
     """
 
     model_config = ConfigDict(from_attributes=True)

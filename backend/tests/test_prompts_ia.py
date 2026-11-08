@@ -1,7 +1,8 @@
 """Prompts IA — textes donnés au fournisseur d'IA, réglables par un administrateur (ADM-04).
 
-La page (`/api/v1/prompts-ia`) : lecture des défauts, remplacement, réinitialisation, refus,
-journal d'audit, et routes génériques fermées aux clés `ia.prompt.*`. Que l'analyse emploie
+La page (`/api/v1/prompts-ia`) : lecture des défauts, remplacement, retour au défaut (le texte
+par défaut supprime le réglage), refus, journal d'audit, et routes génériques fermées aux clés
+`ia.prompt.*`. Que l'analyse emploie
 les textes réglés est vérifié dans `test_analyse_phasage.py` et `test_ia_claude.py`.
 """
 
@@ -49,7 +50,6 @@ def test_les_prompts_sont_reserves_a_manage(client, entetes_read) -> None:
     assert client.get(CHEMIN, headers=entetes_read).status_code == 403
     reponse = client.put(f"{CHEMIN}/{CLE}", json={"texte": "x"}, headers=entetes_read)
     assert reponse.status_code == 403
-    assert client.delete(f"{CHEMIN}/{CLE}", headers=entetes_read).status_code == 403
 
 
 def test_un_texte_modifie_est_enregistre_et_journalise(client, entetes_manage, db: Session) -> None:
@@ -65,12 +65,17 @@ def test_un_texte_modifie_est_enregistre_et_journalise(client, entetes_manage, d
     assert _par_cle(client.get(CHEMIN, headers=entetes_manage))[CLE]["valeur"] == "Nouveau."
 
 
-def test_la_reinitialisation_supprime_le_reglage_et_se_journalise(
+def _retablir(client, entetes) -> object:
+    """Le retour au défaut tel que l'admin le fait : le texte par défaut, enregistré."""
+    return client.put(f"{CHEMIN}/{CLE}", json={"texte": prompt.PROMPT_SYSTEME}, headers=entetes)
+
+
+def test_le_retour_au_defaut_supprime_le_reglage_et_se_journalise(
     client, entetes_manage, db: Session
 ) -> None:
     client.put(f"{CHEMIN}/{CLE}", json={"texte": "Nouveau."}, headers=entetes_manage)
 
-    reponse = client.delete(f"{CHEMIN}/{CLE}", headers=entetes_manage)
+    reponse = _retablir(client, entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["valeur"] == prompt.PROMPT_SYSTEME
@@ -82,10 +87,10 @@ def test_la_reinitialisation_supprime_le_reglage_et_se_journalise(
     assert evenement.details["valeur_apres"] is None
 
 
-def test_reinitialiser_un_texte_non_modifie_ne_journalise_rien(
+def test_retablir_un_texte_non_modifie_ne_journalise_rien(
     client, entetes_manage, db: Session
 ) -> None:
-    reponse = client.delete(f"{CHEMIN}/{CLE}", headers=entetes_manage)
+    reponse = _retablir(client, entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     assert evenements_audit(db, action=ACTION_PARAMETRE_MODIFICATION) == []
@@ -121,15 +126,19 @@ def test_un_texte_egal_au_defaut_aux_espaces_pres_supprime_le_reglage(
     assert db.get(Parametre, CLE) is None
 
 
-def test_un_reglage_egal_au_defaut_reste_modifie_et_se_retablit(
+def test_un_reglage_n_est_modifie_que_s_il_s_ecarte_du_defaut(
     client, entetes_manage, db: Session
 ) -> None:
-    """Un réglage écrit avant que le défaut du code ne le rejoigne fige toujours le texte."""
-    db.add(Parametre(cle=CLE, valeur=prompt.PROMPT_SYSTEME))
+    """Un réglage que le défaut du code a rejoint ne change rien : il n'est pas dit modifié. Si
+    le défaut évolue encore, il s'en écarte, se montre modifié, et le retour au défaut le retire."""
+    db.add(Parametre(cle=CLE, valeur=f"  {prompt.PROMPT_SYSTEME}\n"))
     db.commit()
+    assert _par_cle(client.get(CHEMIN, headers=entetes_manage))[CLE]["modifie"] is False
 
+    db.get(Parametre, CLE).valeur = "Ancien défaut."
+    db.commit()
     assert _par_cle(client.get(CHEMIN, headers=entetes_manage))[CLE]["modifie"] is True
-    reponse = client.delete(f"{CHEMIN}/{CLE}", headers=entetes_manage)
+    reponse = _retablir(client, entetes_manage)
     assert reponse.json()["modifie"] is False
     db.expire_all()
     assert db.get(Parametre, CLE) is None
@@ -149,7 +158,6 @@ def test_une_cle_inconnue_est_introuvable(client, entetes_manage) -> None:
         client.put(f"{CHEMIN}/{cle}", json={"texte": "x"}, headers=entetes_manage).status_code
         == 404
     )
-    assert client.delete(f"{CHEMIN}/{cle}", headers=entetes_manage).status_code == 404
 
 
 def test_les_routes_generiques_ne_touchent_pas_les_prompts(

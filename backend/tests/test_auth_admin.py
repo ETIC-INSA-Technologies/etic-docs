@@ -40,7 +40,6 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("GET", "/api/v1/etudes", {}),
     ("GET", "/api/v1/etudes/{etude}", {}),
     ("GET", "/api/v1/etudes/{etude}/json", {}),
-    ("GET", "/api/v1/etudes/{etude}/contexte", {}),
     ("GET", "/api/v1/incoherences", {}),
     ("GET", "/api/v1/documents", {}),
     ("GET", "/api/v1/types-document", {}),

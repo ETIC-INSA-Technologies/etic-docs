@@ -172,6 +172,27 @@ def test_un_nom_modifie_est_verifie_journalise_et_mis_en_vigueur(
     assert _valeurs(client.get(CHEMIN, headers=entetes_manage))[CLE_FRAIS] == "management_fees"
 
 
+def test_un_nom_remis_a_son_defaut_perd_son_reglage(
+    client, entetes_manage, respx_router: respx.MockRouter, db: Session
+) -> None:
+    """Le ↶ de la page remet le nom par défaut : la clé est supprimée (journalisé), pas figée
+    au défaut — un défaut changé dans le code s'appliquera de nouveau."""
+    _proprietes(respx_router, "deals", "management_fees", "frais_de_gestion")
+    client.put(CHEMIN, json={"valeurs": {CLE_FRAIS: "management_fees"}}, headers=entetes_manage)
+
+    reponse = client.put(
+        CHEMIN, json={"valeurs": {CLE_FRAIS: "frais_de_gestion"}}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert _valeurs(reponse)[CLE_FRAIS] == "frais_de_gestion"
+    db.expire_all()
+    assert db.get(Parametre, CLE_FRAIS) is None
+    *_, evenement = evenements_audit(db, action=ACTION_PARAMETRE_MODIFICATION)
+    assert evenement.details["valeur_apres"] is None
+    assert correspondance_active().proprietes_transaction == {}
+
+
 def test_une_propriete_inconnue_du_portail_est_refusee_sur_son_champ(
     client, entetes_manage, respx_router: respx.MockRouter, db: Session
 ) -> None:

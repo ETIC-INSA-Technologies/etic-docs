@@ -13,7 +13,9 @@ d'audit (NFR-02).
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from alembic.migration import MigrationContext
@@ -58,7 +60,7 @@ def test_adm04_put_idempotent(client, entetes_manage) -> None:
     """ADM-04 : `PUT` pose l'état voulu — rejouer la même valeur ne casse rien."""
     for _ in range(2):
         reponse = client.put(
-            "/api/v1/parametres/seuil.fraicheur_heures", json={"valeur": 24}, headers=entetes_manage
+            "/api/v1/parametres/seuil.fraicheur_heures", json={"valeur": 48}, headers=entetes_manage
         )
         assert reponse.status_code == 200
 
@@ -101,6 +103,143 @@ def test_adm04_consultation_reservee_a_un_manage(client, entetes_manage, entetes
 def test_adm04_parametre_absent_vaut_le_defaut(db: Session) -> None:
     """ADM-04 : un paramètre non défini est un état **normal**, pas une panne."""
     assert parametres.valeur(db, "inexistant.cle", defaut="repli") == "repli"
+
+
+#: L'accesseur typé de chaque clé du registre qui a un défaut.
+_ACCESSEURS: dict[str, Callable[[Session], object]] = {
+    parametres.CLE_SEUIL_FRAICHEUR_HEURES: parametres.seuil_fraicheur_heures,
+    parametres.CLE_PRIX_JEH_DEFAUT: parametres.prix_jeh_defaut,
+    _CLE_FRAIS: parametres.pourcentage_frais_gestion_defaut,
+    _CLE_ECO: parametres.pourcentage_eco_participation_defaut,
+    _CLE_ACOMPTE: parametres.pourcentage_acompte_defaut,
+    _CLE_RECETTE_INTERMEDIAIRE: parametres.duree_recette_intermediaire_semaines,
+    _CLE_RECETTE: parametres.duree_recette_finale_semaines,
+    parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS: parametres.delai_validite_proposition_jours,
+    parametres.CLE_SIGNATURE_VALIDITE_JOURS: parametres.validite_signature_jours,
+    parametres.CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS: parametres.rappel_expiration_jours,
+    parametres.CLE_IA_MODELE: parametres.modele_ia,
+    parametres.CLE_IA_EFFORT: parametres.effort_ia,
+}
+
+
+def test_adm04_la_route_des_reglages_rend_le_registre(client, entetes_manage, entetes_read) -> None:
+    """ADM-04 : la page Paramètres lit dans le registre le défaut qu'elle propose de rétablir, les
+    bornes qu'elle contrôle et le refus qu'elle affiche, sans copie qui divergerait. Les entiers
+    restent entiers : l'écran les affiche tels quels."""
+    reponse = client.get("/api/v1/parametres/reglages", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    servis = {reglage["cle"]: reglage for reglage in reponse.json()}
+    assert list(servis) == list(parametres.REGLAGES)
+    for cle, reglage in parametres.REGLAGES.items():
+        servi = servis[cle]
+        assert servi["defaut"] == reglage.defaut, cle
+        assert type(servi["defaut"]) is type(reglage.defaut), cle
+        assert servi["refus"] == reglage.refus, cle
+        assert {k: v for k, v in servi["bornes"].items() if v is not None} == reglage.bornes, cle
+        assert servi["entier"] is reglage.entier, cle
+    assert servis[_CLE_RECETTE]["entier"] is True
+    assert servis[parametres.CLE_IA_CLE_API]["defaut"] is None
+    assert client.get("/api/v1/parametres/reglages", headers=entetes_read).status_code == 403
+
+
+def test_adm04_les_bornes_servies_disent_ce_qu_admet_le_serveur() -> None:
+    """L'écran contrôle un nombre avec `bornes` et `entier` avant de l'envoyer : ils doivent dire
+    ce qu'admet `admis`, sinon l'écran laisse passer ce que le serveur refuse — ou l'inverse. Aux
+    limites de chaque borne, au pas du réglage (1 pour un entier, le centime sinon)."""
+    for cle, reglage in parametres.REGLAGES.items():
+        if not isinstance(reglage.defaut, (int, float)):
+            continue
+        assert reglage.admis(reglage.defaut), cle
+        assert reglage.bornes, f"{cle} : réglage chiffré sans bornes"
+        pas = 1 if reglage.entier else 0.01
+        bornes = reglage.bornes
+        if "minimum" in bornes:
+            assert reglage.admis(bornes["minimum"]), cle
+            assert not reglage.admis(bornes["minimum"] - pas), cle
+        if "minimum_exclu" in bornes:
+            assert not reglage.admis(bornes["minimum_exclu"]), cle
+            assert reglage.admis(bornes["minimum_exclu"] + pas), cle
+        if "maximum" in bornes:
+            assert reglage.admis(bornes["maximum"]), cle
+            assert not reglage.admis(bornes["maximum"] + pas), cle
+        if "maximum_exclu" in bornes:
+            assert not reglage.admis(bornes["maximum_exclu"]), cle
+            assert reglage.admis(bornes["maximum_exclu"] - pas), cle
+        if reglage.entier:
+            assert not reglage.admis(reglage.defaut + 0.5), cle
+
+
+def test_adm04_le_defaut_supprime_le_reglage_plutot_que_de_le_figer(
+    client, entetes_manage, db: Session
+) -> None:
+    """Rétablir le défaut supprime la clé (journalisé) : un défaut changé dans le code
+    s'appliquera. 450 et 450.0 sont tous deux le défaut ; rien d'enregistré, rien de journalisé."""
+    client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 12}, headers=entetes_manage)
+
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 15}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() is None
+    db.expire_all()
+    assert db.get(Parametre, _CLE_FRAIS) is None
+    *_, evenement = evenements_audit(db, action="parametre.modification")
+    assert evenement.details["valeur_avant"] == 12
+    assert evenement.details["valeur_apres"] is None
+
+    avant = len(evenements_audit(db, action="parametre.modification"))
+    for valeur in (450, 450.0):
+        sans_reglage = client.put(
+            f"/api/v1/parametres/{parametres.CLE_PRIX_JEH_DEFAUT}",
+            json={"valeur": valeur},
+            headers=entetes_manage,
+        )
+        assert sans_reglage.json() is None
+    assert db.get(Parametre, parametres.CLE_PRIX_JEH_DEFAUT) is None
+    assert len(evenements_audit(db, action="parametre.modification")) == avant
+
+
+def test_adm04_le_defaut_ne_se_cree_pas(client, entetes_manage, db: Session) -> None:
+    """La création stricte refuse le défaut d'une clé du registre : il s'applique déjà."""
+    reponse = client.post(
+        "/api/v1/parametres",
+        json={"cle": parametres.CLE_IA_EFFORT, "valeur": "low"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert db.get(Parametre, parametres.CLE_IA_EFFORT) is None
+
+    # Une clé déjà réglée : le conflit l'emporte, le défaut ne la remplace pas.
+    db.add(Parametre(cle=parametres.CLE_IA_EFFORT, valeur="high"))
+    db.commit()
+    existante = client.post(
+        "/api/v1/parametres",
+        json={"cle": parametres.CLE_IA_EFFORT, "valeur": "low"},
+        headers=entetes_manage,
+    )
+    assert existante.status_code == 409, existante.text
+
+
+def test_adm04_chaque_defaut_du_registre_est_admis_et_applique_par_son_accesseur(
+    db: Session,
+) -> None:
+    """Un défaut est une valeur admise, et c'est lui que l'accesseur applique à une clé absente
+    comme à une valeur écrite hors API qui n'est pas admise. Une clé ajoutée au registre avec un
+    défaut doit avoir son accesseur ici."""
+    defauts = parametres.defauts()
+    assert set(_ACCESSEURS) == set(defauts)
+    for cle, defaut in defauts.items():
+        assert parametres.REGLAGES[cle].admis(defaut), cle
+        assert _ACCESSEURS[cle](db) == defaut, cle
+
+    for cle in defauts:
+        db.add(Parametre(cle=cle, valeur={"illisible": True}))
+    db.flush()
+    for cle, defaut in defauts.items():
+        assert _ACCESSEURS[cle](db) == defaut, cle
 
 
 # --- Paramètres aux valeurs admises connues -------------------------------------------------
@@ -148,8 +287,8 @@ _POURCENTAGES_REFUSES = {
 }
 
 
-# Les deux clés partagent un validateur (`services/parametres.py::_VALIDATEURS`) : toutes les
-# valeurs sur l'une, et une sur l'autre pour le câblage.
+# Les deux clés partagent leurs valeurs admises (`services/parametres.py::_pourcentage`) :
+# toutes les valeurs sur l'une, et une sur l'autre pour le câblage.
 @pytest.mark.parametrize(
     ("cle", "valeur"),
     [pytest.param(_CLE_FRAIS, v, id=f"frais-{nom}") for nom, v in _POURCENTAGES_REFUSES.items()]
@@ -186,7 +325,7 @@ def test_adm04_le_refus_d_un_pourcentage_parle_de_pourcentage(client, entetes_ma
     assert "euros" not in message
 
 
-@pytest.mark.parametrize("valeur", [0, 3, 15, 99.5])
+@pytest.mark.parametrize("valeur", [0, 3, 16, 99.5])
 def test_adm04_un_pourcentage_admis_est_accepte(client, entetes_manage, valeur) -> None:
     """Zéro est un réglage licite — pas de frais par défaut."""
     reponse = client.put(
@@ -289,7 +428,7 @@ def test_gen18_un_acompte_par_defaut_ecrit_hors_api_hors_plage_est_ignore(
     db.add(Parametre(cle=_CLE_ACOMPTE, valeur=valeur))
     db.flush()
 
-    assert parametres.pourcentage_acompte_defaut(db) == parametres.POURCENTAGE_ACOMPTE_DEFAUT
+    assert parametres.pourcentage_acompte_defaut(db) == parametres.defauts()[_CLE_ACOMPTE]
 
 
 def test_adm04_les_reglages_de_la_generation_se_lisent_en_une_requete(db: Session) -> None:
@@ -335,9 +474,7 @@ def test_adm04_une_duree_de_recette_ecrite_hors_api_est_ignoree(db: Session) -> 
     db.add(Parametre(cle=_CLE_RECETTE, valeur=0))
     db.flush()
 
-    assert parametres.duree_recette_finale_semaines(db) == (
-        parametres.DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
-    )
+    assert parametres.duree_recette_finale_semaines(db) == (parametres.defauts()[_CLE_RECETTE])
 
 
 M0031 = charger_module(
@@ -345,9 +482,15 @@ M0031 = charger_module(
 )
 
 
-def _migrer(db: Session, sens: str) -> dict[str, object]:
+M0052 = charger_module(
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0052_parametres_au_defaut.py"
+)
+
+
+def _migrer(db: Session, migration: ModuleType, sens: str) -> dict[str, object]:
+    """Joue `sens` (`upgrade`, `downgrade`) de `migration` et rend les paramètres qui restent."""
     with Operations.context(MigrationContext.configure(db.connection())):
-        getattr(M0031, sens)()
+        getattr(migration, sens)()
     db.expire_all()
     return {p.cle: p.valeur for p in db.query(Parametre).all()}
 
@@ -358,13 +501,13 @@ def test_0031_la_duree_unique_devient_la_duree_finale_reglage_compris(db: Sessio
     db.add(Parametre(cle="duree_recette_semaines", valeur=3))
     db.flush()
 
-    apres = _migrer(db, "upgrade")
+    apres = _migrer(db, M0031, "upgrade")
     assert apres.get(_CLE_RECETTE) == 3
     assert "duree_recette_semaines" not in apres
 
     db.add(Parametre(cle=_CLE_RECETTE_INTERMEDIAIRE, valeur=1))
     db.flush()
-    avant = _migrer(db, "downgrade")
+    avant = _migrer(db, M0031, "downgrade")
     assert avant.get("duree_recette_semaines") == 3
     assert _CLE_RECETTE not in avant
     assert _CLE_RECETTE_INTERMEDIAIRE not in avant
@@ -375,10 +518,62 @@ def test_0031_une_duree_finale_deja_posee_l_emporte(db: Session) -> None:
     db.add(Parametre(cle=_CLE_RECETTE, valeur=2))
     db.flush()
 
-    apres = _migrer(db, "upgrade")
+    apres = _migrer(db, M0031, "upgrade")
 
     assert apres.get(_CLE_RECETTE) == 2
     assert "duree_recette_semaines" not in apres
+
+
+def test_0052_les_reglages_au_defaut_sont_supprimes_les_autres_gardes(db: Session) -> None:
+    """Un réglage enregistré à son défaut est supprimé, sans changer la valeur en vigueur ; un
+    réglage écarté, une clé libre et une valeur qui n'est pas le défaut (`True`) restent. Le
+    retour arrière repose chaque défaut manquant, sans toucher une valeur réglée."""
+    db.add_all(
+        [
+            Parametre(cle=_CLE_FRAIS, valeur=15),
+            Parametre(cle=parametres.CLE_SEUIL_FRAICHEUR_HEURES, valeur=24),
+            Parametre(cle=parametres.CLE_IA_EFFORT, valeur="low"),
+            Parametre(cle=_CLE_ECO, valeur=4),
+            Parametre(cle=_CLE_RECETTE_INTERMEDIAIRE, valeur=True),
+            Parametre(cle="essai.libre", valeur=15),
+        ]
+    )
+    db.flush()
+
+    apres = _migrer(db, M0052, "upgrade")
+
+    assert apres == {_CLE_ECO: 4, _CLE_RECETTE_INTERMEDIAIRE: True, "essai.libre": 15}
+
+    avant = _migrer(db, M0052, "downgrade")
+    assert avant[_CLE_ECO] == 4
+    assert avant[_CLE_FRAIS] == 15
+    assert set(M0052.DEFAUTS) <= set(avant)
+
+
+M0053 = charger_module(
+    Path(__file__).resolve().parents[1]
+    / "alembic"
+    / "versions"
+    / "0053_correspondance_au_defaut.py"
+)
+
+
+def test_0053_les_noms_hubspot_au_defaut_sont_supprimes_les_autres_gardes(db: Session) -> None:
+    """Un nom de la correspondance HubSpot enregistré à son défaut est supprimé, un nom propre
+    au portail reste ; le retour arrière ne fait rien (un nom absent vaut son défaut)."""
+    frais = "hubspot.propriete_transaction.frais_de_gestion"
+    eco = "hubspot.propriete_transaction.eco_participation"
+    db.add_all(
+        [
+            Parametre(cle=frais, valeur="frais_de_gestion"),
+            Parametre(cle=eco, valeur="eco"),
+            Parametre(cle="hubspot.association.signataire", valeur="Signataire"),
+        ]
+    )
+    db.flush()
+
+    assert _migrer(db, M0053, "upgrade") == {eco: "eco"}
+    assert _migrer(db, M0053, "downgrade") == {eco: "eco"}
 
 
 # --- Délai de validité d'une proposition commerciale (ADM-04) ------------------------------
@@ -424,8 +619,9 @@ def test_adm04_un_delai_de_validite_ecrit_hors_api_est_ignore(db: Session) -> No
     db.add(Parametre(cle=_CLE_VALIDITE, valeur=0))
     db.flush()
 
-    assert parametres.delai_validite_proposition_jours(db) == (
-        parametres.DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT
+    assert (
+        parametres.delai_validite_proposition_jours(db)
+        == (parametres.defauts()[parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS])
     )
 
 
@@ -560,7 +756,7 @@ def test_adm04_un_prix_du_jeh_ecrit_hors_api_est_ignore(db: Session) -> None:
     db.add(Parametre(cle=_CLE_PRIX_JEH, valeur=0))
     db.flush()
 
-    assert parametres.prix_jeh_defaut(db) == parametres.PRIX_JEH_DEFAUT
+    assert parametres.prix_jeh_defaut(db) == parametres.defauts()[_CLE_PRIX_JEH]
 
 
 # --- Clé API du fournisseur d'IA : écriture seule et chiffrée (ADM-04, NFR-02, INT-09) ------
@@ -797,7 +993,7 @@ def test_adm04_un_modele_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) 
     db.add(Parametre(cle=parametres.CLE_IA_MODELE, valeur="modèle maison"))
     db.flush()
 
-    assert parametres.modele_ia(db) == parametres.MODELE_IA_DEFAUT
+    assert parametres.modele_ia(db) == parametres.defauts()[parametres.CLE_IA_MODELE]
 
 
 def test_adm04_l_effort_ia_a_un_defaut_et_se_regle(client, entetes_manage, db: Session) -> None:
@@ -832,7 +1028,7 @@ def test_adm04_un_effort_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) 
     db.add(Parametre(cle=parametres.CLE_IA_EFFORT, valeur="extreme"))
     db.flush()
 
-    assert parametres.effort_ia(db) == parametres.EFFORT_IA_DEFAUT
+    assert parametres.effort_ia(db) == parametres.defauts()[parametres.CLE_IA_EFFORT]
 
 
 _CLE_ADRESSE_PRESIDENT = parametres.CLE_SIGNATURE_ADRESSE_PRESIDENT
@@ -1010,7 +1206,7 @@ def test_updated_at_relu_par_l_ecriture_elle_meme(client, entetes_manage) -> Non
     """Une seule horloge, celle de la base, et aucun `SELECT` après l'écriture : `updated_at`
     revient par `RETURNING` (`eager_defaults`), à la création comme à la mise à jour."""
     chemin = "/api/v1/parametres/seuil.fraicheur_heures"
-    for valeur in (24, 48):
+    for valeur in (12, 48):
         with requetes_sql() as requetes:
             reponse = client.put(chemin, json={"valeur": valeur}, headers=entetes_manage)
 
@@ -1053,12 +1249,23 @@ def test_un_prefixe_reserve_ferme_les_routes_generiques_a_ses_cles(
 
 
 def test_seul_le_proprietaire_ecrit_une_cle_reservee(db: Session, principal_manage) -> None:
+    cle = "hubspot.association.client"
     parametre = parametres.definir_reservee(
-        db, cle="hubspot.association.client", valeur="Client.e", principal=principal_manage
+        db, cle=cle, valeur="Client", defaut="Client.e", principal=principal_manage
     )
-    assert parametre.valeur == "Client.e"
+    assert parametre is not None
+    assert parametre.valeur == "Client"
+
+    # Le défaut supprime la clé plutôt que de l'enregistrer.
+    assert (
+        parametres.definir_reservee(
+            db, cle=cle, valeur="Client.e", defaut="Client.e", principal=principal_manage
+        )
+        is None
+    )
+    assert db.get(Parametre, cle) is None
 
     with pytest.raises(ValueError, match="aucun préfixe réservé"):
         parametres.definir_reservee(
-            db, cle="seuil.fraicheur_heures", valeur=12, principal=principal_manage
+            db, cle="seuil.fraicheur_heures", valeur=12, defaut=24.0, principal=principal_manage
         )

@@ -12,8 +12,3 @@ export function enregistrerPromptIa(cle: string, texte: string) {
   const corps: PromptIAEcriture = { texte };
   return api.put<PromptIA>(`/api/v1/prompts-ia/${encodeURIComponent(cle)}`, corps);
 }
-
-/** `manage` requis. Rétablit le texte par défaut. */
-export function reinitialiserPromptIa(cle: string) {
-  return api.delete<PromptIA>(`/api/v1/prompts-ia/${encodeURIComponent(cle)}`);
-}

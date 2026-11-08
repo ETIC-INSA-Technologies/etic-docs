@@ -28,7 +28,9 @@ from sqlalchemy.orm import Session
 
 import app as paquet_application
 from app.core.db import engine
-from app.models import Balise, Base, Document, DossierSignature, EvenementAudit
+from app.models import Balise, Base, Document, DossierSignature, Etude, EtudeJson, EvenementAudit
+from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
+from app.services import etudes_json
 
 #: Racine du code applicatif — cible des vérifications « par recherche dans le code ».
 RACINE_APP: Path = Path(paquet_application.__file__).resolve().parent
@@ -312,6 +314,24 @@ def lectures_etudes_json(requetes: list[str]) -> list[str]:
         for requete in requetes
         if requete.lstrip().upper().startswith("SELECT") and "FROM etudes_json" in requete
     ]
+
+
+def resynchronisation_de(db: Session, etude: Etude) -> etudes_json.Resynchronisation:
+    """Resynchronisation telle que la génération la passe au contexte d'étude
+    (`contexte_etude.agreger`) : la ligne `etudes_json` de l'étude et son modèle validé, comme
+    les reconstruit `generation/fenetre.py`. Sans HubSpot : les tests du contexte simulent ses
+    pannes. Une étude sans JSON en reçoit un réduit à son identité."""
+    ligne = etudes_json.chercher(db, etude.id)
+    if ligne is None:
+        payload = etudes_json._appliquer_identite_serveur(
+            {"schema_version": SCHEMA_VERSION_COURANTE}, etude
+        )
+        ligne = EtudeJson(
+            etude_id=etude.id, payload=payload, schema_version=SCHEMA_VERSION_COURANTE
+        )
+        db.add(ligne)
+        db.commit()
+    return etudes_json.Resynchronisation(ligne=ligne, modele=etudes_json.modele_valide(ligne))
 
 
 # --- Confort ----------------------------------------------------------------------------

@@ -23,8 +23,8 @@ Deux règles gouvernent l'implémentation :
 La synchronisation n'est pas faite ici : ce service **agrège**, il n'autorise rien. Avant une
 action — génération, phasage, rétribution —, l'appelant passe par
 `services/synchronisation_action.py` (MET-10), qui resynchronise le JSON et refuse l'action si
-HubSpot est indisponible ou si l'étude est incohérente avec sa transaction. Agréger reste
-possible dans les deux cas : la consultation ne produit aucun document (NFR-06).
+HubSpot est indisponible ou si l'étude est incohérente avec sa transaction ; l'agrégation, elle,
+nomme une source indisponible plutôt que d'échouer (NFR-06).
 """
 
 from __future__ import annotations
@@ -182,27 +182,23 @@ def _entreprise(brute: EntrepriseAssociee | None) -> EntrepriseHubSpot | None:
 
 
 def _etude_et_json(
-    db: Session, etude: Etude, resynchronisation: etudes_json.Resynchronisation | None
-) -> tuple[EtudeOut, EtudeJsonOut | None]:
-    """Part base du contexte : l'étude et son JSON, tels que les sert l'admin.
-
-    Après une resynchronisation, sa ligne et son modèle déjà validé servent tels quels : ni
-    seconde lecture de `etudes_json`, ni seconde validation du payload.
-    """
-    if resynchronisation is not None:
-        ligne, modele = resynchronisation.ligne, resynchronisation.modele
-    else:
-        ligne, modele = etudes_json.chercher(db, etude.id), None
-    return etudes.sortie(etude), None if ligne is None else etudes_json.sortie(ligne, modele)
+    etude: Etude, resynchronisation: etudes_json.Resynchronisation
+) -> tuple[EtudeOut, EtudeJsonOut]:
+    """Part base du contexte : l'étude et son JSON, tels que les sert l'admin. La ligne et le
+    modèle déjà validé de la resynchronisation servent tels quels : ni seconde lecture de
+    `etudes_json`, ni seconde validation du payload. Seule la fraîcheur lit encore la base
+    (son seuil est un paramètre)."""
+    return etudes.sortie(etude), etudes_json.sortie(
+        resynchronisation.ligne, resynchronisation.modele
+    )
 
 
 async def agreger(
     db: Session,
     *,
     etude_id: int,
-    hubspot: HubSpotClient | None = None,
-    annuaire: AnnuaireClient | None = None,
-    resynchronisation: etudes_json.Resynchronisation | None = None,
+    hubspot: HubSpotClient,
+    resynchronisation: etudes_json.Resynchronisation,
 ) -> ContexteEtude:
     """Agrège le contexte complet d'une étude (GEN-01).
 
@@ -213,10 +209,10 @@ async def agreger(
     (NFR-06, NFR-08). Une erreur qui n'est pas une indisponibilité (`IntegrationError`) est un
     défaut du code : elle est levée.
 
-    `hubspot` : le client de l'action — la génération passe celui de sa resynchronisation, dont
-    la transaction et les associations de contacts ne sont pas relues (`HubSpotClient`). Les
-    clients sont injectables pour les tests. `resynchronisation` : celle que l'action vient de
-    faire — son JSON est repris tel quel, sans relire la ligne (`_etude_et_json`).
+    Seule la génération l'appelle, après sa resynchronisation (MET-10). `hubspot` : le client
+    de cette resynchronisation, qui a gardé la transaction, ses entreprises et ses associations
+    de contacts : elles ne sont pas relues (`HubSpotClient`). `resynchronisation` : son JSON est
+    repris tel quel, sans relire la ligne (`_etude_et_json`).
     """
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     sources_indisponibles: list[str] = []
@@ -225,16 +221,14 @@ async def agreger(
     contacts: list[ContactHubSpot] = []
     entreprise: EntrepriseHubSpot | None = None
 
-    client_hubspot = hubspot or HubSpotClient()
-    client_annuaire = annuaire or AnnuaireClient()
     # `return_exceptions` : une lecture en échec n'abandonne pas les autres en vol, dont
     # l'exception finirait en « Task exception was never retrieved » ; chaque résultat est jugé
     # ci-dessous, source par source.
     objet, contacts_bruts, entreprise_brute, officiers_bruts = await asyncio.gather(
-        client_hubspot.transaction(etude.hubspot_deal_id),
-        client_hubspot.contacts_associes(etude.hubspot_deal_id),
-        client_hubspot.entreprise_associee(etude.hubspot_deal_id),
-        client_annuaire.officiers(),
+        hubspot.transaction(etude.hubspot_deal_id),
+        hubspot.contacts_associes(etude.hubspot_deal_id),
+        hubspot.entreprise_associee(etude.hubspot_deal_id),
+        AnnuaireClient().officiers(),
         return_exceptions=True,
     )
 
@@ -270,7 +264,7 @@ async def agreger(
             extra={"service": erreur.service, "code": erreur.code, "etude_id": etude.id},
         )
 
-    etude_out, json_etude = await run_in_threadpool(_etude_et_json, db, etude, resynchronisation)
+    etude_out, json_etude = await run_in_threadpool(_etude_et_json, etude, resynchronisation)
     return ContexteEtude(
         etude=etude_out,
         json_etude=json_etude,
@@ -606,7 +600,7 @@ class IntervenantLu:
 
 
 async def agreger_intervenant(
-    modele: EtudeJsonV7 | None,
+    modele: EtudeJsonV7,
     *,
     hubspot_contact_id: str,
     hubspot: HubSpotClient | None = None,
@@ -634,10 +628,10 @@ async def agreger_intervenant(
     trace. Aucune route d'API ne renvoie ce modèle : il n'est lisible que depuis la génération.
 
     Le contact doit être un **intervenant de l'étude** (MET-16) : un contact absent du bloc
-    Personnes, ou une étude sans JSON, est refusé avant toute lecture, par le contrôle que
-    partage l'import (`documents.intervenant_de_l_etude`, `422 intervenant_hors_etude`) — pas
-    complété à blanc : générer un récapitulatif de mission pour quelqu'un qui n'intervient pas
-    sur l'étude n'a pas de sens.
+    Personnes est refusé avant toute lecture, par le contrôle que partage l'import
+    (`documents.intervenant_de_l_etude`, `422 intervenant_hors_etude`) — pas complété à blanc :
+    générer un récapitulatif de mission pour quelqu'un qui n'intervient pas sur l'étude n'a pas
+    de sens.
 
     HubSpot indisponible : `IntegrationError`, donc `502` (NFR-06). Contrairement à
     `agreger`, aucune dégradation partielle ici — un document intervenant sans identité ne
@@ -645,7 +639,6 @@ async def agreger_intervenant(
     exigé que HubSpot réponde.
     """
     intervenant = documents.intervenant_de_l_etude(modele, hubspot_contact_id)
-    assert modele is not None  # `intervenant_de_l_etude` refuse une étude sans JSON
 
     client = hubspot or HubSpotClient()
     identites, portail = await client.contacts_et_portail(

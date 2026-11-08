@@ -12,7 +12,7 @@ les listent ni ne les écrivent — une écriture par là contournerait ces cont
 propriétaire écrit par `definir_reservee`.
 
 Valeur libre **sauf** pour les clés que le code consomme et dont les valeurs admises sont
-connues (`_VALIDATEURS`) : celles-là sont validées **à l'écriture** (`422`). Accepter un
+connues (`REGLAGES`) : celles-là sont validées **à l'écriture** (`422`). Accepter un
 pourcentage de frais négatif — qui se retrancherait du devis au lieu de s'y ajouter — c'est
 laisser croire à un réglage qui n'a pas l'effet attendu.
 
@@ -29,6 +29,8 @@ import logging
 import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Final
 
 from sqlalchemy import not_, or_, select
@@ -42,12 +44,7 @@ from app.core.chiffrement import (
     enveloppe,
     est_enveloppe,
 )
-from app.core.constants import (
-    DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
-    DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
-    DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
-    PRIX_JEH_MAXIMUM,
-)
+from app.core.constants import PRIX_JEH_MAXIMUM
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, invalid_request, not_found
 from app.integrations.ia.base import ModeleDisponible
@@ -63,8 +60,13 @@ from app.services import audit
 
 logger = logging.getLogger(__name__)
 
-#: Seuil de fraîcheur du JSON d'étude, en heures (MET-08) — lu par
-#: `services/etudes_json.py::seuil_fraicheur_secondes`, repli sur 24 h s'il est absent.
+# --- Clés que le code consomme --------------------------------------------------------------
+#
+# Leur sens est dit ici ; leurs valeurs admises et leur valeur par défaut, dans le registre
+# `REGLAGES`, plus bas, d'où se déduisent la validation à l'écriture, le repli des accesseurs
+# et `GET /parametres/reglages`.
+
+#: Seuil de fraîcheur du JSON d'étude, en heures (MET-08) — lu par `seuil_fraicheur_heures`.
 CLE_SEUIL_FRAICHEUR_HEURES: Final[str] = "seuil.fraicheur_heures"
 
 #: Pourcentages par défaut des frais de gestion et de l'éco-participation (ADM-04, §5.4.4),
@@ -72,47 +74,38 @@ CLE_SEUIL_FRAICHEUR_HEURES: Final[str] = "seuil.fraicheur_heures"
 #: **montants** en euros, portés par la transaction HubSpot ; ces pourcentages sont la règle
 #: d'un frais sans règle enregistrée que la transaction ne porte pas, appliquée d'elle-même à
 #: l'import du phasage et pré-remplie dans la saisie de la carte (décision §15.39). Lus par
-#: `pourcentage_frais_gestion_defaut` et `pourcentage_eco_participation_defaut`, avec repli sur
-#: les valeurs usuelles ci-dessous — que le seed pose pour qu'elles soient visibles.
+#: `pourcentage_frais_gestion_defaut` et `pourcentage_eco_participation_defaut`.
 CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[str] = "pourcentage.frais_gestion_defaut"
 CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[str] = "pourcentage.eco_participation_defaut"
-POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[float] = 15.0
-POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[float] = 3.0
 
 #: Prix unitaire du JEH par défaut, en euros (ADM-04, PHA-04) : celui d'une phase dont le
 #: phasage ne donne pas le prix — la colonne est souvent vide. Strictement positif, au centime,
 #: au plus `PRIX_JEH_MAXIMUM` (`prix_jeh_valide`). Lu par `prix_jeh_defaut` au moment où
-#: l'analyse établit son complément, repli sur 450 € : la médiane des prix unitaires des lignes
-#: de produit de phase du portail depuis 09/2025. L'analyse dit à l'écran quelles phases l'ont
-#: reçu (`phasage_resultat.prix_par_defaut`).
+#: l'analyse établit son complément ; l'analyse dit à l'écran quelles phases l'ont reçu
+#: (`phasage_resultat.prix_par_defaut`).
 CLE_PRIX_JEH_DEFAUT: Final[str] = "montant.prix_jeh_defaut"
-PRIX_JEH_DEFAUT: Final[float] = 450.0
 
-#: Durées de la recette d'un livrable, en semaines (ADM-04, GEN-13, décision du 2026-10-20) :
-#: celle d'un livrable **intermédiaire**, 1 semaine, et celle d'un livrable **final** — rattaché à
-#: la dernière phase non optionnelle de l'étude —, 2 semaines. Lues par
-#: `duree_recette_intermediaire_semaines` et `duree_recette_finale_semaines`, avec les replis
-#: de `core/constants.py` (`DUREE_RECETTE_*_SEMAINES_DEFAUT`, réexportés ici).
-#: Elles remplacent la durée unique `duree_recette_semaines` (migration `0031`).
+#: Durées de la recette d'un livrable, en semaines (ADM-04, GEN-13) : celle d'un livrable
+#: **intermédiaire**, et celle d'un livrable **final** — rattaché à la dernière phase non
+#: optionnelle de l'étude. Lues par `duree_recette_intermediaire_semaines` et
+#: `duree_recette_finale_semaines`. Elles remplacent la durée unique `duree_recette_semaines`
+#: (migration `0031`).
 CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES: Final[str] = "duree_recette_intermediaire_semaines"
 CLE_DUREE_RECETTE_FINALE_SEMAINES: Final[str] = "duree_recette_finale_semaines"
 #: Bornes d'une durée de recette : une semaine au moins, un an au plus.
 DUREE_RECETTE_SEMAINES_MAX: Final[int] = 52
 
 #: Délai de validité d'une proposition commerciale, en jours depuis sa génération (ADM-04) — lu
-#: par `delai_validite_proposition_jours`, repli sur 30 jours
-#: (`core/constants.py::DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT`, réexporté ici). La balise
-#: `etude.date_validite_proposition` imprime la date de génération plus ce délai.
+#: par `delai_validite_proposition_jours`. La balise `etude.date_validite_proposition` imprime
+#: la date de génération plus ce délai.
 CLE_DELAI_VALIDITE_PROPOSITION_JOURS: Final[str] = "delai_validite_proposition_jours"
 #: Bornes du délai de validité : un jour au moins, un an au plus.
 DELAI_VALIDITE_PROPOSITION_JOURS_MAX: Final[int] = 365
 
 #: Pourcentage d'acompte proposé par défaut à la génération d'une PC, CE ou BC (ADM-04, GEN-18),
 #: du montant total hors taxe de l'étude, frais compris : 30 pour 30 %. Toujours proposé actif,
-#: de 1 à 99, au centième (`pourcentage_acompte_valide`). Lu par `pourcentage_acompte_defaut`,
-#: repli sur 30 %.
+#: de 1 à 99, au centième (`pourcentage_acompte_valide`). Lu par `pourcentage_acompte_defaut`.
 CLE_POURCENTAGE_ACOMPTE_DEFAUT: Final[str] = "pourcentage.acompte_defaut"
-POURCENTAGE_ACOMPTE_DEFAUT: Final[float] = 30.0
 
 #: Réglages que lit la préparation d'une génération, en **une** lecture (`valeurs`) : durées de
 #: recette, délai de validité (`contexte_etude.lire_contexte_generation`) et acompte proposé.
@@ -127,16 +120,11 @@ CLES_GENERATION: Final[tuple[str, ...]] = (
 #: seule (NFR-02). Lue par `cle_api_ia`, jamais par `valeur`.
 CLE_IA_CLE_API: Final[str] = "ia.cle_api"
 
-#: Modèle du fournisseur d'IA (ADM-04, INT-09) — lu par `modele_ia`, repli sur
-#: `MODELE_IA_DEFAUT` s'il est absent.
+#: Modèle du fournisseur d'IA (ADM-04, INT-09) — lu par `modele_ia`.
 CLE_IA_MODELE: Final[str] = "ia.modele"
 
-#: Modèle utilisé à défaut de réglage. Le seed le pose pour qu'il soit visible et modifiable
-#: sans en changer l'effet (`seeds/seed.py`).
-MODELE_IA_DEFAUT: Final[str] = "claude-sonnet-5-5"
-
-#: Profondeur de réflexion du fournisseur d'IA (ADM-04) — lue par `effort_ia`, repli sur
-#: `EFFORT_IA_DEFAUT` s'il est absent. Plus l'effort est bas, plus l'analyse est rapide.
+#: Profondeur de réflexion du fournisseur d'IA (ADM-04) — lue par `effort_ia`. Plus l'effort
+#: est bas, plus l'analyse est rapide.
 CLE_IA_EFFORT: Final[str] = "ia.effort"
 
 #: Niveaux admis, du plus rapide au plus approfondi — ceux de `output_config.effort` chez
@@ -144,10 +132,6 @@ CLE_IA_EFFORT: Final[str] = "ia.effort"
 #: existent aussi, mais pas sur tous les modèles : réglés sur l'un d'eux, toutes les analyses
 #: échoueraient en `http_400`, et une extraction n'en a pas l'usage.
 EFFORTS_IA: Final[tuple[str, ...]] = ("low", "medium", "high")
-
-#: Effort à défaut de réglage : `low`, choix de Lino du 2026-10-27 — au banc, une extraction
-#: équivalente à celle d'Opus 5 en `medium`, deux fois plus vite (`INTEGRATIONS.md` §6.2).
-EFFORT_IA_DEFAUT: Final[str] = "low"
 
 #: Adresse de signature du président (ADM-04, SIG-02) : `{"active": bool, "email": str | None}`.
 #: Cochée, la demande de signature du président part à cette adresse, toujours la même, au lieu
@@ -157,15 +141,13 @@ CLE_SIGNATURE_ADRESSE_PRESIDENT: Final[str] = "signature.adresse_president"
 
 #: Validité d'une demande de signature, en jours depuis son envoi ou sa dernière relance, quand le
 #: prestataire ne donne pas l'échéance (ADM-04, INT-12) — celle de son compte. Lue par
-#: `validite_signature_jours`, repli sur 30. Sert l'échéance du rappel d'expiration.
+#: `validite_signature_jours`. Sert l'échéance du rappel d'expiration.
 CLE_SIGNATURE_VALIDITE_JOURS: Final[str] = "signature.validite_jours"
-SIGNATURE_VALIDITE_JOURS_DEFAUT: Final[int] = 30
 SIGNATURE_VALIDITE_JOURS_MAX: Final[int] = 365
 
 #: Jours avant l'échéance d'une demande de signature où son rappel est posté dans le canal
-#: d'étude (ADM-04, INT-12). Lu par `rappel_expiration_jours`, repli sur 5.
+#: d'étude (ADM-04, INT-12). Lu par `rappel_expiration_jours`.
 CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS: Final[str] = "signature.rappel_expiration_jours"
-SIGNATURE_RAPPEL_EXPIRATION_JOURS_DEFAUT: Final[int] = 5
 SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX: Final[int] = 30
 
 #: Canal Slack des **alertes** (ADM-04, INT-13) : identifiant d'un canal (`C…`, `G…`) où ETIC Docs
@@ -196,7 +178,7 @@ _PREFIXES_TYPE: Final[dict[str, re.Pattern[str]]] = {
 }
 
 #: Préfixes réservés → message du refus `400` opposé aux routes génériques. Rempli à l'import
-#: par chaque module propriétaire (`reserver_prefixe`), comme `_VALIDATEURS` l'est ici.
+#: par chaque module propriétaire (`reserver_prefixe`), comme `REGLAGES` l'est ici.
 _PREFIXES_RESERVES: dict[str, str] = {}
 
 #: Clés en `snake_case`, éventuellement pointées (`pourcentage.frais_gestion_defaut`). Pour que
@@ -228,16 +210,6 @@ def seuil_heures_valide(valeur: Any) -> bool:
     )
 
 
-def _valider_seuil_fraicheur(cle: str, valeur: Any) -> None:
-    if not seuil_heures_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            "Le seuil de fraîcheur est un nombre d'heures strictement positif (ex. 24).",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-        )
-
-
 def pourcentage_valide(valeur: Any) -> bool:
     """Pourcentage fini, de 0 inclus à 100 exclu. `True` n'est pas un nombre ici.
 
@@ -252,39 +224,10 @@ def pourcentage_valide(valeur: Any) -> bool:
     )
 
 
-def _valider_pourcentage(cle: str, valeur: Any) -> None:
-    """Un pourcentage hors de `[0, 100[` est refusé (ADM-04) : des frais négatifs allégeraient
-    le devis, et 100 % n'a pas de sens. Zéro reste un réglage licite — pas de frais par défaut.
-    """
-    if not pourcentage_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            "Ce pourcentage se règle de 0 à moins de 100 : 15 pour 15 %.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-            minimum=0,
-            maximum_exclu=100,
-        )
-
-
 def pourcentage_acompte_valide(valeur: Any) -> bool:
     """Pourcentage (`pourcentage_valide`) dans la plage unique de l'acompte, de 1 à 99 inclus, au
     centième (`schemas/etude_json/v7.py::pourcentage_acompte_admis`, GEN-18)."""
     return pourcentage_valide(valeur) and pourcentage_acompte_admis(valeur)
-
-
-def _valider_pourcentage_acompte(cle: str, valeur: Any) -> None:
-    """L'acompte par défaut est proposé **actif** (GEN-18) : hors de la plage de l'acompte, la
-    fenêtre d'acompte refuserait ce qu'elle propose."""
-    if not pourcentage_acompte_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            MESSAGE_PLAGE_ACOMPTE,
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-            minimum=POURCENTAGE_ACOMPTE_MINIMUM,
-            maximum=POURCENTAGE_ACOMPTE_MAXIMUM,
-        )
 
 
 def prix_jeh_valide(valeur: Any) -> bool:
@@ -298,107 +241,19 @@ def prix_jeh_valide(valeur: Any) -> bool:
     )
 
 
-def _valider_prix_jeh(cle: str, valeur: Any) -> None:
-    """Un prix nul ferait des phases gratuites sans le dire : une phase offerte se marque
-    offerte (GEN-16). Au-delà du maximum, c'est une faute de frappe, pas un prix."""
-    if not prix_jeh_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            f"Le prix du JEH est un montant en euros, au centime, de plus de 0 à "
-            f"{PRIX_JEH_MAXIMUM:g} : 450 pour 450 €.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-            minimum_exclu=0,
-            maximum=PRIX_JEH_MAXIMUM,
-        )
+def _entier_jusqu_a(maximum: int) -> Callable[[Any], bool]:
+    """Prédicat : un nombre entier de 1 à `maximum`. `True` n'en est pas un."""
 
+    def admis(valeur: Any) -> bool:
+        return isinstance(valeur, int) and not isinstance(valeur, bool) and 1 <= valeur <= maximum
 
-def _entier_entre(valeur: Any, maximum: int) -> bool:
-    """Nombre entier de 1 à `maximum`. `True` n'en est pas un."""
-    return isinstance(valeur, int) and not isinstance(valeur, bool) and 1 <= valeur <= maximum
-
-
-def duree_recette_valide(valeur: Any) -> bool:
-    """Nombre entier de semaines, de 1 à `DUREE_RECETTE_SEMAINES_MAX`."""
-    return _entier_entre(valeur, DUREE_RECETTE_SEMAINES_MAX)
-
-
-def _valider_duree_recette(cle: str, valeur: Any) -> None:
-    """Une recette se compte en semaines entières (GEN-13) : l'échéancier en dessine les cases."""
-    if not duree_recette_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            f"La durée de recette est un nombre entier de semaines, de 1 à "
-            f"{DUREE_RECETTE_SEMAINES_MAX} : 2 pour 2 semaines.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-            minimum=1,
-            maximum=DUREE_RECETTE_SEMAINES_MAX,
-        )
-
-
-def delai_validite_valide(valeur: Any) -> bool:
-    """Nombre entier de jours, de 1 à `DELAI_VALIDITE_PROPOSITION_JOURS_MAX`."""
-    return _entier_entre(valeur, DELAI_VALIDITE_PROPOSITION_JOURS_MAX)
-
-
-def _valider_delai_validite(cle: str, valeur: Any) -> None:
-    """Une proposition est valable un nombre entier de jours : sa date de validité est une date."""
-    if not delai_validite_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            f"Le délai de validité est un nombre entier de jours, de 1 à "
-            f"{DELAI_VALIDITE_PROPOSITION_JOURS_MAX} : 30 pour 30 jours.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-            minimum=1,
-            maximum=DELAI_VALIDITE_PROPOSITION_JOURS_MAX,
-        )
-
-
-def validite_signature_valide(valeur: Any) -> bool:
-    """Nombre entier de jours, de 1 à `SIGNATURE_VALIDITE_JOURS_MAX`."""
-    return _entier_entre(valeur, SIGNATURE_VALIDITE_JOURS_MAX)
-
-
-def rappel_expiration_valide(valeur: Any) -> bool:
-    """Nombre entier de jours, de 1 à `SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX`."""
-    return _entier_entre(valeur, SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX)
-
-
-def _validateur_jours(
-    valide: Callable[[Any], bool], maximum: int, quoi: str, exemple: int
-) -> Callable[[str, Any], None]:
-    def _valider(cle: str, valeur: Any) -> None:
-        if not valide(valeur):
-            raise champ_refuse(
-                "valeur",
-                f"{quoi} est un nombre entier de jours, de 1 à {maximum} : {exemple} pour "
-                f"{exemple} jours.",
-                type_=_VALEUR_NON_ADMISE,
-                cle=cle,
-                minimum=1,
-                maximum=maximum,
-            )
-
-    return _valider
+    return admis
 
 
 def canal_slack_valide(valeur: Any) -> bool:
-    """Identifiant de canal Slack (`C0123ABCD`), ou chaîne vide : pas de canal."""
+    """Identifiant de canal Slack (`C0123ABCD`), ou chaîne vide : pas de canal. Un nom de canal
+    (`#alertes`) ne suffit pas : l'app poste par l'identifiant."""
     return isinstance(valeur, str) and (valeur == "" or bool(_MOTIF_CANAL_SLACK.match(valeur)))
-
-
-def _valider_canal_slack(cle: str, valeur: Any) -> None:
-    """Un nom de canal (`#alertes`) ne suffit pas : l'app poste par l'identifiant."""
-    if not canal_slack_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            "L'identifiant d'un canal Slack commence par C ou G, suivi de lettres majuscules et de "
-            "chiffres (C0123ABCD) — dans Slack, détails du canal, en bas. Vide : aucune alerte.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-        )
 
 
 #: Bornes d'une clé API : assez longue pour en être une, assez courte pour qu'un fichier collé
@@ -407,25 +262,19 @@ _LONGUEUR_MIN_CLE_API: Final[int] = 16
 _LONGUEUR_MAX_CLE_API: Final[int] = 500
 
 
-def _valider_cle_api(cle: str, valeur: Any) -> None:
+def _cle_api_valide(valeur: Any) -> bool:
     """Une clé API est une chaîne, jamais l'aperçu que l'écran vient d'afficher.
 
     Le champ étant en écriture seule, l'écran renvoie un aperçu là où il afficherait une
     valeur : l'accepter effacerait la clé enregistrée par sa propre représentation. Ses points
-    de suspension, qu'aucune clé ne porte, le trahissent. Le refus ne cite **jamais** la
+    de suspension, qu'aucune clé ne porte, le trahissent. Son refus ne cite **jamais** la
     valeur soumise, qui finirait dans les `details` de la réponse.
     """
-    if (
-        not isinstance(valeur, str)
-        or not (_LONGUEUR_MIN_CLE_API <= len(valeur.strip()) <= _LONGUEUR_MAX_CLE_API)
-        or SUITE_APERCU in valeur
-    ):
-        raise champ_refuse(
-            "valeur",
-            "La clé API se saisit en entier, telle que le fournisseur l'a délivrée.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-        )
+    return (
+        isinstance(valeur, str)
+        and _LONGUEUR_MIN_CLE_API <= len(valeur.strip()) <= _LONGUEUR_MAX_CLE_API
+        and SUITE_APERCU not in valeur
+    )
 
 
 #: Forme d'un nom de modèle : celle des identifiants du fournisseur (`claude-opus-5`).
@@ -437,29 +286,9 @@ def modele_ia_valide(valeur: Any) -> bool:
     return isinstance(valeur, str) and bool(_MOTIF_MODELE_IA.match(valeur))
 
 
-def _valider_modele_ia(cle: str, valeur: Any) -> None:
-    if not modele_ia_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            f"Le modèle se désigne par son identifiant, sans espace (ex. {MODELE_IA_DEFAUT}).",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-        )
-
-
 def effort_ia_valide(valeur: Any) -> bool:
     """Un des niveaux d'effort admis (`EFFORTS_IA`)."""
     return valeur in EFFORTS_IA
-
-
-def _valider_effort_ia(cle: str, valeur: Any) -> None:
-    if not effort_ia_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            f"L'effort est l'un des niveaux {', '.join(EFFORTS_IA)}.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-        )
 
 
 def email_valide(valeur: Any) -> bool:
@@ -484,46 +313,182 @@ def adresse_president_valide(valeur: Any) -> bool:
     return email_valide(email)
 
 
-def _valider_adresse_president(cle: str, valeur: Any) -> None:
-    if not adresse_president_valide(valeur):
-        raise champ_refuse(
-            "valeur",
-            "L'adresse de signature du président est une adresse e-mail valide "
+# --- Registre des réglages ------------------------------------------------------------------
+
+#: Valeur par défaut d'un réglage : celle qui s'applique tant que sa clé n'est pas enregistrée.
+Defaut = float | int | str
+
+
+@dataclass(frozen=True, slots=True)
+class Reglage:
+    """Un réglage que le code consomme (ADM-04).
+
+    `admis` : ses valeurs acceptées, à l'écriture comme à la lecture. Une valeur qui ne l'est pas
+    est refusée à l'écriture (`422`, `refus` et `bornes` en détails) ; il ne peut en subsister
+    qu'une écrite hors API, que les accesseurs ignorent (`_lire`). Sauf un secret, stocké chiffré
+    (`_CLES_SECRETES`) : `admis` juge son clair à l'écriture, et seul son accesseur le relit
+    (`cle_api_ia`), jamais `_lire`.
+
+    `defaut` : la valeur qui s'applique tant que la clé n'est pas enregistrée, celle que la page
+    Paramètres propose de rétablir ; `None` pour un réglage qui n'en a pas (un secret, une adresse,
+    un canal : rien ne s'invente). Elle n'est jamais enregistrée (`definir`) : un défaut changé
+    dans le code s'applique ainsi à tout réglage que personne n'a écarté.
+
+    `bornes` et `entier` disent `admis` d'un nombre à l'écran, qui le contrôle avant l'envoi
+    (`GET /parametres/reglages`).
+    """
+
+    admis: Callable[[Any], bool]
+    refus: str
+    defaut: Defaut | None = None
+    bornes: Mapping[str, float] = field(default_factory=dict)
+    entier: bool = False
+
+
+def _jours(quoi: str, maximum: int, defaut: int) -> Reglage:
+    """Un nombre entier de jours, de 1 à `maximum`, son défaut en exemple du refus."""
+    return Reglage(
+        admis=_entier_jusqu_a(maximum),
+        refus=f"{quoi} est un nombre entier de jours, de 1 à {maximum} : {defaut} pour "
+        f"{defaut} jours.",
+        defaut=defaut,
+        bornes={"minimum": 1, "maximum": maximum},
+        entier=True,
+    )
+
+
+def _pourcentage(defaut: float) -> Reglage:
+    """Un pourcentage de frais : négatif, il allégerait le devis ; 100 % n'a pas de sens. Zéro
+    reste licite — pas de frais par défaut."""
+    return Reglage(
+        admis=pourcentage_valide,
+        refus="Ce pourcentage se règle de 0 à moins de 100 : 15 pour 15 %.",
+        defaut=defaut,
+        bornes={"minimum": 0, "maximum_exclu": 100},
+    )
+
+
+def _duree_recette(defaut: int) -> Reglage:
+    """Une recette se compte en semaines entières (GEN-13) : l'échéancier en dessine les cases."""
+    semaines = "semaine" if defaut <= 1 else "semaines"
+    return Reglage(
+        admis=_entier_jusqu_a(DUREE_RECETTE_SEMAINES_MAX),
+        refus=f"La durée de recette est un nombre entier de semaines, de 1 à "
+        f"{DUREE_RECETTE_SEMAINES_MAX} : {defaut} pour {defaut} {semaines}.",
+        defaut=defaut,
+        bornes={"minimum": 1, "maximum": DUREE_RECETTE_SEMAINES_MAX},
+        entier=True,
+    )
+
+
+def _modele_ia(defaut: str) -> Reglage:
+    """Le modèle du fournisseur d'IA, son défaut en exemple du refus."""
+    return Reglage(
+        admis=modele_ia_valide,
+        refus=f"Le modèle se désigne par son identifiant, sans espace (ex. {defaut}).",
+        defaut=defaut,
+    )
+
+
+#: **Le** registre des clés que le code consomme : leurs valeurs admises et leur valeur par
+#: défaut. La validation à l'écriture, le repli des accesseurs et `GET /parametres/reglages` en
+#: découlent ; une clé ajoutée ici a tout cela d'un coup. Toute autre clé reste libre (ADM-04 :
+#: « extensible au fil du développement »).
+REGLAGES: Final[Mapping[str, Reglage]] = MappingProxyType(
+    {
+        CLE_SEUIL_FRAICHEUR_HEURES: Reglage(
+            admis=seuil_heures_valide,
+            refus="Le seuil de fraîcheur est un nombre d'heures strictement positif (ex. 24).",
+            defaut=24.0,
+            bornes={"minimum_exclu": 0},
+        ),
+        CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: _pourcentage(15.0),
+        CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: _pourcentage(3.0),
+        CLE_POURCENTAGE_ACOMPTE_DEFAUT: Reglage(
+            admis=pourcentage_acompte_valide,
+            # Proposé **actif** (GEN-18) : hors de sa plage, la fenêtre d'acompte refuserait ce
+            # qu'elle propose.
+            refus=MESSAGE_PLAGE_ACOMPTE,
+            defaut=30.0,
+            bornes={
+                "minimum": POURCENTAGE_ACOMPTE_MINIMUM,
+                "maximum": POURCENTAGE_ACOMPTE_MAXIMUM,
+            },
+        ),
+        CLE_PRIX_JEH_DEFAUT: Reglage(
+            admis=prix_jeh_valide,
+            # Un prix nul ferait des phases gratuites sans le dire (une phase offerte se marque
+            # offerte, GEN-16) ; au-delà du maximum, c'est une faute de frappe.
+            refus=f"Le prix du JEH est un montant en euros, au centime, de plus de 0 à "
+            f"{PRIX_JEH_MAXIMUM:g} : 450 pour 450 €.",
+            # La médiane des prix unitaires des lignes de produit de phase du portail depuis
+            # 09/2025.
+            defaut=450.0,
+            bornes={"minimum_exclu": 0, "maximum": PRIX_JEH_MAXIMUM},
+        ),
+        CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES: _duree_recette(1),
+        CLE_DUREE_RECETTE_FINALE_SEMAINES: _duree_recette(2),
+        # Une date de validité est une date : un nombre entier de jours.
+        CLE_DELAI_VALIDITE_PROPOSITION_JOURS: _jours(
+            "Le délai de validité", DELAI_VALIDITE_PROPOSITION_JOURS_MAX, defaut=30
+        ),
+        CLE_IA_CLE_API: Reglage(
+            admis=_cle_api_valide,
+            refus="La clé API se saisit en entier, telle que le fournisseur l'a délivrée.",
+        ),
+        CLE_IA_MODELE: _modele_ia("claude-sonnet-5-5"),
+        CLE_IA_EFFORT: Reglage(
+            admis=effort_ia_valide,
+            refus=f"L'effort est l'un des niveaux {', '.join(EFFORTS_IA)}.",
+            # Choix de Lino : au banc, une extraction équivalente à celle d'Opus 5 en `medium`,
+            # deux fois plus vite (`INTEGRATIONS.md` §6.2).
+            defaut="low",
+        ),
+        CLE_SIGNATURE_ADRESSE_PRESIDENT: Reglage(
+            admis=adresse_president_valide,
+            refus="L'adresse de signature du président est une adresse e-mail valide "
             "(ex. signature@etic-insa.com), obligatoire quand elle est activée.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
+        ),
+        CLE_SIGNATURE_VALIDITE_JOURS: _jours(
+            "La validité d'une demande de signature",
+            SIGNATURE_VALIDITE_JOURS_MAX,
+            defaut=30,
+        ),
+        CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS: _jours(
+            "Le rappel avant expiration",
+            SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX,
+            defaut=5,
+        ),
+        CLE_SLACK_CANAL_ALERTES: Reglage(
+            admis=canal_slack_valide,
+            refus="L'identifiant d'un canal Slack commence par C ou G, suivi de lettres "
+            "majuscules et de chiffres (C0123ABCD) — dans Slack, détails du canal, en bas. "
+            "Vide : aucune alerte.",
+        ),
+    }
+)
+
+
+def defauts() -> dict[str, Defaut]:
+    """Valeur par défaut de chaque réglage qui en a une."""
+    return {cle: r.defaut for cle, r in REGLAGES.items() if r.defaut is not None}
+
+
+def _vaut_defaut(cle: str, valeur: Any) -> bool:
+    """`valeur` est le défaut de `cle` au registre : 450 et 450.0 le sont tous deux. Appelée sur
+    une valeur déjà admise (`True`, qui vaut 1, ne l'est pour aucun nombre)."""
+    reglage = REGLAGES.get(cle)
+    return reglage is not None and reglage.defaut is not None and valeur == reglage.defaut
+
+
+def _valider_valeur(cle: str, valeur: Any) -> None:
+    """Valeur non admise d'une clé du registre : `422` sur `valeur`. Le refus ne cite jamais la
+    valeur soumise (celle d'un secret finirait dans les `details` de la réponse)."""
+    reglage = REGLAGES.get(cle)
+    if reglage is not None and not reglage.admis(valeur):
+        raise champ_refuse(
+            "valeur", reglage.refus, type_=_VALEUR_NON_ADMISE, cle=cle, **reglage.bornes
         )
-
-
-#: Clés consommées par le code, avec la validation de leur valeur. Toute autre clé reste libre
-#: (ADM-04 : « extensible au fil du développement »).
-_VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
-    CLE_SEUIL_FRAICHEUR_HEURES: _valider_seuil_fraicheur,
-    CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: _valider_pourcentage,
-    CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: _valider_pourcentage,
-    CLE_POURCENTAGE_ACOMPTE_DEFAUT: _valider_pourcentage_acompte,
-    CLE_PRIX_JEH_DEFAUT: _valider_prix_jeh,
-    CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES: _valider_duree_recette,
-    CLE_DUREE_RECETTE_FINALE_SEMAINES: _valider_duree_recette,
-    CLE_DELAI_VALIDITE_PROPOSITION_JOURS: _valider_delai_validite,
-    CLE_IA_CLE_API: _valider_cle_api,
-    CLE_IA_MODELE: _valider_modele_ia,
-    CLE_IA_EFFORT: _valider_effort_ia,
-    CLE_SIGNATURE_ADRESSE_PRESIDENT: _valider_adresse_president,
-    CLE_SIGNATURE_VALIDITE_JOURS: _validateur_jours(
-        validite_signature_valide,
-        SIGNATURE_VALIDITE_JOURS_MAX,
-        "La validité d'une demande de signature",
-        SIGNATURE_VALIDITE_JOURS_DEFAUT,
-    ),
-    CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS: _validateur_jours(
-        rappel_expiration_valide,
-        SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX,
-        "Le rappel avant expiration",
-        SIGNATURE_RAPPEL_EXPIRATION_JOURS_DEFAUT,
-    ),
-    CLE_SLACK_CANAL_ALERTES: _valider_canal_slack,
-}
 
 
 def reserver_prefixe(prefixe: str, *, message: str) -> None:
@@ -612,190 +577,99 @@ def valeurs(db: Session, cles: Iterable[str]) -> dict[str, Any]:
 Lus = Mapping[str, Any] | None
 
 
-def _reglage(db: Session, cle: str, lus: Lus) -> Any:
-    return valeur(db, cle) if lus is None else lus.get(cle)
+def _lire(db: Session, cle: str, lus: Lus = None) -> Any:
+    """Valeur en vigueur d'une clé du registre : celle enregistrée si elle est admise, sinon son
+    défaut (`None` pour un réglage qui n'en a pas).
 
-
-def _reel_regle(
-    db: Session,
-    cle: str,
-    repli: float,
-    lus: Lus = None,
-    *,
-    admis: Callable[[Any], bool] = pourcentage_valide,
-) -> float:
-    """Réglage réel de `cle` — un pourcentage par défaut, un prix —, ou `repli` s'il n'est pas
-    réglé.
-
-    Une valeur non admise (`admis`, la règle que valide l'écriture) est refusée à l'écriture ;
-    il ne peut en subsister qu'une écrite hors API. Elle est ignorée et journalisée plutôt
-    qu'appliquée à un devis.
+    Une valeur non admise est refusée à l'écriture ; il ne peut en subsister qu'une écrite hors
+    API. Elle est ignorée et journalisée plutôt qu'appliquée — à un devis, à une analyse.
     """
-    reglage = _reglage(db, cle, lus)
-    if reglage is None:
-        return repli
-    if not admis(reglage):
-        logger.warning("réglage réel non admis, repli", extra={"cle": cle})
-        return repli
-    return float(reglage)
+    reglage = REGLAGES[cle]
+    enregistree = valeur(db, cle) if lus is None else lus.get(cle)
+    if enregistree is None:
+        return reglage.defaut
+    if not reglage.admis(enregistree):
+        logger.warning("réglage non admis, repli sur le défaut", extra={"cle": cle})
+        return reglage.defaut
+    return enregistree
+
+
+def seuil_fraicheur_heures(db: Session, *, lus: Lus = None) -> float:
+    """Âge, en heures, au-delà duquel un JSON d'étude est dit périmé (MET-08)."""
+    return float(_lire(db, CLE_SEUIL_FRAICHEUR_HEURES, lus))
 
 
 def pourcentage_frais_gestion_defaut(db: Session, *, lus: Lus = None) -> float:
     """Frais de gestion par défaut, en % du montant total, frais compris (15.0 = 15 %) : la
     règle des frais de gestion sans règle enregistrée ni montant dans HubSpot — §15.39."""
-    return _reel_regle(
-        db, CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, POURCENTAGE_FRAIS_GESTION_DEFAUT, lus
-    )
+    return float(_lire(db, CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, lus))
 
 
 def pourcentage_eco_participation_defaut(db: Session, *, lus: Lus = None) -> float:
     """Éco-participation par défaut, en % du montant total, frais compris (3.0 = 3 %) : la
     règle de l'éco-participation sans règle enregistrée ni montant dans HubSpot — §15.39."""
-    return _reel_regle(
-        db, CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT, POURCENTAGE_ECO_PARTICIPATION_DEFAUT, lus
-    )
+    return float(_lire(db, CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT, lus))
 
 
 def pourcentage_acompte_defaut(db: Session, *, lus: Lus = None) -> float:
     """Acompte proposé par défaut, en % du montant total HT de l'étude (30.0 = 30 %) — GEN-18 :
     de 1 à 99, au centième (`pourcentage_acompte_valide`)."""
-    return _reel_regle(
-        db,
-        CLE_POURCENTAGE_ACOMPTE_DEFAUT,
-        POURCENTAGE_ACOMPTE_DEFAUT,
-        lus,
-        admis=pourcentage_acompte_valide,
-    )
+    return float(_lire(db, CLE_POURCENTAGE_ACOMPTE_DEFAUT, lus))
 
 
 def prix_jeh_defaut(db: Session, *, lus: Lus = None) -> float:
     """Prix du JEH par défaut, en euros (450.0 = 450 €) — celui d'une phase dont le phasage ne
     donne pas le prix (PHA-04) : strictement positif, au centime (`prix_jeh_valide`)."""
-    return _reel_regle(db, CLE_PRIX_JEH_DEFAUT, PRIX_JEH_DEFAUT, lus, admis=prix_jeh_valide)
-
-
-def _entier_regle(
-    db: Session, cle: str, defaut: int, valide: Callable[[Any], bool], lus: Lus = None
-) -> int:
-    """Un réglage entier, ou `defaut`. Une valeur non admise, écrite hors API, est ignorée et
-    journalisée, comme un pourcentage."""
-    reglage = _reglage(db, cle, lus)
-    if reglage is None:
-        return defaut
-    if not valide(reglage):
-        logger.warning("réglage entier non admis, repli", extra={"cle": cle})
-        return defaut
-    return int(reglage)
+    return float(_lire(db, CLE_PRIX_JEH_DEFAUT, lus))
 
 
 def duree_recette_intermediaire_semaines(db: Session, *, lus: Lus = None) -> int:
-    """Durée de la recette d'un livrable intermédiaire, en semaines (GEN-13), repli sur 1."""
-    return _entier_regle(
-        db,
-        CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES,
-        DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
-        duree_recette_valide,
-        lus,
-    )
+    """Durée de la recette d'un livrable intermédiaire, en semaines (GEN-13)."""
+    return int(_lire(db, CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES, lus))
 
 
 def duree_recette_finale_semaines(db: Session, *, lus: Lus = None) -> int:
-    """Durée de la recette d'un livrable final, en semaines (GEN-13), repli sur 2."""
-    return _entier_regle(
-        db,
-        CLE_DUREE_RECETTE_FINALE_SEMAINES,
-        DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
-        duree_recette_valide,
-        lus,
-    )
+    """Durée de la recette d'un livrable final, en semaines (GEN-13)."""
+    return int(_lire(db, CLE_DUREE_RECETTE_FINALE_SEMAINES, lus))
 
 
 def delai_validite_proposition_jours(db: Session, *, lus: Lus = None) -> int:
-    """Délai de validité d'une proposition commerciale, en jours, repli sur 30."""
-    return _entier_regle(
-        db,
-        CLE_DELAI_VALIDITE_PROPOSITION_JOURS,
-        DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
-        delai_validite_valide,
-        lus,
-    )
+    """Délai de validité d'une proposition commerciale, en jours."""
+    return int(_lire(db, CLE_DELAI_VALIDITE_PROPOSITION_JOURS, lus))
 
 
 def validite_signature_jours(db: Session, *, lus: Lus = None) -> int:
-    """Validité d'une demande de signature, en jours, repli sur 30 (INT-12)."""
-    return _entier_regle(
-        db,
-        CLE_SIGNATURE_VALIDITE_JOURS,
-        SIGNATURE_VALIDITE_JOURS_DEFAUT,
-        validite_signature_valide,
-        lus,
-    )
+    """Validité d'une demande de signature, en jours (INT-12)."""
+    return int(_lire(db, CLE_SIGNATURE_VALIDITE_JOURS, lus))
 
 
 def rappel_expiration_jours(db: Session, *, lus: Lus = None) -> int:
-    """Jours avant l'échéance où le rappel d'expiration est posté, repli sur 5 (INT-12)."""
-    return _entier_regle(
-        db,
-        CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
-        SIGNATURE_RAPPEL_EXPIRATION_JOURS_DEFAUT,
-        rappel_expiration_valide,
-        lus,
-    )
+    """Jours avant l'échéance où le rappel d'expiration est posté (INT-12)."""
+    return int(_lire(db, CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS, lus))
 
 
 def canal_alertes_slack(db: Session) -> str | None:
     """Canal Slack des alertes (INT-13), ou `None` : vide, absent ou inexploitable."""
-    reglage = valeur(db, CLE_SLACK_CANAL_ALERTES)
-    if reglage is None or reglage == "":
-        return None
-    if not canal_slack_valide(reglage):
-        logger.warning(
-            "canal Slack des alertes inexploitable", extra={"cle": CLE_SLACK_CANAL_ALERTES}
-        )
-        return None
-    return str(reglage)
+    return _lire(db, CLE_SLACK_CANAL_ALERTES) or None
 
 
 def modele_ia(db: Session) -> str:
-    """Modèle du fournisseur d'IA à utiliser (INT-09), avec repli sur `MODELE_IA_DEFAUT`."""
-    reglage = valeur(db, CLE_IA_MODELE)
-    if reglage is None:
-        return MODELE_IA_DEFAUT
-    if not modele_ia_valide(reglage):
-        logger.warning(
-            "modèle d'IA inexploitable, repli sur le défaut", extra={"cle": CLE_IA_MODELE}
-        )
-        return MODELE_IA_DEFAUT
-    return str(reglage)
+    """Modèle du fournisseur d'IA à utiliser (INT-09)."""
+    return str(_lire(db, CLE_IA_MODELE))
 
 
 def effort_ia(db: Session) -> str:
-    """Effort du fournisseur d'IA à demander (ADM-04), avec repli sur `EFFORT_IA_DEFAUT`."""
-    reglage = valeur(db, CLE_IA_EFFORT)
-    if reglage is None:
-        return EFFORT_IA_DEFAUT
-    if not effort_ia_valide(reglage):
-        logger.warning(
-            "effort d'IA inexploitable, repli sur le défaut", extra={"cle": CLE_IA_EFFORT}
-        )
-        return EFFORT_IA_DEFAUT
-    return str(reglage)
+    """Effort du fournisseur d'IA à demander (ADM-04)."""
+    return str(_lire(db, CLE_IA_EFFORT))
 
 
 def adresse_signature_president(db: Session) -> str | None:
     """Adresse fixe à laquelle part la demande de signature du président (SIG-02), ou `None` :
-    case décochée ou réglage absent, c'est celle de l'annuaire. Une valeur non admise, écrite hors
-    API, est ignorée et journalisée."""
-    reglage = valeur(db, CLE_SIGNATURE_ADRESSE_PRESIDENT)
-    if reglage is None:
+    case décochée, réglage absent ou inexploitable — c'est alors celle de l'annuaire."""
+    reglage = _lire(db, CLE_SIGNATURE_ADRESSE_PRESIDENT)
+    if reglage is None or not reglage["active"]:
         return None
-    if not adresse_president_valide(reglage):
-        logger.warning(
-            "adresse de signature du président inexploitable, ignorée",
-            extra={"cle": CLE_SIGNATURE_ADRESSE_PRESIDENT},
-        )
-        return None
-    return reglage["email"] if reglage["active"] else None
+    return str(reglage["email"])
 
 
 def modeles_ia_disponibles(db: Session) -> list[ModeleDisponible]:
@@ -837,9 +711,7 @@ def _valeur_a_stocker(cle: str, valeur: Any) -> Any:
     """Clé bien formée (`400`), valeur admise pour une clé connue (`422`), puis valeur **telle
     qu'elle doit être persistée** : chiffrée et liée à sa clé pour un secret (NFR-02)."""
     _valider_cle(cle)
-    validateur = _VALIDATEURS.get(cle)
-    if validateur is not None:
-        validateur(cle, valeur)
+    _valider_valeur(cle, valeur)
     if cle in _CLES_SECRETES:
         return enveloppe(
             str(valeur).strip(),
@@ -901,11 +773,21 @@ def creer(
     clé en même temps ne doivent pas s'écraser l'un l'autre. Le contrôle préalable donne un
     message précis ; la clé primaire tranche la course que ce contrôle laisse passer.
     Journalisé comme une écriture de paramètre (`parametre.modification`, `creation: true`).
+
+    Le défaut d'une clé du registre ne se crée pas (`422`) : il s'applique déjà, et l'enregistrer
+    le figerait.
     """
     _refuser_cle_reservee(cle)
     a_stocker = _valeur_a_stocker(cle, valeur)
     if db.get(Parametre, cle) is not None:
         raise conflict("Un paramètre porte déjà cette clé.", cle=cle)
+    if _vaut_defaut(cle, valeur):
+        raise champ_refuse(
+            "valeur",
+            "C'est la valeur par défaut : elle s'applique sans être enregistrée.",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
+        )
 
     parametre = Parametre(cle=cle, valeur=a_stocker)
     db.add(parametre)
@@ -925,21 +807,28 @@ def definir(
     valeur: Any,
     principal: Principal,
     request: Any = None,
-) -> Parametre:
+) -> Parametre | None:
     """Crée ou met à jour un paramètre, et journalise le changement.
 
     L'audit conserve l'ancienne et la nouvelle valeur (rédigées par `audit.rediger`) : un
     paramètre modifie le comportement du système, savoir qui l'a changé et depuis quoi est
     ce qui rend un incident diagnosticable.
 
-    Une clé de `_VALIDATEURS` dont la valeur n'est pas admise est refusée en `422` **avant**
+    Une clé de `REGLAGES` dont la valeur n'est pas admise est refusée en `422` **avant**
     toute écriture : ni ligne, ni entrée d'audit. Un secret est chiffré au même moment : la
     valeur en clair ne traverse jamais la ligne ni le journal (NFR-02).
+
+    Le **défaut** d'une clé du registre la supprime plutôt que de l'enregistrer — c'est le
+    retour au défaut, et un défaut changé dans le code s'appliquera de nouveau : `None`.
 
     Une clé réservée est refusée (`400`) : son propriétaire l'écrit par `definir_reservee`.
     """
     _refuser_cle_reservee(cle)
-    return _ecrire(db, cle=cle, valeur=valeur, principal=principal, request=request)
+    a_stocker = _valeur_a_stocker(cle, valeur)
+    if _vaut_defaut(cle, valeur):
+        _supprimer(db, cle=cle, principal=principal, request=request)
+        return None
+    return _ecrire(db, cle=cle, a_stocker=a_stocker, principal=principal, request=request)
 
 
 def definir_reservee(
@@ -947,16 +836,23 @@ def definir_reservee(
     *,
     cle: str,
     valeur: Any,
+    defaut: Any,
     principal: Principal,
     request: Any = None,
-) -> Parametre:
-    """`definir` pour le module propriétaire d'un préfixe réservé, qui a validé la valeur.
+) -> Parametre | None:
+    """`definir` pour le module propriétaire d'un préfixe réservé, qui a validé la valeur et
+    tient le défaut de la clé. Même règle que `definir` : `defaut` supprime la clé plutôt que de
+    l'enregistrer (`None`) — un défaut changé dans le code s'appliquera de nouveau.
 
     Une clé hors de tout préfixe réservé est une erreur de programmation, pas une saisie : elle
     lève `ValueError` plutôt que de laisser une coquille contourner la réservation.
     """
     _exiger_reservee(cle)
-    return _ecrire(db, cle=cle, valeur=valeur, principal=principal, request=request)
+    a_stocker = _valeur_a_stocker(cle, valeur)
+    if valeur == defaut:
+        _supprimer(db, cle=cle, principal=principal, request=request)
+        return None
+    return _ecrire(db, cle=cle, a_stocker=a_stocker, principal=principal, request=request)
 
 
 def _exiger_reservee(cle: str) -> None:
@@ -964,13 +860,9 @@ def _exiger_reservee(cle: str) -> None:
         raise ValueError(f"« {cle} » n'est couverte par aucun préfixe réservé.")
 
 
-def supprimer_reservee(db: Session, *, cle: str, principal: Principal, request: Any = None) -> None:
-    """Supprime le réglage d'une clé réservée, que son propriétaire ramène ainsi à son défaut.
-
-    Journalisée comme une écriture (`valeur_apres: null`) ; une clé déjà absente ne laisse ni
-    écriture ni entrée d'audit.
-    """
-    _exiger_reservee(cle)
+def _supprimer(db: Session, *, cle: str, principal: Principal, request: Any) -> None:
+    """Retour au défaut : la clé est supprimée. Journalisé comme une écriture
+    (`valeur_apres: null`) ; une clé déjà absente ne laisse ni écriture ni entrée d'audit."""
     parametre = db.get(Parametre, cle)
     if parametre is None:
         return
@@ -982,10 +874,11 @@ def supprimer_reservee(db: Session, *, cle: str, principal: Principal, request: 
     )
 
 
-def _ecrire(db: Session, *, cle: str, valeur: Any, principal: Principal, request: Any) -> Parametre:
-    """Écriture commune de `definir` et `definir_reservee`, audit compris."""
-    a_stocker = _valeur_a_stocker(cle, valeur)
-
+def _ecrire(
+    db: Session, *, cle: str, a_stocker: Any, principal: Principal, request: Any
+) -> Parametre:
+    """Écriture commune de `definir` et `definir_reservee`, audit compris. `a_stocker` : la
+    valeur déjà validée et préparée (`_valeur_a_stocker`)."""
     parametre = db.get(Parametre, cle)
     ancienne = None if parametre is None else parametre.valeur
     creation = parametre is None

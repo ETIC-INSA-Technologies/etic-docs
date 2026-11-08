@@ -45,13 +45,17 @@ describe("prompts IA", () => {
     expect(await screen.findByRole("heading", { name: "Analyse du phasage" })).toBeDefined();
     expect(carte("Prompt système").queryByText("Modifié")).toBeNull();
     expect(carte("Consigne d'analyse").getByText("Modifié")).toBeDefined();
-    // « Rétablir le défaut » seulement pour un texte modifié : jamais inactif à l'écran.
-    expect(carte("Prompt système").queryByRole("button", { name: "Rétablir le défaut" })).toBeNull();
+    // Le ↶ seulement pour un texte qui s'écarte du défaut ; masqué, il garde sa place.
+    expect(screen.queryByRole("button", { name: /du champ Prompt système/ })).toBeNull();
     expect(
-      carte("Consigne d'analyse").getByRole("button", { name: "Rétablir le défaut" }),
-    ).toHaveProperty("disabled", false);
+      screen.getByRole("button", {
+        name: "Rétablir la valeur par défaut (Défaut analyse.) du champ Consigne d'analyse",
+      }),
+    ).toBeDefined();
+    // Ni « Rétablir le défaut » ni « Défaut : … » écrits : l'infobulle seule le dit.
+    expect(screen.queryByText(/Rétablir/)).toBeNull();
     // Un seul libellé par champ : le nom du prompt.
-    expect(screen.getByLabelText("Prompt système").tagName).toBe("TEXTAREA");
+    expect(screen.getByRole("textbox", { name: "Prompt système" }).tagName).toBe("TEXTAREA");
     expect(screen.queryByLabelText("Texte")).toBeNull();
   });
 
@@ -74,8 +78,8 @@ describe("prompts IA", () => {
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
     await screen.findByRole("heading", { name: "Analyse du phasage" });
-    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "Long." } });
-    fireEvent.change(screen.getByLabelText("Consigne d'analyse"), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "Long." } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Consigne d'analyse" }), {
       target: { value: "Analyse revue." },
     });
     expect(screen.getAllByRole("button", { name: "Enregistrer" })).toHaveLength(1);
@@ -83,8 +87,8 @@ describe("prompts IA", () => {
 
     await waitFor(() => expect(corps).toHaveLength(2));
     expect(await screen.findByText("Texte trop long.")).toBeDefined();
-    expect(screen.getByLabelText("Prompt système").getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByLabelText("Consigne d'analyse").getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Prompt système" }).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Consigne d'analyse" }).getAttribute("aria-invalid")).toBeNull();
   });
 
   it("enregistre le texte saisi d'un seul prompt", async () => {
@@ -102,9 +106,11 @@ describe("prompts IA", () => {
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
     await screen.findByRole("heading", { name: "Analyse du phasage" });
-    // Rien de modifié : pas de barre d'enregistrement.
-    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "Nouveau." } });
+    // Rien de modifié : rien à enregistrer (la barre ne reste que pour le ↶ général).
+    expect(
+      screen.getByRole("button", { name: "Enregistrer" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+    fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "Nouveau." } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() =>
@@ -120,10 +126,10 @@ describe("prompts IA", () => {
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
     await screen.findByRole("heading", { name: "Analyse du phasage" });
-    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "   " } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "   " } });
 
     expect(screen.getByText("Le texte ne peut pas être vide.")).toBeDefined();
-    expect(screen.getByLabelText("Prompt système").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Prompt système" }).getAttribute("aria-invalid")).toBe("true");
     expect(
       screen.getByRole("button", { name: "Enregistrer" }).getAttribute("aria-disabled"),
     ).toBe("true");
@@ -134,41 +140,113 @@ describe("prompts IA", () => {
     const { router } = rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
     await screen.findByRole("heading", { name: "Analyse du phasage" });
-    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "Autre." } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "Autre." } });
     await act(() => router.navigate("/parametres"));
 
     const dialogue = within(await screen.findByRole("alertdialog"));
     fireEvent.click(dialogue.getByRole("button", { name: "Rester sur la page" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(router.state.location.pathname).toBe("/parametres/prompts-ia");
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Prompt système").value).toBe("Autre.");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Prompt système" }).value).toBe("Autre.");
   });
 
-  it("rétablit le défaut après confirmation", async () => {
-    const suppressions: string[] = [];
+  it("le ↶ remplit le champ du défaut et lui rend le focus ; « Enregistrer » l'écrit", async () => {
+    const ecritures: { url: string; methode: string; corps: unknown }[] = [];
     simulerApi(MEMBRE_MANAGE, [
       [
         "/api/v1/prompts-ia",
         (url, init) => {
-          if (init?.method !== "DELETE") return reponseJson([SYSTEME, ANALYSE]);
-          suppressions.push(url);
+          const methode = init?.method ?? "GET";
+          if (methode === "GET") return reponseJson([SYSTEME, ANALYSE]);
+          ecritures.push({ url, methode, corps: JSON.parse(String(init?.body)) });
           return reponseJson({ ...ANALYSE, valeur: ANALYSE.defaut, modifie: false });
         },
       ],
     ]);
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    await screen.findByRole("heading", { name: "Analyse du phasage" });
-    fireEvent.click(carte("Consigne d'analyse").getByRole("button", { name: "Rétablir le défaut" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Rétablir" }));
+    const champ = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Consigne d'analyse",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /du champ Consigne d'analyse/ }));
 
+    // Pas de confirmation, rien d'écrit : le champ seul est rempli.
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(champ.value).toBe("Défaut analyse.");
+    await waitFor(() => expect(document.activeElement).toBe(champ));
+    expect(screen.queryByRole("button", { name: /du champ Consigne d'analyse/ })).toBeNull();
+    expect(ecritures).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() =>
-      expect(suppressions).toEqual(["/api/v1/prompts-ia/ia.prompt.phasage.analyse"]),
+      expect(ecritures).toEqual([
+        {
+          url: "/api/v1/prompts-ia/ia.prompt.phasage.analyse",
+          methode: "PUT",
+          corps: { texte: "Défaut analyse." },
+        },
+      ]),
     );
     await waitFor(() => expect(carte("Consigne d'analyse").queryByText("Modifié")).toBeNull());
+  });
+
+  it("cite le début d'un long texte par défaut, pas le texte entier", async () => {
+    const long = { ...ANALYSE, defaut: `Tu analyses ${"le document de l'étude ".repeat(20)}` };
+    simulerApi(MEMBRE_MANAGE, [["/api/v1/prompts-ia", () => reponseJson([long])]]);
+    rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
+
+    const retour = await screen.findByRole("button", { name: /du champ Consigne d'analyse/ });
+    const nom = retour.getAttribute("aria-label") ?? "";
+    expect(nom).toMatch(/\(Tu analyses le document .*…\) du champ$/);
+    expect(nom.length).toBeLessThan(120);
+  });
+
+  it("« Annuler » revient au texte enregistré, pas au défaut", async () => {
+    simulerApi(MEMBRE_MANAGE, [["/api/v1/prompts-ia", () => reponseJson([SYSTEME, ANALYSE])]]);
+    rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
+
+    const champ = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Consigne d'analyse",
+    });
+    fireEvent.change(champ, { target: { value: "Autre chose." } });
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+
+    expect(champ.value).toBe("Texte réglé.");
+  });
+
+  it("le ↶ général rétablit tous les textes sans rien écrire", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/prompts-ia", () => reponseJson([SYSTEME, ANALYSE])],
+    ]);
+    rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
+
+    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), {
+      target: { value: "Système revu." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Rétablir toutes les valeurs par défaut" }));
+
     expect(
-      (carte("Consigne d'analyse").getByLabelText("Consigne d'analyse") as HTMLTextAreaElement).value,
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Prompt système" }).value,
+    ).toBe("Défaut système.");
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Consigne d'analyse" }).value,
     ).toBe("Défaut analyse.");
+    expect(simulation.appels.some((appel) => appel.methode !== "GET")).toBe(false);
+  });
+
+  it("n'offre pas le ↶ général quand seule la saisie s'écarte du défaut", async () => {
+    simulerApi(MEMBRE_MANAGE, [["/api/v1/prompts-ia", () => reponseJson([SYSTEME])]]);
+    rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
+
+    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), {
+      target: { value: "Autre." },
+    });
+    expect(screen.getByRole("button", { name: "Annuler" })).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: "Rétablir toutes les valeurs par défaut" }),
+    ).toBeNull();
   });
 
   it("affiche sous le champ le refus du serveur", async () => {
@@ -186,11 +264,11 @@ describe("prompts IA", () => {
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
     await screen.findByRole("heading", { name: "Analyse du phasage" });
-    fireEvent.change(screen.getByLabelText("Prompt système"), { target: { value: "Long." } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "Long." } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     expect(await screen.findByText("Texte trop long.")).toBeDefined();
-    expect(screen.getByLabelText("Prompt système").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Prompt système" }).getAttribute("aria-invalid")).toBe("true");
     // Sous le champ seulement, sans bandeau ni code.
     expect(screen.queryByText(/validation_error/)).toBeNull();
   });

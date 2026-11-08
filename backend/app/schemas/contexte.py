@@ -106,7 +106,8 @@ class ContexteEtude(BaseModel):
     """
 
     etude: EtudeOut
-    json_etude: EtudeJsonOut | None = None
+    #: Toujours présent : la génération resynchronise l'étude avant d'agréger son contexte.
+    json_etude: EtudeJsonOut
     transaction: TransactionHubSpot | None = None
     contacts: list[ContactHubSpot] = Field(default_factory=list)
     entreprise: EntrepriseHubSpot | None = None

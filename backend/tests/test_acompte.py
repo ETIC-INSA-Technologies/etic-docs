@@ -47,6 +47,7 @@ from tests.aides import (
     rattacher_balise,
     requetes_sql,
 )
+from tests.reglages_generation import contexte_generation
 from tests.test_resolution_balises import Balise, _payload, contexte
 
 RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
@@ -199,7 +200,9 @@ def _treize_mille(choix: dict[str, Any] | None) -> dict[str, object]:
 
 
 def _resoudre(payload: dict[str, object], *balises: Balise) -> resolution_balises.Resolution:
-    return resolution_balises.resoudre(contexte(payload=payload), balises)
+    return resolution_balises.resoudre(
+        contexte(payload=payload), balises, generation=contexte_generation()
+    )
 
 
 def test_gen18_les_balises_d_acompte_en_chiffres_et_en_lettres() -> None:

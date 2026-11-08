@@ -1,11 +1,11 @@
-"""Études et JSON d'étude (ADM-05, MET-06/07/12, GEN-01), et les actions de la carte sur une
+"""Études et JSON d'étude (ADM-05, MET-06/07/12), et les actions de la carte sur une
 étude (ADM-06) : frais, taux de rétribution, correction d'incohérence, correction du contenu
 (GEN-17), dossier Drive.
 
 Routeur mince : chemin, permission, schémas, appel de service. Toute la règle vit dans
 `services/etudes.py`, `services/etudes_json.py`, `services/export_json.py`,
-`services/contexte_etude.py`, `services/frais.py`, `services/retribution.py`,
-`services/alignement_hubspot.py` et `services/generation/correction.py`.
+`services/frais.py`, `services/retribution.py`, `services/alignement_hubspot.py` et
+`services/generation/correction.py`.
 
 Les routes qui attendent HubSpot restent `async` : leurs services passent leurs accès base par
 `run_in_threadpool`, et la réponse — horodatages posés par la base, seuil de fraîcheur lu dans
@@ -25,7 +25,6 @@ from app.core.db import SessionDb
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
 from app.schemas.carte import DossierDriveCarteOut
 from app.schemas.common import Paginated, SensTri
-from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import (
     ContenuCorrigeableOut,
     CorrectionContenuIn,
@@ -47,7 +46,6 @@ from app.schemas.frais import FraisIn, FraisOut
 from app.schemas.retribution import FenetreRetributionOut, RetributionIn
 from app.services import (
     alignement_hubspot,
-    contexte_etude,
     creation_etude,
     documents,
     etudes,
@@ -303,16 +301,6 @@ async def resynchroniser(
     return await run_in_threadpool(
         etudes_json.sortie, resynchronisation.ligne, resynchronisation.modele
     )
-
-
-@router.get("/{etude_id}/contexte", summary="Contexte d'étude agrégé (GEN-01)")
-async def contexte(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> ContexteEtude:
-    """Transaction, contacts, entreprise, JSON d'étude et officiers (AUTH-07).
-
-    Une source externe indisponible est nommée dans `sources_indisponibles` : le contexte
-    est servi partiel et explicitement marqué, jamais complété par des valeurs inventées.
-    """
-    return await contexte_etude.agreger(db, etude_id=etude_id)
 
 
 # --- Actions de la carte, depuis l'admin (ADM-06) -------------------------------------------

@@ -35,6 +35,9 @@ import {
   VALIDITE_PROPOSITION,
   VALIDITE_SIGNATURE,
   choixEffort,
+  defautNombre,
+  defautTexte,
+  enVigueur,
   etatAdresse,
   etatCanal,
   etatCleApi,
@@ -42,19 +45,26 @@ import {
   etatJson,
   etatModele,
   etatNombre,
+  nombreAuDefaut,
   saisieAdresse,
   texteEnregistre,
+  texteInitialModele,
   texteInitialNombre,
+  vautDefaut,
   type EtatReglage,
   type ReglageNombre,
   type SaisieAdresse,
 } from "../components/parametres/reglages";
 import { useEnregistrementParCle } from "../hooks/useEnregistrementParCle";
 import { useGardeNavigation } from "../hooks/useGardeNavigation";
-import { useEnregistrerParametre, useParametres } from "../hooks/useParametres";
-import { lignesRefus, saisieRefusee } from "../lib/erreurs";
 import {
-  CLES_REGLAGES,
+  useReglagesParametres,
+  useEnregistrerParametre,
+  useParametres,
+} from "../hooks/useParametres";
+import { lignesRefus, saisieRefusee } from "../lib/erreurs";
+import { retourGeneralMasque } from "../lib/retourDefauts";
+import {
   CLE_IA_CLE_API,
   CLE_IA_EFFORT,
   CLE_IA_MODELE,
@@ -63,7 +73,7 @@ import {
   formeCanonique,
   secretARessaisir,
 } from "../lib/parametres";
-import type { Parametre } from "../types/api";
+import type { Parametre, ReglageParametre } from "../types/api";
 
 /**
  * ADM-04 — Paramètres généraux : un formulaire, rangé par domaine, et un seul enregistrement.
@@ -84,39 +94,81 @@ import type { Parametre } from "../types/api";
  */
 export function ParametresPage() {
   const parametres = useParametres();
+  const reglages = useReglagesParametres();
+  const squelette = (
+    <>
+      <SkeletonCard />
+      <SkeletonCard />
+    </>
+  );
   return (
     <div className="flex flex-col gap-6">
-      <QueryBoundary
-        requete={parametres}
-        squelette={
-          <>
-            <SkeletonCard />
-            <SkeletonCard />
-          </>
-        }
-      >
-        {(liste) => <FormulaireParametres parametres={liste} />}
+      <QueryBoundary requete={parametres} squelette={squelette}>
+        {(liste) => (
+          <QueryBoundary requete={reglages} squelette={squelette}>
+            {(registre) => <FormulaireParametres parametres={liste} reglages={registre} />}
+          </QueryBoundary>
+        )}
       </QueryBoundary>
     </div>
   );
 }
 
-function FormulaireParametres({ parametres }: { parametres: Parametre[] }) {
+/** Les clés que la page présente chacune dans son champ ; les autres vont aux paramètres
+ *  avancés, en JSON, et ne s'y créent pas (leur champ les règle). */
+const CLES_PRESENTEES: readonly string[] = [
+  ...REGLAGES_NOMBRE.map((reglage) => reglage.cle),
+  CLE_SIGNATURE_ADRESSE_PRESIDENT,
+  CLE_SLACK_CANAL_ALERTES,
+  CLE_IA_CLE_API,
+  CLE_IA_MODELE,
+  CLE_IA_EFFORT,
+];
+
+/** Un réglage qui a un défaut : le texte qui le rétablit, et si la saisie ou ce qui est
+ *  enregistré le valent déjà. Calculé une fois, pour le ↶ du champ comme pour le ↶ général. */
+interface Retour {
+  cle: string;
+  texte: string;
+  saisieAuDefaut: boolean;
+  enregistreVautDefaut: boolean;
+}
+
+function FormulaireParametres({
+  parametres,
+  reglages,
+}: {
+  parametres: Parametre[];
+  /** Le registre du serveur : défaut, bornes et refus de chaque clé que le code consomme. */
+  reglages: ReglageParametre[];
+}) {
   // Ce qui est enregistré ne change pas à la frappe : lu une fois par liste reçue.
-  const { parCle, autres } = useMemo(
+  const { parCle, registre, autres } = useMemo(
     () => ({
       parCle: new Map(parametres.map((parametre) => [parametre.cle, parametre])),
-      // Les autres paramètres, en JSON : leur texte et leur forme comparable.
+      registre: new Map(reglages.map((regle) => [regle.cle, regle])),
+      // Les autres paramètres, en JSON : leur texte et leur forme comparable. Une clé du
+      // registre que la page ne présente pas y reste, pour rester modifiable.
       autres: parametres
-        .filter((parametre) => !CLES_REGLAGES.includes(parametre.cle))
+        .filter((parametre) => !CLES_PRESENTEES.includes(parametre.cle))
         .map((parametre) => ({
           parametre,
           texte: JSON.stringify(parametre.valeur),
           forme: formeCanonique(parametre.valeur),
         })),
     }),
-    [parametres],
+    [parametres, reglages],
   );
+  /** Ce que le registre servi dit d'une clé. Absente (registre d'une autre version du serveur),
+   *  une règle neutre : ni défaut ni borne, et le serveur juge seul. */
+  const regle = (cle: string): ReglageParametre =>
+    registre.get(cle) ?? {
+      cle,
+      defaut: null,
+      refus: "Valeur refusée par le serveur.",
+      bornes: {},
+      entier: false,
+    };
 
   /* -- Saisie : seulement ce qui a été touché, le reste se lit dans la liste ---------------- */
   const [textes, setTextes] = useState<Record<string, string>>({});
@@ -133,31 +185,46 @@ function FormulaireParametres({ parametres }: { parametres: Parametre[] }) {
   // Une valeur enregistrée inexploitable (hors de l'API) laisse le champ vide — son indice le
   // dit : reprise dans le champ, elle passerait pour une saisie à corriger et bloquerait
   // l'enregistrement de toute la page.
+  const defautDe = (reglage: ReglageNombre) => defautNombre(regle(reglage.cle));
+  const modeleDefaut = defautTexte(regle(CLE_IA_MODELE));
+  const effortDefaut = defautTexte(regle(CLE_IA_EFFORT));
+  // La valeur qui s'applique : l'enregistrée, sinon le défaut du serveur.
+  const vigueur = (cle: string) => enVigueur(lu(cle), regle(cle).defaut);
   const texteNombre = (reglage: ReglageNombre) =>
-    texte(reglage.cle, texteInitialNombre(reglage, lu(reglage.cle)));
+    texte(reglage.cle, texteInitialNombre(reglage, regle(reglage.cle), vigueur(reglage.cle)));
   const cleApiEnregistree = lu(CLE_IA_CLE_API);
   const cleLisible =
     cleApiEnregistree !== undefined && !secretARessaisir(cleApiEnregistree.valeur);
   const adresseCourante = adresse ?? saisieAdresse(lu(CLE_SIGNATURE_ADRESSE_PRESIDENT));
   const canal = texte(CLE_SLACK_CANAL_ALERTES, texteEnregistre(lu(CLE_SLACK_CANAL_ALERTES)));
   const cleApi = texte(CLE_IA_CLE_API, "");
-  const modele = texte(CLE_IA_MODELE, texteEnregistre(lu(CLE_IA_MODELE)));
-  const effort = texte(CLE_IA_EFFORT, choixEffort(lu(CLE_IA_EFFORT)));
+  const modele = texte(CLE_IA_MODELE, texteInitialModele(vigueur(CLE_IA_MODELE)));
+  const effort = texte(CLE_IA_EFFORT, choixEffort(lu(CLE_IA_EFFORT), effortDefaut));
 
   // Dans l'ordre d'écriture : la clé API avant le modèle.
   const etats = new Map<string, EtatReglage>([
     ...REGLAGES_NOMBRE.map(
       (reglage) =>
-        [reglage.cle, etatNombre(reglage, texteNombre(reglage), lu(reglage.cle))] as const,
+        [
+          reglage.cle,
+          etatNombre(reglage, regle(reglage.cle), texteNombre(reglage), vigueur(reglage.cle)),
+        ] as const,
     ),
     [
       CLE_SIGNATURE_ADRESSE_PRESIDENT,
-      etatAdresse(adresseCourante, lu(CLE_SIGNATURE_ADRESSE_PRESIDENT)),
+      etatAdresse(
+        adresseCourante,
+        lu(CLE_SIGNATURE_ADRESSE_PRESIDENT),
+        regle(CLE_SIGNATURE_ADRESSE_PRESIDENT).refus,
+      ),
     ],
-    [CLE_SLACK_CANAL_ALERTES, etatCanal(canal, lu(CLE_SLACK_CANAL_ALERTES))],
-    [CLE_IA_CLE_API, etatCleApi(cleApi)],
-    [CLE_IA_MODELE, etatModele(modele, lu(CLE_IA_MODELE))],
-    [CLE_IA_EFFORT, etatEffort(effort, lu(CLE_IA_EFFORT))],
+    [
+      CLE_SLACK_CANAL_ALERTES,
+      etatCanal(canal, lu(CLE_SLACK_CANAL_ALERTES), regle(CLE_SLACK_CANAL_ALERTES).refus),
+    ],
+    [CLE_IA_CLE_API, etatCleApi(cleApi, regle(CLE_IA_CLE_API).refus)],
+    [CLE_IA_MODELE, etatModele(modele, vigueur(CLE_IA_MODELE), regle(CLE_IA_MODELE).refus)],
+    [CLE_IA_EFFORT, etatEffort(effort, lu(CLE_IA_EFFORT), effortDefaut)],
     ...autres.map(
       ({ parametre: { cle }, texte: enregistre, forme }) =>
         [cle, etatJson(cle, forme, texte(cle, enregistre))] as const,
@@ -203,14 +270,50 @@ function FormulaireParametres({ parametres }: { parametres: Parametre[] }) {
     suivi.oublierTout();
   }
 
+  /* -- Retour aux valeurs par défaut : il remplit le formulaire, rien ne part sans Enregistrer -- */
+  const retour = (cle: string, texteDefaut: string, saisieAuDefaut: boolean): Retour => ({
+    cle,
+    texte: texteDefaut,
+    saisieAuDefaut,
+    enregistreVautDefaut: vautDefaut(vigueur(cle), regle(cle).defaut),
+  });
+  const retours = new Map<string, Retour>();
+  for (const reglage of REGLAGES_NOMBRE) {
+    const defaut = defautDe(reglage);
+    if (defaut === null) continue;
+    const auDefaut = nombreAuDefaut(reglage, texteNombre(reglage), defaut);
+    retours.set(reglage.cle, retour(reglage.cle, reglage.depuis(defaut), auDefaut));
+  }
+  if (modeleDefaut !== null) {
+    retours.set(CLE_IA_MODELE, retour(CLE_IA_MODELE, modeleDefaut, modele.trim() === modeleDefaut));
+  }
+  if (effortDefaut !== null) {
+    retours.set(CLE_IA_EFFORT, retour(CLE_IA_EFFORT, effortDefaut, effort === effortDefaut));
+  }
+  const auDefaut = (cle: string) => retours.get(cle)?.saisieAuDefaut ?? true;
+  const retourGeneralCache = retourGeneralMasque(
+    [...retours.values()],
+    (r) => r.saisieAuDefaut,
+    (r) => r.enregistreVautDefaut,
+  );
+
+  function toutRetablir() {
+    // Seulement ce qui s'en écarte : un champ déjà au défaut garde son refus éventuel.
+    for (const { cle, texte: texteDefaut, saisieAuDefaut } of retours.values()) {
+      if (!saisieAuDefaut) changer(cle, texteDefaut);
+    }
+  }
+
   /* -- Une saisie n'est jamais perdue sans qu'on l'ait voulu --------------------------------- */
   const blocage = useGardeNavigation(modifie);
 
   const nombre = (reglage: ReglageNombre) => (
     <ChampNombre
       reglage={reglage}
+      regle={regle(reglage.cle)}
       texte={texteNombre(reglage)}
       parametre={lu(reglage.cle)}
+      auDefaut={auDefaut(reglage.cle)}
       erreur={erreur(reglage.cle)}
       onChange={(valeur) => changer(reglage.cle, valeur)}
     />
@@ -276,6 +379,8 @@ function FormulaireParametres({ parametres }: { parametres: Parametre[] }) {
               <ChampModele
                 texte={modele}
                 parametre={lu(CLE_IA_MODELE)}
+                defaut={modeleDefaut}
+                auDefaut={auDefaut(CLE_IA_MODELE)}
                 cleLisible={cleLisible}
                 erreur={erreur(CLE_IA_MODELE)}
                 onChange={(valeur) => changer(CLE_IA_MODELE, valeur)}
@@ -283,6 +388,8 @@ function FormulaireParametres({ parametres }: { parametres: Parametre[] }) {
               <ChampEffort
                 choix={effort}
                 parametre={lu(CLE_IA_EFFORT)}
+                defaut={effortDefaut}
+                auDefaut={auDefaut(CLE_IA_EFFORT)}
                 erreur={erreur(CLE_IA_EFFORT)}
                 onChange={(valeur) => changer(CLE_IA_EFFORT, valeur)}
               />
@@ -348,12 +455,14 @@ function FormulaireParametres({ parametres }: { parametres: Parametre[] }) {
         <ErrorBanner erreur={panne} />
         <SaveBar
           collante
-          masqueeAuRepos
+          // Au repos, la barre ne reste que pour offrir le ↶ général.
+          masqueeAuRepos={retourGeneralCache}
           modifie={modifie}
           enCours={enCours}
           desactive={envois.length === 0 || aCorriger}
           enregistre={enregistre && !modifie}
           onAnnuler={modifie ? annuler : undefined}
+          retablirDefauts={{ onRetablir: toutRetablir, masque: retourGeneralCache }}
         />
       </form>
 
@@ -361,6 +470,7 @@ function FormulaireParametres({ parametres }: { parametres: Parametre[] }) {
         ouvert={creationOuverte}
         onOuvertChange={setCreationOuverte}
         clesExistantes={parametres.map((parametre) => parametre.cle)}
+        clesPresentees={CLES_PRESENTEES}
       />
 
       <UnsavedChangesDialog

@@ -1274,7 +1274,7 @@ def test_pha06_l_apercu_reflete_exactement_le_resultat(
     premiere = json_etude["phases"][0]
     assert premiere["intervenants"] == REPARTITION_JEANNE_PAUL[0]
     assert (premiere["semaine_debut"], premiere["semaine_fin"]) == (1, 4)
-    assert premiere["prix_jeh"] == parametres.PRIX_JEH_DEFAUT
+    assert premiere["prix_jeh"] == parametres.defauts()[parametres.CLE_PRIX_JEH_DEFAUT]
     # Pas de signature sur la transaction : les semaines ne se datent pas encore (MET-06).
     assert (premiere["date_debut"], premiere["date_fin"]) == (None, None)
     assert json_etude["totaux"]["nb_jeh_total"] == 20

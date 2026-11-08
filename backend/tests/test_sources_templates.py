@@ -58,6 +58,7 @@ from app.services.resolution_balises import (
     livrables_numerotes,
     texte_element,
 )
+from tests.reglages_generation import contexte_generation
 from tests.test_resolution_balises import (
     INTERVENANT,
     Balise,
@@ -134,6 +135,7 @@ def _etude(**remplacements: object) -> ContexteEtude:
 
 
 def _vue(etude: ContexteEtude | None = None, **kw: Any) -> Any:
+    kw.setdefault("generation", contexte_generation())
     return resolution_balises._Vue(contexte=etude or _etude(), **kw)
 
 
@@ -337,7 +339,7 @@ def test_la_recette_du_livrable_final_dure_la_duree_finale() -> None:
     (phase optionnelle) sont intermédiaires."""
     etude = _etude()
     assert valeur("livrables[].duree_recette", FORMAT_BALISE_LISTE, contexte=etude) == "1\n2\n1"
-    reglee = ContexteGeneration(
+    reglee = contexte_generation(
         duree_recette_intermediaire_semaines=3, duree_recette_finale_semaines=4
     )
     assert (
@@ -372,7 +374,6 @@ def test_plusieurs_livrables_finaux_sont_tous_valides_par_le_pvf() -> None:
 def test_sous_un_bc_la_piece_de_validation_descend_du_bc() -> None:
     """§15.29 : sous le BC n° 1 de la CC 3985, l'étude est `3985/BC1`."""
     etude = _etude()
-    assert etude.json_etude is not None
     payload = etude.json_etude.payload
     bc = payload.etude.model_copy(update={"numero": "39851", "type_contrat": "BC"})
     numerotes = livrables_numerotes(payload.model_copy(update={"etude": bc}))
@@ -385,7 +386,6 @@ def test_sous_un_bc_la_piece_de_validation_descend_du_bc() -> None:
 
 def test_le_livrable_designe_d_un_pvfr_porte_les_memes_champs() -> None:
     etude = _etude()
-    assert etude.json_etude is not None
     premier, deuxieme, _ = livrables_numerotes(etude.json_etude.payload)
     lu = {"contexte": etude, "livrable": premier}
     assert valeur("livrable.piece_validation", FORMAT_BALISE_TEXTE, **lu) == "0421/PVFR1"
@@ -407,7 +407,7 @@ def test_la_duree_de_l_etude_compte_la_recette_finale_et_ecarte_l_option() -> No
     7 + 2 semaines de recette. La phase optionnelle (semaines 8-9) n'allonge rien."""
     etude = _etude()
     assert valeur("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=etude) == "9"
-    reglee = ContexteGeneration(
+    reglee = contexte_generation(
         duree_recette_intermediaire_semaines=3, duree_recette_finale_semaines=4
     )
     duree = valeur("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=etude, generation=reglee)
@@ -478,7 +478,7 @@ def test_la_validite_d_une_proposition_court_depuis_la_generation() -> None:
         valeur(
             "etude.date_validite_proposition",
             FORMAT_BALISE_DATE,
-            generation=ContexteGeneration(delai_validite_proposition_jours=45),
+            generation=contexte_generation(delai_validite_proposition_jours=45),
         )
         == "10 novembre 2026"
     )
@@ -587,7 +587,7 @@ def test_la_reference_de_la_convention_cadre() -> None:
 def test_les_references_de_l_etude_du_document_et_de_l_avenant() -> None:
     """§15.29 : `<étude>/<document>/<modification>` — le contrat de l'étude, le document généré,
     le document complété et l'avenant précédent de la même nature."""
-    generation = ContexteGeneration(reference_document="0421/CE/AV2")
+    generation = contexte_generation(reference_document="0421/CE/AV2")
     deuxieme = {"avenant": _avenant(2), "generation": generation}
     assert valeur("etude.reference", FORMAT_BALISE_TEXTE) == "0421/CE"
     assert valeur("etude.reference", FORMAT_BALISE_TEXTE, contexte=_sous_bc(contexte())) == (
@@ -611,7 +611,7 @@ def test_le_numero_d_intervenant_et_la_reference_de_son_rm() -> None:
     RM, et seulement sur un document intervenant."""
     numerote = {
         "intervenant": intervenant(),
-        "generation": ContexteGeneration(numero_intervenant=2),
+        "generation": contexte_generation(numero_intervenant=2),
     }
     assert valeur("intervenant.numero", FORMAT_BALISE_TEXTE, **numerote) == "2"
     assert valeur("intervenant.reference_rm", FORMAT_BALISE_TEXTE, **numerote) == "0421/RM2"
@@ -642,7 +642,7 @@ def test_le_dernier_avenant_signe_et_sa_reference() -> None:
     0421/CE/AV2 » (§15.27, §15.29). Sans avenant signé, la référence est vide, pas
     manquante."""
     signe = {
-        "generation": ContexteGeneration(
+        "generation": contexte_generation(
             dernier_avenant=ModificationSignee(numero=2, reference="0421/CE/AV2")
         )
     }
@@ -661,7 +661,7 @@ def test_le_bc_rectificatif_signe_remplace_le_bc_dans_la_citation() -> None:
     """§15.27, §15.29 : « telles que décrites dans le bon de commande rectificatif
     3985/BC1/RE1 ». Sans rectificatif, le contrat en vigueur est le BC lui-même."""
     bc = _sous_bc(contexte())
-    rectifie = ContexteGeneration(
+    rectifie = contexte_generation(
         dernier_rectificatif=ModificationSignee(numero=1, reference="3985/BC1/RE1"),
     )
 
@@ -675,7 +675,7 @@ def test_le_bc_rectificatif_signe_remplace_le_bc_dans_la_citation() -> None:
     assert lu("etude.contrat_en_vigueur.designation", rectifie) == (
         "bon de commande rectificatif 3985/BC1/RE1"
     )
-    sans = ContexteGeneration()
+    sans = contexte_generation()
     assert lu("etude.rectificatif_signe", sans) == "Non"
     assert lu("etude.dernier_rectificatif.reference", sans) == ""
     assert lu("etude.contrat_en_vigueur.reference", sans) == "3985/BC1"
@@ -764,10 +764,9 @@ def test_la_generation_lit_ses_parametres_et_le_dernier_avenant(db: Session, mak
 
     lu = contexte_etude.lire_contexte_generation(db, make_etude())
 
-    assert lu == ContexteGeneration(
-        duree_recette_intermediaire_semaines=2,
-        duree_recette_finale_semaines=2,
-        delai_validite_proposition_jours=15,
+    # La recette finale, non enregistrée, prend le défaut du registre.
+    assert lu == contexte_generation(
+        duree_recette_intermediaire_semaines=2, delai_validite_proposition_jours=15
     )
 
 
@@ -929,7 +928,6 @@ def test_aucun_texte_genere_n_emploie_de_guillemets_francais() -> None:
             ),
         }
     )
-    assert etude.json_etude is not None
     membre = MembreEtic(
         prenom="Noa",
         nom="Petit",
@@ -947,7 +945,7 @@ def test_aucun_texte_genere_n_emploie_de_guillemets_francais() -> None:
         intervenant=intervenant(),
         avenant=_avenant(2),
         livrable=livrables_numerotes(etude.json_etude.payload)[1],
-        generation=ContexteGeneration(
+        generation=contexte_generation(
             dernier_avenant=ModificationSignee(numero=1, reference="3985/BC1/AV1"),
             dernier_rectificatif=ModificationSignee(numero=1, reference="3985/BC1/RE1"),
             reference_document="0421/RM1/AV2",
