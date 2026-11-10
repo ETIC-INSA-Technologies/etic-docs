@@ -9,10 +9,10 @@ import { MEMBRE_MANAGE, rendrePage, simulerApi } from "../test/rendu";
 
 const CLES_TRI = ["nom", "date"] as const;
 
-type Liste = ReturnType<typeof useParametresListe<"nom" | "date">>;
+type Liste = ReturnType<typeof useParametresListe<"nom" | "date", "document">>;
 
 function Sonde({ rendus }: { rendus: Liste[] }) {
-  const liste = useParametresListe(CLES_TRI, { tri: "nom", sens: "asc", vue: ["document"] });
+  const liste = useParametresListe(CLES_TRI, { tri: "nom", sens: "asc", tiroir: "document" });
   rendus.push(liste);
   return (
     <>
@@ -20,12 +20,13 @@ function Sonde({ rendus }: { rendus: Liste[] }) {
         onClick={() => {
           liste.definirFiltre("statut", "signe");
           liste.definirFiltre("type", "CE");
-          liste.definirVue("document", "3");
+          liste.definirTiroir("3");
         }}
       >
         Trois changements
       </button>
-      <button onClick={() => liste.definirOffset(50)}>Page suivante</button>
+      <button onClick={() => liste.pagination.onDecalageChange(50)}>Page suivante</button>
+      <button onClick={liste.reinitialiserFiltres}>Réinitialiser</button>
     </>
   );
 }
@@ -43,9 +44,23 @@ describe("useParametresListe", () => {
       expect(params.get("statut")).toBe("signe");
       expect(params.get("type")).toBe("CE");
       expect(params.get("document")).toBe("3");
-      // Un filtre ramène en première page ; la vue posée ensuite ne la rétablit pas.
+      // Un filtre ramène en première page ; le tiroir ouvert ensuite ne la rétablit pas.
       expect(params.has("offset")).toBe(false);
     });
+  });
+
+  it("garde le tiroir déclaré et la disposition quand les filtres sont retirés", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    const { router } = rendrePage(
+      <Sonde rendus={[]} />,
+      "/liste?statut=signe&recherche=x&tri=date&sens=desc&limit=50&document=3",
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Réinitialiser" }));
+
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?tri=date&sens=desc&limit=50&document=3"),
+    );
   });
 
   it("garde les mêmes fonctions d'un rendu à l'autre, URL changée comprise", async () => {
@@ -58,12 +73,12 @@ describe("useParametresListe", () => {
 
     const premier = rendus[0]!;
     const dernier = rendus.at(-1)!;
-    expect(dernier.offset).toBe(50);
+    expect(dernier.pagination.decalage).toBe(50);
+    expect(dernier.pagination.onDecalageChange).toBe(premier.pagination.onDecalageChange);
+    expect(dernier.pagination.onLimiteChange).toBe(premier.pagination.onLimiteChange);
     for (const cle of [
-      "definirOffset",
-      "definirLimit",
       "definirTri",
-      "definirVue",
+      "definirTiroir",
       "definirFiltre",
       "reinitialiserFiltres",
     ] as const) {

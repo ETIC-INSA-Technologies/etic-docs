@@ -7,17 +7,18 @@ import {
   Disclosure,
   EmptyState,
   ErrorBanner,
+  ExternalLink,
   QueryBoundary,
   SectionCard,
   SkeletonCard,
   StatusBadge,
   TooltipButton,
   formaterDateHeure,
+  formaterDureePrecise,
 } from "@etic-insa/ui";
 import { RefreshCwIcon } from "lucide-react";
 import { useAbandonnerPhasage, useAppliquerPhasage, useEtatPhasage } from "../hooks/usePhasage";
 import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../hooks/useSaisies";
-import { formaterDuree } from "../lib/format";
 import {
   analyseAttendUneDecision,
   analyseEnAttenteDUneIssue,
@@ -34,7 +35,6 @@ import { EtatCourant } from "./phasage/EtatCourant";
 import { FormulaireContexte } from "./phasage/FormulaireContexte";
 import { FormulaireDepot } from "./phasage/FormulaireDepot";
 import { IssuesAttente } from "./phasage/IssuesAttente";
-import { LienExterne } from "./LienExterne";
 import { LancerDepuisDocument } from "./phasage/LancerDepuisDocument";
 
 /**
@@ -148,12 +148,12 @@ function SuiviAnalyse({
         description={
           <span className="inline-flex flex-wrap items-center gap-x-1">
             {analyse.source_libelle} :{" "}
-            <LienExterne href={analyse.lien_drive}>{analyse.fichier}</LienExterne>
+            <ExternalLink href={analyse.lien_drive}>{analyse.fichier}</ExternalLink>
             <span>
               · {analyse.document_id === null ? "déposé" : "lancée"} le{" "}
               {formaterDateHeure(analyse.created_at)}
               {typeof analyse.duree_analyse_s === "number" &&
-                ` · analysé en ${formaterDuree(analyse.duree_analyse_s)}`}
+                ` · analysé en ${formaterDureePrecise(analyse.duree_analyse_s)}`}
             </span>
           </span>
         }

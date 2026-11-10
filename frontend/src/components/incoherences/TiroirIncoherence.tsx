@@ -2,15 +2,17 @@ import {
   ButtonLink,
   DetailItem,
   DetailList,
+  DetailSheet,
+  SheetBody,
   SheetDescription,
   SheetHeader,
   SheetTitle,
   StatusBadge,
+  SubSection,
   formaterDateHeure,
 } from "@etic-insa/ui";
 import { ArrowRightIcon } from "lucide-react";
 import { DetailsTechniques } from "../DetailsTechniques";
-import { CorpsTiroir, Tiroir } from "../Tiroir";
 import { EcartIncoherence } from "./EcartIncoherence";
 import { libelleEtude } from "../../lib/etudes";
 import type { Incoherence } from "../../types/api";
@@ -31,13 +33,10 @@ function Contenu({ incoherence }: { incoherence: Incoherence }) {
     [ligne.hubspot, ligne.etic_docs].includes(incoherence.hubspot_deal_id),
   );
   return (
-    <CorpsTiroir>
-      <section aria-labelledby="ecart-incoherence" className="flex flex-col gap-3">
-        <h3 id="ecart-incoherence" className="text-sm font-medium text-muted-foreground">
-          Écart
-        </h3>
+    <SheetBody>
+      <SubSection titre="Écart" className="gap-3">
         <EcartIncoherence incoherence={incoherence} />
-      </section>
+      </SubSection>
 
       {/* La correction se fait sur la fiche de l'étude, bloc « À traiter » : la liste y
           renvoie sans dupliquer l'action. Le seul lien vers l'étude du tiroir (R16). */}
@@ -69,7 +68,7 @@ function Contenu({ incoherence }: { incoherence: Incoherence }) {
           </DetailList>
         </DetailsTechniques>
       )}
-    </CorpsTiroir>
+    </SheetBody>
   );
 }
 
@@ -88,12 +87,12 @@ export function TiroirIncoherence({
   onOuvertChange: (ouvert: boolean) => void;
 }) {
   return (
-    <Tiroir
+    <DetailSheet
       element={incoherence}
       ouvert={ouvert}
       onOuvertChange={onOuvertChange}
-      largeur="lg"
-      absent={{
+      taille="lg"
+      introuvable={{
         titre: "Incohérence introuvable",
         message: "Cette incohérence n'est pas dans la liste affichée",
         description:
@@ -116,6 +115,6 @@ export function TiroirIncoherence({
           <Contenu incoherence={incoherence} />
         </>
       )}
-    </Tiroir>
+    </DetailSheet>
   );
 }

@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { usePrefetchQuery } from "@tanstack/react-query";
 import {
@@ -12,6 +12,8 @@ import {
   Button,
   ButtonLink,
   DetailHeader,
+  DetailMeta,
+  DetailMetaLink,
   EmptyState,
   ErrorBanner,
   PageContainer,
@@ -31,7 +33,6 @@ import {
 } from "@etic-insa/ui";
 import {
   ArrowLeftIcon,
-  ExternalLinkIcon,
   FileJsonIcon,
   FilePlusIcon,
   RefreshCwIcon,
@@ -431,42 +432,6 @@ function BadgeFraicheur({ json }: { json: EtudeJson }) {
   return json.fraicheur.perimee ? <StatusBadge ton="warning">Périmée</StatusBadge> : null;
 }
 
-/** Un élément de la ligne sous le titre, précédé d'un point. Le point est hors du lien (il ne
- *  se souligne pas au survol) ; celui d'un élément en début de rangée tombe dans la marge
- *  négative de `MetaEtude`, masquée : une rangée ne commence jamais par un point. */
-function ElementMeta({ children }: { children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center before:w-4 before:shrink-0 before:text-center before:content-['·']">
-      {children}
-    </span>
-  );
-}
-
-/** Lien de la ligne sous le titre : discret, du ton de la ligne, souligné au survol ; une
- *  flèche sortante pour ce qui s'ouvre ailleurs (HubSpot, Drive). */
-function LienMeta({
-  href,
-  externe = false,
-  children,
-}: {
-  href: string;
-  externe?: boolean;
-  children: ReactNode;
-}) {
-  const classes =
-    "inline-flex items-center gap-1 rounded-sm underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
-  return externe ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={classes}>
-      {children}
-      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-    </a>
-  ) : (
-    <LienRouteur href={href} className={classes}>
-      {children}
-    </LienRouteur>
-  );
-}
-
 /** Ligne discrète sous le titre, séparée par des points : convention cadre d'un bon de
  *  commande, transaction, dossier Drive, puis les dates (synchronisation, création). Tout y
  *  est du même ton : les liens s'y distinguent au survol, pas par la couleur d'accent. */
@@ -482,43 +447,31 @@ function MetaEtude({
 }) {
   const syncAt = json?.fraicheur.sync_at;
   return (
-    // `overflow-hidden` masque le point de tête de chaque rangée, logé dans la marge négative
-    // `-ml-4` ; le retrait `p-1 -m-1` laisse la place à l'anneau de focus des liens.
-    <span className="-m-1 block overflow-hidden p-1">
-      <span className="-ml-4 flex flex-wrap items-center gap-y-1">
+    <DetailMeta>
       {etude.convention_cadre_id ? (
-        <ElementMeta>
-          <LienMeta href={`/etudes/${etude.convention_cadre_id}`}>
-            Convention cadre {numeroConventionCadre(etude.numero)}
-          </LienMeta>
-        </ElementMeta>
+        <DetailMetaLink href={`/etudes/${etude.convention_cadre_id}`}>
+          Convention cadre {numeroConventionCadre(etude.numero)}
+        </DetailMetaLink>
       ) : null}
-      <ElementMeta>
-        {etude.lien_hubspot ? (
-          <LienMeta href={etude.lien_hubspot} externe>
-            Transaction HubSpot
-          </LienMeta>
-        ) : (
-          `Transaction HubSpot ${etude.hubspot_deal_id}`
-        )}
-      </ElementMeta>
+      {etude.lien_hubspot ? (
+        <DetailMetaLink href={etude.lien_hubspot} externe>
+          Transaction HubSpot
+        </DetailMetaLink>
+      ) : (
+        <span>Transaction HubSpot {etude.hubspot_deal_id}</span>
+      )}
       {dossierDrive ? (
-        <ElementMeta>
-          <LienMeta href={dossierDrive} externe>
-            Dossier Drive
-          </LienMeta>
-        </ElementMeta>
+        <DetailMetaLink href={dossierDrive} externe>
+          Dossier Drive
+        </DetailMetaLink>
       ) : null}
       {/* Jamais synchronisée : le badge de l'en-tête le dit déjà. */}
       {syncAt ? (
-        <ElementMeta>
-          <Toggletip explication={`Dernière synchronisation le ${formaterDateHeure(syncAt)}`}>
-            Synchronisée {formaterAnciennete(syncAt, { arrondie: true })}
-          </Toggletip>
-        </ElementMeta>
+        <Toggletip explication={`Dernière synchronisation le ${formaterDateHeure(syncAt)}`}>
+          Synchronisée {formaterAnciennete(syncAt, { arrondie: true })}
+        </Toggletip>
       ) : null}
-      <ElementMeta>Créée le {formaterDate(etude.created_at)}</ElementMeta>
-      </span>
-    </span>
+      <span>Créée le {formaterDate(etude.created_at)}</span>
+    </DetailMeta>
   );
 }

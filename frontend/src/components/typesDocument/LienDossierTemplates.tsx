@@ -1,5 +1,5 @@
+import { ExternalLink } from "@etic-insa/ui";
 import { useDossierTemplates } from "../../hooks/useTypesDocument";
-import { LienExterne } from "../LienExterne";
 
 /**
  * Le dossier Templates du Drive, pour y déposer ou retoucher un template. Sans Google, rien :
@@ -9,8 +9,8 @@ export function LienDossierTemplates() {
   const dossier = useDossierTemplates();
   if (!dossier.data?.lien_drive) return null;
   return (
-    <LienExterne variant="ghost" href={dossier.data.lien_drive}>
+    <ExternalLink variant="ghost" href={dossier.data.lien_drive}>
       Dossier des templates
-    </LienExterne>
+    </ExternalLink>
   );
 }

@@ -9,6 +9,7 @@ import {
   QueryBoundary,
   QueryErrorBanner,
   SectionCard,
+  SelectField,
   SkeletonCard,
   TooltipButton,
 } from "@etic-insa/ui";
@@ -27,7 +28,6 @@ import { PARAM_AVENANT_DE, PARAM_TYPE, adresseDocument } from "../lib/etudes";
 import { donneesManquantesDuRefus, refusConfirmation, refusRendApercuPerime } from "../lib/generation";
 import { estTypeAvenant, estTypeIntervenant, typesGenerables } from "../lib/typesDocument";
 import type { ApercuGeneration, Document, TypeContrat, TypeDocument } from "../types/api";
-import { ChampChoix } from "./ChampChoix";
 import { ApercuGenere } from "./generation/ApercuGenere";
 import type { ReponseDemande } from "./generation/DemandesGeneration";
 import { DocumentProduit } from "./generation/DocumentProduit";
@@ -316,7 +316,7 @@ function ChampType({
 }) {
   const typeChoisi = types.find((type) => String(type.id) === valeur);
   return (
-    <ChampChoix
+    <SelectField
       libelle="Type de document"
       className="max-w-md"
       valeur={valeur || null}
@@ -325,7 +325,7 @@ function ChampType({
         libelle: `${type.code_affiche} — ${type.libelle}`,
       }))}
       placeholder="Choisir un type…"
-      onChange={onChoisir}
+      onValeurChange={onChoisir}
       description={
         // Un avenant reprend l'intervenant de son document d'origine : rien à choisir.
         typeChoisi && estTypeIntervenant(typeChoisi) && !estTypeAvenant(typeChoisi)

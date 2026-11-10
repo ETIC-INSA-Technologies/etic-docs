@@ -9,11 +9,11 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  formaterNombre,
 } from "@etic-insa/ui";
 import { useNomContact } from "../../hooks/useEtudes";
 import { useRepartirPhasage } from "../../hooks/usePhasage";
 import { entierSaisi, sommeJeh } from "../../lib/corrections";
-import { formaterNombre } from "../../lib/format";
 import type { RepartitionEcriture, RepartitionPhasage } from "../../types/api";
 import { NUMERIQUE } from "../ContenuEtude";
 

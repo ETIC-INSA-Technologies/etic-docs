@@ -7,6 +7,8 @@ import {
   FormDialog,
   FormField,
   SearchSelect,
+  SelectField,
+  SelectedFile,
   ecrireDateIso,
   lireDateIso,
 } from "@etic-insa/ui";
@@ -21,8 +23,6 @@ import { STATUTS_DOCUMENT, libelleRole, libelleStatut } from "../../lib/libelles
 import { libelleOptionLivrable, livrablesDuJson } from "../../lib/livrables";
 import { estTypeAvenant, estTypeIntervenant, estTypeLivrable } from "../../lib/typesDocument";
 import type { Document, IntervenantConnu, StatutDocument, TypeDocument } from "../../types/api";
-import { FichierChoisi } from "../FichierChoisi";
-import { ChampChoix } from "../ChampChoix";
 import { ChampIntervenant } from "./ChampIntervenant";
 import { rechercherEtudes, type EtudeDesignee } from "./recherches";
 
@@ -303,7 +303,7 @@ export function DialogueImport({
     >
       <FormField libelle="Fichier" obligatoire>
         {fichier ? (
-          <FichierChoisi fichier={fichier} onChanger={() => setFichier(null)} />
+          <SelectedFile fichier={fichier} onChanger={() => setFichier(null)} />
         ) : (
           <FileDropZone
             accepter={FORMATS}
@@ -328,11 +328,11 @@ export function DialogueImport({
         />
       </FormField>
 
-      <ChampChoix
+      <SelectField
         libelle="Type de document"
         obligatoire
         valeur={typeId || null}
-        onChange={choisirType}
+        onValeurChange={choisirType}
         options={types.map((type) => ({
           valeur: String(type.id),
           libelle: `${type.code_affiche} — ${type.libelle}`,
@@ -351,13 +351,13 @@ export function DialogueImport({
       )}
 
       {documentLivrable && (
-        <ChampChoix
+        <SelectField
           libelle="Livrable"
           obligatoire
           description={descriptionLivrable()}
           erreur={refusLivrable}
           valeur={livrableChoisi ? livrableId : null}
-          onChange={setLivrableId}
+          onValeurChange={setLivrableId}
           desactive={etude === null}
           options={livrablesPossibles.map((livrable) => ({
             valeur: livrable.id,
@@ -368,13 +368,13 @@ export function DialogueImport({
       )}
 
       {avenant && (
-        <ChampChoix
+        <SelectField
           libelle="Document d'origine"
           obligatoire
           description={descriptionParent()}
           erreur={refusParent}
           valeur={parentChoisi ? parentId : null}
-          onChange={setParentId}
+          onValeurChange={setParentId}
           desactive={etude === null}
           options={parentsPossibles.map((document) => ({
             valeur: String(document.id),
@@ -384,14 +384,14 @@ export function DialogueImport({
         />
       )}
 
-      <ChampChoix
+      <SelectField
         libelle="Statut du document"
         obligatoire
         description={
           statut === "" ? "À choisir\xa0: un document ne s'importe pas sans son statut." : undefined
         }
         valeur={statut || null}
-        onChange={setStatut}
+        onValeurChange={setStatut}
         options={STATUTS_DOCUMENT.map((valeur) => ({ valeur, libelle: libelleStatut(valeur) }))}
         placeholder="Choisir un statut…"
       />

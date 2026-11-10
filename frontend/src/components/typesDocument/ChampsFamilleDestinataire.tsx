@@ -1,3 +1,4 @@
+import { SelectField } from "@etic-insa/ui";
 import {
   FAMILLES_DOCUMENT,
   ROLES_DESTINATAIRE,
@@ -5,7 +6,6 @@ import {
   libelleRole,
 } from "../../lib/libelles";
 import type { FamilleDocument, RoleDestinataire } from "../../types/api";
-import { ChampChoix } from "../ChampChoix";
 
 const OPTIONS_FAMILLE = FAMILLES_DOCUMENT.map((valeur) => ({
   valeur,
@@ -37,20 +37,20 @@ export function ChampsFamilleDestinataire({
 }) {
   return (
     <>
-      <ChampChoix
+      <SelectField
         libelle="Famille"
         erreur={erreurFamille}
         description={familleFigee ? "Fixée par la nature du type de référence." : undefined}
         options={OPTIONS_FAMILLE}
         valeur={famille}
         desactive={familleFigee}
-        onChange={onFamille}
+        onValeurChange={onFamille}
       />
-      <ChampChoix
+      <SelectField
         libelle="Destinataire par défaut"
         options={OPTIONS_ROLE}
         valeur={role}
-        onChange={onRole}
+        onValeurChange={onRole}
       />
     </>
   );

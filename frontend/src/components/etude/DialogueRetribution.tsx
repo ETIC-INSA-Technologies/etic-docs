@@ -10,14 +10,11 @@ import {
   InputGroupInput,
   InputGroupText,
   Loading,
+  formaterNombre,
+  useLoadOnOpen,
 } from "@etic-insa/ui";
 import { useState } from "react";
-import {
-  useConfirmerRetribution,
-  useLectureAOuverture,
-  useLireRetribution,
-} from "../../hooks/useActionsEtude";
-import { formaterNombre } from "../../lib/format";
+import { useConfirmerRetribution, useLireRetribution } from "../../hooks/useActionsEtude";
 import type { FenetreRetribution } from "../../types/api";
 
 /** Hors de l'intervalle usuel servi par le serveur : averti, jamais bloqué. */
@@ -49,7 +46,7 @@ export function DialogueRetribution({
 }) {
   const lecture = useLireRetribution(etudeId);
   const confirmation = useConfirmerRetribution(etudeId);
-  const relire = useLectureAOuverture(lecture, ouvert);
+  const relire = useLoadOnOpen(lecture, ouvert);
   // Taux saisis, par contact ; un champ vidé retire la saisie (le taux enregistré reste).
   const [saisies, setSaisies] = useState<Record<string, string>>({});
   const fenetre = lecture.data;

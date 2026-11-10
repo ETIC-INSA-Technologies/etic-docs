@@ -32,7 +32,7 @@ dependencies = [
   # des applications ETIC (`etic-packages`, AUTH-01). Version exacte : chaque correctif
   # d'authentification est une montee relue, et le front (`@etic-insa/auth`) suit le meme
   # contrat. `[sqlalchemy]` : sessions dans la table `sessions_admin`.
-  "etic-insa-auth[sqlalchemy]==0.4.0",
+  "etic-insa-auth[sqlalchemy]==0.4.1",
   # Chiffrement AES-GCM des secrets d'integration en base (parametres, NFR-02).
   "cryptography>=45,<51",
   # Parsing multipart : import de documents (ADM-02).

@@ -8,16 +8,21 @@ import {
   DataTableToolbar,
   DataTableViewOptions,
   EmptyState,
+  FilteredEmptyState,
   Input,
   PageContainer,
   PageHeader,
   SearchSelect,
+  comparerFr,
   createDataTableColumnHelper,
   dataTableActionsColumn,
   formaterDateHeure,
   useColumnPrefs,
   useDataTable,
   useDocumentTitle,
+  useServerPagination,
+  useServerSorting,
+  useFreshDialog,
 } from "@etic-insa/ui";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { estIdentifiantEtude } from "../api/etudes";
@@ -31,21 +36,15 @@ import {
 } from "../components/documents/CelluleDocument";
 import { CelluleIntervenant } from "../components/documents/CelluleIntervenant";
 import { DialogueImport } from "../components/documents/DialogueImport";
-import { FiltresReplies } from "../components/FiltresReplies";
-import { VideFiltres } from "../components/VideFiltres";
 import { FiltreIntervenant } from "../components/documents/FiltreIntervenant";
 import { MenuLigneDocument } from "../components/documents/MenuLigneDocument";
 import { rechercherEtudes, type EtudeDesignee } from "../components/documents/recherches";
 import { TiroirDocument } from "../components/documents/TiroirDocument";
-import { useColonnesAffichees } from "../hooks/useColonnesAffichees";
-import { useDialogueNeuf } from "../hooks/useDialogueNeuf";
 import { useDocuments } from "../hooks/useDocuments";
 import { useEtudeParNumero } from "../hooks/useEtudes";
-import { useParametresListe, usePageListe } from "../hooks/useParametresListe";
-import { useTiroirUrl } from "../hooks/useTiroirUrl";
-import { useTriTableau } from "../hooks/useTriTableau";
+import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
 import { useTypesDocument } from "../hooks/useTypesDocument";
-import { libelleEtude, nomEtude } from "../lib/etudes";
+import { PARAM_DOCUMENT, libelleEtude, nomEtude } from "../lib/etudes";
 import { STATUTS_DOCUMENT, libelleStatut } from "../lib/libelles";
 import type {
   Document,
@@ -172,12 +171,12 @@ const VISIBLES_PAR_DEFAUT = ["etude_numero", "type_code", "statut", "created_at"
 /** Filtrer par intervenant montre sa colonne (R8). */
 const INTERVENANT = ["intervenant"];
 /** Sur téléphone, le nom du fichier et son statut suffisent à choisir le document. */
-const GARDEES_MOBILE = ["statut"];
+const MOBILE = ["statut"];
 
 /** Types proposés au filtre : les non archivés d'abord, puis les archivés, signalés. */
 function optionsTypes(types: readonly TypeDocument[], saisie: string) {
   const options = [...types]
-    .sort((a, b) => Number(a.archive) - Number(b.archive) || a.code.localeCompare(b.code))
+    .sort((a, b) => Number(a.archive) - Number(b.archive) || comparerFr(a.code, b.code))
     .map((type) => ({
       valeur: type.code,
       libelle: `${type.code_affiche} — ${type.libelle}${type.archive ? " (archivé)" : ""}`,
@@ -200,7 +199,11 @@ function optionsTypes(types: readonly TypeDocument[], saisie: string) {
  */
 export function DocumentsPage() {
   useDocumentTitle("Documents | ETIC Docs");
-  const liste = useParametresListe(CLES_TRI, { ...TRI_DEFAUT, limit: 25, vue: ["document"] });
+  const liste = useParametresListe(CLES_TRI, {
+    ...TRI_DEFAUT,
+    limit: 25,
+    tiroir: PARAM_DOCUMENT,
+  });
   const { params } = liste;
 
   const saisie = {
@@ -222,13 +225,16 @@ export function DocumentsPage() {
     recherche: saisie.recherche || undefined,
     ...liste.requete,
   };
-  // Statut, étude et intervenant sont repliés dans « Filtres » (R18) : la barre garde une
-  // seule recherche et le type, et tient sur une ligne même filtrée.
-  const filtresReplies = [saisie.statut, etudeValide, saisie.intervenant].filter(Boolean).length;
-  const nombreFiltres = filtresReplies + [saisie.type, saisie.recherche].filter(Boolean).length;
+  // Statut, étude et intervenant sont repliés dans « Plus de filtres » (R18) : la barre garde
+  // une seule recherche et le type, et tient sur une ligne même filtrée.
+  const filtresSecondaires = [saisie.statut, etudeValide, saisie.intervenant].filter(
+    Boolean,
+  ).length;
+  const nombreFiltres =
+    filtresSecondaires + [saisie.type, saisie.recherche].filter(Boolean).length;
 
   const documents = useDocuments(filtres);
-  const page = usePageListe(liste, documents, UNITE);
+  const page = useServerPagination({ ...liste.pagination, requete: documents, unite: UNITE });
   const items = documents.data?.items ?? AUCUN;
 
   // Étude du filtre, nommée pour le champ et reprise par l'import (rien n'est lu sans numéro
@@ -249,29 +255,27 @@ export function DocumentsPage() {
     colonnes: COLONNES_REGLABLES,
     visiblesParDefaut: VISIBLES_PAR_DEFAUT,
     fixesEnTete: ["nom_fichier"],
-  });
-  const colonnes = useColonnesAffichees(prefs.optionsTableau, {
     affichees: saisie.intervenant ? INTERVENANT : undefined,
-    gardeesMobile: GARDEES_MOBILE,
+    mobile: MOBILE,
   });
 
   const table = useDataTable({
     donnees: items,
     colonnes: COLONNES,
-    idLigne: (document) => String(document.id),
-    ...useTriTableau(liste),
-    ...colonnes.options,
+    idLigne: idTexte,
+    ...useServerSorting(liste),
+    ...prefs.optionsTableau,
   });
 
   // Document ouvert dans le tiroir (`?document=`) : celui de la page, ou le dernier vu — un
   // geste peut le faire sortir de la liste filtrée, un avenant ou un document importé n'y est
   // pas forcément. Le tiroir relit lui-même sa version à jour.
-  const tiroir = useTiroirUrl(liste, "document", documents);
-  const { idOuvert, ouvrir, fermer } = tiroir;
+  const tiroir = useTiroirListe(liste, documents);
+  const { ouvrir, fermer, id: idOuvert } = tiroir;
 
   const actions = useActionsDocument({
     onSupprime: (supprime) => {
-      if (supprime.id === idOuvert) fermer();
+      if (idTexte(supprime) === idOuvert) fermer();
     },
   });
   const { demander, exporterPdf, exportsEnCours } = actions;
@@ -287,12 +291,12 @@ export function DocumentsPage() {
     if (actions.annonce) actions.annoncer(null);
   }
 
-  const importDialogue = useDialogueNeuf();
+  const importDialogue = useFreshDialog();
 
   let vide: ReactNode;
   if (nombreFiltres > 0) {
     vide = (
-      <VideFiltres
+      <FilteredEmptyState
         titre="Aucun document pour ces filtres"
         description={
           saisie.intervenant
@@ -334,75 +338,76 @@ export function DocumentsPage() {
             libelle: "Rechercher un document",
           }}
           filtres={
+            types.isError ? (
+              // Référentiel indisponible : le filtre reste lisible et modifiable, par son code,
+              // plutôt qu'un menu vide qui laisserait croire le filtre retiré.
+              <Input
+                aria-label="Type de document"
+                className="w-full sm:w-44"
+                value={saisie.type}
+                placeholder="Code du type (CE, FA…)"
+                title="Référentiel indisponible&nbsp;: saisissez le code du type."
+                spellCheck={false}
+                onChange={(e) => liste.definirFiltre("type", e.target.value)}
+              />
+            ) : (
+              // Bornée : le libellé d'un type choisi (« AVRM — Avenant au récapitulatif… »)
+              // pousserait sinon « Colonnes » à la ligne (R18).
+              <DataTableSelectFilter
+                libelle="Type de document"
+                libelleTous="Tous les types"
+                className="max-w-56"
+                valeur={saisie.type || null}
+                onValeurChange={(valeur) => liste.definirFiltre("type", valeur ?? "")}
+                options={optionsTypes(types.data ?? [], saisie.type)}
+              />
+            )
+          }
+          filtresSecondaires={
             <>
-              {types.isError ? (
-                // Référentiel indisponible : le filtre reste lisible et modifiable, par son code,
-                // plutôt qu'un menu vide qui laisserait croire le filtre retiré.
-                <Input
-                  aria-label="Type de document"
-                  className="w-full sm:w-44"
-                  value={saisie.type}
-                  placeholder="Code du type (CE, FA…)"
-                  title="Référentiel indisponible&nbsp;: saisissez le code du type."
-                  spellCheck={false}
-                  onChange={(e) => liste.definirFiltre("type", e.target.value)}
-                />
-              ) : (
-                // Bornée : le libellé d'un type choisi (« AVRM — Avenant au récapitulatif… »)
-                // pousserait sinon « Colonnes » à la ligne (R18).
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-2 text-sm font-medium">Statut</legend>
                 <DataTableSelectFilter
-                  libelle="Type de document"
-                  libelleTous="Tous les types"
-                  className="max-w-56"
-                  valeur={saisie.type || null}
-                  onValeurChange={(valeur) => liste.definirFiltre("type", valeur ?? "")}
-                  options={optionsTypes(types.data ?? [], saisie.type)}
+                  libelle="Statut"
+                  libelleTous="Tous les statuts"
+                  className="w-full"
+                  valeur={saisie.statut || null}
+                  onValeurChange={(valeur) => liste.definirFiltre("statut", valeur ?? "")}
+                  options={STATUTS_DOCUMENT.map((statut) => ({
+                    valeur: statut,
+                    libelle: libelleStatut(statut),
+                  }))}
                 />
-              )}
-              <FiltresReplies actifs={filtresReplies}>
-                <fieldset className="flex flex-col gap-2">
-                  <legend className="mb-2 text-sm font-medium">Statut</legend>
-                  <DataTableSelectFilter
-                    libelle="Statut"
-                    libelleTous="Tous les statuts"
-                    className="w-full"
-                    valeur={saisie.statut || null}
-                    onValeurChange={(valeur) => liste.definirFiltre("statut", valeur ?? "")}
-                    options={STATUTS_DOCUMENT.map((statut) => ({
-                      valeur: statut,
-                      libelle: libelleStatut(statut),
-                    }))}
-                  />
-                </fieldset>
-                <fieldset className="flex flex-col gap-2">
-                  <legend className="mb-2 text-sm font-medium">Étude</legend>
-                  <SearchSelect<EtudeDesignee>
-                    aria-label="Étude"
-                    placeholder="Numéro ou nom de l'étude…"
-                    className="w-full"
-                    valeur={etudeChoisie}
-                    onValeurChange={(etude) => liste.definirFiltre("etude", etude?.numero ?? "")}
-                    rechercher={rechercherEtudes}
-                    libelleElement={nomEtude}
-                    idElement={(etude) => etude.numero}
-                    vide="Aucune étude ne correspond."
-                  />
-                </fieldset>
-                {/* Seuls les récapitulatifs de mission et leurs avenants désignent un
-                    intervenant : le filtre ne retient qu'eux. */}
-                <FiltreIntervenant
-                  valeur={saisie.intervenant}
-                  onValeurChange={(valeur) => liste.definirFiltre("intervenant", valeur)}
-                  aide="Ne retient que les documents rattachés à un intervenant (récapitulatifs de mission et avenants)."
+              </fieldset>
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-2 text-sm font-medium">Étude</legend>
+                <SearchSelect<EtudeDesignee>
+                  aria-label="Étude"
+                  placeholder="Numéro ou nom de l'étude…"
+                  className="w-full"
+                  valeur={etudeChoisie}
+                  onValeurChange={(etude) => liste.definirFiltre("etude", etude?.numero ?? "")}
+                  rechercher={rechercherEtudes}
+                  libelleElement={nomEtude}
+                  idElement={(etude) => etude.numero}
+                  vide="Aucune étude ne correspond."
                 />
-              </FiltresReplies>
+              </fieldset>
+              {/* Seuls les récapitulatifs de mission et leurs avenants désignent un
+                  intervenant : le filtre ne retient qu'eux. */}
+              <FiltreIntervenant
+                valeur={saisie.intervenant}
+                onValeurChange={(valeur) => liste.definirFiltre("intervenant", valeur)}
+                aide="Ne retient que les documents rattachés à un intervenant (récapitulatifs de mission et avenants)."
+              />
             </>
           }
+          filtresSecondairesActifs={filtresSecondaires}
           filtresActifs={nombreFiltres}
           onReinitialiser={liste.reinitialiserFiltres}
           compteur={page.compteur}
         >
-          {!colonnes.mobile && <DataTableViewOptions table={table} />}
+          <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
         <ContexteListe.Provider value={contexteListe}>

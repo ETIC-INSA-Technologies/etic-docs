@@ -10,9 +10,12 @@ import {
   InputGroupText,
   Loading,
   SegmentedControl,
+  formaterMontant,
+  formaterPourcentage,
+  useLoadOnOpen,
 } from "@etic-insa/ui";
 import { useState } from "react";
-import { useFixerFrais, useLectureAOuverture, useLireFrais } from "../../hooks/useActionsEtude";
+import { useFixerFrais, useLireFrais } from "../../hooks/useActionsEtude";
 import {
   type CleFrais,
   type SaisiesFrais,
@@ -24,16 +27,12 @@ import {
   saisiesInitiales,
   verrouFrais,
 } from "../../lib/frais";
-import { formaterEuros } from "../../lib/format";
-import { nombreAuCentieme } from "../../lib/parametres";
 import type { FraisEtude, ModeFrais } from "../../types/api";
 
 const OPTIONS_MODE = [
   { valeur: "pourcentage" as const, libelle: "%", infobulle: "En % du montant total" },
   { valeur: "montant" as const, libelle: "€", infobulle: "En euros" },
 ];
-
-const pourcent = (valeur: number) => `${nombreAuCentieme(valeur)} %`;
 
 /**
  * HUB-11 depuis l'admin (ADM-06) — fixer la règle de chaque frais, en % du montant total ou en
@@ -55,7 +54,7 @@ export function DialogueFrais({
   const lecture = useLireFrais(etudeId);
   const ecriture = useFixerFrais(etudeId);
   // Relus à chaque ouverture : le prix a pu changer dans HubSpot.
-  const relire = useLectureAOuverture(lecture, ouvert);
+  const relire = useLoadOnOpen(lecture, ouvert);
   const frais = lecture.data;
   // Ce que l'utilisateur a changé, par-dessus la règle effective ; `null` tant qu'il n'a rien
   // saisi.
@@ -84,7 +83,7 @@ export function DialogueFrais({
       eco_participation: envoi(saisies.eco_participation),
     });
     onReussite(
-      `Frais écrits dans HubSpot. Montant total\xa0: ${formaterEuros(ecrits.montant_transaction)}.`,
+      `Frais écrits dans HubSpot. Montant total\xa0: ${formaterMontant(ecrits.montant_transaction)}.`,
     );
   }
 
@@ -108,7 +107,7 @@ export function DialogueFrais({
           <p className="text-sm">
             {frais.prix_sans_frais === null
               ? "Montant total sans frais inconnu\xa0: importez le phasage, ou saisissez les frais en euros."
-              : `Montant total sans frais\xa0: ${formaterEuros(frais.prix_sans_frais)} (${
+              : `Montant total sans frais\xa0: ${formaterMontant(frais.prix_sans_frais)} (${
                   frais.source_prix_sans_frais === "phasage" ? "tiré du phasage" : "saisi dans HubSpot"
                 }).`}
           </p>
@@ -134,7 +133,7 @@ export function DialogueFrais({
               Aujourd'hui dans HubSpot&nbsp;:{" "}
               {frais.montant_transaction === null
                 ? "non renseigné"
-                : formaterEuros(frais.montant_transaction)}
+                : formaterMontant(frais.montant_transaction)}
             </p>
           </section>
         </>
@@ -146,7 +145,7 @@ export function DialogueFrais({
 function Montant({ libelle, valeur }: { libelle: string; valeur: number | null }) {
   return (
     <DetailItem libelle={libelle} className="flex items-baseline justify-between gap-4">
-      <span className="tabular-nums">{formaterEuros(valeur)}</span>
+      <span className="tabular-nums">{formaterMontant(valeur)}</span>
     </DetailItem>
   );
 }
@@ -173,14 +172,16 @@ function ChampFrais({
   const servi = frais[cle];
 
   let equivalent: string | null = null;
-  if (enPourcentage && montant !== null) equivalent = `Soit ${formaterEuros(montant)}`;
+  if (enPourcentage && montant !== null) equivalent = `Soit ${formaterMontant(montant)}`;
   if (!enPourcentage && montant !== null && montantTotal) {
-    equivalent = `Soit ${pourcent((montant / montantTotal) * 100)} du montant total`;
+    const part = formaterPourcentage(montant / montantTotal, { decimales: 2 });
+    equivalent = `Soit ${part} du montant total`;
   }
   let origine: string | null = null;
   if (servi.regle.provenance === "hubspot") origine = "Montant saisi dans HubSpot, gardé tel quel.";
   if (servi.regle.provenance === "defaut") {
-    origine = `Défaut des Paramètres (${pourcent(servi.pourcentage_defaut)}).`;
+    const defaut = formaterPourcentage(servi.pourcentage_defaut / 100, { decimales: 2 });
+    origine = `Défaut des Paramètres (${defaut}).`;
   }
   const description = [equivalent, origine].filter(Boolean).join(" · ") || undefined;
 

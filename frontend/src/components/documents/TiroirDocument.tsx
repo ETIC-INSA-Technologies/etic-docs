@@ -4,26 +4,27 @@ import {
   ButtonLink,
   DetailItem,
   DetailList,
+  DetailSheet,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
+  SheetBody,
   SheetDescription,
   SheetHeader,
   SheetTitle,
+  ExternalLink,
   StatusBadge,
+  SubSection,
   TooltipButton,
+  capitaliser,
   formaterDate,
   formaterDateHeure,
 } from "@etic-insa/ui";
 import { EllipsisIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { BlocTitre } from "../BlocTitre";
 import { DetailsTechniques } from "../DetailsTechniques";
-import { LienExterne } from "../LienExterne";
-import { CorpsTiroir, Tiroir } from "../Tiroir";
 import { useDocumentsEtude } from "../../hooks/useDocuments";
 import { libelleEtude } from "../../lib/etudes";
-import { capitaliser } from "../../lib/format";
 import { libelleLivrableDesigne } from "../../lib/livrables";
 import type { Document, SignatureDocument } from "../../types/api";
 import type { ActionsDocument } from "./actionsDocument";
@@ -76,7 +77,7 @@ function gestesEnAvant(gestes: readonly GesteDocument[]): {
 function SuiviSignature({ signature }: { signature: SignatureDocument }) {
   const signataires = [...signature.signataires].sort((a, b) => a.ordre - b.ordre);
   return (
-    <BlocTitre
+    <SubSection
       titre="Signature électronique"
       className="gap-3"
       aCote={
@@ -111,7 +112,7 @@ function SuiviSignature({ signature }: { signature: SignatureDocument }) {
         </ol>
       )}
       {signature.motif_fin && <p className="text-muted-foreground">{signature.motif_fin}</p>}
-    </BlocTitre>
+    </SubSection>
   );
 }
 
@@ -139,7 +140,7 @@ function Contenu({
   const lienPdfSigne = document.signature?.lien_pdf_signe;
 
   return (
-    <CorpsTiroir>
+    <SheetBody>
       <AnnonceDocument actions={actions} />
 
       {/* Une seule rangée : gestes, liens, puis « Plus d'actions ». Un document sans geste
@@ -155,21 +156,21 @@ function Contenu({
             </Button>
           )}
           {document.lien_drive ? (
-            <LienExterne variant="outline" href={document.lien_drive}>
+            <ExternalLink variant="outline" href={document.lien_drive}>
               Ouvrir sur le Drive
-            </LienExterne>
+            </ExternalLink>
           ) : (
             <span className="text-muted-foreground">Lien Drive indisponible.</span>
           )}
           {document.lien_pdf && (
-            <LienExterne variant="outline" href={document.lien_pdf}>
+            <ExternalLink variant="outline" href={document.lien_pdf}>
               Ouvrir le PDF
-            </LienExterne>
+            </ExternalLink>
           )}
           {lienPdfSigne && (
-            <LienExterne variant="outline" href={lienPdfSigne}>
+            <ExternalLink variant="outline" href={lienPdfSigne}>
               PDF signé
-            </LienExterne>
+            </ExternalLink>
           )}
           {autres.length > 0 && (
             <DropdownMenu>
@@ -229,7 +230,7 @@ function Contenu({
       </DetailList>
 
       {avenants.length > 0 && (
-        <BlocTitre titre="Avenants">
+        <SubSection titre="Avenants">
           <ul className="flex flex-col divide-y rounded-lg border">
             {avenants.map((avenant) => (
               <li
@@ -257,7 +258,7 @@ function Contenu({
               </li>
             ))}
           </ul>
-        </BlocTitre>
+        </SubSection>
       )}
 
       <DetailsTechniques>
@@ -273,7 +274,7 @@ function Contenu({
           )}
         </DetailList>
       </DetailsTechniques>
-    </CorpsTiroir>
+    </SheetBody>
   );
 }
 
@@ -327,12 +328,12 @@ export function TiroirDocument({
   onOuvrirDocument,
 }: TiroirDocumentProps) {
   return (
-    <Tiroir
+    <DetailSheet
       element={document}
       ouvert={ouvert}
       onOuvertChange={onOuvertChange}
-      largeur="lg"
-      absent={{
+      taille="lg"
+      introuvable={{
         titre: "Document introuvable",
         message: "Ce document n'est pas dans la liste affichée",
         description:
@@ -346,6 +347,6 @@ export function TiroirDocument({
           onOuvrirDocument={onOuvrirDocument}
         />
       )}
-    </Tiroir>
+    </DetailSheet>
   );
 }

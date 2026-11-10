@@ -1,6 +1,11 @@
-import { SectionCard, StatGrid, StatTile } from "@etic-insa/ui";
+import {
+  SectionCard,
+  StatGrid,
+  StatTile,
+  formaterMontant,
+  formaterNombre,
+} from "@etic-insa/ui";
 import { useNomContact } from "../hooks/useEtudes";
-import { formaterEuros, formaterNombre } from "../lib/format";
 import type { ApercuPhasage as Apercu, EtudeJsonPayload, ResultatAnalyse } from "../types/api";
 import { CarteElements, CarteSynthese, TableauPhases } from "./ContenuEtude";
 
@@ -62,7 +67,7 @@ function Totaux({
       <StatGrid largeurMin="11rem">
         <StatTile
           libelle="Prix total des phases"
-          valeur={formaterEuros(payload.totaux?.prix_total)}
+          valeur={formaterMontant(payload.totaux?.prix_total)}
         />
         <StatTile
           libelle="Nombre total de JEH"

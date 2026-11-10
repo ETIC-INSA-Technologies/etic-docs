@@ -11,6 +11,7 @@ import {
   SectionCard,
   SkeletonCard,
   UnsavedChangesDialog,
+  useSaveByKey,
 } from "@etic-insa/ui";
 import {
   ChampAdressePresident,
@@ -55,7 +56,6 @@ import {
   type ReglageNombre,
   type SaisieAdresse,
 } from "../components/parametres/reglages";
-import { useEnregistrementParCle } from "../hooks/useEnregistrementParCle";
 import { useGardeNavigation } from "../hooks/useGardeNavigation";
 import {
   useReglagesParametres,
@@ -174,7 +174,7 @@ function FormulaireParametres({
   const [textes, setTextes] = useState<Record<string, string>>({});
   const [adresse, setAdresse] = useState<SaisieAdresse | null>(null);
   const { refus, panne, enCours, enregistre, enregistrer: envoyer, ...suivi } =
-    useEnregistrementParCle<ErreurApi>();
+    useSaveByKey<ErreurApi>();
   const [creationOuverte, setCreationOuverte] = useState(false);
   const [avanceOuvert, setAvanceOuvert] = useState(false);
   const enregistrement = useEnregistrerParametre();
@@ -456,11 +456,11 @@ function FormulaireParametres({
         <SaveBar
           collante
           // Au repos, la barre ne reste que pour offrir le ↶ général.
-          masqueeAuRepos={retourGeneralCache}
+          masqueeAuRepos
           modifie={modifie}
           enCours={enCours}
           desactive={envois.length === 0 || aCorriger}
-          enregistre={enregistre && !modifie}
+          enregistre={enregistre}
           onAnnuler={modifie ? annuler : undefined}
           retablirDefauts={{ onRetablir: toutRetablir, masque: retourGeneralCache }}
         />

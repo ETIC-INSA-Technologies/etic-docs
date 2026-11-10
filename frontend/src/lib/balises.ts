@@ -18,8 +18,7 @@ import type {
   ProvenanceBalise,
   SourceBalise,
 } from "../types/api";
-import { correspondance } from "@etic-insa/ui";
-import { capitaliser } from "./format";
+import { capitaliser, correspondance } from "@etic-insa/ui";
 import { FORMATS_BALISE } from "./libelles";
 
 /* -- Tiroir d'une balise, par l'URL ---------------------------------------------- */
@@ -32,7 +31,7 @@ export type OuvertureBalise = { balise: Balise } | { cle: string } | { absente: 
 export const NOUVELLE_BALISE = "nouvelle";
 
 /**
- * Ce qu'ouvre `?balise=`, comme les autres tiroirs pilotés par l'URL (`useTiroirUrl`) : un
+ * Ce qu'ouvre `?balise=`, comme les autres tiroirs pilotés par l'URL (`useDetailSheet`) : un
  * identifiant que le référentiel lu ne connaît pas, ou un référentiel en échec, ouvre le
  * tiroir sur « introuvable » au lieu de l'ignorer. `null` : tiroir fermé.
  */

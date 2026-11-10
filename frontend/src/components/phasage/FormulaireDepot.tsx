@@ -4,13 +4,13 @@ import {
   ErrorBanner,
   FileDropZone,
   FormField,
+  SelectedFile,
   TooltipButton,
 } from "@etic-insa/ui";
 import { ACCEPTER_PHASAGE, TAILLE_MAX_PHASAGE_OCTETS } from "../../api/phasage";
 import { useFichierPhasage } from "../../hooks/useFichierPhasage";
 import { useDeposerPhasage } from "../../hooks/usePhasage";
 import { EXEMPLE_CONTEXTE_DEPOT } from "../../lib/phasage";
-import { FichierChoisi } from "../FichierChoisi";
 import { ChampContexte } from "./ChampContexte";
 import { ChampNature } from "./ChampNature";
 
@@ -77,7 +77,7 @@ export function FormulaireDepot({
         erreur={pdf.refus ?? undefined}
       >
         {pdf.fichier ? (
-          <FichierChoisi fichier={pdf.fichier} desactive={fige} onChanger={() => pdf.choisir(null)} />
+          <SelectedFile fichier={pdf.fichier} desactive={fige} onChanger={() => pdf.choisir(null)} />
         ) : (
           <FileDropZone
             accepter={ACCEPTER_PHASAGE}

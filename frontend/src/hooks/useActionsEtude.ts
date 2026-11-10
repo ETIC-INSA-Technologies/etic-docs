@@ -3,9 +3,7 @@
  * rétribution, correction d'incohérence, correction du contenu, dossier Drive. Mêmes services et
  * mêmes refus que la carte, côté serveur.
  */
-import { useCallback, useEffect } from "react";
 import {
-  type UseMutationResult,
   queryOptions,
   useMutation,
   useQuery,
@@ -101,22 +99,3 @@ export const useLireRetribution = (id: string) => useActionSynchronisee(id, lire
 /** Confirme les taux saisis ; le JSON d'étude les porte ensuite. */
 export const useConfirmerRetribution = (id: string) =>
   useActionSynchronisee(id, confirmerRetribution, { intervenants: false });
-
-/**
- * Lit à chaque ouverture d'un dialogue (frais, taux : la lecture resynchronise, le prix et les
- * intervenants ont pu changer dans HubSpot) et oublie la lecture à sa fermeture. Rend la
- * relecture, pour « Réessayer ».
- */
-export function useLectureAOuverture<R>(
-  lecture: UseMutationResult<R, ErreurApi, void>,
-  ouvert: boolean,
-): () => void {
-  const { mutate: lire, reset: oublier } = lecture;
-  const relire = useCallback(() => lire(), [lire]);
-  useEffect(() => {
-    if (!ouvert) return;
-    relire();
-    return oublier;
-  }, [ouvert, relire, oublier]);
-  return relire;
-}

@@ -10,8 +10,8 @@ import {
   StatusBadge,
   Textarea,
   UnsavedChangesDialog,
+  useSaveByKey,
 } from "@etic-insa/ui";
-import { useEnregistrementParCle } from "../hooks/useEnregistrementParCle";
 import { useGardeNavigation } from "../hooks/useGardeNavigation";
 import { useEnregistrerPromptIa, usePromptsIa } from "../hooks/usePromptsIa";
 import { refusChamp, saisieRefusee } from "../lib/erreurs";
@@ -42,7 +42,7 @@ function Formulaire({ prompts }: { prompts: PromptIA[] }) {
   const enregistrement = useEnregistrerPromptIa();
   const [saisies, setSaisies] = useState<Record<string, string>>({});
   const { refus, panne, enCours, enregistre, enregistrer: envoyer, ...suivi } =
-    useEnregistrementParCle<string>();
+    useSaveByKey<string>();
 
   const groupes = [...new Set(prompts.map((prompt) => prompt.groupe))];
   const saisie = (prompt: PromptIA) => saisies[prompt.cle] ?? prompt.valeur;
@@ -117,11 +117,11 @@ function Formulaire({ prompts }: { prompts: PromptIA[] }) {
         <SaveBar
           collante
           // Au repos, la barre ne reste que pour offrir le ↶ général.
-          masqueeAuRepos={retourGeneralCache}
+          masqueeAuRepos
           modifie={modifie}
           enCours={enCours}
           desactive={!modifie || vide}
-          enregistre={enregistre && !modifie}
+          enregistre={enregistre}
           onAnnuler={
             modifie
               ? () => {

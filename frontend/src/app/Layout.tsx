@@ -1,5 +1,5 @@
-import { emailDistinct, nomAffichage, useAuth, type Me } from "@etic-insa/auth";
-import { AppShell, ErrorBoundary } from "@etic-insa/ui";
+import { emailDistinct, nomAffichage, useAuth } from "@etic-insa/auth";
+import { AppShell, ErrorBoundary, initiales } from "@etic-insa/ui";
 import type { AppShellSection } from "@etic-insa/ui";
 import {
   BriefcaseIcon,
@@ -54,17 +54,6 @@ const APPLICATION = {
   logo: <LogoEticDocs />,
 };
 
-/** Pastille du compte, comme dans ETIC Members : les initiales du nom (« Camille Martin » →
- *  « CM »), sinon la première lettre de l'e-mail. */
-function initiales(me: Me | null): string {
-  const mots = me?.nom_affichage?.trim().split(/\s+/).filter(Boolean) ?? [];
-  const nom = mots
-    .slice(0, 2)
-    .map((mot) => mot[0])
-    .join("");
-  return (nom || me?.email?.trim()[0] || "?").toUpperCase();
-}
-
 /**
  * Coquille de l'admin (`AppShell` d'@etic-insa/ui) : navigation, menu du compte (thème,
  * déconnexion confirmée) et filet des erreurs de rendu de la page. Le filet est remonté à
@@ -84,11 +73,8 @@ export function Layout() {
     ...section,
     liens: section.liens.map((lien) => ({
       ...lien,
-      // Compteur des erreurs ouvertes dans le libellé : `AppShell` n'a pas de pastille.
-      libelle:
-        lien.href === "/erreurs" && erreursOuvertes > 0
-          ? `${lien.libelle} (${erreursOuvertes})`
-          : lien.libelle,
+      // Pastille des erreurs ouvertes, rien à zéro.
+      badge: lien.href === "/erreurs" ? erreursOuvertes : undefined,
       actif: pathname === lien.href || pathname.startsWith(`${lien.href}/`),
     })),
   }));
@@ -100,7 +86,7 @@ export function Layout() {
       compte={{
         nom: libelle,
         detail: detail || undefined,
-        initiales: initiales(me),
+        initiales: initiales(me?.nom_affichage, me?.email),
         onSeDeconnecter: () => void deconnecter(),
       }}
       theme={{ valeur: theme, onValeurChange: changerTheme }}

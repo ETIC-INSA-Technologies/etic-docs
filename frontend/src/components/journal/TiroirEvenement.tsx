@@ -1,21 +1,22 @@
 import {
   DetailItem,
   DetailList,
+  DetailSheet,
+  SheetBody,
   SheetDescription,
   SheetHeader,
   SheetTitle,
   formaterDateHeure,
+  CodeBlock,
 } from "@etic-insa/ui";
 import type { EvenementAudit } from "../../types/api";
-import { BlocJson } from "../BlocJson";
 import { DetailsTechniques } from "../DetailsTechniques";
-import { CorpsTiroir, Tiroir } from "../Tiroir";
 import { Acteur, Cible } from "./presentation";
 
 function Contenu({ evenement }: { evenement: EvenementAudit }) {
   const aDesDetails = evenement.details !== null && evenement.details !== undefined;
   return (
-    <CorpsTiroir>
+    <SheetBody>
       <DetailList>
         <DetailItem libelle="Acteur">
           <Acteur evenement={evenement} />
@@ -44,9 +45,9 @@ function Contenu({ evenement }: { evenement: EvenementAudit }) {
             </DetailItem>
           )}
         </DetailList>
-        {aDesDetails && <BlocJson valeur={evenement.details} className="max-h-96" />}
+        {aDesDetails && <CodeBlock valeur={evenement.details} className="max-h-96" />}
       </DetailsTechniques>
-    </CorpsTiroir>
+    </SheetBody>
   );
 }
 
@@ -65,12 +66,12 @@ export function TiroirEvenement({
   onOuvertChange: (ouvert: boolean) => void;
 }) {
   return (
-    <Tiroir
+    <DetailSheet
       element={evenement}
       ouvert={ouvert}
       onOuvertChange={onOuvertChange}
-      largeur="lg"
-      absent={{
+      taille="lg"
+      introuvable={{
         titre: "Événement introuvable",
         message: "Cet événement n'est pas dans la page affichée",
         description: "Retrouvez-le par les filtres du journal.",
@@ -85,6 +86,6 @@ export function TiroirEvenement({
           <Contenu evenement={evenement} />
         </>
       )}
-    </Tiroir>
+    </DetailSheet>
   );
 }

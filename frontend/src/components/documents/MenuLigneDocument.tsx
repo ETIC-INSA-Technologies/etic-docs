@@ -1,13 +1,13 @@
 import {
   DataTableRowActions,
   DropdownMenuAction,
+  DropdownMenuExternalLink,
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@etic-insa/ui";
 import { Fragment } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Document } from "../../types/api";
-import { EntreeMenuExterne } from "../LienExterne";
 import type { GestesActions } from "./actionsDocument";
 import { gestesDocument, type GesteDocument } from "./gestesDocument";
 
@@ -21,7 +21,7 @@ export function EntreesGestes({ gestes }: { gestes: readonly GesteDocument[] }) 
     <Fragment key={geste.cle}>
       {rang > 0 && gestes[rang - 1]?.groupe !== geste.groupe && <DropdownMenuSeparator />}
       {geste.href ? (
-        <EntreeMenuExterne href={geste.href}>{geste.libelle}</EntreeMenuExterne>
+        <DropdownMenuExternalLink href={geste.href}>{geste.libelle}</DropdownMenuExternalLink>
       ) : (
         <DropdownMenuAction
           libelle={geste.libelle}

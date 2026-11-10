@@ -12,6 +12,7 @@ import {
   DropdownMenuItem,
   EmptyState,
   ErrorBanner,
+  FilteredEmptyState,
   PageContainer,
   PageHeader,
   StatusBadge,
@@ -21,6 +22,8 @@ import {
   useColumnPrefs,
   useDataTable,
   useDocumentTitle,
+  useServerPagination,
+  useServerSorting,
 } from "@etic-insa/ui";
 import {
   createContext,
@@ -30,14 +33,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { FiltresReplies } from "../components/FiltresReplies";
-import { VideFiltres } from "../components/VideFiltres";
 import { BadgeNiveau, TiroirErreur } from "../components/erreurs/TiroirErreur";
-import { useColonnesAffichees } from "../hooks/useColonnesAffichees";
 import { useErreurs, useMarquerErreursTraitees } from "../hooks/useErreurs";
-import { useParametresListe, usePageListe } from "../hooks/useParametresListe";
-import { useTiroirUrl } from "../hooks/useTiroirUrl";
-import { useTriTableau } from "../hooks/useTriTableau";
+import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
 import {
   DOMAINES_ERREUR,
   NIVEAUX_ERREUR,
@@ -195,10 +193,9 @@ const VISIBLES_PAR_DEFAUT = [
   "traitee_le",
 ];
 // Sans les traitées, toutes les lignes sont ouvertes : la colonne État ne dirait rien.
-const ETAT = ["traitee_le"];
-const SANS_ETAT = COLONNES_REGLABLES.filter((colonne) => !ETAT.includes(colonne));
+const SANS_ETAT = COLONNES_REGLABLES.filter((colonne) => colonne !== "traitee_le");
 // Sur téléphone, le message et sa gravité suffisent à choisir la ligne : le tiroir dit le reste.
-const GARDEES_MOBILE = ["niveau"];
+const MOBILE = ["niveau"];
 
 /**
  * Journal des erreurs (ADM-07) : tout avertissement ou erreur du serveur, regroupé tant qu'il
@@ -214,7 +211,7 @@ export function ErreursPage() {
     tri: "derniere_occurrence",
     sens: "desc",
     limit: 50,
-    vue: ["erreur"],
+    tiroir: "erreur",
   });
   const { params } = liste;
   const [toutMarquer, setToutMarquer] = useState(false);
@@ -227,9 +224,9 @@ export function ErreursPage() {
     service: (params.get("service") ?? "") as ServiceErreur | "",
     recherche: params.get("recherche") ?? "",
   };
-  const filtresReplies = [saisie.niveau, saisie.service].filter(Boolean).length;
+  const filtresSecondaires = [saisie.niveau, saisie.service].filter(Boolean).length;
   const nombreFiltres =
-    filtresReplies + [etat, saisie.domaine, saisie.recherche].filter(Boolean).length;
+    filtresSecondaires + [etat, saisie.domaine, saisie.recherche].filter(Boolean).length;
 
   const filtres: ParamsErreurs = {
     traitee: TRAITEE_PAR_ETAT[etat],
@@ -241,7 +238,12 @@ export function ErreursPage() {
   };
 
   const erreurs = useErreurs(filtres);
-  const page = usePageListe(liste, erreurs, UNITE, { feminin: true });
+  const page = useServerPagination({
+    ...liste.pagination,
+    requete: erreurs,
+    unite: UNITE,
+    feminin: true,
+  });
   const items = erreurs.data?.items ?? AUCUNE;
   const marquage = useMarquerErreursTraitees();
 
@@ -254,29 +256,25 @@ export function ErreursPage() {
     visiblesParDefaut: VISIBLES_PAR_DEFAUT,
     disponibles: etat === "" ? SANS_ETAT : COLONNES_REGLABLES,
     fixesEnTete: ["message"],
-  });
-  const colonnes = useColonnesAffichees(prefs.optionsTableau, {
-    masquees: etat === "" ? ETAT : undefined,
-    gardeesMobile: GARDEES_MOBILE,
+    mobile: MOBILE,
   });
   const table = useDataTable({
     donnees: items,
     colonnes: COLONNES,
-    idLigne: (erreur) => String(erreur.id),
-    ...useTriTableau(liste),
-    ...colonnes.options,
+    idLigne: idTexte,
+    ...useServerSorting(liste),
+    ...prefs.optionsTableau,
   });
 
   // Erreur ouverte dans le tiroir : celle de la page, ou la dernière ouverte — un tri ou un
   // filtre changé derrière le tiroir ne la fait pas disparaître. Aucune route ne lit une erreur
   // seule : hors de la page, elle est introuvable ici.
-  const tiroir = useTiroirUrl(liste, "erreur", erreurs);
-  const { idOuvert, ouvrir } = tiroir;
+  const tiroir = useTiroirListe(liste, erreurs);
+  const { ouvrir, id: idOuvert } = tiroir;
   // Une erreur marquée ici l'est aussitôt dans le tiroir, sans attendre la liste relue, et le
   // reste quand la liste des ouvertes, relue, ne la contient plus.
   const [marquee, setMarquee] = useState<ErreurJournal | null>(null);
-  const ouverte =
-    idOuvert !== null && marquee?.id === idOuvert ? marquee : tiroir.element;
+  const ouverte = marquee !== null && idTexte(marquee) === idOuvert ? marquee : tiroir.element;
   const { mutate: marquerTraitees } = marquage;
   const marquer = useCallback(
     (erreur: ErreurJournal) =>
@@ -288,7 +286,8 @@ export function ErreursPage() {
   );
   const contexteListe = useMemo(() => ({ ouvrir, marquer }), [ouvrir, marquer]);
 
-  const idMarque = marquage.variables?.ids?.length === 1 ? marquage.variables.ids[0] : null;
+  const idMarque =
+    marquage.variables?.ids?.length === 1 ? String(marquage.variables.ids[0]) : null;
   const marquageOuverte = {
     enCours: marquage.isPending && idMarque === idOuvert,
     erreur: marquage.isError && idMarque === idOuvert ? marquage.error : null,
@@ -297,7 +296,7 @@ export function ErreursPage() {
   let vide: ReactNode;
   if (nombreFiltres > 0) {
     vide = (
-      <VideFiltres
+      <FilteredEmptyState
         titre="Aucune erreur pour ces filtres"
         onReinitialiser={liste.reinitialiserFiltres}
       />
@@ -364,37 +363,40 @@ export function ErreursPage() {
                   libelle: libelleDomaineErreur(domaine),
                 }))}
               />
-              <FiltresReplies actifs={filtresReplies}>
-                <DataTableSelectFilter
-                  libelle="Gravité"
-                  libelleTous="Toutes les gravités"
-                  className="w-full"
-                  valeur={saisie.niveau || null}
-                  onValeurChange={(valeur) => liste.definirFiltre("niveau", valeur ?? "")}
-                  options={NIVEAUX_ERREUR.map((niveau) => ({
-                    valeur: niveau,
-                    libelle: libelleNiveauErreur(niveau),
-                  }))}
-                />
-                <DataTableSelectFilter
-                  libelle="Service"
-                  libelleTous="Tous les services"
-                  className="w-full"
-                  valeur={saisie.service || null}
-                  onValeurChange={(valeur) => liste.definirFiltre("service", valeur ?? "")}
-                  options={SERVICES_ERREUR.map((service) => ({
-                    valeur: service,
-                    libelle: libelleServiceErreur(service),
-                  }))}
-                />
-              </FiltresReplies>
             </>
           }
+          filtresSecondaires={
+            <>
+              <DataTableSelectFilter
+                libelle="Gravité"
+                libelleTous="Toutes les gravités"
+                className="w-full"
+                valeur={saisie.niveau || null}
+                onValeurChange={(valeur) => liste.definirFiltre("niveau", valeur ?? "")}
+                options={NIVEAUX_ERREUR.map((niveau) => ({
+                  valeur: niveau,
+                  libelle: libelleNiveauErreur(niveau),
+                }))}
+              />
+              <DataTableSelectFilter
+                libelle="Service"
+                libelleTous="Tous les services"
+                className="w-full"
+                valeur={saisie.service || null}
+                onValeurChange={(valeur) => liste.definirFiltre("service", valeur ?? "")}
+                options={SERVICES_ERREUR.map((service) => ({
+                  valeur: service,
+                  libelle: libelleServiceErreur(service),
+                }))}
+              />
+            </>
+          }
+          filtresSecondairesActifs={filtresSecondaires}
           filtresActifs={nombreFiltres}
           onReinitialiser={liste.reinitialiserFiltres}
           compteur={page.compteur}
         >
-          {!colonnes.mobile && <DataTableViewOptions table={table} />}
+          <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
         <ContexteListe.Provider value={contexteListe}>

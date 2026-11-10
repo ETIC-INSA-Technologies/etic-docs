@@ -1,4 +1,4 @@
-import { FormDialog } from "@etic-insa/ui";
+import { FormDialog, SelectField } from "@etic-insa/ui";
 import { useState } from "react";
 import { useRattacherLivrable } from "../../hooks/useDocuments";
 import { useEtudeJson } from "../../hooks/useEtudes";
@@ -9,7 +9,6 @@ import {
   livrablesDuJson,
 } from "../../lib/livrables";
 import type { Document } from "../../types/api";
-import { ChampChoix } from "../ChampChoix";
 import { RecapDocument } from "./RecapDocument";
 
 /**
@@ -74,12 +73,12 @@ export function DialogueLivrable({
       onEnvoyer={envoyer}
     >
       <RecapDocument document={document} />
-      <ChampChoix
+      <SelectField
         libelle="Livrable"
         description={description()}
         erreur={refus}
         valeur={choisi ? livrableId : null}
-        onChange={setLivrableId}
+        onValeurChange={setLivrableId}
         options={possibles.map((livrable) => ({
           valeur: livrable.id,
           libelle: libelleOptionLivrable(livrable),

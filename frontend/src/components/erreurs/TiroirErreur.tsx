@@ -1,21 +1,22 @@
 import {
   Button,
+  CodeBlock,
   DetailItem,
   DetailList,
+  DetailSheet,
   ErrorBanner,
+  SheetBody,
   SheetDescription,
   SheetFooter,
   SheetHeader,
   SheetTitle,
   StatusBadge,
   type StatusTon,
+  SubSection,
   formaterDateHeure,
 } from "@etic-insa/ui";
 import type { ErreurJournal, NiveauErreur } from "../../types/api";
-import { BlocJson } from "../BlocJson";
-import { BlocTitre } from "../BlocTitre";
 import { DetailsTechniques } from "../DetailsTechniques";
-import { CorpsTiroir, Tiroir } from "../Tiroir";
 
 const TONS_NIVEAU: Record<NiveauErreur, StatusTon> = {
   warning: "warning",
@@ -50,17 +51,17 @@ function Contenu({ erreur }: { erreur: ErreurJournal }) {
 
       {/* Contexte et trace de la dernière occurrence, déjà masqués par le serveur : c'est ce
           qu'on vient lire ici pour dépanner. */}
-      <BlocTitre titre="Contexte">
+      <SubSection titre="Contexte">
         {erreur.details ? (
-          <BlocJson valeur={erreur.details} className="max-h-60" />
+          <CodeBlock valeur={erreur.details} className="max-h-60" />
         ) : (
           <p className="text-sm text-muted-foreground">Aucun contexte.</p>
         )}
-      </BlocTitre>
+      </SubSection>
       {erreur.trace && (
-        <BlocTitre titre="Trace">
-          <BlocJson valeur={erreur.trace} className="max-h-80" />
-        </BlocTitre>
+        <SubSection titre="Trace">
+          <CodeBlock valeur={erreur.trace} className="max-h-80" />
+        </SubSection>
       )}
 
       <DetailsTechniques>
@@ -112,12 +113,12 @@ export function TiroirErreur({
   onMarquer: (erreur: ErreurJournal) => void;
 }) {
   return (
-    <Tiroir
+    <DetailSheet
       element={erreur}
       ouvert={ouvert}
       onOuvertChange={onOuvertChange}
-      largeur="xl"
-      absent={{
+      taille="xl"
+      introuvable={{
         titre: "Erreur introuvable",
         message: "Cette erreur n'est pas dans la page affichée",
         description: "Retrouvez-la par les filtres du journal des erreurs.",
@@ -131,10 +132,10 @@ export function TiroirErreur({
               Dernière occurrence le {formaterDateHeure(erreur.derniere_occurrence)}
             </SheetDescription>
           </SheetHeader>
-          <CorpsTiroir className="gap-4">
+          <SheetBody className="gap-4">
             <ErrorBanner erreur={marquage.erreur} />
             <Contenu erreur={erreur} />
-          </CorpsTiroir>
+          </SheetBody>
           {!erreur.traitee_le && (
             <SheetFooter className="flex-row justify-end border-t">
               <Button enCours={marquage.enCours} onClick={() => onMarquer(erreur)}>
@@ -144,6 +145,6 @@ export function TiroirErreur({
           )}
         </>
       )}
-    </Tiroir>
+    </DetailSheet>
   );
 }

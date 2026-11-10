@@ -153,7 +153,7 @@ describe("journal", () => {
     rendrePage(<AuditPage />, "/audit?offset=50");
 
     await screen.findByText("Changement de statut");
-    fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
     const champ = await screen.findByLabelText("Identifiant de l'acteur");
     fireEvent.change(champ, { target: { value: "m" } });
     fireEvent.change(champ, { target: { value: "m-1" } });
@@ -192,12 +192,12 @@ describe("journal", () => {
     expect(screen.queryByRole("link", { name: /Document/ })).toBeNull();
   });
 
-  it("garde un filtre tapé quand « Filtres » se referme avant la pause de frappe", async () => {
+  it("garde un filtre tapé quand « Plus de filtres » se referme avant la pause", async () => {
     const simulation = simuler();
     const { router } = rendrePage(<AuditPage />, "/audit");
 
     await screen.findByText("Changement de statut");
-    fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
     fireEvent.change(await screen.findByLabelText("Corrélation"), {
       target: { value: "corr-11" },
     });
@@ -210,12 +210,12 @@ describe("journal", () => {
     );
   });
 
-  it("garde tous les filtres tapés quand « Filtres » se referme avant la pause de frappe", async () => {
+  it("garde tous les filtres tapés quand « Plus de filtres » se referme avant la pause", async () => {
     simuler();
     const { router } = rendrePage(<AuditPage />, "/audit");
 
     await screen.findByText("Changement de statut");
-    fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
     fireEvent.change(await screen.findByLabelText("Corrélation"), {
       target: { value: "corr-11" },
     });
@@ -252,7 +252,7 @@ describe("journal", () => {
     simuler();
     rendrePage(<AuditPage />, "/audit?cible_type=balise");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Filtres (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Plus de filtres (1)" }));
     const filtre = await screen.findByRole("combobox", { name: /Type de cible/ });
     await waitFor(() => expect(filtre.textContent).toContain("Balise"));
   });
@@ -264,7 +264,7 @@ describe("journal", () => {
     rendrePage(<AuditPage />, "/audit?cible_type=balise");
 
     expect(await screen.findByText("Aucun événement pour ces filtres")).toBeDefined();
-    expect(screen.getByRole("button", { name: "Filtres (1)" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Plus de filtres (1)" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Réinitialiser les filtres" }));
     expect(await screen.findByText("Aucun événement")).toBeDefined();
   });

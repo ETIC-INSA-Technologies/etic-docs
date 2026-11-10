@@ -8,11 +8,12 @@ import {
   createDataTableColumnHelper,
   dataTableActionsColumn,
   useDataTable,
+  useDetailSheet,
+  useFreshDialog,
 } from "@etic-insa/ui";
 import { UploadIcon } from "lucide-react";
-import { useDialogueNeuf } from "../../hooks/useDialogueNeuf";
 import { useDocumentsEtude } from "../../hooks/useDocuments";
-import { useTiroirUrl } from "../../hooks/useTiroirUrl";
+import { idTexte } from "../../hooks/useParametresListe";
 import { useTypesDocument } from "../../hooks/useTypesDocument";
 import { ordonnerAvecAvenants, type LigneAvenant } from "../../lib/avenants";
 import { PARAM_DOCUMENT, libelleEtude } from "../../lib/etudes";
@@ -31,8 +32,6 @@ import { TiroirDocument } from "../documents/TiroirDocument";
 
 const AUCUNE: LigneAvenant[] = [];
 const UNITE = { singulier: "document", pluriel: "documents" };
-/** Onglet masqué : aucun document n'y est ouvert. */
-const SANS_PARAMETRES = new URLSearchParams();
 
 /** Ce que les cellules lisent de l'onglet : les colonnes sont déclarées hors du composant. */
 const ContexteListe = createContext<{
@@ -117,35 +116,35 @@ export function DocumentsEtude({
   const documents = useDocumentsEtude(lu ? etude.id : null);
 
   const [parametres, setParametres] = useSearchParams();
-  const definirVue = useCallback(
-    (cle: string, valeur: string | null) =>
+  const definirDocument = useCallback(
+    (id: string | null) =>
       setParametres(
         (avant) => {
           const suivant = new URLSearchParams(avant);
-          if (valeur === null) suivant.delete(cle);
-          else suivant.set(cle, valeur);
+          if (id === null) suivant.delete(PARAM_DOCUMENT);
+          else suivant.set(PARAM_DOCUMENT, id);
           return suivant;
         },
         { replace: true },
       ),
     [setParametres],
   );
+  // Onglet masqué : aucun document n'y est ouvert.
+  const idOuvert = actif ? parametres.get(PARAM_DOCUMENT) : null;
   // Un document tout juste importé ou généré n'est pas encore dans la liste relue : il se
   // charge, il n'est pas introuvable, tant qu'elle se relit.
-  const tiroir = useTiroirUrl(
-    { params: actif ? parametres : SANS_PARAMETRES, definirVue },
-    PARAM_DOCUMENT,
-    {
-      data: documents.data,
-      isSuccess: documents.isSuccess && !documents.isFetching,
-      isError: documents.isError && !documents.isFetching,
-    },
-  );
-  const { idOuvert, ouvrir, fermer } = tiroir;
+  const tiroir = useDetailSheet({
+    id: idOuvert,
+    elements: documents.data?.items,
+    idElement: idTexte,
+    enChargement: documents.isPending || documents.isFetching,
+    onIdChange: definirDocument,
+  });
+  const { ouvrir, fermer } = tiroir;
 
   const actions = useActionsDocument({
     onSupprime: (document) => {
-      if (document.id === idOuvert) fermer();
+      if (idTexte(document) === idOuvert) fermer();
     },
   });
   const { demander, exporterPdf, exportsEnCours } = actions;
@@ -161,10 +160,10 @@ export function DocumentsEtude({
   const table = useDataTable({
     donnees: lignes,
     colonnes: COLONNES,
-    idLigne: ({ document }) => String(document.id),
+    idLigne: ({ document }) => idTexte(document),
   });
 
-  const importDialogue = useDialogueNeuf(demandesImport);
+  const importDialogue = useFreshDialog(demandesImport);
 
   return (
     <div className="flex flex-col gap-4">

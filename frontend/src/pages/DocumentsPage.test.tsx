@@ -172,9 +172,9 @@ function ligneDe(nomFichier: string) {
   return within(screen.getByText(nomFichier).closest("tr")!);
 }
 
-/** Ouvre le popover « Filtres » (statut, étude, intervenant) et rend le champ demandé. */
+/** Ouvre le popover « Plus de filtres » (statut, étude, intervenant) et rend le champ demandé. */
 async function champReplie(nom: "Statut" | "Étude" | "Intervenant") {
-  fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
   return (await screen.findByRole("combobox", { name: nom })) as HTMLInputElement;
 }
 
@@ -439,7 +439,7 @@ describe("import d'un document (ADM-02)", () => {
     rendrePage(<DocumentsPage />, "/documents?etude=0421");
 
     await screen.findByText("document-1.pdf");
-    expect(screen.getByRole("button", { name: "Filtres (1)" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Plus de filtres (1)" })).toBeDefined();
     const modale = await ouvrirImport();
     await waitFor(() =>
       expect((modale.getByRole("combobox", { name: "Étude" }) as HTMLInputElement).value).toBe(
@@ -608,7 +608,7 @@ describe("filtres de la liste", () => {
     // Rien n'est filtré : l'état vide ne parle pas de filtres.
     expect(await screen.findByText("Aucun document référencé")).toBeDefined();
     expect(screen.queryByText("Aucun document pour ces filtres")).toBeNull();
-    expect(screen.getByRole("button", { name: "Filtres" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Plus de filtres" })).toBeDefined();
     expect((await champReplie("Étude")).value).toBe("");
     expect(simulation.appels.some((appel) => appel.url.includes("etude_numero"))).toBe(false);
   });
@@ -716,7 +716,7 @@ describe("filtre par intervenant (ADM-01, MET-18)", () => {
 
     await screen.findByText("document-1.pdf");
     // Statut, étude et intervenant sont repliés : le bouton les compte.
-    expect(screen.getByRole("button", { name: "Filtres (3)" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Plus de filtres (3)" })).toBeDefined();
     // L'URL ne porte que l'identifiant de contact ; le nom vient de HubSpot à l'affichage.
     const champ = await champReplie("Intervenant");
     await waitFor(() => expect(champ.value).toBe("Zoé Martin"));
@@ -1959,9 +1959,9 @@ describe("export en PDF (GEN-05)", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatch(/\/api\/v1\/documents\/1\/pdf$/);
     expect(await screen.findByText(/Le PDF de « document-1\.pdf » est exporté/)).toBeDefined();
-    expect(screen.getByRole("link", { name: "Ouvrir le PDF" }).getAttribute("href")).toBe(
-      "https://drive.google.com/open?id=pdf-1",
-    );
+    const lien = screen.getByRole("link", { name: "Ouvrir le PDF (nouvel onglet)" });
+    expect(lien.getAttribute("href")).toBe("https://drive.google.com/open?id=pdf-1");
+    expect(lien.getAttribute("target")).toBe("_blank");
   });
 
   it("dit l'échec de l'export", async () => {

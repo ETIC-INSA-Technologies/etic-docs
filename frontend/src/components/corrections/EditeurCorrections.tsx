@@ -9,8 +9,11 @@ import {
   FieldSet,
   FormField,
   Input,
+  SelectField,
+  SubSection,
   Textarea,
   TooltipButton,
+  formaterMontant,
 } from "@etic-insa/ui";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useNomContact } from "../../hooks/useEtudes";
@@ -38,10 +41,7 @@ import {
   type PrixJehCorrigeable,
   type StatutPhase,
 } from "../../lib/corrections";
-import { formaterEuros } from "../../lib/format";
 import type { CorrectionsEcriture, OptionPhase } from "../../types/api";
-import { BlocTitre } from "../BlocTitre";
-import { ChampChoix } from "../ChampChoix";
 
 /** Colonne chiffrée d'un champ : alignée à droite. */
 const CHIFFRE = "text-right tabular-nums";
@@ -187,7 +187,7 @@ export function EditeurCorrections({
   return (
     <div className="flex flex-col gap-6">
       {saisiePhases !== null && ciblee("phase") && (
-        <BlocTitre titre="Phases" className="gap-3">
+        <SubSection titre="Phases" className="gap-3">
           {saisiePhases.map((phase, rang) =>
             !dansLaCible(rang) ? null : (
               <EditeurPhase
@@ -220,7 +220,7 @@ export function EditeurCorrections({
               Ajouter une phase
             </BoutonAjouter>
           )}
-        </BlocTitre>
+        </SubSection>
       )}
 
       {saisieLivrables !== null && ciblee("livrable") && (
@@ -332,7 +332,7 @@ function SectionListe<T extends { cle: string }>({
   carte: (element: T, rang: number, commandes: CommandesCarte<T>) => ReactNode;
 }) {
   return (
-    <BlocTitre titre={titre} className="gap-3">
+    <SubSection titre={titre} className="gap-3">
       {elements.length === 0 && <p className="text-sm text-muted-foreground">{vide}</p>}
       {elements.map((element, rang) =>
         !dansLaCible(rang) ? null : (
@@ -355,7 +355,7 @@ function SectionListe<T extends { cle: string }>({
           {libelleAjouter}
         </BoutonAjouter>
       )}
-    </BlocTitre>
+    </SubSection>
   );
 }
 
@@ -511,12 +511,12 @@ function EditeurPhase({
           onChange={(e) => onModifier({ titre: e.target.value })}
         />
       </FormField>
-      <ChampChoix
+      <SelectField
         libelle="Statut"
         options={OPTIONS_STATUT}
         valeur={phase.statut}
         desactive={occupe}
-        onChange={(statut) => onModifier({ statut })}
+        onValeurChange={(statut) => onModifier({ statut })}
       />
       <FormField
         libelle="JEH"
@@ -542,7 +542,7 @@ function EditeurPhase({
             inputMode="decimal"
             className={CHIFFRE}
             placeholder={
-              defautPrix === null ? "Prix par défaut" : `Par défaut\xa0: ${formaterEuros(defautPrix)}`
+              defautPrix === null ? "Prix par défaut" : `Par défaut\xa0: ${formaterMontant(defautPrix)}`
             }
             value={prixJeh}
             disabled={occupe}
@@ -680,13 +680,13 @@ function EditeurLivrable({
           onChange={(e) => onModifier({ format: e.target.value })}
         />
       </FormField>
-      <ChampChoix
+      <SelectField
         libelle="Phase"
         options={optionsPhase}
         valeur={livrable.phase}
         placeholder="Aucune"
         desactive={occupe}
-        onChange={(phase) => onModifier({ phase })}
+        onValeurChange={(phase) => onModifier({ phase })}
       />
       {TEXTES.map(({ champ, libelle }) => (
         <FormField key={champ} libelle={libelle} className="sm:col-span-4">

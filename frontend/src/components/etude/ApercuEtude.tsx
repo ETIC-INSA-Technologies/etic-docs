@@ -11,12 +11,14 @@ import {
   compte,
   formaterDate,
   formaterDateHeure,
+  formaterMontant,
+  formaterNombre,
+  formaterPourcentage,
+  useFreshDialog,
 } from "@etic-insa/ui";
 import { useContenuCorrigeable } from "../../hooks/useActionsEtude";
-import { useDialogueNeuf } from "../../hooks/useDialogueNeuf";
 import { useNomContact } from "../../hooks/useEtudes";
 import { type CibleCorrection, cibleRattachement } from "../../lib/corrections";
-import { formaterEuros, formaterNombre, formaterPourcentage } from "../../lib/format";
 import { libelleContactInconnu } from "../../lib/intervenants";
 import type {
   ElementARattacher,
@@ -72,8 +74,8 @@ export function ApercuEtude({
   const nomContact = useNomContact();
   const nbLivrables = (payload.livrables?.length ?? 0) + (payload.elements_client?.length ?? 0);
   // Chaque ouverture remonte son dialogue : saisie et garde de saisie repartent de zéro.
-  const frais = useDialogueNeuf();
-  const taux = useDialogueNeuf();
+  const frais = useFreshDialog();
+  const taux = useFreshDialog();
   // GEN-17 hors génération : « Corriger » tant que l'étude a des phases. `null` : la correction
   // est fermée.
   const corrections = useContenuCorrigeable(etudeId).data?.corrections ?? null;
@@ -239,10 +241,10 @@ function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
     <StatGrid largeurMin="11rem">
       <StatTile
         libelle="Montant de la transaction"
-        valeur={formaterEuros(montant)}
+        valeur={formaterMontant(montant)}
         indication={concordent ? "Concorde avec le prix total des phases" : undefined}
       />
-      {!concordent && <StatTile libelle="Prix total des phases" valeur={formaterEuros(prixTotal)} />}
+      {!concordent && <StatTile libelle="Prix total des phases" valeur={formaterMontant(prixTotal)} />}
       <StatTile libelle="Nombre total de JEH" valeur={formaterNombre(payload.totaux?.nb_jeh_total)} />
     </StatGrid>
   );
@@ -261,13 +263,13 @@ function Montants({ payload, action }: { payload: EtudeJsonPayload; action: Reac
       <DetailList>
         {/* Ce que les phases doivent totaliser : le montant, lui, y ajoute les frais. */}
         <DetailItem libelle="Montant total sans frais">
-          {formaterEuros(payload.transaction?.montant_total_sans_frais)}
+          {formaterMontant(payload.transaction?.montant_total_sans_frais)}
         </DetailItem>
         <DetailItem libelle="Frais de gestion facturés">
-          {formaterEuros(payload.transaction?.montant_frais_gestion)}
+          {formaterMontant(payload.transaction?.montant_frais_gestion)}
         </DetailItem>
         <DetailItem libelle="Éco-participation facturée">
-          {formaterEuros(payload.transaction?.montant_eco_participation)}
+          {formaterMontant(payload.transaction?.montant_eco_participation)}
         </DetailItem>
         <DetailItem libelle="Date de signature">{formaterDate(payload.dates?.signature)}</DetailItem>
         <DetailItem libelle="Date de fin d'étude">
@@ -361,7 +363,7 @@ function DetailIntervenant({
 }) {
   const details = [
     typeof intervenant.taux_retribution === "number"
-      ? `${formaterPourcentage(intervenant.taux_retribution)} de rétribution`
+      ? `${formaterPourcentage(intervenant.taux_retribution, { decimales: 2 })} de rétribution`
       : null,
     typeof nbJeh === "number" ? `${formaterNombre(nbJeh)} JEH` : null,
   ].filter((detail): detail is string => detail !== null);

@@ -2,6 +2,7 @@ import {
   Alert,
   AlertDescription,
   ErrorBanner,
+  ExternalLink,
   SectionCard,
   StatusBadge,
   TooltipButton,
@@ -9,7 +10,6 @@ import {
 import type { ReactNode } from "react";
 import { useExporterPdf } from "../../hooks/useGeneration";
 import type { AvertissementGeneration, Document } from "../../types/api";
-import { LienExterne } from "../LienExterne";
 
 /**
  * GEN-03, GEN-05 — le document produit, et son export PDF : le résultat de la génération,
@@ -46,7 +46,7 @@ export function DocumentProduit({
       <div className="flex flex-col gap-4">
         <p className="text-sm">
           {courant.lien_drive ? (
-            <LienExterne href={courant.lien_drive}>{courant.nom_fichier}</LienExterne>
+            <ExternalLink href={courant.lien_drive}>{courant.nom_fichier}</ExternalLink>
           ) : (
             <span className="font-medium">{courant.nom_fichier}</span>
           )}
@@ -74,7 +74,7 @@ export function DocumentProduit({
             Exporter en PDF
           </TooltipButton>
           {courant.lien_pdf && (
-            <LienExterne href={courant.lien_pdf}>Ouvrir le PDF</LienExterne>
+            <ExternalLink href={courant.lien_pdf}>Ouvrir le PDF</ExternalLink>
           )}
         </div>
 

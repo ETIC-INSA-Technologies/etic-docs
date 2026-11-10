@@ -14,10 +14,10 @@ import {
   ResetButton,
   SaveBar,
   SectionCard,
+  SelectField,
   SkeletonCard,
   UnsavedChangesDialog,
 } from "@etic-insa/ui";
-import { ChampChoix } from "../components/ChampChoix";
 import { useGardeNavigation } from "../hooks/useGardeNavigation";
 import {
   useCorrespondanceHubspot,
@@ -243,13 +243,13 @@ function Formulaire({
       ...choix.map((option) => ({ valeur: option.valeur, libelle: libelleOption(option) })),
     ];
     return (
-      <ChampChoix
+      <SelectField
         key={entree.cle}
         libelle={libelle}
         erreur={erreur}
         options={options}
         valeur={valeur}
-        onChange={changer}
+        onValeurChange={changer}
         action={action}
       />
     );
@@ -346,11 +346,11 @@ function Formulaire({
         <SaveBar
           collante
           // Au repos, la barre ne reste que pour offrir le ↶ général.
-          masqueeAuRepos={retourGeneralCache}
+          masqueeAuRepos
           modifie={nombreModifiees > 0}
           enCours={enregistrement.isPending}
           desactive={nombreModifiees === 0 || erreursLocales.size > 0}
-          enregistre={enregistre && nombreModifiees === 0}
+          enregistre={enregistre}
           onAnnuler={Object.keys(saisies).length > 0 ? annuler : undefined}
           retablirDefauts={{ onRetablir: toutRetablir, masque: retourGeneralCache }}
         />

@@ -6,6 +6,7 @@ import {
   Button,
   Checkbox,
   ErrorBanner,
+  ExternalLink,
   Field,
   FieldContent,
   FieldLabel,
@@ -20,10 +21,12 @@ import {
   Label,
   RadioGroup,
   RadioGroupItem,
+  SelectField,
   StatusBadge,
   Switch,
   Textarea,
   TooltipButton,
+  formaterMontant,
 } from "@etic-insa/ui";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useIntervenants, useNomContact } from "../../hooks/useEtudes";
@@ -34,7 +37,6 @@ import {
 } from "../../hooks/useGeneration";
 import { useSaisieSignalee } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
-import { formaterEuros } from "../../lib/format";
 import type { RefusConfirmation } from "../../lib/generation";
 import { nomsIndisponibles } from "../../lib/intervenants";
 import { libelleOptionDemande } from "../../lib/livrables";
@@ -51,9 +53,7 @@ import type {
   Regeneration,
   TypeClient,
 } from "../../types/api";
-import { ChampChoix } from "../ChampChoix";
 import { BadgeStatutDocument } from "../documents/BadgeStatutDocument";
-import { LienExterne } from "../LienExterne";
 import { CorrectionGeneration } from "./CorrectionGeneration";
 
 /** Réponse à une désignation : elle part avec la prochaine vérification. */
@@ -247,7 +247,7 @@ function DemandeIntervenant({
   }
 
   return (
-    <ChampChoix
+    <SelectField
       libelle="Intervenant de l'étude"
       description={indice()}
       className="max-w-md"
@@ -255,7 +255,7 @@ function DemandeIntervenant({
       valeur={demande.hubspot_contact_id || null}
       placeholder="Choisir un intervenant…"
       desactive={occupe || demande.options.length === 0}
-      onChange={onChoisir}
+      onValeurChange={onChoisir}
     />
   );
 }
@@ -271,7 +271,7 @@ function DemandeLivrable({
   onChoisir: (livrableId: string) => void;
 }) {
   return (
-    <ChampChoix
+    <SelectField
       libelle="Livrable"
       className="max-w-md"
       description={
@@ -286,7 +286,7 @@ function DemandeLivrable({
       valeur={demande.livrable_id || null}
       placeholder="Choisir un livrable…"
       desactive={occupe || demande.options.length === 0}
-      onChange={onChoisir}
+      onValeurChange={onChoisir}
     />
   );
 }
@@ -557,9 +557,9 @@ function DemandeAcompte({
       {montants && !modifie && (
         <p className="text-sm text-muted-foreground">
           {demande.actif &&
-            `Acompte\xa0: ${formaterEuros(montants.acompte_ht)} HT (${formaterEuros(montants.acompte_ttc)} TTC) · `}
-          Solde : {formaterEuros(montants.solde_ht)} HT ({formaterEuros(montants.solde_ttc)} TTC)
-          sur {formaterEuros(montants.total_ht)} HT
+            `Acompte\xa0: ${formaterMontant(montants.acompte_ht)} HT (${formaterMontant(montants.acompte_ttc)} TTC) · `}
+          Solde : {formaterMontant(montants.solde_ht)} HT ({formaterMontant(montants.solde_ttc)} TTC)
+          sur {formaterMontant(montants.total_ht)} HT
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -651,7 +651,7 @@ export function DocumentConcerne({ regeneration }: { regeneration: Regeneration 
   const { document } = regeneration;
   return (
     <p className="mt-2 flex flex-wrap items-center gap-2">
-      <LienExterne href={document.lien_drive}>{document.nom_fichier}</LienExterne>
+      <ExternalLink href={document.lien_drive}>{document.nom_fichier}</ExternalLink>
       <BadgeStatutDocument document={document} />
     </p>
   );

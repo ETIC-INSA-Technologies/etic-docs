@@ -1,5 +1,6 @@
 import { useId } from "react";
 import {
+  ExternalLink,
   Field,
   FieldContent,
   FieldLabel,
@@ -21,7 +22,6 @@ import { TYPES_CONTRAT, libelleTypeContrat } from "../../lib/libelles";
 import type { SaisieType } from "../../lib/saisieType";
 import { grouperTemplates } from "../../lib/typesDocument";
 import type { TypeContrat } from "../../types/api";
-import { LienExterne } from "../LienExterne";
 
 /** Identifiant de la section, que l'état du type rejoint pour faire choisir un template. */
 export const ID_SECTION_TEMPLATE = "template";
@@ -104,11 +104,11 @@ function ChampTemplate({
       {!disparu && indice && <p className="text-sm text-muted-foreground">{indice}</p>}
       {/* Le template choisi, à relire ou retoucher dans le Drive avant d'enregistrer. */}
       {choisi && (
-        <LienExterne href={choisi.lien_drive} className="self-start">
+        <ExternalLink href={choisi.lien_drive} className="self-start">
           Ouvrir le template
           {/* Plusieurs liens par contrat : chacun dit lequel il ouvre. */}
           <span className="sr-only">, {libelle}</span>
-        </LienExterne>
+        </ExternalLink>
       )}
     </div>
   );

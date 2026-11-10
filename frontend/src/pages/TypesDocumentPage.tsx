@@ -15,6 +15,7 @@ import {
   PageContainer,
   PageHeader,
   StatusBadge,
+  comparerFr,
   correspondance,
   createDataTableColumnHelper,
   dataTableActionsColumn,
@@ -22,16 +23,15 @@ import {
   useColumnPrefs,
   useDataTable,
   useDocumentTitle,
+  useFreshDialog,
+  useServerSorting,
 } from "@etic-insa/ui";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { CelluleTemplate } from "../components/typesDocument/CelluleTemplate";
 import { DialogueCreationType } from "../components/typesDocument/DialogueCreationType";
 import { LienDossierTemplates } from "../components/typesDocument/LienDossierTemplates";
-import { useColonnesAffichees } from "../hooks/useColonnesAffichees";
 import { useParametresListe } from "../hooks/useParametresListe";
-import { useTriTableau } from "../hooks/useTriTableau";
-import { useDialogueNeuf } from "../hooks/useDialogueNeuf";
 import {
   useModifierTypeDocument,
   useSupprimerTypeDocument,
@@ -40,19 +40,8 @@ import {
 import { roleAvenants } from "../lib/typesDocument";
 import type { TypeDocument } from "../types/api";
 
-/** Clés de tri, côté navigateur — chacune désigne une valeur comparable du type, et la
- *  colonne du même identifiant. */
+/** Colonnes triables, côté navigateur (`?tri=`). */
 const CLES_TRI = ["code", "libelle", "famille", "role_destinataire", "balises", "updated_at"] as const;
-type TriTypes = (typeof CLES_TRI)[number];
-
-const VALEUR_TRI: Record<TriTypes, (type: TypeDocument) => string | number> = {
-  code: (type) => type.code,
-  libelle: (type) => type.libelle.toLocaleLowerCase("fr-FR"),
-  famille: (type) => type.famille_libelle,
-  role_destinataire: (type) => type.role_destinataire_libelle,
-  balises: (type) => type.balises_ids.length,
-  updated_at: (type) => type.updated_at,
-};
 
 const UNITE = { singulier: "type", pluriel: "types" };
 const AUCUN: TypeDocument[] = [];
@@ -112,6 +101,7 @@ const COLONNES = aide.columns([
   aide.accessor("code", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Code" />,
     meta: { libelle: "Code" },
+    sortFn: "texteFr",
     enableHiding: false,
     cell: ({ row }) => (
       <DataTableCellLink href={`/types-document/${row.original.id}`} className="font-mono">
@@ -122,6 +112,7 @@ const COLONNES = aide.columns([
   aide.accessor("libelle", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Libellé" />,
     meta: { libelle: "Libellé" },
+    sortFn: "texteFr",
     cell: ({ row }) => (
       <span className="flex flex-wrap items-center gap-2">
         <span className={row.original.archive ? "text-muted-foreground" : undefined}>
@@ -167,12 +158,14 @@ const COLONNES = aide.columns([
     id: "famille",
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Famille" />,
     meta: { libelle: "Famille" },
+    sortFn: "texteFr",
   }),
   // Rôle MÉTIER : le nom interne HubSpot n'apparaît jamais côté front.
   aide.accessor("role_destinataire_libelle", {
     id: "role_destinataire",
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Destinataire" />,
     meta: { libelle: "Destinataire" },
+    sortFn: "texteFr",
   }),
   aide.accessor("updated_at", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Modifié le" />,
@@ -199,7 +192,7 @@ const COLONNES_REGLABLES = [
 ];
 /** Par défaut, le minimum : ce qu'on cherche d'un coup d'œil — un template, des balises. */
 const VISIBLES_PAR_DEFAUT = ["libelle", "template", "balises"];
-const GARDEES_MOBILE = ["libelle"];
+const MOBILE = ["libelle"];
 
 /**
  * Référentiel des types de documents : une liste à parcourir et à chercher. Le code d'une
@@ -218,43 +211,37 @@ export function TypesDocumentPage() {
   const suppression = useSupprimerTypeDocument();
   const liste = useParametresListe(CLES_TRI, { tri: "code", sens: "asc" });
   const rechercheUrl = liste.params.get("recherche") ?? "";
-  const creation = useDialogueNeuf();
+  const creation = useFreshDialog();
   const [aSupprimer, setASupprimer] = useState<TypeDocument | null>(null);
 
   const tous = types.data ?? AUCUN;
+  // Le tableau trie (colonne de l'URL) ; à égalité, il garde l'ordre reçu : celui des codes.
   const lignes = useMemo(() => {
     const correspond = correspondance(rechercheUrl);
-    const valeur = VALEUR_TRI[liste.tri];
-    const sens = liste.sens === "asc" ? 1 : -1;
     return tous
       .filter((type) =>
         correspond(type.code, type.code_affiche, type.libelle, type.famille_libelle),
       )
-      .sort((a, b) => {
-        const va = valeur(a);
-        const vb = valeur(b);
-        const ordre =
-          typeof va === "number" && typeof vb === "number"
-            ? va - vb
-            : String(va).localeCompare(String(vb), "fr-FR");
-        return sens * ordre || a.code.localeCompare(b.code, "fr-FR");
-      });
-  }, [tous, rechercheUrl, liste.tri, liste.sens]);
+      .sort((a, b) => comparerFr(a.code, b.code));
+  }, [tous, rechercheUrl]);
 
   const prefs = useColumnPrefs({
     cle: "types-document:liste",
     colonnes: COLONNES_REGLABLES,
     visiblesParDefaut: VISIBLES_PAR_DEFAUT,
     fixesEnTete: ["code"],
+    // Sur téléphone, le code et le libellé suffisent à choisir le type.
+    mobile: MOBILE,
   });
-  // Sur téléphone, le code et le libellé suffisent à choisir le type.
-  const colonnes = useColonnesAffichees(prefs.optionsTableau, { gardeesMobile: GARDEES_MOBILE });
+  // Tri gardé dans l'URL mais fait par le tableau : la liste n'est pas paginée.
+  const { tri, onTriChange } = useServerSorting(liste);
   const table = useDataTable({
     donnees: lignes,
     colonnes: COLONNES,
     idLigne: (type) => String(type.id),
-    ...useTriTableau(liste),
-    ...colonnes.options,
+    tri,
+    onTriChange,
+    ...prefs.optionsTableau,
   });
 
   const { mutate: modifier, isPending: archivageEnCours } = archivage;
@@ -323,7 +310,7 @@ export function TypesDocumentPage() {
               : undefined
           }
         >
-          {!colonnes.mobile && <DataTableViewOptions table={table} />}
+          <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
         <ContexteListe.Provider value={contexte}>

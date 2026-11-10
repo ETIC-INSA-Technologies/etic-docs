@@ -1,7 +1,6 @@
-import { Alert, AlertDescription, SectionCard, compte } from "@etic-insa/ui";
+import { Alert, AlertDescription, SectionCard, SubSection, compte } from "@etic-insa/ui";
 import { CircleAlertIcon } from "lucide-react";
 import type { ChangementsPhasage, DifferencesBloc, ProprieteMiseAJour } from "../../types/api";
-import { BlocTitre } from "../BlocTitre";
 
 /**
  * PHA-09 — ce que l'application de l'analyse changera, dans l'ordre du résultat : « Ce qui
@@ -53,7 +52,7 @@ export function ChangementsAnalyse({ changements }: { changements: ChangementsPh
 
 function Bloc({ bloc }: { bloc: DifferencesBloc }) {
   return (
-    <BlocTitre titre={bloc.libelle}>
+    <SubSection titre={bloc.libelle}>
       <ul className="flex flex-col gap-2">
         {bloc.ajoutes.map((element) => (
           <Element key={`ajout-${element.libelle}`} nature="Ajout" element={element} />
@@ -65,7 +64,7 @@ function Bloc({ bloc }: { bloc: DifferencesBloc }) {
           <Element key={`retrait-${element.libelle}`} nature="Retrait" element={element} />
         ))}
       </ul>
-    </BlocTitre>
+    </SubSection>
   );
 }
 

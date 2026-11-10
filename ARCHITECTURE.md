@@ -911,9 +911,10 @@ d'interface** (R1 à R20, que suit toute page) : `frontend/README.md`.
   recherche n'est recopiée dans l'URL qu'après une pause de frappe. La page précédente reste
   affichée jusqu'à l'arrivée de la suivante (`useListePaginee`).
 - **Tiroirs pilotés par l'URL** : le détail d'un objet secondaire s'ouvre dans un tiroir à droite
-  (`components/Tiroir.tsx`), adressé par un paramètre (`?document=12`, `hooks/useTiroirUrl.ts`) ;
+  (`DetailSheet` de `@etic-insa/ui`), adressé par un paramètre (`?document=12`, `useDetailSheet`) ;
   un lien rouvre la même vue, et un objet introuvable ouvre le tiroir sur cet état au lieu d'être
-  ignoré.
+  ignoré. Sur une liste paginée, le paramètre se déclare dans `useParametresListe` et
+  `useTiroirListe` l'ouvre : « Réinitialiser les filtres » ne ferme pas le tiroir.
 - **Garde de saisie** : une page dont le formulaire est modifié retient la navigation qui le
   quitterait (`hooks/useGardeNavigation.ts` : `useBlocker`, qui n'existe que dans le data router,
   et `UnsavedChangesDialog`) et la fermeture de l'onglet (`useUnsavedChangesWarning`) ; tiroirs et

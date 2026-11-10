@@ -10,12 +10,13 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  SubSection,
   formaterDate,
+  formaterMontant,
+  formaterNombre,
 } from "@etic-insa/ui";
 import type { ReactNode } from "react";
 import type { ElementEtude, EtudeJsonPayload } from "../types/api";
-import { formaterEuros, formaterNombre } from "../lib/format";
-import { BlocTitre } from "./BlocTitre";
 
 /**
  * Blocs de lecture d'un JSON d'étude, communs à l'aperçu de l'étude et au résultat d'une
@@ -116,9 +117,9 @@ export function TableauPhases({
                     />
                   </TableCell>
                   <TableCell className={NUMERIQUE}>{formaterNombre(phase.nb_jeh)}</TableCell>
-                  <TableCell className={NUMERIQUE}>{formaterEuros(phase.prix_jeh)}</TableCell>
+                  <TableCell className={NUMERIQUE}>{formaterMontant(phase.prix_jeh)}</TableCell>
                   <TableCell className={`font-medium ${NUMERIQUE}`}>
-                    {formaterEuros(phase.prix_phase)}
+                    {formaterMontant(phase.prix_phase)}
                   </TableCell>
                   {avecSemaines && (
                     <TableCell className={`tabular-nums ${APRES_NUMERIQUE}`}>
@@ -143,7 +144,7 @@ export function TableauPhases({
                   </TableCell>
                   <TableCell />
                   <TableCell className={NUMERIQUE}>
-                    {formaterEuros(payload.totaux?.prix_total)}
+                    {formaterMontant(payload.totaux?.prix_total)}
                   </TableCell>
                   {avecSemaines && <TableCell />}
                   <TableCell />
@@ -219,7 +220,7 @@ export function ElementsEtude({ payload }: { payload: EtudeJsonPayload }) {
 /** Phases d'un élément à fournir par le client (GEN-16) : « Phases 1, 3 », ou l'absence dite. */
 function phasesDeRattachement(phases: readonly number[] | undefined): string {
   if (!phases || phases.length === 0) return "Aucune phase de rattachement.";
-  const numeros = phases.map(formaterNombre).join(", ");
+  const numeros = phases.map((numero) => formaterNombre(numero)).join(", ");
   return phases.length === 1 ? `Phase ${numeros}` : `Phases ${numeros}`;
 }
 
@@ -234,7 +235,7 @@ function ListeElements({
   vide: string;
 }) {
   return (
-    <BlocTitre titre={titre} className="min-w-0">
+    <SubSection titre={titre}>
       {!elements || elements.length === 0 ? (
         <p className="text-sm text-muted-foreground">{vide}</p>
       ) : (
@@ -260,6 +261,6 @@ function ListeElements({
           ))}
         </ul>
       )}
-    </BlocTitre>
+    </SubSection>
   );
 }

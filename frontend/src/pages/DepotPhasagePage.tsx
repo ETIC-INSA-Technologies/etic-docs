@@ -11,11 +11,11 @@ import {
   MessageScreen,
   QueryBoundary,
   SkeletonCard,
+  SelectedFile,
   TooltipButton,
 } from "@etic-insa/ui";
 import { CircleAlertIcon, CircleCheckIcon, Link2OffIcon, TriangleAlertIcon } from "lucide-react";
 import { ACCEPTER_PHASAGE, TAILLE_MAX_PHASAGE_OCTETS } from "../api/phasage";
-import { FichierChoisi } from "../components/FichierChoisi";
 import { ChampContexte } from "../components/phasage/ChampContexte";
 import { ChampNature } from "../components/phasage/ChampNature";
 import { useFichierPhasage } from "../hooks/useFichierPhasage";
@@ -181,7 +181,7 @@ function FormulaireDepot({
         {/* Le type et la taille sont refusés par la zone, dès le choix : rien ne part. */}
         <FormField libelle="Document">
           {pdf.fichier ? (
-            <FichierChoisi
+            <SelectedFile
               fichier={pdf.fichier}
               desactive={depot.isPending}
               onChanger={() => pdf.choisir(null)}

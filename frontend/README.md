@@ -66,7 +66,7 @@ Un fichier en itération : `npx vitest run src/pages/DocumentsPage.test.tsx` ; e
 | Droits d'ETIC Docs et leurs libellés | `src/auth/permissions.ts` |
 | Arborescence de routes (Root → public → ProtectedRoute → AccesAdmin → Layout, coquille et `ErrorBoundary`) | `src/router.tsx` |
 | Coquille, liens, thème, bandeaux d'erreur (`@etic-insa/ui`) | `src/app/Layout.tsx`, `src/app/Root.tsx` |
-| Liste paginée portée par l'URL ; tiroir piloté par l'URL | `src/hooks/useParametresListe.ts` ; `src/hooks/useTiroirUrl.ts`, `src/components/Tiroir.tsx` |
+| Liste paginée portée par l'URL ; tiroir piloté par l'URL | `src/hooks/useParametresListe.ts` (`useTiroirListe`) ; `useDetailSheet` et `DetailSheet` de `@etic-insa/ui` |
 | Garde de saisie (navigation, fermeture de l'onglet) | `src/hooks/useGardeNavigation.ts` |
 | Composants métier des pages | `src/components/` |
 | Logos (ETIC, ETIC Docs) et leur emploi | `src/assets/*.svg`, `src/components/Logo.tsx` |
@@ -195,8 +195,9 @@ s'en écarte le propose à Lino avant d'être écrit.
   replié (`Disclosure`) ou dans le détail (tiroir, fiche) ; ce qui sert rarement est derrière
   « … ». Une liste ne montre que ce qui permet de choisir la ligne ; la fiche porte le reste.
 - **R18 — Ne pas surcharger, ne pas passer à la ligne.** Une barre d'outils tient sur une ligne à
-  1 280 px : au-delà de trois ou quatre filtres, les autres passent dans un bouton « Filtres »
-  qui affiche le nombre de filtres actifs (`components/FiltresReplies.tsx`). Un en-tête de
+  1 280 px : au-delà de trois ou quatre filtres, les autres passent dans un bouton « Plus de
+  filtres » qui affiche le nombre de filtres actifs (`filtresSecondaires` de `DataTableToolbar`).
+  Un en-tête de
   section : titre à gauche, une ou deux actions à droite, au-delà « … ». Pas de libellé de bouton
   sur deux lignes ; sur téléphone, la barre se replie proprement.
 - **R19 — L'espace et l'alignement.** `gap-6` entre les blocs d'une page, `gap-4` dans un bloc,

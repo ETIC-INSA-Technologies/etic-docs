@@ -7,6 +7,7 @@ import {
   TooltipButton,
   cn,
   compte,
+  formaterHeure,
   type StatusTon,
 } from "@etic-insa/ui";
 import { ErreurApi } from "@etic-insa/auth";
@@ -17,7 +18,6 @@ import {
   type LecturesTemplates,
 } from "../../hooks/useTypesDocument";
 import { memeCause, messageErreur } from "../../lib/erreurs";
-import { formaterHeure } from "../../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../../lib/libelles";
 import { retenus, saisieDe } from "../../lib/saisieType";
 import {

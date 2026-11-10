@@ -23,6 +23,8 @@ import {
   useColumnPrefs,
   useDataTable,
   useDocumentTitle,
+  useServerPagination,
+  useServerSorting,
 } from "@etic-insa/ui";
 import { CircleCheckIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { createContext, useContext } from "react";
@@ -31,11 +33,8 @@ import {
   BadgeEtatIncoherence,
   TiroirIncoherence,
 } from "../components/incoherences/TiroirIncoherence";
-import { useColonnesAffichees } from "../hooks/useColonnesAffichees";
 import { useIncoherences, useVerifierTransactions } from "../hooks/useIncoherences";
-import { useParametresListe, usePageListe } from "../hooks/useParametresListe";
-import { useTiroirUrl } from "../hooks/useTiroirUrl";
-import { useTriTableau } from "../hooks/useTriTableau";
+import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
 import { libelleEtude } from "../lib/etudes";
 import type {
   Incoherence,
@@ -157,10 +156,7 @@ const COLONNES_REGLABLES = ["levee_at", "hubspot_deal_id", "verifiee_at", "detec
 // R8 — ce qui sert à choisir la ligne à traiter ; l'identifiant de transaction et la dernière
 // vérification dans « Colonnes ».
 const VISIBLES_PAR_DEFAUT = ["levee_at", "detectee_at"];
-const ETAT = ["levee_at"];
-const SANS_ETAT = COLONNES_REGLABLES.filter((colonne) => !ETAT.includes(colonne));
-// Sur téléphone, l'étude et la nature suffisent à choisir la ligne : le tiroir dit le reste.
-const GARDEES_MOBILE: readonly string[] = [];
+const SANS_ETAT = COLONNES_REGLABLES.filter((colonne) => colonne !== "levee_at");
 
 /** Le bilan de « Vérifier les transactions » : un titre, ce qui reste à faire, son ton. */
 function bilanVerification(bilan: VerificationTransactions) {
@@ -211,7 +207,7 @@ export function IncoherencesPage() {
     tri: "detectee_at",
     sens: "desc",
     limit: 25,
-    vue: ["incoherence"],
+    tiroir: "incoherence",
   });
   const toutes = liste.params.get("toutes") === "1";
 
@@ -220,7 +216,12 @@ export function IncoherencesPage() {
     ...liste.requete,
   };
   const incoherences = useIncoherences(filtres);
-  const page = usePageListe(liste, incoherences, UNITE, { feminin: true });
+  const page = useServerPagination({
+    ...liste.pagination,
+    requete: incoherences,
+    unite: UNITE,
+    feminin: true,
+  });
   const items = incoherences.data?.items ?? AUCUNE;
   const verification = useVerifierTransactions();
 
@@ -231,24 +232,21 @@ export function IncoherencesPage() {
     // Sans les levées, toutes les lignes sont ouvertes : la colonne État ne dirait rien.
     disponibles: toutes ? COLONNES_REGLABLES : SANS_ETAT,
     fixesEnTete: ["etude_numero", "nature"],
-  });
-
-  const colonnes = useColonnesAffichees(prefs.optionsTableau, {
-    masquees: toutes ? undefined : ETAT,
-    gardeesMobile: GARDEES_MOBILE,
+    // Sur téléphone, l'étude et la nature suffisent à choisir la ligne : le tiroir dit le reste.
+    mobile: [],
   });
   const table = useDataTable({
     donnees: items,
     colonnes: COLONNES,
-    idLigne: (incoherence) => String(incoherence.id),
-    ...useTriTableau(liste),
-    ...colonnes.options,
+    idLigne: idTexte,
+    ...useServerSorting(liste),
+    ...prefs.optionsTableau,
   });
 
   // Incohérence ouverte dans le tiroir : celle de la page affichée, ou la dernière ouverte (un
   // tri ou un filtre changé derrière le tiroir ne la fait pas disparaître) ; sinon introuvable
   // ici — aucune route ne lit une incohérence seule.
-  const tiroir = useTiroirUrl(liste, "incoherence", incoherences);
+  const tiroir = useTiroirListe(liste, incoherences);
   const { ouvrir } = tiroir;
 
   return (
@@ -285,7 +283,7 @@ export function IncoherencesPage() {
           }
           compteur={page.compteur}
         >
-          {!colonnes.mobile && <DataTableViewOptions table={table} />}
+          <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
         <ContexteOuvrir.Provider value={ouvrir}>

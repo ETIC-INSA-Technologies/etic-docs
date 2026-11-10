@@ -1,12 +1,7 @@
-import type {
-  DataTableCountNombresProps,
-  DataTablePaginationDecalageProps,
-  DataTableUnite,
-} from "@etic-insa/ui";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useDebouncedSearch, useDetailSheet } from "@etic-insa/ui";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type { SensTri } from "../types/api";
-import { useRechercheUrl } from "./useRechercheUrl";
 
 /** Tailles de page proposées, de la plus petite à la plus grande — bornées par le
  *  `limit ≤ 200` du contrat. */
@@ -16,13 +11,13 @@ export const TAILLES_PAGE = [25, 50, 100, 200] as const;
  *  réinitialisation des filtres, qui ne concerne que la sélection des lignes. */
 const CLES_DISPOSITION = new Set(["offset", "limit", "tri", "sens"]);
 
-interface DefautsListe<K extends string> {
+interface DefautsListe<K extends string, C extends string | undefined> {
   tri: K;
   sens: SensTri;
   limit?: number;
-  /** Paramètres de vue (`definirVue` : document ouvert dans un tiroir…), gardés quand les
-   *  filtres sont retirés. */
-  vue?: readonly string[];
+  /** Paramètre d'URL du tiroir de la liste (`?document=12`, lu par `useTiroirListe`) : ni
+   *  filtre ni disposition, il est gardé quand les filtres sont retirés. */
+  tiroir?: C;
 }
 
 /** Le tri lu dans l'URL ; une clé inconnue ou un sens invalide retombent sur le défaut. */
@@ -65,16 +60,14 @@ interface OptionsModification {
  * s'additionnent au lieu que le second efface le premier. `clesTri` doit être stable (une
  * constante de module).
  */
-export function useParametresListe<K extends string>(
+export function useParametresListe<K extends string, C extends string | undefined = undefined>(
   clesTri: readonly K[],
-  defauts: DefautsListe<K>,
+  defauts: DefautsListe<K, C>,
 ) {
   const [params] = useSearchParams();
   const naviguer = useNavigate();
   const limitDefaut = defauts.limit ?? TAILLES_PAGE[0];
-  const { tri: triDefaut, sens: sensDefaut } = defauts;
-  // Clé de dépendance : le tableau des défauts est souvent écrit en ligne par l'appelant.
-  const vue = (defauts.vue ?? []).join("\n");
+  const { tri: triDefaut, sens: sensDefaut, tiroir: cleTiroir } = defauts;
 
   const { tri, sens } = lireTri(params, clesTri, triDefaut, sensDefaut);
   const limitLu = Number(params.get("limit"));
@@ -140,19 +133,20 @@ export function useParametresListe<K extends string>(
     [modifier, triDefaut, sensDefaut],
   );
 
-  /** Pose ou retire un paramètre de vue (le document ouvert dans un tiroir…) : ni filtre ni
-   *  disposition, il garde la page. Comme tout réglage de la liste, il remplace l'entrée
-   *  d'historique courante. */
-  const definirVue = useCallback(
-    (cle: string, valeur: string | null) =>
+  /** Ouvre le tiroir sur cet identifiant, ou le ferme (`null`) : il garde la page. Comme tout
+   *  réglage de la liste, il remplace l'entrée d'historique courante. */
+  const definirTiroir = useCallback(
+    (valeur: string | null) => {
+      if (cleTiroir === undefined) return;
       modifier(
         (suivant) => {
-          if (valeur === null) suivant.delete(cle);
-          else suivant.set(cle, valeur);
+          if (valeur === null) suivant.delete(cleTiroir);
+          else suivant.set(cleTiroir, valeur);
         },
         { garderOffset: true },
-      ),
-    [modifier],
+      );
+    },
+    [modifier, cleTiroir],
   );
 
   /** Pose ou retire un filtre simple ; une valeur vide retire le paramètre. */
@@ -171,109 +165,85 @@ export function useParametresListe<K extends string>(
     (valeur: string) => definirFiltre("recherche", valeur),
     [definirFiltre],
   );
-  const [recherche, saisirRecherche] = useRechercheUrl(params.get("recherche") ?? "", rechercher);
+  const [recherche, saisirRecherche] = useDebouncedSearch(
+    params.get("recherche") ?? "",
+    rechercher,
+  );
 
   /** Retire tous les filtres, recherche en cours de frappe comprise, en gardant la disposition
-   *  (tri, taille de page) et la vue (`definirVue`). */
+   *  (tri, taille de page) et le tiroir ouvert. */
   const reinitialiserFiltres = useCallback(() => {
     saisirRecherche("");
     modifier((suivant) => {
-      const clesVue = vue.split("\n");
       for (const cle of [...suivant.keys()]) {
-        if (!CLES_DISPOSITION.has(cle) && !clesVue.includes(cle)) suivant.delete(cle);
+        if (!CLES_DISPOSITION.has(cle) && cle !== cleTiroir) suivant.delete(cle);
       }
     });
-  }, [modifier, vue, saisirRecherche]);
+  }, [modifier, cleTiroir, saisirRecherche]);
 
-  // Les lignes retenues — filtres et tri —, sans la page ni la vue : ce qu'un retour de geste
-  // concerne (il ne survit pas à un autre choix).
+  // Les lignes retenues — filtres et tri —, sans la page ni le tiroir : ce qu'un retour de
+  // geste concerne (il ne survit pas à un autre choix).
   const selection = useMemo(() => {
     const retenue = new URLSearchParams(params);
-    for (const cle of ["offset", "limit", ...vue.split("\n")]) retenue.delete(cle);
+    for (const cle of ["offset", "limit", cleTiroir ?? ""]) retenue.delete(cle);
     return retenue.toString();
-  }, [params, vue]);
+  }, [params, cleTiroir]);
 
   return {
     params,
-    offset,
     limit,
     tri,
     sens,
     /** Tri et page, tels que le contrat les attend avec les filtres. */
     requete: { tri, sens, limit, offset },
+    /** La page de l'URL, à étaler dans `useServerPagination` avec la requête de la liste. */
+    pagination: {
+      decalage: offset,
+      limite: limit,
+      onDecalageChange: definirOffset,
+      onLimiteChange: definirLimit,
+      limites: TAILLES_PAGE,
+    },
     selection,
     /** Saisie du champ de recherche (`DataTableToolbar`), et son setter. */
     recherche,
     saisirRecherche,
-    definirOffset,
-    definirLimit,
+    /** Paramètre d'URL du tiroir déclaré par `defauts.tiroir`. */
+    cleTiroir: cleTiroir as C,
     definirTri,
-    definirVue,
+    definirTiroir,
     definirFiltre,
     reinitialiserFiltres,
   };
 }
 
-type ListeUrl = Pick<
-  ReturnType<typeof useParametresListe>,
-  "offset" | "limit" | "definirOffset" | "definirLimit"
->;
+/** Identifiant d'un élément de liste tel que l'URL et le tableau (`idLigne`) l'écrivent. */
+export const idTexte = (element: { id: number | string }) => String(element.id);
 
-/** Une page de la liste, telle que la lit `useListePaginee`. */
-interface RequetePage {
-  data?: { total: number; items: readonly unknown[] };
-  /** Page conservée d'une requête précédente : son total ne vaut pas pour l'offset affiché. */
-  isPlaceholderData: boolean;
+/** Ce que `useTiroirListe` lit d'une liste : seule une liste qui déclare son tiroir convient. */
+interface ListeAvecTiroir {
+  params: URLSearchParams;
+  cleTiroir: string;
+  definirTiroir: (id: string | null) => void;
 }
 
 /**
- * Ramène à la dernière page quand l'offset de l'URL dépasse le total : un lien partagé
- * vers la page 5 d'une liste qui n'en compte plus que deux, ou une suppression qui vide
- * la dernière page, afficheraient sinon « aucun élément » sans pagination pour revenir.
- *
- * Seule la réponse RÉELLE de la requête courante compte, pas une page conservée d'une requête
- * précédente.
+ * Le tiroir de détail d'une liste paginée (`useDetailSheet`), ouvert par le paramètre
+ * d'URL que la liste déclare (`useParametresListe(…, { tiroir: "document" })`) : déclaré là,
+ * il survit à « Réinitialiser les filtres ». Un élément s'identifie par son `id`. Rend aussi
+ * l'identifiant demandé (`id`, texte de l'URL, `null` tiroir fermé).
  */
-export function useRecadrerPage(liste: ListeUrl, requete: RequetePage) {
-  const page = requete.isPlaceholderData ? undefined : requete.data;
-  const horsLimites =
-    page !== undefined && page.items.length === 0 && page.total > 0 && liste.offset >= page.total;
-  const derniere = page ? Math.floor((page.total - 1) / liste.limit) * liste.limit : 0;
-  const { definirOffset } = liste;
-  useEffect(() => {
-    if (horsLimites) definirOffset(derniere);
-  }, [horsLimites, derniere, definirOffset]);
-}
-
-/**
- * La page reçue d'une liste paginée côté serveur, prête pour la barre d'outils et le pied du
- * tableau : le compteur (`DataTableToolbar`) et la pagination (`DataTablePagination`), tous
- * deux `undefined` tant qu'aucune page n'est arrivée. Recadre l'offset (`useRecadrerPage`).
- */
-export function usePageListe(
-  liste: ListeUrl,
-  requete: RequetePage,
-  unite: DataTableUnite,
-  { feminin = false }: { feminin?: boolean } = {},
-): { compteur?: DataTableCountNombresProps; pagination?: DataTablePaginationDecalageProps } {
-  useRecadrerPage(liste, requete);
-  const page = requete.data;
-  if (!page) return {};
-  return {
-    compteur: {
-      total: page.total,
-      decalage: liste.offset,
-      nombre: page.items.length,
-      unite,
-      feminin,
-    },
-    pagination: {
-      total: page.total,
-      decalage: liste.offset,
-      limite: liste.limit,
-      limites: TAILLES_PAGE,
-      onDecalageChange: liste.definirOffset,
-      onLimiteChange: liste.definirLimit,
-    },
-  };
+export function useTiroirListe<T extends { id: number | string }>(
+  liste: ListeAvecTiroir,
+  requete: { data: { items: readonly T[] } | undefined; isPending: boolean },
+) {
+  const id = liste.params.get(liste.cleTiroir);
+  const tiroir = useDetailSheet({
+    id,
+    elements: requete.data?.items,
+    idElement: idTexte,
+    enChargement: requete.isPending,
+    onIdChange: liste.definirTiroir,
+  });
+  return { ...tiroir, id };
 }

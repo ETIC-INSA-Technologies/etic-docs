@@ -12,6 +12,7 @@ import {
   InputGroupInput,
   InputGroupText,
   ResetButton,
+  SelectField,
   StatusBadge,
   Switch,
 } from "@etic-insa/ui";
@@ -24,7 +25,6 @@ import {
   secretARessaisir,
 } from "../../lib/parametres";
 import type { Parametre, ReglageParametre } from "../../types/api";
-import { ChampChoix } from "../ChampChoix";
 import {
   defautAffiche,
   effortEnregistre,
@@ -248,7 +248,7 @@ export function ChampModele({
     ...options.map((modele) => ({ valeur: modele.id, libelle: modele.nom })),
   ];
   return (
-    <ChampChoix
+    <SelectField
       libelle="Modèle"
       description={description}
       erreur={erreur}
@@ -257,7 +257,7 @@ export function ChampModele({
       valeur={texte || null}
       placeholder="Choisir un modèle"
       desactive={modeles.isPending}
-      onChange={onChange}
+      onValeurChange={onChange}
       action={action}
     />
   );
@@ -284,7 +284,7 @@ export function ChampEffort({
   const inexploitable = parametre !== undefined && effortEnregistre(parametre) === null;
   const libelleDefaut = EFFORTS_IA.find((effort) => effort.valeur === defaut)?.court;
   return (
-    <ChampChoix
+    <SelectField
       libelle="Effort"
       description={
         inexploitable
@@ -294,7 +294,7 @@ export function ChampEffort({
       erreur={erreur}
       options={EFFORTS_IA}
       valeur={choix || null}
-      onChange={onChange}
+      onValeurChange={onChange}
       action={
         defaut === null
           ? undefined

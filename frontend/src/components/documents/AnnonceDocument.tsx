@@ -1,4 +1,11 @@
-import { Alert, AlertAction, AlertDescription, Button, ErrorBanner } from "@etic-insa/ui";
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  Button,
+  ErrorBanner,
+  ExternalLink,
+} from "@etic-insa/ui";
 import { XIcon } from "lucide-react";
 import type { ActionsDocument } from "./actionsDocument";
 
@@ -20,14 +27,7 @@ export function AnnonceDocument({
         {annonce.lien && (
           <>
             {" "}
-            <a
-              href={annonce.lien.href}
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium underline underline-offset-4"
-            >
-              {annonce.lien.libelle}
-            </a>
+            <ExternalLink href={annonce.lien.href}>{annonce.lien.libelle}</ExternalLink>
           </>
         )}
       </AlertDescription>

@@ -1699,7 +1699,7 @@ describe("frais de l'étude (HUB-11 depuis l'admin)", () => {
     const gestion = await dialogue.findByRole("spinbutton", { name: /Frais de gestion/ });
     expect((gestion as HTMLInputElement).value).toBe("15");
     expect(dialogue.getByText(/Soit 182,93\s€/)).toBeDefined();
-    expect(dialogue.getByText(/Défaut des Paramètres \(15 %\)/)).toBeDefined();
+    expect(dialogue.getByText(/Défaut des Paramètres \(15\s%\)/)).toBeDefined();
     const recap = within(dialogue.getByRole("region", { name: "Ce qui sera écrit dans HubSpot" }));
     expect(recap.getByText("Montant total").parentElement?.textContent).toMatch(/1\s219,52/);
     expect(simulation.fraisEcrits).toEqual([]);

@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   ConfirmDialog,
   ErrorBanner,
+  ExternalLink,
   SectionCard,
   TooltipButton,
   formaterDateHeure,
@@ -10,7 +11,6 @@ import { useFichierPhasage } from "../../hooks/useFichierPhasage";
 import { useLancerDepuisDocument } from "../../hooks/usePhasage";
 import { EXEMPLE_CONTEXTE_DEPOT } from "../../lib/phasage";
 import type { DocumentAnalysable } from "../../types/api";
-import { LienExterne } from "../LienExterne";
 import { ChampContexte } from "./ChampContexte";
 
 /**
@@ -62,7 +62,7 @@ export function LancerDepuisDocument({
               className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
             >
               <div className="min-w-0 text-sm">
-                <LienExterne href={document.lien_drive}>{document.nom_fichier}</LienExterne>
+                <ExternalLink href={document.lien_drive}>{document.nom_fichier}</ExternalLink>
                 <p className="text-xs text-muted-foreground">
                   {document.nature_libelle} · {document.statut_libelle} ·{" "}
                   {formaterDateHeure(document.created_at)}

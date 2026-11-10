@@ -7,6 +7,7 @@ import {
   DataTableToolbar,
   DataTableViewOptions,
   EmptyState,
+  FilteredEmptyState,
   FormField,
   Input,
   PageContainer,
@@ -17,19 +18,16 @@ import {
   formaterDateHeure,
   useColumnPrefs,
   useDataTable,
+  useDebouncedSearch,
   useDocumentTitle,
+  useServerPagination,
+  useServerSorting,
 } from "@etic-insa/ui";
 import { createContext, useContext, type ReactNode } from "react";
-import { FiltresReplies } from "../components/FiltresReplies";
-import { VideFiltres } from "../components/VideFiltres";
 import { Acteur, Cible } from "../components/journal/presentation";
 import { TiroirEvenement } from "../components/journal/TiroirEvenement";
 import { useAudit } from "../hooks/useAudit";
-import { useColonnesAffichees } from "../hooks/useColonnesAffichees";
-import { useParametresListe, usePageListe } from "../hooks/useParametresListe";
-import { useTriTableau } from "../hooks/useTriTableau";
-import { useRechercheUrl } from "../hooks/useRechercheUrl";
-import { useTiroirUrl } from "../hooks/useTiroirUrl";
+import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
 import { ACTIONS_AUDIT, TYPES_CIBLE_AUDIT } from "../lib/libelles";
 import type { EvenementAudit, ParamsAudit, TriAudit } from "../types/api";
 
@@ -108,7 +106,6 @@ const COLONNES = aide.columns([
 const COLONNES_REGLABLES = ["acteur_id", "cible_type", "correlation_id"];
 // La corrélation est dans le détail : à la demande en colonne.
 const VISIBLES_PAR_DEFAUT = ["acteur_id", "cible_type"];
-const AUCUNE_COLONNE: readonly string[] = [];
 
 /** Actions proposées au filtre : celles dont le libellé (ou le code) contient la saisie. */
 function rechercherActions(texte: string): Promise<ActionAudit[]> {
@@ -117,7 +114,7 @@ function rechercherActions(texte: string): Promise<ActionAudit[]> {
 }
 
 /** Champ texte d'un filtre, recopié dans l'URL après une pause de frappe : un identifiant
- *  tapé en entier ne déclenche qu'une requête. Le popover « Filtres » refermé avant la fin
+ *  tapé en entier ne déclenche qu'une requête. Le panneau « Plus de filtres » refermé avant la fin
  *  de la pause démonte le champ : la saisie en attente est alors recopiée aussitôt. */
 function FiltreTexte({
   libelle,
@@ -128,7 +125,9 @@ function FiltreTexte({
   valeurUrl: string;
   onDefinir: (valeur: string) => void;
 }) {
-  const [saisie, setSaisie] = useRechercheUrl(valeurUrl, onDefinir, { recopierAuDemontage: true });
+  const [saisie, setSaisie] = useDebouncedSearch(valeurUrl, onDefinir, {
+    recopierAuDemontage: true,
+  });
   return (
     <FormField libelle={libelle}>
       <Input
@@ -148,7 +147,7 @@ function FiltreTexte({
  * Ne pas ajouter de bouton « supprimer » ou « éditer ».
  *
  * L'action se choisit par son libellé ; les filtres techniques (cible, acteur, corrélation)
- * sont repliés dans « Filtres » (R18). Le détail d'un événement s'ouvre dans un tiroir
+ * sont repliés dans « Plus de filtres » (R18). Le détail d'un événement s'ouvre dans un tiroir
  * (`?evenement=`).
  */
 export function AuditPage() {
@@ -157,7 +156,7 @@ export function AuditPage() {
     tri: "horodatage",
     sens: "desc",
     limit: 50,
-    vue: ["evenement"],
+    tiroir: "evenement",
   });
   const { params } = liste;
 
@@ -169,10 +168,10 @@ export function AuditPage() {
     ...liste.requete,
   };
   const nombreFiltres = CHAMPS_FILTRE.filter((champ) => valeurs[champ] !== "").length;
-  const filtresReplies = nombreFiltres - (valeurs.action !== "" ? 1 : 0);
+  const filtresSecondaires = nombreFiltres - (valeurs.action !== "" ? 1 : 0);
 
   const evenements = useAudit(filtres);
-  const page = usePageListe(liste, evenements, UNITE);
+  const page = useServerPagination({ ...liste.pagination, requete: evenements, unite: UNITE });
   const items = evenements.data?.items ?? AUCUN;
 
   // Une action de l'URL hors du vocabulaire (lien ancien) reste affichée par son code : le
@@ -190,27 +189,28 @@ export function AuditPage() {
     colonnes: COLONNES_REGLABLES,
     visiblesParDefaut: VISIBLES_PAR_DEFAUT,
     fixesEnTete: ["horodatage", "action"],
+    // Sur téléphone, la date et l'action suffisent à choisir l'événement : le tiroir dit le
+    // reste.
+    mobile: [],
   });
-  // Sur téléphone, la date et l'action suffisent à choisir l'événement : le tiroir dit le reste.
-  const colonnes = useColonnesAffichees(prefs.optionsTableau, { gardeesMobile: AUCUNE_COLONNE });
   const table = useDataTable({
     donnees: items,
     colonnes: COLONNES,
-    idLigne: (evenement) => String(evenement.id),
-    ...useTriTableau(liste),
-    ...colonnes.options,
+    idLigne: idTexte,
+    ...useServerSorting(liste),
+    ...prefs.optionsTableau,
   });
 
   // Événement ouvert : celui de la page, ou le dernier ouvert — un changement de tri ou de
   // page derrière le tiroir ne le fait pas disparaître. Un lien vers un événement hors de la
   // page affichée le dit introuvable (aucune route ne lit un événement seul).
-  const tiroir = useTiroirUrl(liste, "evenement", evenements);
+  const tiroir = useTiroirListe(liste, evenements);
   const { ouvrir } = tiroir;
 
   let vide: ReactNode;
   if (nombreFiltres > 0) {
     vide = (
-      <VideFiltres
+      <FilteredEmptyState
         titre="Aucun événement pour ces filtres"
         onReinitialiser={liste.reinitialiserFiltres}
       />
@@ -233,51 +233,52 @@ export function AuditPage() {
       <div className="flex flex-col gap-4">
         <DataTableToolbar
           filtres={
+            <SearchSelect<ActionAudit>
+              aria-label="Action"
+              placeholder="Action"
+              className="w-full sm:w-64"
+              valeur={actionChoisie}
+              onValeurChange={(choisie) => liste.definirFiltre("action", choisie?.action ?? "")}
+              rechercher={rechercherActions}
+              libelleElement={(a) => a.libelle}
+              idElement={(a) => a.action}
+              vide="Aucune action ne correspond."
+              delai={0}
+            />
+          }
+          filtresSecondaires={
             <>
-              <SearchSelect<ActionAudit>
-                aria-label="Action"
-                placeholder="Action"
-                className="w-full sm:w-64"
-                valeur={actionChoisie}
-                onValeurChange={(choisie) => liste.definirFiltre("action", choisie?.action ?? "")}
-                rechercher={rechercherActions}
-                libelleElement={(a) => a.libelle}
-                idElement={(a) => a.action}
-                vide="Aucune action ne correspond."
-                delai={0}
+              <DataTableSelectFilter
+                libelle="Type de cible"
+                libelleTous="Toutes les cibles"
+                className="w-full"
+                valeur={valeurs.cible_type || null}
+                onValeurChange={(valeur) => liste.definirFiltre("cible_type", valeur ?? "")}
+                options={TYPES_CIBLE_AUDIT}
               />
-              <FiltresReplies actifs={filtresReplies}>
-                <DataTableSelectFilter
-                  libelle="Type de cible"
-                  libelleTous="Toutes les cibles"
-                  className="w-full"
-                  valeur={valeurs.cible_type || null}
-                  onValeurChange={(valeur) => liste.definirFiltre("cible_type", valeur ?? "")}
-                  options={TYPES_CIBLE_AUDIT}
-                />
-                <FiltreTexte
-                  libelle="Identifiant de la cible"
-                  valeurUrl={valeurs.cible_id}
-                  onDefinir={(valeur) => liste.definirFiltre("cible_id", valeur)}
-                />
-                <FiltreTexte
-                  libelle="Identifiant de l'acteur"
-                  valeurUrl={valeurs.acteur_id}
-                  onDefinir={(valeur) => liste.definirFiltre("acteur_id", valeur)}
-                />
-                <FiltreTexte
-                  libelle="Corrélation"
-                  valeurUrl={valeurs.correlation_id}
-                  onDefinir={(valeur) => liste.definirFiltre("correlation_id", valeur)}
-                />
-              </FiltresReplies>
+              <FiltreTexte
+                libelle="Identifiant de la cible"
+                valeurUrl={valeurs.cible_id}
+                onDefinir={(valeur) => liste.definirFiltre("cible_id", valeur)}
+              />
+              <FiltreTexte
+                libelle="Identifiant de l'acteur"
+                valeurUrl={valeurs.acteur_id}
+                onDefinir={(valeur) => liste.definirFiltre("acteur_id", valeur)}
+              />
+              <FiltreTexte
+                libelle="Corrélation"
+                valeurUrl={valeurs.correlation_id}
+                onDefinir={(valeur) => liste.definirFiltre("correlation_id", valeur)}
+              />
             </>
           }
+          filtresSecondairesActifs={filtresSecondaires}
           filtresActifs={nombreFiltres}
           onReinitialiser={liste.reinitialiserFiltres}
           compteur={page.compteur}
         >
-          {!colonnes.mobile && <DataTableViewOptions table={table} />}
+          <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
         <ContexteOuvrir.Provider value={ouvrir}>

@@ -1,5 +1,5 @@
-import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { PageContainer, PageHeader, cn, useDocumentTitle } from "@etic-insa/ui";
+import { Outlet, useLocation } from "react-router-dom";
+import { NavTabs, PageContainer, PageHeader, useDocumentTitle } from "@etic-insa/ui";
 
 /** Sous-pages des paramètres, chacune à son adresse : un lien mène à l'onglet voulu. */
 const SOUS_PAGES = [
@@ -19,38 +19,21 @@ const SOUS_PAGES = [
  */
 export function ParametresOnglets() {
   const { pathname } = useLocation();
-  const active = SOUS_PAGES.find((page) => page.chemin === pathname.replace(/\/$/, ""));
+  const chemin = pathname.replace(/\/$/, "");
+  const active = SOUS_PAGES.find((page) => page.chemin === chemin);
   useDocumentTitle(`${active?.titre ?? "Paramètres"} | ETIC Docs`);
 
   return (
     <PageContainer largeur="lg">
       <PageHeader titre="Paramètres" />
-      {/* Le trait de base est une ombre intérieure, sous le soulignement de l'onglet actif : un
-          soulignement qui déborderait (`-mb-px` sur une bordure) ferait naître une barre de
-          défilement verticale dans ce conteneur défilant (au téléphone, les onglets n'y
-          tiennent pas en largeur). */}
-      <nav
-        aria-label="Paramètres"
-        className="flex gap-4 overflow-x-auto shadow-[inset_0_-1px_0_var(--border)] sm:gap-6"
-      >
-        {SOUS_PAGES.map(({ chemin, libelle }) => (
-          <NavLink
-            key={chemin}
-            to={chemin}
-            end
-            className={({ isActive }) =>
-              cn(
-                "border-b-2 pb-2.5 text-sm font-medium whitespace-nowrap no-underline transition-colors",
-                isActive
-                  ? "border-foreground text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
-              )
-            }
-          >
-            {libelle}
-          </NavLink>
-        ))}
-      </nav>
+      <NavTabs
+        libelle="Paramètres"
+        liens={SOUS_PAGES.map((page) => ({
+          libelle: page.libelle,
+          href: page.chemin,
+          actif: page === active,
+        }))}
+      />
       <Outlet />
     </PageContainer>
   );

@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   EmptyState,
+  FilteredEmptyState,
   PageContainer,
   PageHeader,
   UnsavedChangesDialog,
@@ -24,7 +25,6 @@ import { TiroirBalise } from "../components/balises/TiroirBalise";
 import { BadgesTypes, typesDe, useTypesParId } from "../components/balises/TypesBalise";
 import { useTiroirBalise } from "../components/balises/useTiroirBalise";
 import { PARAM_BALISE } from "../components/typesDocument/SectionBalises";
-import { VideFiltres } from "../components/VideFiltres";
 import { useBalises, useSourcesBalises, useSupprimerBalise } from "../hooks/useBalises";
 import { useLibellesBalises, type LibellesBalises } from "../hooks/useLibellesBalises";
 import { useParametresListe } from "../hooks/useParametresListe";
@@ -144,7 +144,7 @@ export function BalisesPage() {
   const libelles = useLibellesBalises(toutes);
 
   // Recherche et filtres dans l'URL, comme toute liste : partageables, gardés au retour.
-  const liste = useParametresListe(CLES_TRI, { tri: "cle", sens: "asc", vue: [PARAM_BALISE] });
+  const liste = useParametresListe(CLES_TRI, { tri: "cle", sens: "asc", tiroir: PARAM_BALISE });
   const { params } = liste;
   const provenance = (params.get("provenance") || null) as ProvenanceBalise | null;
   const emploi = params.get("emploi") || null;
@@ -191,7 +191,7 @@ export function BalisesPage() {
         action={<Button onClick={() => tiroir.creer()}>Nouvelle balise</Button>}
       />
     ) : (
-      <VideFiltres
+      <FilteredEmptyState
         titre="Aucune balise ne correspond"
         onReinitialiser={liste.reinitialiserFiltres}
       />

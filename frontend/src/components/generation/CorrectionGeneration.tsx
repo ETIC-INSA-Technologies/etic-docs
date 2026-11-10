@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useCorrigerAvantGeneration } from "../../hooks/useGeneration";
 import { useSaisieSignalee } from "../../hooks/useSaisies";
-import { capitaliser } from "../../lib/format";
 import { refusRepartitionASaisir } from "../../lib/generation";
 import type {
   ApercuGeneration,
@@ -10,7 +9,7 @@ import type {
   DemandePhases,
   IncoherencePrevue,
 } from "../../types/api";
-import { Alert, AlertDescription, Button, compte } from "@etic-insa/ui";
+import { Alert, AlertDescription, Button, capitaliser, compte } from "@etic-insa/ui";
 import { EditeurCorrections } from "../corrections/EditeurCorrections";
 import { IntervenantsAjoutes } from "../corrections/IntervenantsAjoutes";
 import { ListeIncoherencesPrevues } from "../etude/ListeIncoherencesPrevues";

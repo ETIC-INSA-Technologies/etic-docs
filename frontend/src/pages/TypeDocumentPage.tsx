@@ -364,7 +364,7 @@ function FicheType({ type, types }: { type: TypeDocument; types: TypeDocument[] 
         modifie={modifie}
         enCours={enCours}
         desactive={!modifie || incomplet !== null}
-        enregistre={enregistre && !modifie}
+        enregistre={enregistre}
         onEnregistrer={() => void enregistrer()}
         onAnnuler={modifie ? annuler : undefined}
       />

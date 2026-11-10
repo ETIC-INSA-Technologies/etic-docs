@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -12,6 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   ConfirmDialog,
+  DetailSheet,
   ErrorBanner,
   Field,
   FieldDescription,
@@ -25,6 +25,7 @@ import {
   InputGroupText,
   QueryErrorBanner,
   SearchSelect,
+  SheetBody,
   SheetDescription,
   SheetFooter,
   SheetHeader,
@@ -32,6 +33,7 @@ import {
   SkeletonCard,
   Textarea,
   fermerSaufEnCours,
+  SelectField,
 } from "@etic-insa/ui";
 import {
   optionsProprietesHubSpot,
@@ -59,8 +61,6 @@ import {
 } from "../../lib/balises";
 import { refusChamp } from "../../lib/erreurs";
 import { FORMATS_BALISE, libelleFormat } from "../../lib/libelles";
-import { ChampChoix } from "../ChampChoix";
-import { Tiroir } from "../Tiroir";
 import { BadgesTypes, typesDe, useTypesParId } from "./TypesBalise";
 import type {
   Balise,
@@ -121,12 +121,12 @@ export function TiroirBalise({
   });
 
   return (
-    <Tiroir
+    <DetailSheet
       element={ouverture && "absente" in ouverture ? ouverture.absente : ouverture}
       ouvert={ouverture !== null}
       onOuvertChange={demanderFermeture}
-      largeur="lg"
-      absent={{
+      taille="lg"
+      introuvable={{
         titre: "Balise introuvable",
         message: "Cette balise n'existe pas",
         description: "Elle a pu être supprimée, ou le lien est erroné.",
@@ -186,7 +186,7 @@ export function TiroirBalise({
           </>
         );
       }}
-    </Tiroir>
+    </DetailSheet>
   );
 }
 
@@ -221,7 +221,6 @@ function FormulaireBalise({
   onAnnuler: () => void;
   onEnregistree: (balise: Balise) => void;
 }) {
-  const idFormulaire = useId();
   const catalogue = sources.sources;
   const creation = useCreerBalise();
   const modification = useModifierBalise();
@@ -326,13 +325,12 @@ function FormulaireBalise({
   }
 
   return (
-    <>
-      <form
-        id={idFormulaire}
-        onSubmit={(e) => void enregistrer(e)}
-        noValidate
-        className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4"
-      >
+    <form
+      onSubmit={(e) => void enregistrer(e)}
+      noValidate
+      className="flex min-h-0 flex-1 flex-col gap-4"
+    >
+      <SheetBody>
         <ErrorBanner erreur={bandeau} />
         <fieldset disabled={mutation.isPending} className="contents">
           {/* Sans titres de section : ils n'auraient couvert qu'une partie des champs, et
@@ -384,13 +382,13 @@ function FormulaireBalise({
               />
             </FormField>
 
-            <ChampChoix
+            <SelectField
               libelle="Provenance"
               obligatoire
               options={optionsProvenance}
               valeur={saisie.provenance}
               placeholder="Choisir…"
-              onChange={(provenance) =>
+              onValeurChange={(provenance) =>
                 changerSource({ provenance, propriete: null, chemin: null, rang: "" })
               }
             />
@@ -438,13 +436,13 @@ function FormulaireBalise({
               </FormField>
             )}
 
-            <ChampChoix
+            <SelectField
               libelle="Format"
               erreur={refusFormat}
               options={optionsFormat}
               valeur={format}
               desactive={admis.length === 0}
-              onChange={(choisi) => {
+              onValeurChange={(choisi) => {
                 effacerRefus();
                 setFormat(choisi);
                 setFormatChoisi(true);
@@ -455,7 +453,7 @@ function FormulaireBalise({
             {balise && <TypesEmployeurs balise={balise} />}
           </FormSection>
         </fieldset>
-      </form>
+      </SheetBody>
       <SheetFooter className="flex-row justify-end border-t">
         <Button
           variant="outline"
@@ -467,7 +465,6 @@ function FormulaireBalise({
         </Button>
         <Button
           type="submit"
-          form={idFormulaire}
           enCours={mutation.isPending}
           disabled={!complete || !modifie}
           focusableWhenDisabled
@@ -475,7 +472,7 @@ function FormulaireBalise({
           {balise ? "Enregistrer" : "Créer"}
         </Button>
       </SheetFooter>
-    </>
+    </form>
   );
 }
 

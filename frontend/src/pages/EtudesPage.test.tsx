@@ -60,9 +60,9 @@ const INTERVENANTS = {
   sources_indisponibles: [],
 };
 
-/** Ouvre le popover « Filtres » (intervenant et périodes). */
+/** Ouvre le popover « Plus de filtres » (intervenant et périodes). */
 async function ouvrirFiltres() {
-  fireEvent.click(screen.getByRole("button", { name: /^Filtres/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
   await screen.findByRole("combobox", { name: "Intervenant" });
 }
 
@@ -334,7 +334,7 @@ describe("filtres repliés : intervenant et périodes", () => {
     expect(url.searchParams.get("intervenant")).toBe("101");
 
     // Trois filtres repliés posés : l'intervenant et deux périodes.
-    expect(screen.getByRole("button", { name: "Filtres (3)" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Plus de filtres (3)" })).toBeDefined();
     await ouvrirFiltres();
     expect((screen.getByLabelText("Signée du") as HTMLInputElement).value).toBe("01/01/2026");
     expect((screen.getByLabelText("Fin d'étude au") as HTMLInputElement).value).toBe(
@@ -414,7 +414,7 @@ describe("filtres repliés : intervenant et périodes", () => {
     await screen.findByText("41171");
     expect(appelsListe(simulation).some((url) => url.includes("signature_du"))).toBe(false);
     expect(screen.queryByRole("button", { name: "Réinitialiser" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Filtres" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Plus de filtres" })).toBeDefined();
   });
 
   it("liste les intervenants sans nom quand HubSpot n'a pas répondu", async () => {

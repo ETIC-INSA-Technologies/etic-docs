@@ -1,6 +1,6 @@
 import { NATURES_DEPOT } from "../../lib/phasage";
 import type { NatureSource } from "../../types/api";
-import { ChampChoix } from "../ChampChoix";
+import { SelectField } from "@etic-insa/ui";
 
 /**
  * Nature du fichier déposé : phasage technique, proposition commerciale, convention d'étude ou
@@ -23,14 +23,14 @@ export function ChampNature({
     ? NATURES_DEPOT.filter((nature) => admises.includes(nature.valeur))
     : NATURES_DEPOT;
   return (
-    <ChampChoix
+    <SelectField
       libelle="Nature du document"
       className="max-w-sm"
       valeur={valeur || null}
       options={proposees}
       desactive={desactive}
       placeholder="Choisir…"
-      onChange={onChange}
+      onValeurChange={onChange}
     />
   );
 }

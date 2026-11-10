@@ -10,7 +10,9 @@ import {
   DataTableToolbar,
   DataTableViewOptions,
   DatePicker,
+  DropdownMenuExternalLink,
   EmptyState,
+  FilteredEmptyState,
   PageContainer,
   PageHeader,
   StatusBadge,
@@ -23,20 +25,17 @@ import {
   useColumnPrefs,
   useDataTable,
   useDocumentTitle,
+  useFreshDialog,
+  useServerPagination,
+  useServerSorting,
   type DatePickerDetails,
 } from "@etic-insa/ui";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { DialogueCreationEtude } from "../components/etude/DialogueCreationEtude";
-import { FiltresReplies } from "../components/FiltresReplies";
-import { EntreeMenuExterne } from "../components/LienExterne";
 import { FiltreIntervenant } from "../components/documents/FiltreIntervenant";
-import { VideFiltres } from "../components/VideFiltres";
-import { useColonnesAffichees } from "../hooks/useColonnesAffichees";
-import { useDialogueNeuf } from "../hooks/useDialogueNeuf";
 import { useEtudes } from "../hooks/useEtudes";
-import { useParametresListe, usePageListe } from "../hooks/useParametresListe";
-import { useTriTableau } from "../hooks/useTriTableau";
+import { useParametresListe } from "../hooks/useParametresListe";
 import { libelleIntervenant } from "../lib/intervenants";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
 import type {
@@ -133,7 +132,9 @@ const COLONNES = aide.columns([
     actions: (etude) =>
       etude.lien_hubspot ? (
         <DataTableRowActions libelle={`Actions pour l'étude ${etude.numero}`}>
-          <EntreeMenuExterne href={etude.lien_hubspot}>Ouvrir dans HubSpot</EntreeMenuExterne>
+          <DropdownMenuExternalLink href={etude.lien_hubspot}>
+            Ouvrir dans HubSpot
+          </DropdownMenuExternalLink>
         </DataTableRowActions>
       ) : null,
     toujoursVisibles: true,
@@ -151,12 +152,12 @@ const COLONNES_REGLABLES = [
 // R8 — d'emblée, ce qui permet de reconnaître l'étude et de savoir s'il faut l'ouvrir.
 const VISIBLES_PAR_DEFAUT = ["titre", "type_contrat", "incoherences"];
 /** Sur téléphone : le numéro et le titre suffisent à choisir l'étude. */
-const GARDEES_MOBILE = ["titre"];
+const MOBILE = ["titre"];
 
 /**
  * Études — page d'accueil de l'admin : retrouver une étude (numéro, nom de la transaction) et
  * l'ouvrir (cahier §5.1, §5.1.1). Recherche et type de contrat en vue ; intervenant et périodes
- * repliés dans « Filtres » (R18). Filtres, tri et page vivent dans l'URL (R4).
+ * repliés dans « Plus de filtres » (R18). Filtres, tri et page vivent dans l'URL (R4).
  *
  * Le numéro de la ligne mène à la fiche, comme un clic sur la ligne ; le menu « … » ouvre la
  * transaction dans HubSpot. Le filtre de type n'envoie qu'un `type_contrat`, que le contrat
@@ -167,7 +168,7 @@ export function EtudesPage() {
   const liste = useParametresListe(CLES_TRI, { tri: "numero", sens: "desc", limit: 25 });
   const { params } = liste;
   const naviguer = useNavigate();
-  const creation = useDialogueNeuf();
+  const creation = useFreshDialog();
 
   const saisie = {
     type: (params.get("type_contrat") ?? "") as TypeContrat | "",
@@ -191,12 +192,13 @@ export function EtudesPage() {
     ...liste.requete,
   };
   // Une période compte pour un filtre, qu'elle ait une borne ou deux.
-  const filtresReplies = [
+  const filtresSecondaires = [
     saisie.intervenant,
     saisie.periodes.signature_du || saisie.periodes.signature_au,
     saisie.periodes.fin_etude_du || saisie.periodes.fin_etude_au,
   ].filter(Boolean).length;
-  const nombreFiltres = filtresReplies + [saisie.type, saisie.recherche].filter(Boolean).length;
+  const nombreFiltres =
+    filtresSecondaires + [saisie.type, saisie.recherche].filter(Boolean).length;
   // Une période inversée venue de l'adresse (lien retouché) ne peut rien trouver : le vide le
   // dit, plutôt que d'accuser des données manquantes. La saisie, elle, la refuse.
   const periodeInversee =
@@ -208,7 +210,12 @@ export function EtudesPage() {
       saisie.periodes.fin_etude_du > saisie.periodes.fin_etude_au);
 
   const etudes = useEtudes(filtres);
-  const page = usePageListe(liste, etudes, UNITE, { feminin: true });
+  const page = useServerPagination({
+    ...liste.pagination,
+    requete: etudes,
+    unite: UNITE,
+    feminin: true,
+  });
   const items = etudes.data?.items ?? AUCUNE;
 
   const prefs = useColumnPrefs({
@@ -216,26 +223,27 @@ export function EtudesPage() {
     colonnes: COLONNES_REGLABLES,
     visiblesParDefaut: VISIBLES_PAR_DEFAUT,
     fixesEnTete: ["numero"],
+    mobile: MOBILE,
   });
-  const colonnes = useColonnesAffichees(prefs.optionsTableau, { gardeesMobile: GARDEES_MOBILE });
 
   const table = useDataTable({
     donnees: items,
     colonnes: COLONNES,
     idLigne: (etude) => String(etude.id),
-    ...useTriTableau(liste),
-    ...colonnes.options,
+    ...useServerSorting(liste),
+    ...prefs.optionsTableau,
   });
 
   let vide: ReactNode;
   if (nombreFiltres > 0) {
     vide = (
-      <VideFiltres
+      <FilteredEmptyState
         titre="Aucune étude pour ces filtres"
         description={
           periodeInversee
-            ? "Une période de dates finit avant de commencer\xa0: corrigez-la dans « Filtres »."
-            : filtresReplies > 0
+            ? "Une période de dates finit avant de commencer\xa0: " +
+              "corrigez-la dans « Plus de filtres »."
+            : filtresSecondaires > 0
               ? "Les filtres d'intervenant et de dates ne retiennent que les études qui portent ces informations."
               : "Aucune étude ne correspond à la recherche et aux filtres choisis."
         }
@@ -276,52 +284,53 @@ export function EtudesPage() {
             libelle: "Rechercher une étude",
           }}
           filtres={
+            <DataTableSelectFilter
+              libelle="Type de contrat"
+              libelleTous="Tous les types"
+              valeur={saisie.type || null}
+              onValeurChange={(valeur) => liste.definirFiltre("type_contrat", valeur ?? "")}
+              options={TYPES_CONTRAT.map((type) => ({
+                valeur: type,
+                libelle: libelleTypeContrat(type),
+              }))}
+            />
+          }
+          filtresSecondaires={
             <>
-              <DataTableSelectFilter
-                libelle="Type de contrat"
-                libelleTous="Tous les types"
-                valeur={saisie.type || null}
-                onValeurChange={(valeur) => liste.definirFiltre("type_contrat", valeur ?? "")}
-                options={TYPES_CONTRAT.map((type) => ({
-                  valeur: type,
-                  libelle: libelleTypeContrat(type),
-                }))}
-              />
-              <FiltresReplies actifs={filtresReplies}>
-                <FiltreIntervenant
-                  valeur={saisie.intervenant}
-                  onValeurChange={(valeur) => liste.definirFiltre("intervenant", valeur)}
-                  rendreOption={(connu) => (
-                    <span className="flex w-full justify-between gap-2">
-                      {libelleIntervenant(connu)}
-                      <span className="text-muted-foreground tabular-nums">
-                        {compte(connu.nb_etudes, "étude")}
-                      </span>
+              <FiltreIntervenant
+                valeur={saisie.intervenant}
+                onValeurChange={(valeur) => liste.definirFiltre("intervenant", valeur)}
+                rendreOption={(connu) => (
+                  <span className="flex w-full justify-between gap-2">
+                    {libelleIntervenant(connu)}
+                    <span className="text-muted-foreground tabular-nums">
+                      {compte(connu.nb_etudes, "étude")}
                     </span>
-                  )}
-                />
-                <Periode
-                  libelle="Signée"
-                  du={saisie.periodes.signature_du}
-                  au={saisie.periodes.signature_au}
-                  onDu={(valeur) => liste.definirFiltre("signature_du", valeur)}
-                  onAu={(valeur) => liste.definirFiltre("signature_au", valeur)}
-                />
-                <Periode
-                  libelle="Fin d'étude"
-                  du={saisie.periodes.fin_etude_du}
-                  au={saisie.periodes.fin_etude_au}
-                  onDu={(valeur) => liste.definirFiltre("fin_etude_du", valeur)}
-                  onAu={(valeur) => liste.definirFiltre("fin_etude_au", valeur)}
-                />
-              </FiltresReplies>
+                  </span>
+                )}
+              />
+              <Periode
+                libelle="Signée"
+                du={saisie.periodes.signature_du}
+                au={saisie.periodes.signature_au}
+                onDu={(valeur) => liste.definirFiltre("signature_du", valeur)}
+                onAu={(valeur) => liste.definirFiltre("signature_au", valeur)}
+              />
+              <Periode
+                libelle="Fin d'étude"
+                du={saisie.periodes.fin_etude_du}
+                au={saisie.periodes.fin_etude_au}
+                onDu={(valeur) => liste.definirFiltre("fin_etude_du", valeur)}
+                onAu={(valeur) => liste.definirFiltre("fin_etude_au", valeur)}
+              />
             </>
           }
+          filtresSecondairesActifs={filtresSecondaires}
           filtresActifs={nombreFiltres}
           onReinitialiser={liste.reinitialiserFiltres}
           compteur={page.compteur}
         >
-          {!colonnes.mobile && <DataTableViewOptions table={table} />}
+          <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
         <DataTable
