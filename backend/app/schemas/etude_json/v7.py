@@ -30,7 +30,10 @@ facultatifs du 2026-10-20 : les **phases** d'un élément à fournir par le clie
 **type de client** (GEN-14). Ajouts facultatifs restés dans la version 5 : le bloc
 **regles_frais** (§15.39), qui ne porte aucun montant, le **nombre de JEH** de la transaction
 au reflet `transaction` (`nombre_de_jeh`), le reflet des **lignes** de la transaction et la
-**ligne** de chaque phase (`hubspot_line_item_id`, §15.41).
+**ligne** de chaque phase (`hubspot_line_item_id`, §15.41). Ajouts facultatifs restés dans la
+version 7 : la **durée de la garantie** au reflet `transaction` (`garantie_mois`, PHA-09), et
+la source `CC` du bloc `phasage` (l'analyse d'une convention cadre, §5.6) — une valeur de plus,
+qu'aucun payload déjà écrit ne porte.
 Deux invariants de liste s'y ajoutent — numéros de phase et identifiants de livrable uniques — :
 un resserrement, admis sans nouvelle version parce que la base est remise à zéro au déploiement
 des types de référence (§15.19).
@@ -276,6 +279,10 @@ class Transaction(_Bloc):
     #: sache, sans appel à HubSpot, si les JEH changent. Facultatif : absent d'un JSON écrit
     #: avant son ajout, jusqu'à la resynchronisation suivante.
     nombre_de_jeh: float | None = None
+    #: Durée de la garantie, en mois (`garantie`), qu'écrit l'analyse d'un document qui la donne
+    #: (PHA-09) : reflétée pour que l'aperçu sache, sans appel à HubSpot, si elle change.
+    #: Facultative, comme le nombre de JEH.
+    garantie_mois: float | None = None
 
 
 class IntervenantPhase(_Bloc):
@@ -604,7 +611,7 @@ class LigneTransaction(_Bloc):
 
 
 #: Source d'une analyse (PHA-08) : les valeurs de `core/constants.SOURCES_ANALYSE`.
-SourceAnalyse = Literal["phasage", "PC", "CE", "BC"]
+SourceAnalyse = Literal["phasage", "PC", "CE", "CC", "BC"]
 
 
 class Phasage(_Bloc):
@@ -622,8 +629,9 @@ class Phasage(_Bloc):
     #: Fichier source de l'analyse — le phasage technique déposé (PHA-01), désigné par son
     #: identifiant Drive ou son nom de fichier.
     fichier: str | None = Field(default=None, max_length=LONGUEUR_MAX_COURTE)
-    #: Source de l'analyse appliquée (PHA-08) : le phasage technique, ou la PC, la CE ou le BC
-    #: lus — `core/constants.SOURCES_ANALYSE`. Nulle avant la première application qui la pose.
+    #: Source de l'analyse appliquée (PHA-08) : le phasage technique, ou la PC, la CE, la CC ou
+    #: le BC lus — `core/constants.SOURCES_ANALYSE`. Nulle avant la première application qui la
+    #: pose.
     source: SourceAnalyse | None = None
 
 

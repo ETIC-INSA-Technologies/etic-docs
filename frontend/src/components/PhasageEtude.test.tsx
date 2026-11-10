@@ -3,8 +3,8 @@
  *
  * Propriétés que cet écran doit tenir :
  *   • une étude sans analyse n'est pas une étude en défaut : elle est invitée à
- *     déposer, pas avertie d'une erreur ; une convention cadre, elle, n'attend
- *     rien du tout ;
+ *     déposer, pas avertie d'une erreur ; une convention cadre suit le même
+ *     parcours, réduit à sa CC, sa synthèse et son type de client ;
  *   • rien ne pousse : une analyse `en_cours` est INTERROGÉE, et l'interrogation
  *     s'arrête dès que l'état n'attend plus le serveur ;
  *   • ce qui manque et ce qui s'écarte se lit tel que le serveur le rédige —
@@ -209,6 +209,12 @@ const CHANGEMENTS = {
       nouvelle: "2 250,00 €",
     },
     { propriete: "date_de_fin", libelle: "Date de fin", actuelle: "01/03/2027", nouvelle: "31/03/2027" },
+    {
+      propriete: "garantie",
+      libelle: "Durée de la garantie (en mois)",
+      actuelle: "1 mois",
+      nouvelle: "3 mois",
+    },
   ],
   avertissement_montant: "Le document imprime 9 000 € ; le total calculé est de 2 250,00 €.",
 } satisfies ChangementsPhasage;
@@ -335,7 +341,8 @@ async function choisirDocument(fichier: File, nature: string | null = "phasage")
 
 describe("phasage d'une étude", () => {
   it("exige la nature du document : aucune n'est présélectionnée, l'envoi est refusé sans elle", async () => {
-    const { actions } = simulerPhasage([etat()]);
+    // Une étude BC : le serveur dit les natures qu'elle admet, seules proposées.
+    const { actions } = simulerPhasage([etat({ natures: ["phasage", "PC", "BC"] })]);
     rendre();
 
     await screen.findByText(/Aucune analyse n'a encore eu lieu/);
@@ -344,7 +351,6 @@ describe("phasage d'une étude", () => {
     expect(await optionsDe(nature)).toEqual([
       "Phasage technique",
       "Proposition commerciale",
-      "Convention d'étude",
       "Bon de commande",
     ]);
 
@@ -499,14 +505,6 @@ describe("phasage d'une étude", () => {
     });
     const corps = actions[0]?.corps as FormData;
     expect(corps.get("contexte")).toBe("La phase 3 est offerte au client.");
-  });
-
-  it("n'attend pas de phasage pour une convention cadre", async () => {
-    simulerPhasage([etat({ phasage_attendu: false })]);
-    rendre();
-
-    await screen.findByText(/une convention cadre n'a pas de phases propres/);
-    expect(screen.queryByLabelText(/Document \(PDF/)).toBeNull();
   });
 
   it("interroge l'état tant que l'analyse travaille, et s'arrête ensuite", async () => {
@@ -776,6 +774,8 @@ describe("phasage d'une étude", () => {
     // Mis à jour dans HubSpot : une ligne par propriété, chacune marquée.
     expect(screen.getByText("Montant total sans frais")).toBeTruthy();
     expect(screen.getByText(/vide →/)).toBeTruthy();
+    expect(screen.getByText("Durée de la garantie (en mois)")).toBeTruthy();
+    expect(screen.getByText("3 mois")).toBeTruthy();
     const hubspot = screen
       .getByRole("heading", { name: "Mis à jour dans HubSpot" })
       .closest<HTMLElement>("[data-slot='card']");
@@ -1507,5 +1507,257 @@ describe("phasage d'une étude", () => {
     // Seul le prix modifié part ; omis, celui de la phase 2 reste le prix en place.
     expect(corps.phases[0]?.prix_jeh).toBe(412.5);
     expect(corps.phases[1]).not.toHaveProperty("prix_jeh");
+  });
+});
+
+/* -- Convention cadre (§5.6) ----------------------------------------------- */
+
+/** La convention cadre signée d'une étude CC, seul document qu'elle analyse. */
+const DOCUMENT_CC = {
+  id: 51,
+  nature: "CC",
+  nature_libelle: "Convention cadre",
+  nom_fichier: "CC - Accompagnement numérique",
+  lien_drive: "https://docs.google.com/document/d/cc-51",
+  statut: "signe",
+  statut_libelle: "Signé",
+  created_at: "2026-04-13T09:00:00Z",
+} satisfies DocumentAnalysable;
+
+/** L'aperçu d'une CC : sa synthèse et son type de client, ses deux dates pour HubSpot. */
+const APERCU_CC = {
+  avertissement_phases_gratuites: null,
+  changements: {
+    differences: [
+      {
+        bloc: "synthese",
+        libelle: "Synthèse",
+        ajoutes: [],
+        modifies: [
+          {
+            libelle: "Synthèse",
+            champs: [
+              {
+                champ: "description",
+                libelle: "Description",
+                avant: null,
+                apres: "Accompagner la transformation numérique",
+              },
+            ],
+          },
+        ],
+        retires: [],
+        inchanges: 0,
+      },
+      { bloc: "type_client", libelle: "Type de client", ajoutes: [], modifies: [], retires: [], inchanges: 1 },
+    ],
+    proprietes_hubspot: [
+      {
+        propriete: "date_signature",
+        libelle: "Date de signature",
+        actuelle: "07/04/2026",
+        nouvelle: "13/04/2026",
+      },
+      { propriete: "date_de_fin", libelle: "Date de fin", actuelle: null, nouvelle: "13/04/2028" },
+    ],
+    avertissement_montant: null,
+  },
+  json_etude: {
+    ...APERCU.json_etude,
+    synthese: {
+      description: "Accompagner la transformation numérique",
+      objectifs: "Auditer les outils\nPrototyper une application",
+      limites: null,
+    },
+    type_client: "entreprise",
+    phases: [],
+    livrables: [],
+    elements_client: [],
+  },
+} satisfies ApercuPhasage;
+
+/** Une analyse de CC prête : aucun manque ne la retient, les objectifs absents compris. */
+function analyseCc(modifications: Partial<AnalysePhasage> = {}): AnalysePhasage {
+  return analyse({
+    source: "CC",
+    source_libelle: "Convention cadre",
+    document_id: DOCUMENT_CC.id,
+    fichier: DOCUMENT_CC.nom_fichier,
+    etat: "prete",
+    etat_libelle: "Prête à appliquer",
+    apercu: APERCU_CC,
+    ...modifications,
+  });
+}
+
+function etatCc(modifications: Partial<EtatPhasage> = {}): EtatPhasage {
+  return etat({
+    phasage_attendu: false,
+    natures: ["CC"],
+    documents_analysables: [DOCUMENT_CC],
+    ...modifications,
+  });
+}
+
+describe("analyse d'une convention cadre", () => {
+  it("ne propose au dépôt que la convention cadre, et la CC de l'étude à analyser", async () => {
+    const { actions } = simulerPhasage([etatCc()]);
+    rendre();
+
+    await screen.findByText(/Aucune analyse n'a encore eu lieu/);
+    expect(screen.queryByText(/phasage technique/i)).toBeNull();
+    expect(await optionsDe(screen.getByLabelText("Nature du document"))).toEqual([
+      "Convention cadre",
+    ]);
+    expect(screen.getByText(DOCUMENT_CC.nom_fichier)).toBeTruthy();
+
+    await choisirDocument(pdf("cc.pdf"), "CC");
+    fireEvent.click(screen.getByRole("button", { name: "Déposer le document" }));
+    await waitFor(() => expect(actions).toHaveLength(1));
+    const depot = actions[0]?.corps as FormData;
+    expect(depot.get("nature")).toBe("CC");
+
+    fireEvent.click(screen.getByRole("button", { name: `Analyser ${DOCUMENT_CC.nom_fichier}` }));
+    await waitFor(() => expect(actions).toHaveLength(2));
+    expect(actions[1]?.url).toContain("/phasage/42/document");
+    expect(actions[1]?.corps).toMatchObject({ document_id: DOCUMENT_CC.id, reprise: false });
+  });
+
+  it("montre la synthèse et le type de client, sans phase ni montant, et les dates marquées", async () => {
+    simulerPhasage([etatCc({ analyse: analyseCc(), depot_possible: false })]);
+    rendre();
+
+    expect(
+      await screen.findByRole("heading", { name: "Analyse de la convention cadre" }),
+    ).toBeTruthy();
+    const objectifs = screen.getAllByRole("listitem").map((ligne) => ligne.textContent);
+    expect(objectifs).toContain("Auditer les outils");
+    expect(objectifs).toContain("Prototyper une application");
+    expect(screen.getByText("Entreprise")).toBeTruthy();
+    expect(screen.queryByText(/concorde avec la transaction/)).toBeNull();
+
+    // Ni phases, ni livrables, ni totaux, ni montants.
+    const titres = screen.getAllByRole("heading").map((titre) => titre.textContent);
+    expect(titres).not.toContain("Phases");
+    expect(titres).not.toContain("Totaux");
+    expect(screen.queryByText(/Prix total/)).toBeNull();
+    expect(screen.queryByText(/Montant/)).toBeNull();
+
+    // Ce qui change, et les deux dates écrites dans HubSpot, une ligne chacune.
+    expect(screen.getByText("Ce qui change")).toBeTruthy();
+    expect(screen.getByText("Date de signature")).toBeTruthy();
+    expect(screen.getByText("Date de fin")).toBeTruthy();
+    const hubspot = screen
+      .getByRole("heading", { name: "Mis à jour dans HubSpot" })
+      .closest<HTMLElement>("[data-slot='card']");
+    expect(within(hubspot!).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText(/la synthèse et le type de client par ce qui/)).toBeTruthy();
+  });
+
+  it("affiche les manques facultatifs d'une CC sans retenir l'application", async () => {
+    const { actions } = simulerPhasage([
+      etatCc({
+        analyse: analyseCc({
+          manques: [MANQUE_OBJECTIFS],
+          apercu: {
+            ...APERCU_CC,
+            json_etude: {
+              ...APERCU_CC.json_etude,
+              synthese: { ...APERCU_CC.json_etude.synthese, objectifs: null },
+            },
+          },
+        }),
+        depot_possible: false,
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("À compléter");
+    fireEvent.click(screen.getByRole("button", { name: /Facultatifs/ }));
+    expect(await screen.findByText("Synthèse — objectifs")).toBeTruthy();
+    const appliquer = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Confirmer et appliquer au JSON d'étude",
+    });
+    expect(inactif(appliquer)).toBe(false);
+    fireEvent.click(appliquer);
+    await waitFor(() => expect(actions.map((action) => action.url)).toEqual([
+      expect.stringContaining("/phasage/42/appliquer"),
+    ]));
+  });
+
+  it("corrige la description, les objectifs et le type de client, envoyés entiers", async () => {
+    const { actions } = simulerPhasage([etatCc({ analyse: analyseCc(), depot_possible: false })]);
+    rendre();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Corriger la synthèse et le type de client" }),
+    );
+    const description = screen.getByLabelText<HTMLTextAreaElement>("Description");
+    expect(description.value).toBe("Accompagner la transformation numérique");
+    // La borne du serveur : au-delà, la correction serait refusée.
+    expect(description.maxLength).toBe(20_000);
+    expect(screen.getByLabelText<HTMLInputElement>("Objectif 1").value).toBe("Auditer les outils");
+    expect(screen.getByLabelText<HTMLInputElement>("Objectif 2").value).toBe(
+      "Prototyper une application",
+    );
+    expect(coche(screen.getByRole("radio", { name: "Entreprise" }))).toBe(true);
+    // Une correction ouverte retient la confirmation.
+    expect(
+      inactif(screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" })),
+    ).toBe(true);
+
+    // Retirer le premier objectif, en ajouter un : un objectif vide n'est pas envoyé.
+    fireEvent.click(screen.getByRole("button", { name: "Retirer l'objectif 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un objectif" }));
+    const envoi = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Enregistrer la correction",
+    });
+    expect(inactif(envoi)).toBe(true);
+    // Un objectif tient sur une ligne : le retour à la ligne collé est retiré.
+    fireEvent.change(screen.getByLabelText("Objectif 2"), {
+      target: { value: "Former\nles équipes " },
+    });
+    expect(screen.getByLabelText<HTMLInputElement>("Objectif 2").value).not.toContain("\n");
+    fireEvent.change(screen.getByLabelText("Objectif 2"), {
+      target: { value: "Former les équipes " },
+    });
+    // Une description vidée part absente ; le type de client peut ne pas être précisé.
+    fireEvent.change(description, { target: { value: "  " } });
+    fireEvent.click(screen.getByRole("radio", { name: "Non précisé" }));
+    expect(inactif(envoi)).toBe(false);
+    fireEvent.click(envoi);
+
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/corriger");
+    expect(actions[0]?.corps).toEqual({
+      convention_cadre: {
+        description: null,
+        objectifs: ["Prototyper une application", "Former les équipes"],
+        type_client: null,
+      },
+    });
+  });
+
+  it("corrige une CC jusqu'à n'avoir aucun objectif, et choisit le particulier", async () => {
+    const { actions } = simulerPhasage([etatCc({ analyse: analyseCc(), depot_possible: false })]);
+    rendre();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Corriger la synthèse et le type de client" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retirer l'objectif 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retirer l'objectif 1" }));
+    expect(screen.queryByLabelText("Objectif 1")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Particulier" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la correction" }));
+
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.corps).toEqual({
+      convention_cadre: {
+        description: "Accompagner la transformation numérique",
+        objectifs: [],
+        type_client: "particulier",
+      },
+    });
   });
 });

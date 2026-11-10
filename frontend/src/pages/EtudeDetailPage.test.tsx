@@ -136,7 +136,7 @@ function simulerEtude({
         return ecriture ? ecriture(corps) : reponseJson(JSON_ETUDE);
       },
     ],
-    // Onglet « Phasage technique » (ADM-06) : l'étude n'a pas d'analyse, ce qui
+    // Onglet « Analyse » (ADM-06) : l'étude n'a pas d'analyse, ce qui
     // est le cas de départ et non une erreur.
     ["/api/v1/phasage", () => reponseJson(phasage)],
     // Actions de la carte depuis l'admin (ADM-06), déclarées avant `/api/v1/etudes/42`.
@@ -254,6 +254,7 @@ describe("contenu d'une étude", () => {
       ["/json", () => reponseJson(json)],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
+      ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
@@ -284,6 +285,7 @@ describe("contenu d'une étude", () => {
       ["/json", () => reponseJson(json)],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
+      ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
@@ -313,6 +315,7 @@ describe("contenu d'une étude", () => {
       ["/json", () => reponseJson(json)],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
+      ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
@@ -371,6 +374,7 @@ describe("contenu d'une étude", () => {
             sources_indisponibles: [],
           }),
       ],
+      ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
     ]);

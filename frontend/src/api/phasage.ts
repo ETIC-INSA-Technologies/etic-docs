@@ -113,7 +113,8 @@ export function repartirPhasage(etudeId: string, phases: RepartitionEcriture["ph
 }
 
 /** PHA-06, PHA-10 — corrige les phases (et leur répartition des JEH), les livrables, les
- *  éléments client ou la synthèse d'une analyse, avant confirmation. Rien n'est écrit au JSON
+ *  éléments client ou la synthèse d'une analyse — ou, sur une convention cadre, sa synthèse et
+ *  son type de client —, avant confirmation. Rien n'est écrit au JSON
  *  d'étude ; refus en 409 `correction_incoherente` si la transaction contredit la correction. */
 export function corrigerPhasage(etudeId: string, corps: CorrectionAnalyseEcriture) {
   return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/corriger`, corps);

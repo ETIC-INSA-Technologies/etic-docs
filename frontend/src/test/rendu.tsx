@@ -130,6 +130,8 @@ export const ANALYSE = {
 export const ETAT_PHASAGE_VIDE = {
   analyse: null,
   phasage_attendu: true,
+  // Celles d'une étude CE : ni BC, ni CC.
+  natures: ["phasage", "PC", "CE"],
   depot_possible: true,
   documents_analysables: [],
 } satisfies EtatPhasage;

@@ -102,7 +102,7 @@ function Element({
   );
 }
 
-/** Les propriétés de la transaction que l'application met à jour, montants puis dates :
+/** Les propriétés de la transaction que l'application met à jour, montants puis dates et garantie :
  *  chacune marquée, sa valeur actuelle (reflet de la dernière synchronisation) puis la
  *  nouvelle. */
 function MisAJourHubSpot({ proprietes }: { proprietes: ProprieteMiseAJour[] }) {

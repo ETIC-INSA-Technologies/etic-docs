@@ -160,9 +160,11 @@ export type CorrectionsEcriture = Pick<
   "phases" | "livrables" | "elements_client"
 >;
 /** Ce que l'aperçu d'une analyse renvoie : les listes de l'éditeur, ou la synthèse, que seule
- *  l'analyse corrige (PHA-10). */
+ *  l'analyse corrige (PHA-10) — ou, sur une convention cadre, sa synthèse et son type de client,
+ *  envoyés entiers. */
 export type CorrectionAnalyseEcriture = S["CorrectionAnalyseIn"];
 export type SyntheseCorrigee = S["SyntheseCorrigeeIn"];
+export type ConventionCadreCorrigee = S["ConventionCadreCorrigeeIn"];
 export type PhaseCorrigee = S["PhaseCorrigeeIn"];
 export type LivrableCorrige = S["LivrableCorrigeIn"];
 export type ElementClientCorrige = S["ElementClientCorrigeIn"];

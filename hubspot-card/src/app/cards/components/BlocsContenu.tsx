@@ -7,17 +7,30 @@
  * transaction, désignés par leur identifiant et nommés comme partout ailleurs dans la carte, par
  * le nom que HubSpot donne au contact (MET-18). Une phase est planifiée en semaines ; ses dates
  * ne sont calculées qu'une fois la signature connue.
+ *
+ * Une convention cadre n'a ni phase ni livrable (§5.6) : sa synthèse seule se rend, dépliée
+ * (`SyntheseConventionCadre`).
  */
 
-import { Accordion, Divider, Flex, Tag, Text } from '@hubspot/ui-extensions';
+import {
+  Accordion,
+  Divider,
+  Flex,
+  List,
+  Tag,
+  Text,
+} from '@hubspot/ui-extensions';
 
 import type {
   ContenuEtude,
   ElementClientApercu,
   LivrableApercu,
   PhaseApercu,
+  SyntheseApercu,
+  TypeClient,
 } from '../api/types.ts';
 import { formaterDate, formaterMontant, nomIntervenant } from '../format.ts';
+import { objectifsDe } from './ObjectifsCc.tsx';
 
 /** Nom d'un contact : celui de HubSpot, sinon l'identifiant. */
 export function nomContact(
@@ -150,6 +163,65 @@ export function TotauxContenu({ contenu }: { contenu: ContenuEtude }) {
       <Tag inline>{totaux.nb_jeh_total} JEH</Tag>
       <Tag inline>{montantConnu(totaux.prix_total)}</Tag>
       {livrables.length === 0 ? <Tag inline>Sans livrable client</Tag> : null}
+    </Flex>
+  );
+}
+
+/** Les types de client (GEN-14) et leur libellé, dans l'ordre où la carte les propose — la
+ *  fenêtre de génération comme la correction de l'aperçu d'une convention cadre. */
+export const OPTIONS_TYPE_CLIENT: readonly {
+  label: string;
+  value: TypeClient;
+}[] = [
+  { label: 'Particulier', value: 'particulier' },
+  { label: 'Entreprise', value: 'entreprise' },
+];
+
+/** Libellé d'un type de client (GEN-14) ; `null` : non précisé. */
+export function libelleTypeClient(typeClient: TypeClient | null): string {
+  return (
+    OPTIONS_TYPE_CLIENT.find((option) => option.value === typeClient)?.label ??
+    'Non précisé'
+  );
+}
+
+/**
+ * La synthèse d'une convention cadre (§5.6), qui n'a ni phase ni livrable : sa description, ses
+ * objectifs en liste et, sur l'aperçu d'une analyse, le type de client. Dépliée : c'est tout le
+ * contenu de l'étude.
+ */
+export function SyntheseConventionCadre({
+  synthese,
+  typeClient,
+}: {
+  synthese: SyntheseApercu;
+  /** Absent : non montré (l'onglet Contenu ne le lit pas). */
+  typeClient?: TypeClient | null;
+}) {
+  const objectifs = objectifsDe(synthese);
+  return (
+    <Flex direction="column" gap="extra-small">
+      <LigneFacultative libelle="Description" valeur={synthese.description} />
+      {objectifs.length > 0 ? (
+        <Flex direction="column" gap="flush">
+          <Text variant="microcopy" format={{ fontWeight: 'demibold' }}>
+            Objectifs
+          </Text>
+          <List variant="unordered-styled">
+            {objectifs.map((objectif, rang) => (
+              <Text key={`${rang}-${objectif}`} variant="microcopy">
+                {objectif}
+              </Text>
+            ))}
+          </List>
+        </Flex>
+      ) : null}
+      {typeClient !== undefined ? (
+        <LigneFacultative
+          libelle="Client"
+          valeur={libelleTypeClient(typeClient)}
+        />
+      ) : null}
     </Flex>
   );
 }

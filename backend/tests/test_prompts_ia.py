@@ -13,12 +13,13 @@ from sqlalchemy.orm import Session
 from app.integrations.ia import prompt
 from app.models import Parametre
 from app.schemas.prompt_ia import LONGUEUR_MAX_PROMPT
-from app.services import prompts_ia
+from app.services import analyse_phasage, prompts_ia
 from app.services.audit import ACTION_PARAMETRE_MODIFICATION
 from tests.aides import erreur, evenements_audit
 
 CHEMIN = "/api/v1/prompts-ia"
 CLE = prompts_ia.cle(prompts_ia.ANALYSE_PHASAGE, "systeme")
+CLE_CC = prompts_ia.cle(prompts_ia.ANALYSE_CONVENTION_CADRE, "systeme")
 
 
 def _par_cle(reponse) -> dict[str, dict]:
@@ -35,15 +36,51 @@ def test_sans_reglage_les_textes_par_defaut_sont_en_vigueur(client, entetes_mana
     assert systeme["valeur"] == systeme["defaut"] == prompt.PROMPT_SYSTEME
     assert systeme["modifie"] is False
     assert systeme["groupe"] == "Analyse d'un document"
+    # La page dit ce que l'analyse lit et extrait, sources commerciales et garantie comprises.
+    for source in ("proposition commerciale", "convention d'étude", "bon de commande"):
+        assert source in systeme["description"]
+        assert source in systeme["defaut"]
+    assert "garantie" in systeme["description"]
+    assert "garantie" in systeme["defaut"]
 
 
 def test_seul_le_prompt_systeme_se_regle(client, entetes_manage) -> None:
-    """§15.42 : consigne d'analyse et introductions structurent la requête, et restent au code."""
-    assert [entree.cle for entree in prompts_ia.PROMPTS] == [CLE]
-    for champ in ("analyse", "introduction_contextes", "introduction_fiche_precedente"):
-        cle = prompts_ia.cle(prompts_ia.ANALYSE_PHASAGE, champ)
-        reponse = client.put(f"{CHEMIN}/{cle}", json={"texte": "x"}, headers=entetes_manage)
-        assert reponse.status_code == 404
+    """§15.42 : consigne d'analyse et introductions structurent la requête, et restent au code —
+    un prompt système par analyse."""
+    assert [entree.cle for entree in prompts_ia.PROMPTS] == [CLE, CLE_CC]
+    for analyse in (prompts_ia.ANALYSE_PHASAGE, prompts_ia.ANALYSE_CONVENTION_CADRE):
+        for champ in ("analyse", "introduction_contextes", "introduction_fiche_precedente"):
+            cle = prompts_ia.cle(analyse, champ)
+            reponse = client.put(f"{CHEMIN}/{cle}", json={"texte": "x"}, headers=entetes_manage)
+            assert reponse.status_code == 404
+
+
+def test_la_convention_cadre_a_son_propre_prompt_systeme(client, entetes_manage) -> None:
+    """§5.6 : l'analyse d'une CC a son groupe sur la page, et son texte dit ce qu'elle lit — et
+    que les dates ne se calculent pas."""
+    systeme = _par_cle(client.get(CHEMIN, headers=entetes_manage))[CLE_CC]
+
+    assert systeme["groupe"] == "Analyse d'une convention cadre"
+    assert systeme["valeur"] == systeme["defaut"] == prompt.PROMPT_SYSTEME_CONVENTION_CADRE
+    assert systeme["defaut"] != prompt.PROMPT_SYSTEME
+    for terme in ("objectifs", "type de client", "cartouches de signature", "durée"):
+        assert terme in systeme["description"]
+    assert "Ne calcule jamais de date de fin" in systeme["defaut"]
+
+
+def test_une_analyse_lit_les_consignes_de_sa_source(db: Session) -> None:
+    """Chaque source lit le prompt de son analyse : la CC le sien, toute autre celui du
+    phasage — et un réglage de l'un ne touche pas l'autre."""
+    db.add(Parametre(cle=CLE_CC, valeur="Prompt de la CC."))
+    db.commit()
+
+    for source, attendu in (
+        ("CC", "Prompt de la CC."),
+        ("CE", prompt.PROMPT_SYSTEME),
+        ("phasage", prompt.PROMPT_SYSTEME),
+    ):
+        analyse = analyse_phasage.sorte_analyse(source).analyse
+        assert prompts_ia.consignes(db, analyse).systeme == attendu
 
 
 def test_les_prompts_sont_reserves_a_manage(client, entetes_read) -> None:

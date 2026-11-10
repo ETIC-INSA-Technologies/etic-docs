@@ -46,6 +46,10 @@ function simulerApi(me: Me | null, erreursOuvertes = 0) {
       if (url.endsWith("/etudes/42/json")) return Promise.resolve(reponseJson(JSON_ETUDE));
       // L'onglet « Analyse » lit l'état de l'analyse : une étude sans
       // analyse, ce qui n'est PAS une erreur (ADM-06).
+      // La page de dépôt lit le contexte et les natures que l'étude du lien admet.
+      if (url.includes("/api/v1/phasage/depot/contexte")) {
+        return Promise.resolve(reponseJson({ contexte: null, natures: ["phasage", "PC", "CE"] }));
+      }
       if (url.includes("/api/v1/phasage")) return Promise.resolve(reponseJson(ETAT_PHASAGE_VIDE));
       if (url.endsWith("/etudes/42")) return Promise.resolve(reponseJson(ETUDE));
       // Catalogue des sources de balises : un objet, servi sous le préfixe d'une liste.

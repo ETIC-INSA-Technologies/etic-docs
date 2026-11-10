@@ -4,7 +4,8 @@
  * L'aperçu porte les blocs du JSON d'étude que la confirmation remplace, et rien d'autre : le
  * serveur n'en sert pas plus à la carte. L'onglet montre d'emblée ce qui se vérifie d'un coup
  * d'œil — les totaux et les **JEH de chaque intervenant** — et range le reste dans des blocs
- * dépliables, rendus comme l'onglet Contenu les rend (`BlocsContenu.tsx`).
+ * dépliables, rendus comme l'onglet Contenu les rend (`BlocsContenu.tsx`). Celui d'une convention
+ * cadre se réduit à sa synthèse et à son type de client (§5.6).
  */
 
 import {
@@ -21,7 +22,12 @@ import type {
   PrixJehDefaut,
 } from '../../api/types.ts';
 import { lienFicheContact } from '../../config.ts';
-import { BlocsContenu, nomContact, TotauxContenu } from '../BlocsContenu.tsx';
+import {
+  BlocsContenu,
+  nomContact,
+  SyntheseConventionCadre,
+  TotauxContenu,
+} from '../BlocsContenu.tsx';
 
 /**
  * Le prix du JEH par défaut appliqué à des phases (PHA-04) : un avertissement, pas un blocage —
@@ -50,6 +56,11 @@ interface ProprietesApercuPhasage {
   portalId: number;
   /** Noms lus dans HubSpot, par identifiant de contact (HUB-03). */
   nomsIntervenants: ReadonlyMap<string, string>;
+  /**
+   * Analyse d'une convention cadre (§5.6) : ni phase, ni intervenant, ni montant — la synthèse
+   * et le type de client seuls.
+   */
+  conventionCadre?: boolean;
 }
 
 export function ApercuPhasage({
@@ -57,7 +68,16 @@ export function ApercuPhasage({
   prixJehDefaut,
   portalId,
   nomsIntervenants,
+  conventionCadre = false,
 }: ProprietesApercuPhasage) {
+  if (conventionCadre) {
+    return (
+      <SyntheseConventionCadre
+        synthese={apercu.synthese}
+        typeClient={apercu.type_client}
+      />
+    );
+  }
   const intervenants = apercu.totaux.jeh_par_intervenant;
 
   return (

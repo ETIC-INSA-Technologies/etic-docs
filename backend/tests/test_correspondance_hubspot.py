@@ -116,7 +116,7 @@ def test_sans_reglage_les_noms_d_etic_sont_en_vigueur(client, entetes_manage) ->
     assert entrees[CLE_INTERVENANT_ALUMNI]["valeur"] == "intervenant alumni"
     assert entrees[CLE_MONSIEUR]["valeur"] == "M."
     assert entrees[CLE_MADAME]["valeur"] == "Mme."
-    assert len(entrees) == 11 + 7 + 3 + 3 + 2 + 2 + 4
+    assert len(entrees) == 12 + 7 + 3 + 3 + 2 + 2 + 4
     assert reponse.json()["avertissements"] == []
 
 

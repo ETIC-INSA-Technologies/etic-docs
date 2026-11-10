@@ -35,6 +35,7 @@ from app.schemas.corrections import CorrectionAnalyseIn, CorrectionsContenuOut, 
 from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
 from app.schemas.etude import IncoherencePrevue, TransactionHubSpotIn, VerificationMontantsOut
 from app.schemas.etude_json import EtudeJsonV7
+from app.schemas.etude_json.v7 import TypeClient
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
 from app.schemas.incoherence import ActionMet10, ElementARattacherOut, LigneComparaison
@@ -312,9 +313,10 @@ class CarteContexteOut(BaseModel):
     #: intervenants » (HUB-09). Vide sans étude : il n'y a alors rien à générer.
     types_generables: list[TypeGenerableOut]
 
-    #: Vrai si le type de contrat de l'étude attend un phasage technique (CE, BC — §5.6) : la
-    #: carte n'affiche l'onglet Phasage que dans ce cas, et ne lit `/carte/phasage` qu'à son
-    #: premier affichage. Faux pour une convention cadre et sans étude.
+    #: Vrai si le type de contrat de l'étude attend un phasage technique (CE, BC — §5.6). Faux
+    #: pour une convention cadre et sans étude : l'onglet Analyse d'une CC suit le parcours
+    #: réduit de son analyse, qui ne lit que sa CC, et son onglet Contenu n'en montre que la
+    #: synthèse. La carte ne lit `/carte/phasage` qu'au premier affichage de l'onglet.
     phasage_attendu: bool
 
     #: Vrai si l'app Slack est configurée : l'onglet Intervenants lit alors le lien du canal
@@ -457,7 +459,8 @@ class RepartitionCarteIn(TransactionHubSpotIn, RepartitionIn):
 
 class CorrectionPhasageCarteIn(TransactionHubSpotIn, CorrectionAnalyseIn):
     """Corps de « corriger » l'aperçu d'une analyse depuis la carte (PHA-06, PHA-10) : la
-    transaction, et les listes ou la synthèse corrigées — la forme de l'admin."""
+    transaction, et les listes ou la synthèse corrigées — ou la synthèse et le type de client
+    d'une convention cadre —, la forme de l'admin."""
 
 
 class LancementDocumentCarteIn(TransactionHubSpotIn, LancementDocumentIn):
@@ -600,6 +603,9 @@ class ApercuCarteOut(ContenuCarteOut):
     #: Ce qui change dans le JSON et dans HubSpot si l'analyse est appliquée (PHA-09) — la forme
     #: de l'admin : les propriétés HubSpot mises à jour s'y marquent d'un « ! » jaune.
     changements: ChangementsOut | None = None
+    #: Type de client tel que la confirmation l'écrirait (GEN-14) — `null` s'il n'est pas dit :
+    #: l'éditeur de l'aperçu d'une convention cadre le pré-remplit (§5.6).
+    type_client: TypeClient | None = None
     #: Phases à 0 non offertes, à marquer offertes si elles sont gratuites (GEN-16) — rédigé.
     avertissement_phases_gratuites: str | None = None
 
@@ -691,6 +697,7 @@ def apercu_carte_out(
         **dict(contenu_carte_out(modele)),
         montants_hubspot=montants,
         changements=changements,
+        type_client=modele.type_client,
         avertissement_phases_gratuites=avertissement_phases_gratuites(modele),
     )
 

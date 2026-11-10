@@ -308,9 +308,10 @@ export interface ContexteCarte {
    */
   types_generables: TypeGenerable[];
   /**
-   * Vrai si le type de contrat attend un phasage technique (CE, BC — §5.6) : l'onglet Phasage
-   * n'existe que dans ce cas, et `/carte/phasage` n'est lu qu'a son premier affichage. Faux pour
-   * une convention cadre et sans etude.
+   * Vrai si le type de contrat attend un phasage technique (CE, BC — §5.6). Faux pour une
+   * convention cadre et sans etude : l'onglet Analyse d'une CC suit le parcours reduit de son
+   * analyse, et son onglet Contenu n'en montre que la synthese. `/carte/phasage` n'est lu qu'au
+   * premier affichage de l'onglet Analyse.
    */
   phasage_attendu: boolean;
   /**
@@ -1068,13 +1069,16 @@ export interface CibleManque {
   rang: number | null;
 }
 
-/** Source d'une analyse (`SourceAnalyse`, PHA-08) : le phasage technique, ou un document. */
-export type SourceAnalyse = 'phasage' | 'PC' | 'CE' | 'BC';
+/**
+ * Source d'une analyse (`SourceAnalyse`, PHA-08) : le phasage technique, ou un document — la
+ * convention cadre d'une étude CC, seule source de son analyse (§5.6).
+ */
+export type SourceAnalyse = 'phasage' | 'PC' | 'CE' | 'CC' | 'BC';
 
 /** Document de l'étude dont l'analyse peut se lancer (`DocumentAnalysableOut`, PHA-08). */
 export interface DocumentAnalysable {
   id: number;
-  nature: 'PC' | 'CE' | 'BC';
+  nature: 'PC' | 'CE' | 'CC' | 'BC';
   nature_libelle: string;
   nom_fichier: string;
   lien_drive: string;
@@ -1348,6 +1352,11 @@ export interface ApercuPhasage {
   montants_hubspot?: MontantsHubSpot | null;
   /** Ce qui change par rapport au JSON et à HubSpot (PHA-09) ; `null` ou absent : rien servi. */
   changements?: ChangementsApercu | null;
+  /**
+   * Type de client tel que l'application l'écrirait (GEN-14) ; `null` s'il n'est pas dit. Montré
+   * et corrigé sur l'aperçu d'une convention cadre (§5.6).
+   */
+  type_client: TypeClient | null;
   /** Phases à 0 non offertes, à marquer offertes si gratuites (GEN-16) ; déjà rédigé. */
   avertissement_phases_gratuites?: string | null;
 }
@@ -1425,7 +1434,7 @@ export interface AnalysePhasage {
 /**
  * Ce que l'étude a comme phasage (`EtatPhasageCarteOut`, HUB-07). `analyse: null` n'est pas une
  * erreur : c'est le cas de départ d'une étude qui n'a jamais reçu de phasage. Une convention
- * cadre n'en a pas : la carte le sait par `ContexteCarte.phasage_attendu`, et ne lit pas cet état.
+ * cadre a le sien, analysé à partir de sa seule CC (§5.6).
  */
 export interface EtatPhasage {
   analyse: AnalysePhasage | null;

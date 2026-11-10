@@ -624,7 +624,9 @@ def test_pha02_un_resultat_conserve_sans_les_nouveaux_champs_reste_lisible() -> 
     for element in ancien["elements_client"]:
         element.pop("phases", None)
 
-    extraction = analyse_phasage.resultat_valide(SimpleNamespace(resultat=ancien, id=1, etude_id=1))
+    extraction = analyse_phasage.resultat_valide(
+        SimpleNamespace(resultat=ancien, id=1, etude_id=1, source="phasage")
+    )
 
     assert extraction is not None
     assert [(p.offerte, p.optionnelle) for p in extraction.phases] == [(False, False)] * 2

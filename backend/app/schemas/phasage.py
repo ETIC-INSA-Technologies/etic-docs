@@ -32,7 +32,7 @@ from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude_json import EtudeJsonV7, IntervenantPhase
 from app.schemas.etude_json.v7 import SourceAnalyse
-from app.schemas.extraction_phasage import CibleManque
+from app.schemas.extraction_phasage import CibleManque, ExtractionPhasage
 from app.schemas.incoherence import LigneComparaison
 
 #: États d'une analyse (PHA-03) — miroir de `constants.ETATS_ANALYSE`, et donc du `CHECK` de
@@ -181,9 +181,9 @@ class ProprieteMiseAJourOut(BaseModel):
 
 class ChangementsOut(BaseModel):
     """Ce que l'application d'une analyse prête changera (PHA-09) : les six blocs, dans l'ordre
-    de l'écran ; les propriétés HubSpot mises à jour, montants puis dates ; l'avertissement,
-    non bloquant, d'un montant total imprimé par le document qui n'est pas celui que
-    l'application écrira — `null` sinon.
+    de l'écran ; les propriétés HubSpot mises à jour, montants puis dates et garantie ;
+    l'avertissement, non bloquant, d'un montant total imprimé par le document qui n'est pas
+    celui que l'application écrira — `null` sinon.
 
     Se lit sur les changements calculés par le service (`analyse_phasage.changements`) :
     `model_validate(..., from_attributes=True)`."""
@@ -390,13 +390,13 @@ class AnalyseOut(AnalyseBaseOut):
 
 class DocumentAnalysableOut(BaseModel):
     """Un document de l'étude qui peut être la source d'une analyse (PHA-08) : une PC, une CE
-    ou un BC admis sous le type de contrat de l'étude, généré (Google Docs ou Slides) ou
-    importé en PDF. `id` est le `document_id` à envoyer pour lancer l'analyse."""
+    ou un BC admis sous le type de contrat de l'étude, ou la CC d'une étude CC, généré (Google
+    Docs ou Slides) ou importé en PDF. `id` est le `document_id` à envoyer pour lancer l'analyse."""
 
     model_config = SORTIE_COMPLETE
 
     id: int
-    nature: Literal["PC", "CE", "BC"]
+    nature: Literal["PC", "CE", "CC", "BC"]
     nature_libelle: str
     nom_fichier: str
     lien_drive: str
@@ -418,6 +418,9 @@ class EtatPhasageOut(BaseModel):
     analyse: AnalyseOut | None = None
     #: Vrai si l'étude peut recevoir un phasage : une convention cadre n'en a pas (§5.6).
     phasage_attendu: bool = True
+    #: Natures d'un fichier déposé que l'étude admet (PHA-08, `analyse_phasage.natures_admises`),
+    #: seules proposées au dépôt — les mêmes que la page de dépôt (`ContexteDepotOut`).
+    natures: list[SourceAnalyse] = Field(default_factory=list)
     #: Vrai si un dépôt est admis sans reprise de zéro : aucune analyse ouverte (§15.40).
     depot_possible: bool = True
     #: Documents de l'étude dont l'analyse peut se lancer (PHA-08), les plus récents d'abord.
@@ -533,8 +536,11 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
         rediger_prix_jeh_defaut,
     )
 
-    extraction = analyse_phasage.resultat_valide(analyse)
-    classes = [] if extraction is None else phasage_resultat.manques_classes(extraction)
+    lu = analyse_phasage.resultat_lu(analyse)
+    classes = [] if lu is None else phasage_resultat.manques_classes(lu)
+    # Une convention cadre n'a pas de phase (§5.6) : rien de ce qui suit les phases ne la
+    # concerne.
+    extraction = lu if isinstance(lu, ExtractionPhasage) else None
     complement = analyse_phasage.complement_conserve(analyse)
     # Un écart retiré du contrat qu'une analyse en attente porterait encore n'est pas servi :
     # sans écart, l'issue est de revérifier, ce qui le recalcule.
@@ -578,7 +584,7 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
             analyse.etat,
             [redaction for _, redaction in redactions],
             repartition_possible=repartition is not None,
-            bloquants=extraction is None or any(classe.bloquant for classe in classes),
+            bloquants=lu is None or any(classe.bloquant for classe in classes),
         ),
         "prix_jeh_defaut": None
         if defaut is None

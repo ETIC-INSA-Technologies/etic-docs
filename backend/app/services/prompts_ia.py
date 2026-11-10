@@ -41,6 +41,7 @@ parametres.reserver_prefixe(
 _TYPE_VALEUR_NON_ADMISE: Final[str] = "valeur_non_admise"
 
 ANALYSE_PHASAGE: Final[str] = "phasage"
+ANALYSE_CONVENTION_CADRE: Final[str] = "convention_cadre"
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,18 +84,37 @@ def _textes(
     )
 
 
-#: Le registre, dans l'ordre d'affichage.
-PROMPTS: Final[tuple[PromptIA, ...]] = _textes(
-    ANALYSE_PHASAGE,
-    "Analyse d'un document",
-    prompt.CONSIGNES_PHASAGE,
-    {
-        "systeme": (
-            "Prompt système",
-            "Règles permanentes de l'extraction : ce que l'IA doit recopier, ce qu'elle ne doit "
-            "jamais déduire, et comment déclarer ce qui manque.",
-        ),
-    },
+#: Le registre, dans l'ordre d'affichage : les entrées de chaque analyse, l'une après l'autre.
+PROMPTS: Final[tuple[PromptIA, ...]] = (
+    *_textes(
+        ANALYSE_PHASAGE,
+        "Analyse d'un document",
+        prompt.CONSIGNES_PHASAGE,
+        {
+            "systeme": (
+                "Prompt système",
+                "Règles permanentes de l'extraction d'un phasage technique, d'une proposition "
+                "commerciale, d'une convention d'étude ou d'un bon de commande : ce que l'IA "
+                "doit recopier — phases, livrables, acompte, dates, durée de la garantie, "
+                "montant total —, ce qu'elle ne doit jamais déduire, et comment déclarer ce "
+                "qui manque.",
+            ),
+        },
+    ),
+    *_textes(
+        ANALYSE_CONVENTION_CADRE,
+        "Analyse d'une convention cadre",
+        prompt.CONSIGNES_CONVENTION_CADRE,
+        {
+            "systeme": (
+                "Prompt système",
+                "Règles permanentes de l'extraction d'une convention cadre : sa description, ses "
+                "objectifs, le type de client, les dates des cartouches de signature électronique "
+                "et la durée de la convention — jamais calculées —, ce qu'elle ne doit pas "
+                "recopier, et comment déclarer ce qui manque.",
+            ),
+        },
+    ),
 )
 
 _PAR_CLE: Final[Mapping[str, PromptIA]] = {entree.cle: entree for entree in PROMPTS}

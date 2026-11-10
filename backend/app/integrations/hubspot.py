@@ -115,6 +115,9 @@ PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     "nombre_de_jeh",
     "date_signature",
     "date_de_fin",
+    # Durée de la garantie, en mois : reflétée dans le bloc `transaction` (§5.4.1), écrite par
+    # l'analyse d'un document qui la donne (PHA-09).
+    "garantie",
     # Contacts ETIC (GEN-19) : identifiants de propriétaire, traduits à la génération seulement.
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_RESPONSABLE_SUIVI,
@@ -191,6 +194,7 @@ PROPRIETES_TRANSACTION_PARAMETRABLES: Final[tuple[str, ...]] = (
     "nombre_de_jeh",
     "date_signature",
     "date_de_fin",
+    "garantie",
     PROPRIETE_CHEF_PROJET,
     PROPRIETE_RESPONSABLE_SUIVI,
     PROPRIETE_SLACK_INTERVENANT,
@@ -670,9 +674,10 @@ class HubSpotClient:
         """Écrit des propriétés de la transaction (`PATCH`), sous leur nom canonique.
 
         Écrit les montants de l'étude, dont HubSpot est le seul stockage
-        (`services/montants_hubspot.py`, §15.39), avec eux les dates de signature et de fin
-        qu'un document analysé écrit (PHA-09), et l'identifiant du canal Slack des intervenants
-        (`services/canal_intervenants.py`, HUB-14). Les noms sont traduits vers le
+        (`services/montants_hubspot.py`, §15.39), avec eux les dates de signature et de fin et
+        la durée de la garantie qu'un document analysé écrit (PHA-09), et l'identifiant du canal
+        Slack des intervenants (`services/canal_intervenants.py`, HUB-14). Les noms sont traduits
+        vers le
         portail comme à la lecture. Les lectures gardées de cette transaction sont oubliées :
         la suivante relit ce qui vient d'être écrit. Une propriété inconnue du portail fait
         lever `ProprieteInconnueError`.

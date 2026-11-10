@@ -5,10 +5,10 @@
  *
  * - **la carte ne doit jamais attendre l'analyse** (NFR-10, PHA-03). Le contexte d'étude tient
  *   en un aller-retour et s'affiche seul ; l'état du phasage n'est lu qu'au **premier affichage
- *   de l'onglet Phasage** (`actif`), avec son propre indicateur, puis reste suivi — une
+ *   de l'onglet Analyse** (`actif`), avec son propre indicateur, puis reste suivi — une
  *   analyse lancée continue d'être interrogée si l'on change d'onglet. Une ouverture de fiche
- *   qui ne montre pas l'onglet ne paie pas cet appel, et une convention cadre (`phasage_attendu`
- *   faux dans le contexte) n'a pas d'onglet ;
+ *   qui ne montre pas l'onglet ne paie pas cet appel. Une convention cadre a la sienne, lue de
+ *   sa seule CC (§5.6) : même état, mêmes actions, sur un parcours réduit ;
  * - **rien ne pousse**. Après un dépôt, l'analyse est `en_cours` côté serveur et personne ne
  *   préviendra la carte : c'est elle qui **interroge**, à cadence fixe, et qui **s'arrête** dès
  *   que l'état devient terminal — ou après un plafond d'interrogations, pour qu'une fiche
@@ -93,7 +93,7 @@ export interface EtatPhasageCarte {
   ouvrirDepot: () => void;
   /** Première issue de l'attente (PHA-05) : recontrôler après correction de HubSpot. */
   reverifier: () => void;
-  /** Documents de l'étude (PC, CE, BC) dont l'analyse peut se lancer (PHA-08). */
+  /** Documents de l'étude (PC, CE, BC, ou la CC) dont l'analyse peut se lancer (PHA-08). */
   documentsAnalysables: DocumentAnalysable[];
   /**
    * Lance l'analyse d'un document de l'étude (PHA-08). Avec une analyse ouverte, `reprise` la
@@ -111,8 +111,8 @@ export interface EtatPhasageCarte {
   repartir: (repartition: JehIntervenant[][]) => void;
   /**
    * PHA-06, PHA-10 : corriger l'aperçu d'une analyse avant sa confirmation — phases (et la
-   * répartition de leurs JEH), livrables, éléments client, synthèse. Rien n'est écrit au JSON
-   * d'étude.
+   * répartition de leurs JEH), livrables, éléments client, synthèse ; synthèse et type de client
+   * d'une convention cadre. Rien n'est écrit au JSON d'étude.
    */
   corriger: (corrections: CorrectionAnalyseEnvoyee) => void;
   /** Confirmation de PHA-06 : écrire les blocs de phasage du JSON d'étude. */
@@ -123,9 +123,9 @@ interface OptionsPhasage {
   /**
    * Faux tant que la transaction n'a pas d'étude : la route répondrait `404`, et la carte
    * affiche alors son état vide (HUB-06). Faux aussi tant que le liage de compte est requis,
-   * puisque la carte ne montre rien d'autre que l'écran de liage (AUTH-05), quand l'étude
-   * n'attend pas de phasage (`phasage_attendu`), et tant que l'onglet Phasage n'a pas été
-   * affiché. Il le reste ensuite : quitter l'onglet n'interrompt pas le suivi d'une analyse.
+   * puisque la carte ne montre rien d'autre que l'écran de liage (AUTH-05), et tant que l'onglet
+   * Analyse n'a pas été affiché. Il le reste ensuite : quitter l'onglet n'interrompt pas le
+   * suivi d'une analyse.
    */
   actif: boolean;
   /**

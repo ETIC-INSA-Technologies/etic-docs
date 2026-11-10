@@ -196,6 +196,7 @@ def test_les_montants_et_les_dates_viennent_de_la_transaction(
             "frais_de_gestion": "1360",
             "eco_participation": "130.0",
             "nombre_de_jeh": "30",
+            "garantie": "3",
             "date_signature": "2026-01-07",
             "date_de_fin": "2026-04-29",
         }
@@ -204,13 +205,15 @@ def test_les_montants_et_les_dates_viennent_de_la_transaction(
 
     payload = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
 
-    # Les JEH aussi : ce qui annonce une écriture des montants les lit dans ce reflet (§15.39).
+    # Les JEH et la garantie aussi : ce qui annonce une écriture des montants, ou l'aperçu
+    # d'une analyse (PHA-09), les lit dans ce reflet (§15.39).
     assert payload["transaction"] == {
         "montant": 13790.0,
         "montant_total_sans_frais": 12300.0,
         "montant_frais_gestion": 1360.0,
         "montant_eco_participation": 130.0,
         "nombre_de_jeh": 30.0,
+        "garantie_mois": 3.0,
     }
     assert payload["dates"] == {"signature": "2026-01-07", "fin_etude": "2026-04-29"}
     # Le total du devis reste calculé depuis les phases (MET-06), indépendamment du montant.
@@ -239,6 +242,7 @@ def test_une_propriete_vide_ou_illisible_laisse_le_champ_vide(
         proprietes={
             "amount": "",
             "frais_de_gestion": "n/a",
+            "garantie": "trois mois",
             "date_signature": "07/01/2026",
             "date_de_fin": "2026-04-29T00:00:00.000Z",
         }
@@ -255,6 +259,7 @@ def test_une_propriete_vide_ou_illisible_laisse_le_champ_vide(
         "montant_frais_gestion": None,
         "montant_eco_participation": None,
         "nombre_de_jeh": None,
+        "garantie_mois": None,
     }
     assert payload["dates"] == {"signature": None, "fin_etude": "2026-04-29"}
 
@@ -706,6 +711,7 @@ def test_une_correction_de_montant_est_reprise_a_la_resynchronisation(
         "montant_frais_gestion": 100.0,
         "montant_eco_participation": 0.0,
         "nombre_de_jeh": None,
+        "garantie_mois": None,
     }
 
 

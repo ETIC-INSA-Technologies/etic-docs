@@ -56,7 +56,9 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
         self,
         analyse: Callable[[AnalysePhasage, Any], AnalyseT],
         apercu: Callable[..., Any],
-        etat: Callable[[AnalyseT | None, bool, bool, list[DocumentAnalysableOut]], EtatT],
+        etat: Callable[
+            [AnalyseT | None, bool, bool, list[str], list[DocumentAnalysableOut]], EtatT
+        ],
     ) -> None:
         self.analyse, self.apercu, self.etat = analyse, apercu, etat
 
@@ -83,23 +85,21 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
 
         L'étude est vérifiée d'abord : « étude inexistante » (404) et « étude sans analyse »
         sont deux situations distinctes. `phasage_attendu` dit à l'admin qu'une convention
-        cadre n'a pas de phasage — une information, pas une erreur, et l'écran n'a pas à
-        proposer un dépôt qui sera refusé.
+        cadre n'a pas de phasage : l'écran propose le parcours réduit de son analyse, qui ne lit
+        que sa CC (§5.6) ; `natures`, ce qu'il propose au dépôt.
         """
         etude = etudes.obtenir(db, etude_id)
         analyse_phasage.echouer_si_interrompue(db, etude_id)
         ligne = analyse_phasage.de_l_etude(db, etude_id)
-        attendu = analyse_phasage.attend_un_phasage(etude)
         return self.etat(
             None if ligne is None else self.analyse_servie(db, ligne),
             ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS,
-            attendu,
+            analyse_phasage.attend_un_phasage(etude),
+            analyse_phasage.natures_admises(etude.type_contrat),
             [
                 document_analysable_out(document)
                 for document in analyse_phasage.documents_analysables(db, etude)
-            ]
-            if attendu
-            else [],
+            ],
         )
 
 
@@ -107,12 +107,14 @@ def _etat_admin(
     analyse: AnalyseOut | None,
     depot_possible: bool,
     phasage_attendu: bool,
+    natures: list[str],
     documents: list[DocumentAnalysableOut],
 ) -> EtatPhasageOut:
     return EtatPhasageOut(
         analyse=analyse,
         depot_possible=depot_possible,
         phasage_attendu=phasage_attendu,
+        natures=natures,
         documents_analysables=documents,
     )
 
@@ -121,9 +123,11 @@ def _etat_carte(
     analyse: AnalyseCarteOut | None,
     depot_possible: bool,
     phasage_attendu: bool,
+    natures: list[str],
     documents: list[DocumentAnalysableOut],
 ) -> EtatPhasageCarteOut:
-    """`phasage_attendu` est écarté : la carte le tient du contexte (`/carte/contexte`)."""
+    """`phasage_attendu` et `natures` sont écartés : la carte tient le premier du contexte
+    (`/carte/contexte`), et son dépôt passe par la page de dépôt, qui lit les secondes."""
     return EtatPhasageCarteOut(
         analyse=analyse, depot_possible=depot_possible, documents_analysables=documents
     )

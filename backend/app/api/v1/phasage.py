@@ -371,7 +371,8 @@ async def corriger(
     Les phases se corrigent à leur place, avec la répartition de leurs JEH quand la transaction
     a plusieurs intervenants ; les livrables et les éléments à fournir par le client sont
     remplacés dans leur nouvel ordre, ces derniers avec leurs phases ; la synthèse est remplacée
-    en entier (PHA-10). Rien n'est écrit au JSON d'étude : la confirmation reste celle de PHA-06.
+    en entier (PHA-10). Une analyse de convention cadre ne prend que `convention_cadre` (§5.6).
+    Rien n'est écrit au JSON d'étude : la confirmation reste celle de PHA-06.
 
     Refus, sans rien enregistrer : `409 analyse_non_prete` ; `422` sur `phases` (nombre changé,
     phase qui ne tombe pas juste) ; `409 correction_incoherente` si la transaction contredit la

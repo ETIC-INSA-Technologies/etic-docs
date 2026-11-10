@@ -1,7 +1,7 @@
 /**
  * État nominal de la carte d'étude : l'en-tête, le bandeau des incohérences et sa correction,
- * puis cinq onglets — Documents, Intervenants, Contenu, Phasage, Trésorerie (§7.1). Fournit
- * l'étude à tout ce qu'il rend (`FournisseurEtude`).
+ * puis cinq onglets — Documents, Intervenants, Contenu, Analyse, Trésorerie (§7.1) —, une
+ * convention cadre comprise. Fournit l'étude à tout ce qu'il rend (`FournisseurEtude`).
  *
  * L'onglet affiché est piloté ici (`Tabs` contrôlé) : une donnée manquante « taux » de la
  * génération y mène à l'onglet Intervenants. Les réglages en place — taux de rétribution, frais —
@@ -35,6 +35,7 @@ import { useDossierDrive } from '../hooks/useDossierDrive.ts';
 import type { EtatCarte } from '../hooks/useEcrituresCarte.ts';
 import { useFrais } from '../hooks/useFrais.ts';
 import type { EtatPhasageCarte } from '../hooks/usePhasage.ts';
+import type { ParcoursAnalyse } from '../phasage.ts';
 import { useRetribution } from '../hooks/useRetribution.ts';
 import { EnTeteEtude } from './EnTeteEtude.tsx';
 import { FournisseurFenetreGeneration } from './generation/FenetreUnique.tsx';
@@ -55,9 +56,6 @@ const ONGLETS: readonly Onglet[] = [
   'phasage',
   'tresorerie',
 ];
-
-/** Onglets d'une étude à phases : une convention cadre n'en a pas (§5.6). */
-const ONGLETS_A_PHASES: readonly Onglet[] = ['contenu', 'phasage'];
 
 function estOnglet(valeur: unknown): valeur is Onglet {
   return ONGLETS.includes(valeur as Onglet);
@@ -107,6 +105,9 @@ interface ProprietesEtudeMilieu {
   contexte: ContexteAvecEtude;
   carte: EtatCarte;
   phasage: EtatPhasageCarte;
+  /** Le parcours de l'analyse, choisi par la carte depuis le contexte : une convention cadre
+   *  (§5.6) a ses onglets Contenu et Analyse réduits à sa synthèse et à l'analyse de sa CC. */
+  parcours: ParcoursAnalyse;
   /** L'onglet Phasage est affiché : l'état du phasage se lit, puis reste suivi (`usePhasage`). */
   onPhasageAffiche: () => void;
   /**
@@ -122,6 +123,7 @@ export function EtudeMilieu({
   contexte,
   carte,
   phasage,
+  parcours,
   onPhasageAffiche,
   bandeau,
   hubspotDealId,
@@ -228,16 +230,11 @@ export function EtudeMilieu({
     }
   }, [refusIncoherence, rafraichirContexte]);
 
-  // Une convention cadre n'a pas de phases (§5.6) : ni onglet Phasage, ni onglet Contenu.
-  const ongletAffiche =
-    ONGLETS_A_PHASES.includes(onglet) && !contexte.phasage_attendu
-      ? 'documents'
-      : onglet;
   // Lu à chaque affichage de son onglet, et relu sous lui après une resynchronisation ; une
   // correction fait relire le contexte (bandeau des incohérences, livrables).
   const contenu = useContenu(
     hubspotDealId,
-    ongletAffiche === 'contenu',
+    onglet === 'contenu',
     versionSynchro,
     rafraichirContexte,
   );
@@ -246,10 +243,10 @@ export function EtudeMilieu({
   const [ongletExport, setOngletExport] = useState<Onglet>('documents');
   const exporterPdf = useCallback(
     (documentId: number) => {
-      setOngletExport(ongletAffiche);
+      setOngletExport(onglet);
       lancerExportPdf(documentId);
     },
-    [lancerExportPdf, ongletAffiche],
+    [lancerExportPdf, onglet],
   );
 
   const typesPour = useCallback(
@@ -359,7 +356,7 @@ export function EtudeMilieu({
           ) : null}
 
           <Tabs
-            selected={ongletAffiche}
+            selected={onglet}
             onSelectedChange={(choisi: string | number) => {
               if (estOnglet(choisi)) {
                 choisirOnglet(choisi);
@@ -383,20 +380,17 @@ export function EtudeMilieu({
                 canalSlack={contexte.canal_slack_disponible ? canalSlack : null}
               />
             </Tab>
-            {contexte.phasage_attendu ? (
-              <Tab tabId="contenu" title="Contenu">
-                <OngletContenu
-                  contenu={contenu}
-                  rattachement={rattachement}
-                  onRattachementTraite={oublierRattachement}
-                />
-              </Tab>
-            ) : null}
-            {contexte.phasage_attendu ? (
-              <Tab tabId="phasage" title="Analyse">
-                <OngletPhasage phasage={phasage} />
-              </Tab>
-            ) : null}
+            <Tab tabId="contenu" title="Contenu">
+              <OngletContenu
+                contenu={contenu}
+                conventionCadre={parcours.conventionCadre}
+                rattachement={rattachement}
+                onRattachementTraite={oublierRattachement}
+              />
+            </Tab>
+            <Tab tabId="phasage" title="Analyse">
+              <OngletPhasage phasage={phasage} parcours={parcours} />
+            </Tab>
             <Tab tabId="tresorerie" title="Trésorerie">
               <OngletTresorerie
                 documents={documentsTresorerie}

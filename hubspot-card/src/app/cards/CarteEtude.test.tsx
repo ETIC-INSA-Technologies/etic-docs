@@ -14,6 +14,7 @@ import {
   StatusTag,
   Tab,
   Tabs,
+  Tag,
   Text,
   Tooltip,
 } from '@hubspot/ui-extensions';
@@ -32,6 +33,7 @@ import {
   corrigerContenu,
   creerCanalSlack,
   creerEtude,
+  demanderLienDepot,
   exporterPdf,
   fixerFrais,
   lireFrais,
@@ -95,6 +97,7 @@ vi.mock('./api/client.ts', async (importOriginal) => ({
   chargerDossierDrive: vi.fn(),
   chargerPhasage: vi.fn(),
   creerEtude: vi.fn(),
+  demanderLienDepot: vi.fn(),
   resynchroniser: vi.fn(),
   simulerGeneration: vi.fn(),
   lireRetribution: vi.fn(),
@@ -621,16 +624,89 @@ describe('carte d’étude', () => {
     );
   });
 
-  it('n’a ni onglet Phasage ni onglet Contenu pour une convention cadre (§5.6)', async () => {
+  it('garde les onglets Analyse et Contenu d’une convention cadre, et y lit son analyse (§5.6)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({ phasage_attendu: false }),
     );
 
     const rendu = await rendreEtude();
 
-    expect(rendu.maybeFind(Tab, { tabId: 'phasage' })).toBeNull();
-    expect(rendu.maybeFind(Tab, { tabId: 'contenu' })).toBeNull();
+    expect(rendu.findAll(Tab).map((tab) => tab.props.tabId)).toEqual([
+      'documents',
+      'intervenants',
+      'contenu',
+      'phasage',
+      'tresorerie',
+    ]);
     expect(chargerPhasage).not.toHaveBeenCalled();
+    choisirOnglet(rendu, 'phasage');
+    await vi.waitFor(() => expect(appelsPour(chargerPhasage, rendu)).toBe(1));
+    await rendu.waitFor(() =>
+      rendu.findByTestId(LoadingButton, 'deposer-phasage'),
+    );
+    expect(rendu.findByTestId(LoadingButton, 'deposer-phasage').text).toBe(
+      'Déposer la convention cadre',
+    );
+
+    // La page de dépôt s'ouvre sous le nom de ce qu'on y dépose.
+    vi.mocked(demanderLienDepot).mockResolvedValue({
+      url: 'https://docs.example/depot',
+    });
+    rendu.findByTestId(LoadingButton, 'deposer-phasage').trigger('onClick');
+    await vi.waitFor(() =>
+      expect(rendu.mocks.actions.openIframeModal.calls).toHaveLength(1),
+    );
+    expect(rendu.mocks.actions.openIframeModal.calls[0]?.[0]).toMatchObject({
+      title: 'Déposer la convention cadre',
+    });
+  });
+
+  it('ne montre que la synthèse d’une convention cadre dans l’onglet Contenu', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ phasage_attendu: false }),
+    );
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: {
+        ...CONTENU,
+        synthese: {
+          description: 'Accompagner le client.',
+          objectifs: 'Auditer\nPrototyper',
+          limites: null,
+        },
+        phases: [],
+        livrables: [],
+        elements_client: [],
+        totaux: { prix_total: 0, nb_jeh_total: 0, jeh_par_intervenant: [] },
+      },
+      corrections: null,
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+
+    await rendu.waitFor(() =>
+      rendu.find(Text, avecTexte('Accompagner le client.')),
+    );
+    rendu.find(Text, avecTexte('Prototyper'));
+    expect(onglet(rendu, 'contenu').maybeFind(Accordion)).toBeNull();
+    expect(onglet(rendu, 'contenu').maybeFind(Tag)).toBeNull();
+  });
+
+  it('dit qu’une convention cadre n’a pas encore de synthèse', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ phasage_attendu: false }),
+    );
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: null,
+      corrections: null,
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+
+    await rendu.waitFor(() =>
+      rendu.find(Text, avecTexte('Aucune description, aucun objectif.')),
+    );
   });
 
   it('montre le contenu en vigueur à l’affichage de son onglet, blocs fermés', async () => {
@@ -1519,31 +1595,6 @@ describe('erreurs dans l’onglet de l’action', () => {
     await rendu.waitFor(() => onglet(rendu, 'intervenants').find(Alert, titre));
     expect(onglet(rendu, 'documents').maybeFind(Alert, titre)).toBeNull();
     expect(exporterPdf).toHaveBeenCalledWith(transactionDe(rendu), 9);
-  });
-
-  it('affiche l’échec dans l’onglet affiché quand l’onglet Phasage disparaît (§5.6)', async () => {
-    const ce = documentCarte({ id: 7, origine: 'genere' });
-    const documents = documentsDe({ contractuels: [ce] });
-    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte({ documents }));
-    // Resynchronisée en convention cadre : l'onglet affiché disparaît.
-    vi.mocked(resynchroniser).mockResolvedValue(
-      contexteCarte({ documents, phasage_attendu: false }),
-    );
-    vi.mocked(exporterPdf).mockRejectedValue(INDISPONIBLE);
-
-    const rendu = await rendreEtude();
-    choisirOnglet(rendu, 'phasage');
-    rendu.findByTestId(LoadingButton, 'rafraichir-synchro').trigger('onClick');
-    await rendu.waitFor(() =>
-      expect(rendu.find(Tabs).props.selected).toBe('documents'),
-    );
-    onglet(rendu, 'documents')
-      .find(LoadingButton, avecTexte('Exporter'))
-      .trigger('onClick');
-
-    await rendu.waitFor(() =>
-      onglet(rendu, 'documents').find(Alert, TITRE_INDISPONIBLE),
-    );
   });
 
   it('affiche l’échec d’un export dans l’onglet Trésorerie', async () => {

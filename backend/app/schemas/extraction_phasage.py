@@ -60,7 +60,7 @@ from app.schemas.etude_json.v7 import (
 )
 
 
-def _vide_en_none(valeur: Any) -> Any:
+def vide_en_none(valeur: Any) -> Any:
     """Une chaîne vide ou blanche est un texte absent : `None`, comme un `null` explicite."""
     if isinstance(valeur, str) and not valeur.strip():
         return None
@@ -76,13 +76,42 @@ def _vide_en_none(valeur: Any) -> Any:
 # Python, le JSON d'étude et les résultats conservés ne changent pas.
 TexteFacultatif = Annotated[
     Annotated[str, Field(max_length=LONGUEUR_MAX_TEXTE)] | None,
-    BeforeValidator(_vide_en_none),
+    BeforeValidator(vide_en_none),
     WithJsonSchema({"type": "string", "maxLength": LONGUEUR_MAX_TEXTE}),
 ]
 TexteCourtFacultatif = Annotated[
     Annotated[str, Field(max_length=LONGUEUR_MAX_COURTE)] | None,
-    BeforeValidator(_vide_en_none),
+    BeforeValidator(vide_en_none),
     WithJsonSchema({"type": "string", "maxLength": LONGUEUR_MAX_COURTE}),
+]
+
+
+#: Durée la plus longue qu'une analyse retient, en mois (cent ans) : au-delà, ce n'est plus une
+#: durée de convention ni de garantie, mais une lecture fautive — et une date qui en serait
+#: calculée sortirait du calendrier.
+DUREE_MAX_MOIS: Final[int] = 1_200
+
+
+def _hors_bornes_en_none(valeur: Any) -> Any:
+    """0 dit au fournisseur « pas de durée écrite » : comme toute valeur négative, ou au-delà de
+    `DUREE_MAX_MOIS`, il se lit absent — HubSpot garde la sienne —, plutôt que de faire rejeter
+    l'analyse. Un booléen n'est pas un nombre : il reste refusé."""
+    if (
+        isinstance(valeur, int | float)
+        and not isinstance(valeur, bool)
+        and not 0 < valeur <= DUREE_MAX_MOIS
+    ):
+        return None
+    return valeur
+
+
+# Durée en mois que le document peut ne pas écrire : un entier d'un à `DUREE_MAX_MOIS` mois, ou
+# `None`. Entier simple côté IA, 0 valant absence, comme un `TexteFacultatif` : une union de moins
+# sous la borne de la sortie structurée.
+MoisFacultatif = Annotated[
+    Annotated[int, Field(ge=1, le=DUREE_MAX_MOIS)] | None,
+    BeforeValidator(_hors_bornes_en_none),
+    WithJsonSchema({"type": "integer"}),
 ]
 
 
@@ -513,6 +542,16 @@ class ExtractionPhasage(ResultatExtraction):
             "calculer."
         ),
     )
+    #: Écrite dans HubSpot à l'application, comme les dates (`garantie`, PHA-09).
+    garantie_mois: MoisFacultatif = Field(
+        default=None,
+        description=(
+            "Durée de la garantie accordée au client, en mois, uniquement si le document "
+            "l'écrit ; 0 sinon, sans la déclarer manquante. Une durée écrite en années ne se "
+            "convertit que si elle compte des années entières (« un an » : 12) ; aucune autre "
+            "conversion."
+        ),
+    )
 
     @model_validator(mode="after")
     def _completer_manques(self) -> ExtractionPhasage:
@@ -595,10 +634,10 @@ _CHEMIN_RATTACHEMENT: Final[re.Pattern[str]] = re.compile(
     r"^(livrables\[\d+\]\.phase|elements_client\[\d+\]\.phases(\[\d+\])?)$"
 )
 
-#: Acompte, type de client, dates et montant imprimé (PHA-09), ou l'un de leurs champs : jamais
-#: un manque — absents du document, l'étude garde ce qu'elle porte.
+#: Acompte, type de client, dates, montant imprimé et garantie (PHA-09), ou l'un de leurs champs :
+#: jamais un manque — absents du document, l'étude garde ce qu'elle porte.
 _CHEMIN_JAMAIS_MANQUANT: Final[re.Pattern[str]] = re.compile(
-    r"^(acompte|type_client|dates|montant_total_imprime)(?:$|[.\[])"
+    r"^(acompte|type_client|dates|montant_total_imprime|garantie_mois)(?:$|[.\[])"
 )
 
 #: Liste des livrables, ou l'un de ses champs (`livrables`, `livrables[0].nom`) : sur un

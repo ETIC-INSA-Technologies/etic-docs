@@ -3,7 +3,7 @@ import { Button, Disclosure, SectionCard } from "@etic-insa/ui";
 import type { CibleCorrection } from "../../lib/corrections";
 import { compteManques, separerManques } from "../../lib/phasage";
 import type { AnalysePhasage, ManquePhasage } from "../../types/api";
-import { FormulaireCorrection } from "./CorrectionApercu";
+import { CorrectionConventionCadre, FormulaireCorrection } from "./CorrectionApercu";
 import { CorrectionSynthese } from "./CorrectionSynthese";
 
 /**
@@ -22,10 +22,13 @@ export function ACompleter({
   etudeId,
   analyse,
   corrigeable,
+  conventionCadre,
 }: {
   etudeId: string;
   analyse: AnalysePhasage;
   corrigeable: boolean;
+  /** L'analyse d'une CC : sa synthèse se corrige avec son type de client (§5.6). */
+  conventionCadre: boolean;
 }) {
   const [ouvert, setOuvert] = useState<ManquePhasage | null>(null);
   const { bloquants, facultatifs } = separerManques(analyse.manques);
@@ -49,7 +52,16 @@ export function ACompleter({
 
       {ouvert !== null &&
         ouvert.cible.type !== "autre" &&
-        (ouvert.cible.type === "synthese" ? (
+        (ouvert.cible.type === "synthese" && conventionCadre ? (
+          // Une CC corrige sa synthèse avec ses objectifs et son type de client (§5.6).
+          <CorrectionConventionCadre
+            key={ouvert.champ}
+            etudeId={etudeId}
+            analyse={analyse}
+            titre={ouvert.element_libelle}
+            onFermer={() => setOuvert(null)}
+          />
+        ) : ouvert.cible.type === "synthese" ? (
           <CorrectionSynthese
             key={ouvert.champ}
             etudeId={etudeId}

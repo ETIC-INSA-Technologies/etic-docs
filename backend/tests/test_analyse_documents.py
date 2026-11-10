@@ -169,7 +169,12 @@ def test_les_sources_suivent_les_natures_analysables():
         ("PC", "CE", True),
         ("PC", "BC", True),
         ("PC", "CC", False),
-        ("CC", "CC", False),
+        ("CE", "CC", False),
+        ("BC", "CC", False),
+        ("CC", "CC", True),
+        ("CC", "CE", False),
+        ("CC", "BC", False),
+        ("CCAV", "CC", False),
         ("CEAV", "CE", False),
         (None, "CE", False),
     ],
@@ -186,6 +191,7 @@ def test_pha08_la_ce_sous_une_ce_le_bc_sous_un_bc_la_pc_sous_l_une_ou_l_autre(
         ("phasage", "2392 - Phasage - Refonte.pdf"),
         ("BC", "2392 - BC (source) - Refonte.pdf"),
         ("PC", "2392 - PC (source) - Refonte.pdf"),
+        ("CC", "2392 - CC (source) - Refonte.pdf"),
     ],
 )
 def test_pha08_un_fichier_depose_est_nomme_selon_sa_nature(source, attendu):
@@ -357,12 +363,14 @@ def test_pha08_un_bc_n_est_ni_propose_ni_admis_sur_une_etude_ce(
     ce = _document(db, etude, type_reference, drive_simule, code="CE", nom="CE")
     _document(db, etude, type_reference, drive_simule, code="NDA", nom="NDA")
 
-    proposes = _etat(client, entetes_manage, etude)["documents_analysables"]
+    etat = _etat(client, entetes_manage, etude)
+    proposes = etat["documents_analysables"]
     lance = _lancer(client, entetes_manage, etude, bc)
     depose = _deposer(client, entetes_manage, etude, nature="BC")
 
     assert [document["id"] for document in proposes] == [ce.id]
     assert proposes[0]["nature"] == "CE"
+    assert etat["natures"] == ["phasage", "PC", "CE"]
     assert lance.status_code == 409
     assert erreur(lance)["details"]["raison"] == "document_non_analysable"
     assert depose.status_code == 422
@@ -473,8 +481,9 @@ def test_pha09_une_ce_retouchee_met_a_jour_l_etude_appliquee(
     """CA de PHA-09 : sur une étude au phasage appliqué (prix par défaut), la CE retouchée —
     une phase de plus, JEH à 420 €, acompte de 40 % — : l'aperçu annonce la phase ajoutée, les
     prix modifiés et l'acompte, garde les descriptions que la CE ne détaille pas ; l'application
-    écrit les blocs, l'acompte et les montants dans HubSpot."""
-    ecritures = ecrivable()
+    écrit les blocs, l'acompte et les montants dans HubSpot. La CE ne dit ni la date de fin ni
+    la garantie : HubSpot garde les siennes."""
+    ecritures = ecrivable(garantie="2")
     _appliquer_un_phasage(client, entetes_manage, etude, ia_factice)
     avant = _json(db, etude)
     ce = _document(db, etude, type_reference, drive_simule)
@@ -531,6 +540,8 @@ def test_pha09_une_ce_retouchee_met_a_jour_l_etude_appliquee(
     assert payload["phasage"]["source"] == "CE"
     assert ecritures[-1]["montant_total_sans_frais"] == "10080"
     assert "date_de_fin" not in ecritures[-1]  # la CE n'en écrit pas : HubSpot la garde
+    assert "garantie" not in ecritures[-1]  # de même pour la garantie
+    assert payload["transaction"]["garantie_mois"] == 2.0
 
 
 def test_pha09_une_date_de_fin_de_la_ce_est_annoncee_puis_ecrite_dans_hubspot(
@@ -575,6 +586,67 @@ def test_pha09_une_date_de_fin_de_la_ce_est_annoncee_puis_ecrite_dans_hubspot(
     ]
     assert montants.details["hubspot_avant"]["date_de_fin"] == "2027-02-28"
     assert montants.details["hubspot_apres"]["date_de_fin"] == "2027-03-31"
+
+
+def test_pha09_une_garantie_de_la_ce_est_annoncee_puis_ecrite_dans_hubspot(
+    client, entetes_manage, etude, ecrivable, drive_simule, ia_factice, type_reference, db
+):
+    """Une CE qui accorde 3 mois de garantie, sur une transaction à 1 mois : l'aperçu marque la
+    durée de la garantie d'un « ! » (1 mois → 3 mois), l'application l'écrit dans HubSpot avec
+    les montants, et la resynchronisation la reporte dans le JSON."""
+    ecritures = ecrivable(garantie="1")
+    ce = _document(db, etude, type_reference, drive_simule)
+    fiche = extraction_complete()
+    fiche["garantie_mois"] = 3
+    ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
+
+    _lancer(client, entetes_manage, etude, ce)
+    analyse = _etat(client, entetes_manage, etude)["analyse"]
+
+    assert analyse["manques"] == []
+    (garantie,) = [
+        p
+        for p in analyse["apercu"]["changements"]["proprietes_hubspot"]
+        if p["propriete"] == "garantie"
+    ]
+    assert garantie == {
+        "propriete": "garantie",
+        "libelle": "Durée de la garantie (en mois)",
+        "actuelle": "1 mois",
+        "nouvelle": "3 mois",
+    }
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    (ecrite,) = ecritures
+    assert ecrite == {"garantie": "3"}  # les montants concordent déjà : seule elle part
+    assert _json(db, etude)["transaction"]["garantie_mois"] == 3.0
+    (montants,) = [
+        e
+        for e in evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
+        if "hubspot_apres" in e.details
+    ]
+    assert montants.details["hubspot_avant"]["garantie"] == 1.0
+    assert montants.details["hubspot_apres"]["garantie"] == 3
+
+
+def test_pha09_une_garantie_que_hubspot_porte_deja_n_est_ni_annoncee_ni_ecrite(
+    client, entetes_manage, etude, ecrivable, drive_simule, ia_factice, type_reference, db
+):
+    ecritures = ecrivable(garantie="3")
+    ce = _document(db, etude, type_reference, drive_simule)
+    fiche = extraction_complete()
+    fiche["garantie_mois"] = 3
+    ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
+
+    _lancer(client, entetes_manage, etude, ce)
+    apercu = _etat(client, entetes_manage, etude)["analyse"]["apercu"]
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert "garantie" not in {p["propriete"] for p in apercu["changements"]["proprietes_hubspot"]}
+    assert reponse.status_code == 200, reponse.text
+    assert all("garantie" not in ecrite for ecrite in ecritures)
 
 
 def test_pha09_un_total_imprime_different_est_annonce_et_s_applique(
@@ -640,6 +712,7 @@ def test_pha09_une_panne_de_hubspot_n_applique_ni_montants_ni_dates(
     for phase in fiche["phases"]:
         phase["prix_jeh"] = 420.0
     fiche["dates"] = {"signature": None, "fin_etude": "2027-03-31"}
+    fiche["garantie_mois"] = 3
     ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
     _lancer(client, entetes_manage, etude, ce)
     avant = _json(db, etude)
@@ -649,8 +722,10 @@ def test_pha09_une_panne_de_hubspot_n_applique_ni_montants_ni_dates(
     assert reponse.status_code == 502, reponse.text
     assert envoyees
     assert envoyees[0]["date_de_fin"] == "2027-03-31"
+    assert envoyees[0]["garantie"] == "3"
     assert _json(db, etude)["phases"] == avant["phases"]
     assert _json(db, etude)["dates"] == avant["dates"]
+    assert _json(db, etude)["transaction"] == avant["transaction"]
     assert _analyse(db, etude).etat == "prete"
     assert lignes_hubspot.get(etude.hubspot_deal_id, {}) == {}  # lignes créées défaites
 

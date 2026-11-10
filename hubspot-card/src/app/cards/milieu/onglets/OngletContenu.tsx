@@ -4,8 +4,8 @@
  *
  * Même présentation que l'aperçu d'une analyse (`BlocsContenu.tsx`) : les totaux en tags, puis
  * un bloc dépliable fermé par liste, pour que l'onglet reste court. Les intervenants et leurs
- * JEH sont dans leur onglet, les PVFR des livrables dans l'onglet Documents. L'onglet n'existe
- * pas pour une convention cadre, qui n'a pas de phases.
+ * JEH sont dans leur onglet, les PVFR des livrables dans l'onglet Documents. Une convention
+ * cadre, qui n'a pas de phases (§5.6), n'y montre que sa synthèse, sans correction.
  *
  * « Corriger » ouvre, à la place des blocs, l'éditeur de la fenêtre de génération, pré-rempli
  * du JSON (`corrections`, servi tant que l'étude a des phases) : une étude au phasage appliqué
@@ -21,13 +21,22 @@
 import { Button, Flex, LoadingSpinner } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
-import type { CorrectionsContenu, ElementARattacher } from '../../api/types.ts';
+import type {
+  ContenuEtude,
+  CorrectionsContenu,
+  ElementARattacher,
+} from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
-import { BlocsContenu, TotauxContenu } from '../../components/BlocsContenu.tsx';
+import {
+  BlocsContenu,
+  SyntheseConventionCadre,
+  TotauxContenu,
+} from '../../components/BlocsContenu.tsx';
 import type { CibleEditeur } from '../../components/corrections/EditeurCorrections.tsx';
 import { EditeurCorrectionJson } from '../../components/generation/Correction.tsx';
 import { AnnonceCorrection } from '../../components/generation/IncoherencesOuvertes.tsx';
+import { objectifsDe } from '../../components/ObjectifsCc.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import type { EtatContenu } from '../../hooks/useContenu.ts';
 
@@ -70,6 +79,8 @@ interface Ouverture {
 
 interface ProprietesOngletContenu {
   contenu: EtatContenu;
+  /** Étude CC : la synthèse seule, sans totaux, listes ni correction. */
+  conventionCadre: boolean;
   /** Demande de « Rattacher aux phases » en cours ; `null` : aucune. */
   rattachement: DemandeRattachement | null;
   /** L'éditeur qu'elle a ouvert est refermé : la demande est traitée. */
@@ -78,6 +89,7 @@ interface ProprietesOngletContenu {
 
 export function OngletContenu({
   contenu,
+  conventionCadre,
   rattachement,
   onRattachementTraite,
 }: ProprietesOngletContenu) {
@@ -85,18 +97,8 @@ export function OngletContenu({
   // `null` : l'éditeur est fermé.
   const [ouverture, setOuverture] = useState<Ouverture | null>(null);
   const lu = contenu.contenu;
-  // `undefined` : rien de lu encore ; `null` : pas de JSON — vide, comme un JSON sans phasage.
-  const affiche =
-    lu &&
-    (lu.phases.length > 0 ||
-      lu.livrables.length > 0 ||
-      lu.elements_client.length > 0 ||
-      lu.synthese.description ||
-      lu.synthese.objectifs ||
-      lu.synthese.limites)
-      ? lu
-      : null;
-  const corrections = phasageOuvert ? contenu.corrections : null;
+  const corrections =
+    phasageOuvert && !conventionCadre ? contenu.corrections : null;
   // La correction n'est plus permise (incohérence qui ferme le phasage, phases retirées dans
   // l'admin) : l'éditeur se referme, et ne se rouvre pas de lui-même quand elle le redevient.
   // Ajusté au rendu, pas dans un effet (react.dev, « You might not need an effect »).
@@ -193,17 +195,11 @@ export function OngletContenu({
 
       {erreurCorrection}
 
-      {affiche ? (
-        <>
-          <TotauxContenu contenu={affiche} />
-          <BlocsContenu contenu={affiche} nomsIntervenants={nomsIntervenants} />
-        </>
-      ) : lu !== undefined ? (
-        <EtatVide
-          image="task"
-          message="Aucune phase, aucun livrable : aucune analyse n’a encore été appliquée."
-        />
-      ) : null}
+      {conventionCadre ? (
+        <ContenuConventionCadre lu={lu} />
+      ) : (
+        <ContenuAPhases lu={lu} />
+      )}
       {corrections ? (
         <Flex direction="row">
           <Button
@@ -223,5 +219,54 @@ export function OngletContenu({
       ) : null}
       <AnnonceCorrection incoherences={contenu.incoherencesCreees} />
     </Flex>
+  );
+}
+
+/** `undefined` : rien de lu encore ; `null` : pas de JSON — vide, comme un JSON sans phasage. */
+type Lu = ContenuEtude | null | undefined;
+
+/** Le contenu d'une convention cadre : sa description et ses objectifs, ou leur absence. */
+function ContenuConventionCadre({ lu }: { lu: Lu }) {
+  if (lu === undefined) {
+    return null;
+  }
+  if (
+    !lu ||
+    (!lu.synthese.description && objectifsDe(lu.synthese).length === 0)
+  ) {
+    return (
+      <EtatVide image="task" message="Aucune description, aucun objectif." />
+    );
+  }
+  return <SyntheseConventionCadre synthese={lu.synthese} />;
+}
+
+/** Le contenu d'une étude à phases : ses totaux et ses listes, ou leur absence. */
+function ContenuAPhases({ lu }: { lu: Lu }) {
+  const { nomsIntervenants } = useEtude();
+  if (lu === undefined) {
+    return null;
+  }
+  const affiche =
+    lu &&
+    (lu.phases.length > 0 ||
+      lu.livrables.length > 0 ||
+      lu.elements_client.length > 0 ||
+      lu.synthese.description ||
+      lu.synthese.objectifs ||
+      lu.synthese.limites);
+  if (!lu || !affiche) {
+    return (
+      <EtatVide
+        image="task"
+        message="Aucune phase, aucun livrable : aucune analyse n’a encore été appliquée."
+      />
+    );
+  }
+  return (
+    <>
+      <TotauxContenu contenu={lu} />
+      <BlocsContenu contenu={lu} nomsIntervenants={nomsIntervenants} />
+    </>
   );
 }

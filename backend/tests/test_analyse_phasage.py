@@ -255,14 +255,17 @@ def test_pha01_un_fichier_trop_volumineux_est_refuse_avant_tout_depot(
 def test_pha01_une_convention_cadre_n_a_pas_de_phasage(
     client, entetes_manage, make_etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """§5.6 : une CC n'a pas de phases propres ; le dépôt est refusé, rien n'est déposé."""
+    """§5.6 : une CC n'a pas de phases propres ; le dépôt d'un phasage est refusé sur la nature
+    — seule sa CC s'y analyse —, rien n'est déposé."""
     cc = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CC")
     hubspot()
 
     reponse = _deposer(client, entetes_manage, cc)
 
-    assert reponse.status_code == 409
-    assert erreur(reponse)["details"]["raison"] == "type_contrat_sans_phasage"
+    assert reponse.status_code == 422
+    (champ,) = erreur(reponse)["details"]["errors"]
+    assert champ["type"] == "nature_non_admise"
+    assert "seule la convention cadre" in champ["msg"]
     assert drive_simule.fichiers == []
 
 
@@ -1930,6 +1933,7 @@ def test_pha03_une_etude_sans_analyse_n_est_pas_une_erreur(client, entetes_manag
     assert corps == {
         "analyse": None,
         "phasage_attendu": True,
+        "natures": ["phasage", "PC", "CE"],
         "depot_possible": True,
         "documents_analysables": [],
     }

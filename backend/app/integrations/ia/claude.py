@@ -338,7 +338,7 @@ class FournisseurIAClaude:
         if demande.contexte is not None:
             contenu.append({"type": "text", "text": consigne_contexte(demande.contexte)})
         if demande.fiche_etude is not None:
-            texte = consigne_fiche_etude(demande.fiche_etude.model_dump_json())
+            texte = consigne_fiche_etude(demande.fiche_etude.model_dump_json(), demande.nature)
             contenu.append({"type": "text", "text": texte})
         if demande.resultat_precedent is not None:
             texte = consigne_fiche_de_base(demande.resultat_precedent.model_dump_json())

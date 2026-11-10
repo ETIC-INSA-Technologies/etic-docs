@@ -380,7 +380,7 @@ def test_l_apercu_du_phasage_annonce_ce_qui_change_dans_hubspot() -> None:
     """Les frais en montant, inchangés, ne sont pas annoncés."""
     modele = _modele(TRANSACTION_CONCORDANTE, _phases(10, 20, 5))
 
-    message = montants_hubspot.message_montants(montants_hubspot.annoncer(modele, EN_MONTANT))
+    message = montants_hubspot.message_montants(_annoncer(modele, EN_MONTANT))
 
     assert _espaces(message) == (
         "Écrit aussi dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
@@ -393,7 +393,7 @@ def test_l_apercu_du_phasage_n_annonce_pas_des_jeh_inchanges() -> None:
     texte est exactement l'écart que l'écriture enverra."""
     modele = _modele(TRANSACTION_CONCORDANTE, _phases(10, 20, prix=420.0))
 
-    message = montants_hubspot.message_montants(montants_hubspot.annoncer(modele, EN_MONTANT))
+    message = montants_hubspot.message_montants(_annoncer(modele, EN_MONTANT))
 
     assert _espaces(message) == (
         "Écrit aussi dans HubSpot : montant total sans frais 12 600,00 €, "
@@ -401,6 +401,43 @@ def test_l_apercu_du_phasage_n_annonce_pas_des_jeh_inchanges() -> None:
     )
     ecrites = montants_hubspot.ecart(_ecriture(modele, EN_MONTANT), PROPRIETES_CONCORDANTES)
     assert set(ecrites) == {"montant_total_sans_frais", "amount"}
+
+
+def test_pha09_la_garantie_du_document_s_annonce_a_part_des_montants() -> None:
+    """La garantie qu'un document écrit fait partie de l'écart, contre son reflet dans le JSON,
+    mais pas du message des montants : l'aperçu la marque seule d'un « ! »."""
+    modele = _modele({**TRANSACTION_CONCORDANTE, "garantie_mois": 1.0}, _phases(10, 20))
+
+    annonce = _annoncer(modele, EN_MONTANT, document={"garantie": 3})
+
+    assert annonce.changees["garantie"] == 3
+    assert "garantie" not in (montants_hubspot.message_montants(annonce) or "")
+    assert montants_hubspot.rediger_valeur("garantie", 1.0) == "1 mois"
+    assert montants_hubspot.rediger_valeur("garantie", 1.5) == "1,5 mois"
+    inchangee = _annoncer(modele, EN_MONTANT, document={"garantie": 1})
+    assert "garantie" not in inchangee.changees
+
+
+def _annoncer(modele, regles, *, document=None) -> montants_hubspot.Annonce:
+    """L'annonce de la cible que l'application écrirait (`cible`, puis `annoncer`)."""
+    return montants_hubspot.annoncer(
+        modele, montants_hubspot.cible(modele, regles, document=document)
+    )
+
+
+def test_une_cible_sans_montant_n_annonce_que_ses_proprietes() -> None:
+    """La cible d'un document sans montant — une convention cadre (§5.6) — n'annonce que ses
+    propriétés : ni montant, ni ligne, même quand le JSON en porte que le phasage écrirait."""
+    modele = _modele(TRANSACTION_CONCORDANTE, _phases(10, 20, 5))
+
+    annonce = montants_hubspot.annoncer(
+        modele, montants_hubspot.cible_du_document({"date_signature": "2027-01-15"})
+    )
+
+    assert annonce.montants is None
+    assert annonce.changees == {"date_signature": "2027-01-15"}
+    assert annonce.plan.vide
+    assert montants_hubspot.message_montants(annonce) is None
 
 
 # --- De bout en bout, par la carte -----------------------------------------------------------

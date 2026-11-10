@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Button, ErrorBanner, SectionCard } from "@etic-insa/ui";
 import { useReverifierPhasage } from "../../hooks/usePhasage";
-import type { AnalysePhasage, EtatAnalyse } from "../../types/api";
+import type { ParcoursAnalyse } from "../../lib/phasage";
+import type { AnalysePhasage, EtatAnalyse, NatureSource } from "../../types/api";
 import { FormulaireContexte } from "./FormulaireContexte";
 import { FormulaireDepot } from "./FormulaireDepot";
 import { FormulaireRepartition } from "./FormulaireRepartition";
@@ -18,7 +19,18 @@ import { FormulaireRepartition } from "./FormulaireRepartition";
  * La répartition des JEH ne s'offre que si la transaction a plusieurs intervenants
  * (`analyse.repartition` non nul) : avec un seul, il fait tout.
  */
-export function IssuesAttente({ etudeId, analyse }: { etudeId: string; analyse: AnalysePhasage }) {
+export function IssuesAttente({
+  etudeId,
+  analyse,
+  natures,
+  parcours,
+}: {
+  etudeId: string;
+  analyse: AnalysePhasage;
+  /** Les natures que l'étude admet, et son parcours : ceux du dépôt d'une reprise de zéro. */
+  natures: readonly NatureSource[];
+  parcours: ParcoursAnalyse;
+}) {
   const principale = analyse.issues[0];
   return (
     <SectionCard titre="Sortir de l'attente">
@@ -67,6 +79,8 @@ export function IssuesAttente({ etudeId, analyse }: { etudeId: string; analyse: 
             <FormulaireDepot
               etudeId={etudeId}
               contexte={analyse.contexte}
+              natures={natures}
+              parcours={parcours}
               reprise
               principale={false}
               libelleBouton="Abandonner et repartir de ce document"

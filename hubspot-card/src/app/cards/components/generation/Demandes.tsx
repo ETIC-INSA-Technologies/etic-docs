@@ -29,7 +29,6 @@ import {
   Button,
   Checkbox,
   Flex,
-  Input,
   LoadingButton,
   Select,
   StatusTag,
@@ -38,7 +37,7 @@ import {
   TextArea,
   Toggle,
 } from '@hubspot/ui-extensions';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import type {
   DemandeAcompte as Acompte,
@@ -62,7 +61,13 @@ import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
 import { libelleOptionDemande } from '../../livrables.ts';
 import { Correction } from './Correction.tsx';
 import { formaterMontant, nomIntervenant } from '../../format.ts';
+import { OPTIONS_TYPE_CLIENT } from '../BlocsContenu.tsx';
 import { LienDocument, StatutDocument } from '../CellulesDocument.tsx';
+import {
+  BoutonAjouterObjectif,
+  ChampsObjectifs,
+  useObjectifsCc,
+} from '../ObjectifsCc.tsx';
 
 interface ProprietesDemandes {
   generation: EtatGeneration;
@@ -272,11 +277,6 @@ function DemandeLivrable({
   );
 }
 
-const TYPES_CLIENT: readonly { label: string; value: TypeClient }[] = [
-  { label: 'Particulier', value: 'particulier' },
-  { label: 'Entreprise', value: 'entreprise' },
-];
-
 /**
  * GEN-14 — le client est-il un particulier ou une entreprise ? Pré-rempli par le serveur ; choisir
  * l'autre l'enregistre aussitôt, et l'aperçu recalculé remplace le précédent.
@@ -297,24 +297,17 @@ function DemandeTypeClient({
       required
       value={demande.type_client}
       readOnly={occupe}
-      options={[...TYPES_CLIENT]}
+      options={[...OPTIONS_TYPE_CLIENT]}
       onChange={(valeur) => {
-        const choisi = TYPES_CLIENT.find((option) => option.value === valeur);
+        const choisi = OPTIONS_TYPE_CLIENT.find(
+          (option) => option.value === valeur,
+        );
         if (choisi !== undefined && choisi.value !== demande.type_client) {
           onChoisir(choisi.value);
         }
       }}
     />
   );
-}
-
-/** Nombre d'objectifs que le serveur accepte pour une convention cadre. */
-const OBJECTIFS_CC_MAXIMUM = 15;
-
-/** Un objectif en cours de saisie : `id` garde la ligne stable quand une autre est retirée. */
-interface ObjectifSaisi {
-  id: number;
-  texte: string;
 }
 
 /**
@@ -334,27 +327,15 @@ function DemandeSyntheseCc({
   occupe: boolean;
 }) {
   const [description, setDescription] = useState(demande.description ?? '');
-  const [objectifs, setObjectifs] = useState<ObjectifSaisi[]>(() =>
-    (demande.objectifs.length > 0 ? demande.objectifs : ['']).map(
-      (texte, id) => ({ id, texte }),
-    ),
-  );
-  const prochainId = useRef(objectifs.length);
-  const textes = objectifs.map((objectif) => objectif.texte.trim());
+  // Au moins un objectif : le document en fait une liste à puces.
+  const objectifs = useObjectifsCc(demande.objectifs, 1);
+  const textes = objectifs.textes;
   const modifie =
     description.trim() !== (demande.description ?? '') ||
     textes.join('\n') !== demande.objectifs.join('\n');
-  const valide =
-    description.trim() !== '' && textes.every((texte) => texte !== '');
+  const valide = description.trim() !== '' && objectifs.valides;
   const aJour = demande.enregistre && !modifie;
   useSaisieSignalee('synthese_cc', modifie);
-  const modifier = (id: number, texte: string) => {
-    setObjectifs((avant) =>
-      avant.map((objectif) =>
-        objectif.id === id ? { ...objectif, texte } : objectif,
-      ),
-    );
-  };
   return (
     <Flex direction="column" gap="extra-small">
       <Text format={{ fontWeight: 'demibold' }}>
@@ -375,49 +356,9 @@ function DemandeSyntheseCc({
         error={description.trim() === ''}
         onInput={setDescription}
       />
-      {objectifs.map((objectif, rang) => (
-        <Flex key={objectif.id} direction="row" gap="small" align="end">
-          <Input
-            label={`Objectif ${rang + 1}`}
-            name={`synthese-cc-objectif-${objectif.id}`}
-            required
-            value={objectif.texte}
-            readOnly={occupe}
-            error={objectif.texte.trim() === ''}
-            onInput={(texte) => {
-              modifier(objectif.id, texte);
-            }}
-          />
-          {objectifs.length > 1 ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={occupe}
-              onClick={() => {
-                setObjectifs((avant) =>
-                  avant.filter((autre) => autre.id !== objectif.id),
-                );
-              }}
-            >
-              Retirer
-            </Button>
-          ) : null}
-        </Flex>
-      ))}
+      <ChampsObjectifs saisie={objectifs} nom="synthese-cc" occupe={occupe} />
       <Flex direction="row" gap="small" align="center">
-        {objectifs.length < OBJECTIFS_CC_MAXIMUM ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={occupe}
-            onClick={() => {
-              const id = prochainId.current++;
-              setObjectifs((avant) => [...avant, { id, texte: '' }]);
-            }}
-          >
-            Ajouter un objectif
-          </Button>
-        ) : null}
+        <BoutonAjouterObjectif saisie={objectifs} occupe={occupe} />
         <LoadingButton
           size="sm"
           variant={aJour ? 'secondary' : 'primary'}

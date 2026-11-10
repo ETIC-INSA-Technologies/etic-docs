@@ -9,13 +9,14 @@ import {
 } from "@etic-insa/ui";
 import { useFichierPhasage } from "../../hooks/useFichierPhasage";
 import { useLancerDepuisDocument } from "../../hooks/usePhasage";
-import { EXEMPLE_CONTEXTE_DEPOT } from "../../lib/phasage";
+import type { ParcoursAnalyse } from "../../lib/phasage";
 import type { DocumentAnalysable } from "../../types/api";
 import { ChampContexte } from "./ChampContexte";
 
 /**
  * PHA-08 — lancer l'analyse d'un document DE l'étude (proposition commerciale, convention
- * d'étude ou bon de commande déjà référencé), sans rien déposer : le serveur le lit, l'exporte
+ * d'étude, bon de commande ou convention cadre déjà référencé), sans rien déposer : le serveur
+ * le lit, l'exporte
  * en PDF pour la seule analyse, et ne le modifie jamais. Rend `null` quand l'étude n'en a aucun.
  *
  * Le contexte de l'étude se pré-remplit : l'envoyer le remplace, et l'omettre l'effacerait
@@ -27,11 +28,13 @@ export function LancerDepuisDocument({
   documents,
   contexte,
   reprise,
+  parcours,
 }: {
   etudeId: string;
   documents: readonly DocumentAnalysable[];
   contexte: string | null;
   reprise: boolean;
+  parcours: ParcoursAnalyse;
 }) {
   const lancement = useLancerDepuisDocument(etudeId);
   // Seul le contexte de ce hook sert ici : pas de fichier, la source est un document de l'étude.
@@ -52,7 +55,7 @@ export function LancerDepuisDocument({
           libelle="Contexte de l'étude (facultatif)"
           valeur={saisie.contexte}
           onChange={saisie.setContexte}
-          exemple={EXEMPLE_CONTEXTE_DEPOT}
+          exemple={parcours.exempleContexte}
           desactive={lancement.isPending}
         />
         <ul className="divide-y rounded-lg border">

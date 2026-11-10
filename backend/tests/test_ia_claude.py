@@ -52,7 +52,8 @@ from app.integrations.ia.prompt import (
     PROMPT_SYSTEME,
     consigne_fiche_etude,
 )
-from app.schemas.extraction_phasage import ExtractionPhasage, FicheEtude
+from app.schemas.extraction_convention_cadre import ExtractionConventionCadre
+from app.schemas.extraction_phasage import ExtractionPhasage, FicheEtude, ResultatExtraction
 from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
 
 CLE_API = "sk-ant-test-0123456789abcdef"
@@ -414,14 +415,21 @@ async def test_pha02_le_schema_attendu_est_impose_au_fournisseur(
     }
 
 
-def test_pha02_le_schema_reste_sous_les_limites_de_la_sortie_structuree() -> None:
+@pytest.mark.parametrize(
+    ("schema_extraction", "unions_max"),
+    [(ExtractionPhasage, 16), (ExtractionConventionCadre, 0)],
+)
+def test_pha02_le_schema_reste_sous_les_limites_de_la_sortie_structuree(
+    schema_extraction: type[ResultatExtraction], unions_max: int
+) -> None:
     """La sortie structurée refuse en `400` un schéma de plus de 16 champs à type union ou de
     plus de 24 champs facultatifs (documentation Anthropic, « Schema complexity limits »).
 
     Les textes libres facultatifs partent en simples chaînes (`TexteFacultatif`) : sans eux,
-    le schéma en comptait 26, et toute analyse échouait.
+    le schéma en comptait 26, et toute analyse échouait. Celui d'une convention cadre n'en a
+    aucun : la limite réelle est incertaine, il n'en a pas besoin.
     """
-    schema = anthropic.transform_schema(ExtractionPhasage)
+    schema = anthropic.transform_schema(schema_extraction)
     unions = facultatifs = 0
     a_parcourir: list[Any] = [schema]
     while a_parcourir:
@@ -437,7 +445,7 @@ def test_pha02_le_schema_reste_sous_les_limites_de_la_sortie_structuree() -> Non
             unions += "anyOf" in propriete or isinstance(propriete.get("type"), list)
         a_parcourir.extend(noeud.values())
 
-    assert unions <= 16
+    assert unions <= unions_max
     assert facultatifs <= 24
 
 

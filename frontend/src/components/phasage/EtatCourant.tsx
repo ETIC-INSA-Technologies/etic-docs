@@ -1,11 +1,19 @@
 import type { ReactNode } from "react";
 import { Alert, AlertDescription, formaterDateHeure } from "@etic-insa/ui";
+import type { ParcoursAnalyse } from "../../lib/phasage";
 import type { AnalysePhasage, EcartPhasage } from "../../types/api";
 import { ComparaisonEcart } from "../etude/ComparaisonEcart";
 
 /** Ce que l'état courant veut dire, et ce qu'il appelle — une phrase par état,
- *  jamais le code machine. */
-export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
+ *  jamais le code machine. Une convention cadre n'est confrontée à rien (§5.6) : son
+ *  `parcours` ne le dit pas. */
+export function EtatCourant({
+  analyse,
+  parcours,
+}: {
+  analyse: AnalysePhasage;
+  parcours: ParcoursAnalyse;
+}) {
   const ecarts = analyse.ecarts;
   // Le contrôle de cohérence n'a pas pu avoir lieu : une liste d'écarts vide
   // n'y veut PAS dire « aucun écart », et le taire ferait confirmer sans filet.
@@ -64,8 +72,8 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
       return (
         <div className="flex flex-col gap-3">
           <Phrase>
-            Le résultat est complet et concorde avec la transaction. Vérifiez-le ci-dessous :
-            rien n'est écrit tant que vous ne confirmez pas.
+            {parcours.concordance}
+            Vérifiez-le ci-dessous : rien n'est écrit tant que vous ne confirmez pas.
           </Phrase>
           <AvisPrixJehDefaut analyse={analyse} />
           <AvisPhasesGratuites analyse={analyse} />

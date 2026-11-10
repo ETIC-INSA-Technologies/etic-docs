@@ -58,6 +58,7 @@ from app.schemas.extraction_phasage import (
     LivrableExtrait,
     Manque,
     PhaseExtraite,
+    ResultatExtraction,
 )
 from app.services import coherence_json
 from app.services.redaction_incoherences import livrable_cite, phrase_repartition
@@ -289,7 +290,7 @@ def _bloquant_par_nature(decoupe: _Segments) -> bool:
     return rang is None or (len(decoupe) > 1 and decoupe[1][0] in _CHAMPS_BLOQUANTS)
 
 
-def _reste_vide(extraction: ExtractionPhasage, decoupe: _Segments) -> bool:
+def _reste_vide(extraction: ResultatExtraction, decoupe: _Segments) -> bool:
     """Vrai si le champ que désigne ce chemin est encore vide dans le résultat — ou si le chemin
     ne désigne rien qu'on sache relire : un manque inconnu reste affiché plutôt que tu."""
     valeur: Any = extraction
@@ -304,17 +305,25 @@ def _reste_vide(extraction: ExtractionPhasage, decoupe: _Segments) -> bool:
     return valeur is None or valeur == [] or valeur == ""
 
 
-def manques_classes(extraction: ExtractionPhasage) -> list[ManqueClasse]:
+def manques_classes(extraction: ResultatExtraction) -> list[ManqueClasse]:
     """Tous les manques d'un résultat, les bloquants d'abord (PHA-10), puis les facultatifs :
     ceux que le document déclare, hors bloquants, et que rien n'a comblés depuis — une
-    correction de l'aperçu qui remplit le champ le fait quitter la liste."""
-    classes = [
-        _classe(manque, True, libelles.segments(manque.champ))
-        for manque in manques_bloquants(extraction)
-    ]
+    correction de l'aperçu qui remplit le champ le fait quitter la liste.
+
+    Seul un phasage a des bloquants : ceux d'une convention cadre (§5.6) sont tous facultatifs,
+    chacun ouvrant la synthèse ou la liste que son chemin désigne."""
+    phasage = isinstance(extraction, ExtractionPhasage)
+    classes = (
+        [
+            _classe(manque, True, libelles.segments(manque.champ))
+            for manque in manques_bloquants(extraction)
+        ]
+        if phasage
+        else []
+    )
     for manque in extraction.manques:
         decoupe = libelles.segments(manque.champ)
-        if not _bloquant_par_nature(decoupe) and _reste_vide(extraction, decoupe):
+        if not (phasage and _bloquant_par_nature(decoupe)) and _reste_vide(extraction, decoupe):
             classes.append(_classe(manque, False, decoupe))
     return classes
 

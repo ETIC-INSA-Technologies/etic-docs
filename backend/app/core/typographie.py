@@ -77,10 +77,23 @@ def au_centime(valeur: Decimal | float) -> Decimal:
     return decimal.quantize(_CENTIME, rounding=ROUND_HALF_UP)
 
 
+def decimal_court(valeur: float) -> str:
+    """`30` → `30`, `12.5` → `12,5` : virgule décimale, sans zéro inutile — un taux, une durée,
+    jamais un montant (`nombre_francais`)."""
+    return f"{valeur:g}".replace(".", ",")
+
+
 def pourcentage_francais(valeur: float) -> str:
     """`30` → `30 %`, `12.5` → `12,5 %` : virgule décimale, sans zéro inutile, et l'insécable
     avant le signe. `valeur` est déjà un pourcentage (`core/taux.en_pourcent` pour un taux)."""
-    return f"{valeur:g}".replace(".", ",") + f"{INSECABLE}%"
+    return f"{decimal_court(valeur)}{INSECABLE}%"
+
+
+def duree_en_mois(valeur: float) -> str:
+    """`3` → `3 mois`, `1.5` → `1,5 mois` : une durée en mois — celle d'une garantie, en mois
+    entiers ; une valeur non entière, que seul HubSpot peut porter, garde sa décimale. Même
+    écriture à l'aperçu d'une analyse et dans un écran d'incohérence."""
+    return f"{decimal_court(float(valeur))} mois"
 
 
 def montant_francais(valeur: float) -> str:

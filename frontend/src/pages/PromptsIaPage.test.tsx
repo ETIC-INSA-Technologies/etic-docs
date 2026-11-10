@@ -15,7 +15,7 @@ import type { PromptIA } from "../types/api";
 
 const SYSTEME: PromptIA = {
   cle: "ia.prompt.phasage.systeme",
-  groupe: "Analyse du phasage",
+  groupe: "Analyse d'un document",
   libelle: "Prompt système",
   description: "Règles permanentes de l'extraction.",
   defaut: "Défaut système.",
@@ -25,7 +25,7 @@ const SYSTEME: PromptIA = {
 
 const ANALYSE: PromptIA = {
   cle: "ia.prompt.phasage.analyse",
-  groupe: "Analyse du phasage",
+  groupe: "Analyse d'un document",
   libelle: "Consigne d'analyse",
   description: "Message qui accompagne le PDF.",
   defaut: "Défaut analyse.",
@@ -42,7 +42,7 @@ describe("prompts IA", () => {
     simulerApi(MEMBRE_MANAGE, [["/api/v1/prompts-ia", () => reponseJson([SYSTEME, ANALYSE])]]);
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    expect(await screen.findByRole("heading", { name: "Analyse du phasage" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Analyse d'un document" })).toBeDefined();
     expect(carte("Prompt système").queryByText("Modifié")).toBeNull();
     expect(carte("Consigne d'analyse").getByText("Modifié")).toBeDefined();
     // Le ↶ seulement pour un texte qui s'écarte du défaut ; masqué, il garde sa place.
@@ -77,7 +77,7 @@ describe("prompts IA", () => {
     ]);
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    await screen.findByRole("heading", { name: "Analyse d'un document" });
     fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "Long." } });
     fireEvent.change(screen.getByRole("textbox", { name: "Consigne d'analyse" }), {
       target: { value: "Analyse revue." },
@@ -89,6 +89,33 @@ describe("prompts IA", () => {
     expect(await screen.findByText("Texte trop long.")).toBeDefined();
     expect(screen.getByRole("textbox", { name: "Prompt système" }).getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("textbox", { name: "Consigne d'analyse" }).getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("range chaque prompt sous le groupe que l'API lui donne, dans l'ordre servi", async () => {
+    const SYSTEME_CC: PromptIA = {
+      ...SYSTEME,
+      cle: "ia.prompt.convention_cadre.systeme",
+      groupe: "Analyse d'une convention cadre",
+      defaut: "Défaut CC.",
+      valeur: "Défaut CC.",
+    };
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/prompts-ia", () => reponseJson([SYSTEME, ANALYSE, SYSTEME_CC])],
+    ]);
+    rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
+
+    const cc = await screen.findByRole("heading", { level: 2, name: "Analyse d'une convention cadre" });
+    const titres = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((titre) => titre.textContent)
+      .filter((titre) => titre?.startsWith("Analyse"));
+    expect(titres).toEqual([
+      "Analyse d'un document",
+      "Analyse d'une convention cadre",
+    ]);
+    const groupeCc = within(cc.closest<HTMLElement>("[data-slot='card']")!);
+    expect(groupeCc.getByDisplayValue("Défaut CC.")).toBeDefined();
+    expect(groupeCc.queryByDisplayValue("Texte réglé.")).toBeNull();
   });
 
   it("enregistre le texte saisi d'un seul prompt", async () => {
@@ -105,7 +132,7 @@ describe("prompts IA", () => {
     ]);
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    await screen.findByRole("heading", { name: "Analyse d'un document" });
     // Rien de modifié : rien à enregistrer (la barre ne reste que pour le ↶ général).
     expect(
       screen.getByRole("button", { name: "Enregistrer" }).getAttribute("aria-disabled"),
@@ -125,7 +152,7 @@ describe("prompts IA", () => {
     simulerApi(MEMBRE_MANAGE, [["/api/v1/prompts-ia", () => reponseJson([SYSTEME])]]);
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    await screen.findByRole("heading", { name: "Analyse d'un document" });
     fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "   " } });
 
     expect(screen.getByText("Le texte ne peut pas être vide.")).toBeDefined();
@@ -139,7 +166,7 @@ describe("prompts IA", () => {
     simulerApi(MEMBRE_MANAGE, [["/api/v1/prompts-ia", () => reponseJson([SYSTEME])]]);
     const { router } = rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    await screen.findByRole("heading", { name: "Analyse d'un document" });
     fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "Autre." } });
     await act(() => router.navigate("/parametres"));
 
@@ -220,7 +247,7 @@ describe("prompts IA", () => {
     ]);
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    await screen.findByRole("heading", { name: "Analyse d'un document" });
     fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), {
       target: { value: "Système revu." },
     });
@@ -239,7 +266,7 @@ describe("prompts IA", () => {
     simulerApi(MEMBRE_MANAGE, [["/api/v1/prompts-ia", () => reponseJson([SYSTEME])]]);
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    await screen.findByRole("heading", { name: "Analyse d'un document" });
     fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), {
       target: { value: "Autre." },
     });
@@ -263,7 +290,7 @@ describe("prompts IA", () => {
     ]);
     rendrePage(<PromptsIaPage />, "/parametres/prompts-ia");
 
-    await screen.findByRole("heading", { name: "Analyse du phasage" });
+    await screen.findByRole("heading", { name: "Analyse d'un document" });
     fireEvent.change(screen.getByRole("textbox", { name: "Prompt système" }), { target: { value: "Long." } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 

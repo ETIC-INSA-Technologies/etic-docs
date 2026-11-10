@@ -933,8 +933,8 @@ async def phasage(
     **Lecture** : `eticdocs.read` suffit, et un `read` voit donc l'état sans disposer d'aucune
     action (HUB-07). Route distincte de `/contexte` : l'aperçu d'une analyse prête projette le
     JSON d'étude complet, et le calculer à chaque ouverture de la carte ferait payer ce travail
-    à toutes les transactions, y compris celles qui n'ont pas de phasage. La carte ne l'appelle
-    qu'au premier affichage de son onglet Phasage, que `phasage_attendu` du contexte fait exister.
+    à toutes les transactions, y compris celles qui n'ont pas d'analyse. La carte ne l'appelle
+    qu'au premier affichage de son onglet Analyse.
 
     Rien n'est lu de HubSpot ici : l'état et le complément sont en base (NFR-10).
     """
@@ -1048,10 +1048,12 @@ async def phasage_repartir(
 async def phasage_corriger(
     db: SessionDb, principal: CarteAction, request: Request, donnees: CorrectionPhasageCarteIn
 ) -> AnalyseCarteOut:
-    """Corrige le résultat de l'analyse prête ; l'aperçu servi en retour est recalculé.
+    """Corrige le résultat de l'analyse prête ; l'aperçu servi en retour est recalculé. Sur une
+    convention cadre : sa synthèse et son type de client (`convention_cadre`).
 
-    Mêmes refus que l'admin : `409 analyse_non_prete`, `422` sur `phases`, `409
-    correction_incoherente` (PHA-04, rien d'enregistré), et ceux de MET-10.
+    Mêmes refus que l'admin : `409 analyse_non_prete`, `422` sur `phases` ou
+    `convention_cadre`, `409 correction_incoherente` (PHA-04, rien d'enregistré), `409
+    analyse_sans_phases`, et ceux de MET-10.
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)

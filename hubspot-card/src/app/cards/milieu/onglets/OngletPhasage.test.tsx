@@ -1,6 +1,7 @@
 /**
  * Onglet « Analyse » : lancement depuis un document, « À compléter », « Ce qui change » et « Mis à
- * jour dans HubSpot », bouton « Appliquer » grisé, correction d'un seul élément, refus nommé.
+ * jour dans HubSpot », bouton « Appliquer » grisé, correction d'un seul élément, refus nommé ;
+ * parcours réduit d'une convention cadre.
  */
 
 import {
@@ -9,6 +10,8 @@ import {
   Button,
   Input,
   LoadingButton,
+  LoadingSpinner,
+  Select,
   StatusTag,
   Tag,
   Text,
@@ -18,6 +21,8 @@ import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  ETAT_ANALYSE_APPLIQUEE,
+  ETAT_ANALYSE_EN_COURS,
   ETAT_ANALYSE_INCOMPLETE,
   ETAT_ANALYSE_PRETE,
   type AnalysePhasage,
@@ -27,7 +32,12 @@ import {
 } from '../../api/types.ts';
 import { FournisseurEtude } from '../../contexte/ContexteEtude.tsx';
 import type { EtatPhasageCarte } from '../../hooks/usePhasage.ts';
-import { erreurApi, valeurEtude } from '../../test-utils/fabriques.ts';
+import { parcoursAnalyse } from '../../phasage.ts';
+import {
+  contexteCarte,
+  erreurApi,
+  valeurEtude,
+} from '../../test-utils/fabriques.ts';
 import { avecTexte } from '../../test-utils/rendu.tsx';
 import { OngletPhasage } from './OngletPhasage.tsx';
 
@@ -107,6 +117,7 @@ const APERCU: ApercuPhasage = {
   livrables: [],
   elements_client: [],
   totaux: { prix_total: 0, nb_jeh_total: 0, jeh_par_intervenant: [] },
+  type_client: null,
   changements: {
     differences: [
       {
@@ -136,6 +147,12 @@ const APERCU: ApercuPhasage = {
         libelle: 'Date de fin de l’étude',
         actuelle: '28/02/2027',
         nouvelle: '31/03/2027',
+      },
+      {
+        propriete: 'garantie',
+        libelle: 'Durée de la garantie (en mois)',
+        actuelle: '1 mois',
+        nouvelle: '3 mois',
       },
     ],
     avertissement_montant:
@@ -186,11 +203,15 @@ function etat(surcharges: Partial<EtatPhasageCarte> = {}): EtatPhasageCarte {
   };
 }
 
-function rendre(phasage: EtatPhasageCarte) {
+function rendre(phasage: EtatPhasageCarte, conventionCadre = false) {
+  // Le parcours tel que la carte le choisit, depuis le contexte d'une étude CE ou CC.
+  const parcours = parcoursAnalyse(
+    contexteCarte({ phasage_attendu: !conventionCadre }),
+  );
   const rendu = createRenderer('crm.record.tab');
   rendu.render(
     <FournisseurEtude valeur={valeurEtude()}>
-      <OngletPhasage phasage={phasage} />
+      <OngletPhasage phasage={phasage} parcours={parcours} />
     </FournisseurEtude>,
   );
   return rendu;
@@ -312,9 +333,11 @@ describe('Onglet Analyse — ce que l’application change (PHA-09)', () => {
     const avertissements = rendu
       .findAll(Tag)
       .filter((tag) => tag.props.variant === 'warning');
-    expect(avertissements.map((tag) => tag.text)).toEqual(['!']);
+    expect(avertissements.map((tag) => tag.text)).toEqual(['!', '!']);
     expect(textes(rendu)).toContain('Date de fin de l’étude');
     expect(textes(rendu)).toContain('28/02/2027 → 31/03/2027');
+    expect(textes(rendu)).toContain('Durée de la garantie (en mois)');
+    expect(textes(rendu)).toContain('1 mois → 3 mois');
     expect(textes(rendu)).toContain(
       'Le total imprimé (9 000 €) diffère du montant écrit (8 400 €).',
     );
@@ -378,5 +401,219 @@ describe('Onglet Analyse — lancer l’analyse d’un document (PHA-08)', () =>
     expect(
       rendu.findAll(Alert).some((alerte) => alerte.text?.includes(message)),
     ).toBe(true);
+  });
+});
+
+const MANQUE_OBJECTIFS_CC: ManquePhasage = {
+  champ: 'synthese.objectifs',
+  raison: 'La convention cadre ne liste pas d’objectif.',
+  bloquant: false,
+  element_libelle: 'Synthèse — objectifs',
+  cible: { type: 'synthese', rang: null },
+};
+
+const PRETE_CC: AnalysePhasage = {
+  ...PRETE,
+  fichier: 'CC.pdf',
+  source: 'CC',
+  source_libelle: 'Convention cadre',
+  manques: [MANQUE_OBJECTIFS_CC],
+  apercu: {
+    ...APERCU,
+    synthese: {
+      description: 'Accompagner le client sur ses projets numériques.',
+      objectifs: 'Auditer les outils\nPrototyper',
+      limites: null,
+    },
+    type_client: 'entreprise',
+    montants_hubspot: { message: null },
+    changements: {
+      differences: [
+        {
+          bloc: 'synthese',
+          libelle: 'Synthèse',
+          ajoutes: [],
+          modifies: [],
+          retires: [],
+          inchanges: 1,
+        },
+      ],
+      proprietes_hubspot: [
+        {
+          propriete: 'date_signature',
+          libelle: 'Date de signature',
+          actuelle: null,
+          nouvelle: '02/03/2026',
+        },
+        {
+          propriete: 'date_de_fin',
+          libelle: 'Date de fin de l’étude',
+          actuelle: null,
+          nouvelle: '02/03/2029',
+        },
+      ],
+    },
+  },
+};
+
+describe('Onglet Analyse — convention cadre (§5.6)', () => {
+  it('propose le dépôt de la convention cadre', () => {
+    const rendu = rendre(etat({ analyse: null, depotPossible: true }), true);
+
+    expect(rendu.findByTestId(LoadingButton, 'deposer-phasage').text).toBe(
+      'Déposer la convention cadre',
+    );
+  });
+
+  it('propose une nouvelle convention cadre une fois l’analyse close', () => {
+    const rendu = rendre(
+      etat({
+        analyse: { ...PRETE_CC, etat: ETAT_ANALYSE_APPLIQUEE, apercu: null },
+        depotPossible: true,
+      }),
+      true,
+    );
+
+    expect(rendu.findByTestId(LoadingButton, 'deposer-phasage').text).toBe(
+      'Déposer une nouvelle convention cadre',
+    );
+  });
+
+  it('dit l’analyse de la convention cadre en cours', () => {
+    const rendu = rendre(
+      etat({
+        analyse: {
+          ...PRETE_CC,
+          etat: ETAT_ANALYSE_EN_COURS,
+          apercu: null,
+          manques: [],
+        },
+      }),
+      true,
+    );
+
+    expect(rendu.find(LoadingSpinner).props.label).toBe(
+      'Analyse de la convention cadre en cours…',
+    );
+  });
+
+  it('montre la synthèse et le type de client, sans phase ni montant', () => {
+    const rendu = rendre(etat({ analyse: PRETE_CC }), true);
+
+    expect(textes(rendu)).toEqual(
+      expect.arrayContaining([
+        'Accompagner le client sur ses projets numériques.',
+        'Auditer les outils',
+        'Prototyper',
+        'Entreprise',
+        'Remplace la description, les objectifs et le type de client de l’étude.',
+      ]),
+    );
+    const titres = rendu.findAll(Accordion).map((bloc) => bloc.props.title);
+    expect(titres).not.toContain('Intervenants (0)');
+    expect(titres).not.toContain('Phases (0)');
+    expect(rendu.findAll(Tag).map((tag) => tag.text)).not.toContain('0 JEH');
+    expect(rendu.maybeFindByTestId(Text, 'montants-application')).toBeNull();
+    // Les deux dates posées dans HubSpot, marquées comme toute propriété mise à jour.
+    expect(
+      rendu
+        .findAll(Tag)
+        .filter((tag) => tag.props.variant === 'warning')
+        .map((tag) => tag.text),
+    ).toEqual(['!', '!']);
+  });
+
+  it('laisse « Appliquer » ouvert malgré un manque facultatif', () => {
+    const rendu = rendre(etat({ analyse: PRETE_CC }), true);
+
+    expect(
+      rendu.findAll(Accordion).map((accordeon) => accordeon.props.title),
+    ).toContain('1 facultatif');
+    expect(
+      rendu.find(LoadingButton, avecTexte('Appliquer')).props.disabled,
+    ).toBe(false);
+  });
+
+  it('envoie la synthèse corrigée entière, objectifs ajoutés et retirés', async () => {
+    const corriger = vi.fn();
+    const rendu = rendre(etat({ analyse: PRETE_CC, corriger }), true);
+
+    rendu
+      .find(Button, avecTexte('Corriger la synthèse et le type de client'))
+      .trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.find(TextArea, { name: 'correction-cc-description' }),
+    );
+    // Ouverte, la correction retient « Appliquer ».
+    expect(
+      rendu.find(LoadingButton, avecTexte('Appliquer')).props.disabled,
+    ).toBe(true);
+    expect(
+      rendu.find(Input, { name: 'correction-cc-objectif-1' }).props.value,
+    ).toBe('Prototyper');
+
+    // `trigger` passe son argument au gestionnaire, mais le SDK le type comme le gestionnaire
+    // lui-même : la valeur saisie doit être forcée.
+    rendu
+      .find(TextArea, { name: 'correction-cc-description' })
+      .trigger('onInput', '  ' as never);
+    rendu.findAll(Button, avecTexte('Retirer'))[0]?.trigger('onClick');
+    rendu.find(Button, avecTexte('Ajouter un objectif')).trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.find(Input, { name: 'correction-cc-objectif-2' }),
+    );
+    // Un objectif vide bloque la correction ; un retour à la ligne collé devient une espace.
+    const corrigerApercu = () =>
+      rendu.findByTestId(LoadingButton, 'corriger-convention-cadre');
+    expect(corrigerApercu().props.disabled).toBe(true);
+    rendu
+      .find(Input, { name: 'correction-cc-objectif-2' })
+      .trigger('onInput', 'Former\nles équipes' as never);
+    rendu
+      .find(Select, { name: 'correction-cc-type-client' })
+      .trigger('onChange', 'non_precise' as never);
+    await rendu.waitFor(() =>
+      expect(corrigerApercu().props.disabled).toBe(false),
+    );
+
+    corrigerApercu().trigger('onClick');
+
+    expect(corriger).toHaveBeenCalledWith({
+      convention_cadre: {
+        description: null,
+        objectifs: ['Prototyper', 'Former les équipes'],
+        type_client: null,
+      },
+    });
+  });
+
+  it('complète la synthèse avec l’éditeur de la convention cadre', async () => {
+    const corriger = vi.fn();
+    const rendu = rendre(etat({ analyse: PRETE_CC, corriger }), true);
+
+    rendu.find(Button, avecTexte('Compléter')).trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.findByTestId(LoadingButton, 'corriger-convention-cadre'),
+    );
+    rendu
+      .findByTestId(LoadingButton, 'corriger-convention-cadre')
+      .trigger('onClick');
+
+    // Pas de `synthese`, que le serveur refuse sur une CC : la correction de la CC, entière.
+    expect(corriger).toHaveBeenCalledWith({
+      convention_cadre: {
+        description: 'Accompagner le client sur ses projets numériques.',
+        objectifs: ['Auditer les outils', 'Prototyper'],
+        type_client: 'entreprise',
+      },
+    });
+  });
+
+  it('adapte l’exemple de « Préciser à Claude »', () => {
+    const rendu = rendre(etat({ analyse: PRETE_CC }), true);
+
+    expect(rendu.find(TextArea).props.placeholder).toBe(
+      'Les objectifs sont ceux de l’article 2 ; le client est une entreprise.',
+    );
   });
 });

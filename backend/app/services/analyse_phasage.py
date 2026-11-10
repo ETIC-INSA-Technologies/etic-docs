@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -105,12 +105,21 @@ from app.integrations.ia.base import (
     ResultatAnalyse,
 )
 from app.models import AnalysePhasage, Document, Etude, EtudeJson, TypeDocument
-from app.schemas.corrections import CorrectionAnalyseIn, PhaseCorrigeeIn
+from app.schemas.corrections import (
+    ConventionCadreCorrigeeIn,
+    CorrectionAnalyseIn,
+    PhaseCorrigeeIn,
+)
 from app.schemas.etude_json import EtudeJsonV7, IntervenantPhase, RegleFrais
+from app.schemas.extraction_convention_cadre import (
+    ExtractionConventionCadre,
+    FicheConventionCadre,
+)
 from app.schemas.extraction_phasage import ExtractionPhasage, FicheEtude
 from app.services import (
     audit,
     coherence_json,
+    convention_cadre,
     differences_analyse,
     documents,
     etudes,
@@ -128,12 +137,48 @@ logger = logging.getLogger(__name__)
 
 
 def attend_un_phasage(etude: Etude) -> bool:
-    """Vrai si l'étude peut recevoir un phasage technique — une CC n'en a pas (§5.6).
+    """Vrai si l'étude peut recevoir un phasage technique — une CC n'en a pas (§5.6) : son
+    analyse, qui ne lit que sa CC, suit le parcours réduit de `services/convention_cadre.py`.
 
-    Seule règle : elle ouvre l'onglet Phasage de la carte, l'annonce à l'admin et refuse un
-    dépôt.
+    Seule règle : elle dit à la carte et à l'admin quel parcours proposer ; les natures admises
+    (`natures_admises`) en découlent.
     """
     return etude.type_contrat in TYPES_AVEC_PHASAGE
+
+
+#: Le résultat d'une analyse : celui d'un phasage ou d'un document commercial, ou celui d'une
+#: convention cadre (§5.6), selon sa source.
+Extraction = ExtractionPhasage | ExtractionConventionCadre
+
+
+@dataclass(frozen=True, slots=True)
+class SorteAnalyse:
+    """Ce que l'appel à l'IA d'une analyse doit à sa source (PHA-08) : l'analyse d'une
+    convention cadre (§5.6), ou celle d'un phasage ou d'un document commercial. L'introduction
+    de la fiche, qui structure la requête, est choisie par le fournisseur sur la même source
+    (`prompt.consigne_fiche_etude`)."""
+
+    #: Le schéma imposé à l'IA, et celui qui relit le résultat conservé (PHA-02).
+    schema: type[ExtractionPhasage] | type[ExtractionConventionCadre]
+    #: L'analyse dont elle lit les consignes réglables (`prompts_ia`).
+    analyse: str
+    #: Ce que l'étude sait déjà (PHA-09), dans la forme de son résultat — `None` si elle n'en
+    #: sait rien ; `ValueError` sur une fiche que le schéma refuse.
+    fiche: Callable[[EtudeJsonV7], FicheEtude | FicheConventionCadre | None]
+
+
+_SORTE_PHASAGE: Final[SorteAnalyse] = SorteAnalyse(
+    ExtractionPhasage, prompts_ia.ANALYSE_PHASAGE, phasage_resultat.fiche_etude
+)
+_SORTE_CONVENTION_CADRE: Final[SorteAnalyse] = SorteAnalyse(
+    ExtractionConventionCadre, prompts_ia.ANALYSE_CONVENTION_CADRE, convention_cadre.fiche_etude
+)
+
+
+def sorte_analyse(source: str) -> SorteAnalyse:
+    """La sorte d'analyse d'une source : celle d'une convention cadre pour une CC, celle du
+    phasage pour toute autre."""
+    return _SORTE_CONVENTION_CADRE if natures.est_convention_cadre(source) else _SORTE_PHASAGE
 
 
 #: Extension et type MIME du seul format accepté (PHA-01). Le contrôle du **contenu** reste
@@ -149,9 +194,6 @@ MESSAGE_FORMAT: Final[str] = "Le document à analyser doit être un PDF."
 MESSAGE_TAILLE: Final[str] = (
     "Ce document dépasse la taille maximale analysable "
     f"({TAILLE_MAX_PDF_OCTETS // (1024 * 1024)} Mo)."
-)
-MESSAGE_TYPE_CONTRAT: Final[str] = (
-    "Une convention cadre n'a pas de phasage technique : ses bons de commande en ont un."
 )
 MESSAGE_PAS_APPLICABLE: Final[str] = (
     "Cette analyse n'est pas prête : corrigez ce qui est signalé, puis revérifiez."
@@ -313,8 +355,9 @@ def duree_analyse_s(ligne: AnalysePhasage) -> float | None:
     return round(ecart.total_seconds(), 1)
 
 
-def resultat_valide(ligne: AnalysePhasage) -> ExtractionPhasage | None:
-    """Résultat conservé, relu avec son schéma (PHA-02), ou `None` s'il n'y en a pas.
+def resultat_lu(ligne: AnalysePhasage) -> Extraction | None:
+    """Résultat conservé, relu avec le schéma de sa source (PHA-02, `sorte_analyse`), ou
+    `None` s'il n'y en a pas.
 
     Un résultat en base non conforme est traité comme absent et journalisé : l'analyse reste
     reprenable par un nouveau dépôt, là où une exception rendrait l'étude inutilisable.
@@ -322,13 +365,21 @@ def resultat_valide(ligne: AnalysePhasage) -> ExtractionPhasage | None:
     if ligne.resultat is None:
         return None
     try:
-        return ExtractionPhasage.model_validate(ligne.resultat)
+        return sorte_analyse(ligne.source).schema.model_validate(ligne.resultat)
     except ValueError:
         logger.error(
             "résultat d'analyse illisible en base",
             extra={"analyse_id": ligne.id, "etude_id": ligne.etude_id},
         )
         return None
+
+
+def resultat_valide(ligne: AnalysePhasage) -> ExtractionPhasage | None:
+    """Le résultat conservé d'une analyse qui lit des phases (`resultat_lu`) — `None` pour celle
+    d'une convention cadre, qui n'en a pas : ce qui confronte, répartit ou applique des phases
+    ne la voit pas."""
+    lu = resultat_lu(ligne)
+    return lu if isinstance(lu, ExtractionPhasage) else None
 
 
 # --- Aperçu (PHA-06) ---------------------------------------------------------------------
@@ -341,11 +392,28 @@ class Apercu:
 
     #: Le JSON d'étude tel qu'il serait persisté.
     modele: EtudeJsonV7
-    extraction: ExtractionPhasage
+    extraction: Extraction
     #: La ligne du JSON en vigueur, lue par la projection.
     actuelle: EtudeJson | None
-    #: Règles effectives des frais du payload projeté (`montants_hubspot.regles_etude`).
+    #: Règles effectives des frais du payload projeté (`montants_hubspot.regles_etude`) ; vides
+    #: pour une convention cadre, qui n'a pas de montant.
     regles: dict[str, RegleFrais]
+
+
+def _apercu_convention_cadre(
+    db: Session, ligne: AnalysePhasage, extraction: ExtractionConventionCadre
+) -> Apercu:
+    """L'aperçu d'une analyse de convention cadre prête : sa synthèse et son type de client
+    projetés dans le JSON (`convention_cadre.projeter`), sans complément ni montant (§5.6)."""
+    projection = convention_cadre.projeter(
+        db, etude_id=ligne.etude_id, extraction=extraction, phasage=_bloc_phasage(ligne)
+    )
+    return Apercu(
+        modele=projection.ecriture.modele,
+        extraction=extraction,
+        actuelle=projection.ligne,
+        regles={},
+    )
 
 
 def apercu(db: Session, ligne: AnalysePhasage) -> Apercu | None:
@@ -360,9 +428,13 @@ def apercu(db: Session, ligne: AnalysePhasage) -> Apercu | None:
     (PHA-04), et le refaire à chaque consultation ferait payer une lecture du CRM à l'ouverture
     d'un écran (NFR-10) et rendrait l'aperçu illisible dès que le CRM tousse (NFR-06). Il peut
     donc dater d'un contrôle ; c'est sans conséquence, puisque l'application relit HubSpot et
-    recomplète avant d'écrire.
+    recomplète avant d'écrire. Une convention cadre n'a pas de complément : sa synthèse et son
+    type de client sont projetés tels quels (`_apercu_convention_cadre`).
     """
-    extraction = resultat_valide(ligne)
+    lu = resultat_lu(ligne)
+    if isinstance(lu, ExtractionConventionCadre):
+        return _apercu_convention_cadre(db, ligne, lu)
+    extraction = lu
     if extraction is None or phasage_resultat.manques_bloquants(extraction):
         return None
     complement = complement_conserve(ligne)
@@ -408,11 +480,27 @@ def _json_en_vigueur(ligne: EtudeJson | None) -> EtudeJsonV7 | None:
 def changements(apercu_: Apercu) -> Changements:
     """Les changements qu'annonce l'aperçu d'une analyse prête, contre le JSON en vigueur et
     les reflets qu'il garde de HubSpot — sans appel externe (NFR-10), sur ce que l'aperçu a
-    déjà lu : ni la ligne, ni les règles des frais ne sont relues."""
+    déjà lu : ni la ligne, ni les règles des frais ne sont relues. Pour une convention cadre :
+    sa synthèse et son type de client, et ses deux dates dans HubSpot — ni montant, ni ligne,
+    ni montant imprimé (§5.6)."""
     modele, extraction = apercu_.modele, apercu_.extraction
-    annonce = montants_hubspot.annoncer(
-        modele, apercu_.regles, dates=differences_analyse.dates_a_ecrire(extraction.dates)
+    if isinstance(extraction, ExtractionConventionCadre):
+        annonce = montants_hubspot.annoncer(
+            modele,
+            montants_hubspot.cible_du_document(convention_cadre.proprietes_du_document(extraction)),
+        )
+        return Changements(
+            differences=differences_analyse.differences_convention_cadre(
+                _json_en_vigueur(apercu_.actuelle), modele
+            ),
+            proprietes_hubspot=differences_analyse.proprietes_hubspot(annonce),
+            avertissement_montant=None,
+            message_montants=None,
+        )
+    cible = montants_hubspot.cible(
+        modele, apercu_.regles, document=differences_analyse.proprietes_du_document(extraction)
     )
+    annonce = montants_hubspot.annoncer(modele, cible)
     return Changements(
         differences=differences_analyse.differences(_json_en_vigueur(apercu_.actuelle), modele),
         proprietes_hubspot=differences_analyse.proprietes_hubspot(annonce),
@@ -524,17 +612,28 @@ MESSAGE_NATURE_NON_ADMISE: Final[str] = (
     "« {nature} » ne s'analyse pas sous une étude {type_contrat} : choisissez le phasage "
     "technique, la proposition commerciale ou le contrat de l'étude."
 )
+#: Le refus d'une autre source que la CC sous une étude CC (§5.6), au dépôt comme parmi les
+#: documents de l'étude.
+MESSAGE_SEULE_LA_CC: Final[str] = "Sous une convention cadre, seule la convention cadre s'analyse."
+
+
+def _message_source_refusee(type_contrat: str, message: str) -> str:
+    """Le refus d'une source que l'étude n'admet pas, au dépôt comme parmi ses documents :
+    `message` sous un contrat qui a un phasage ; sous la CC, qui n'en a pas et n'admet que sa
+    propre nature (`natures_admises`), `MESSAGE_SEULE_LA_CC`."""
+    return message if type_contrat in TYPES_AVEC_PHASAGE else MESSAGE_SEULE_LA_CC
 
 
 def natures_admises(type_contrat: str) -> list[str]:
     """Natures d'un fichier déposé qu'une étude de ce type de contrat admet (PHA-08), dans
     l'ordre de `SOURCES_ANALYSE` : le phasage et la PC sous une étude CE ou BC, la CE sous une
-    étude CE, le BC sous une étude BC. Servies à la page de dépôt, qui ne propose qu'elles : une
-    nature refusée y consommerait le lien."""
+    étude CE, le BC sous une étude BC, et la CC seule sous une étude CC (§5.6). Servies à la page
+    de dépôt, qui ne propose qu'elles : une nature refusée y consommerait le lien."""
     return [
         source
         for source in SOURCES_ANALYSE
-        if source == SOURCE_ANALYSE_PHASAGE or natures.source_analyse_admise(source, type_contrat)
+        if (source == SOURCE_ANALYSE_PHASAGE and type_contrat in TYPES_AVEC_PHASAGE)
+        or natures.source_analyse_admise(source, type_contrat)
     ]
 
 
@@ -543,13 +642,13 @@ def verifier_nature(etude: Etude, nature: str) -> None:
     (`natures_admises`). La liste fermée des natures est tenue par le schéma de la route."""
     if nature in natures_admises(etude.type_contrat):
         return
-    raise champ_refuse(
-        "nature",
+    message = _message_source_refusee(
+        etude.type_contrat,
         MESSAGE_NATURE_NON_ADMISE.format(
             nature=libelles.SOURCES_ANALYSE.get(nature, nature), type_contrat=etude.type_contrat
         ),
-        type_="nature_non_admise",
     )
+    raise champ_refuse("nature", message, type_="nature_non_admise")
 
 
 # --- Documents de l'étude analysables (PHA-08) ------------------------------------------
@@ -587,8 +686,8 @@ def _format_analysable(document: Document) -> bool:
 
 def documents_analysables(db: Session, etude: Etude) -> list[Document]:
     """Les documents de l'étude qui peuvent être la source d'une analyse (PHA-08), les plus
-    récents d'abord : PC, CE ou BC admis sous son type de contrat
-    (`natures.source_analyse_admise`), dans un format que l'analyse lit. Aucun sous une CC."""
+    récents d'abord : PC, CE ou BC admis sous son type de contrat, ou la CC sous une étude CC
+    (`natures.source_analyse_admise`), dans un format que l'analyse lit."""
     lignes = db.scalars(
         select(Document)
         .join(TypeDocument, Document.type_document_id == TypeDocument.id)
@@ -610,14 +709,15 @@ def documents_analysables(db: Session, etude: Etude) -> list[Document]:
 def _document_analysable(db: Session, etude: Etude, document_id: int) -> Document:
     """Le document de l'étude choisi comme source, ou le refus qui dit pourquoi il n'en est pas
     une : `404` d'une autre étude ou inconnu, `409 document_non_analysable` hors PC, CE et BC
-    admis, `409 format_non_analysable` hors Google Docs, Slides et PDF."""
+    admis — hors la CC sous une étude CC —, `409 format_non_analysable` hors Google Docs, Slides
+    et PDF."""
     document = db.get(Document, document_id)
     if document is None or document.etude_id != etude.id:
         raise not_found(MESSAGE_DOCUMENT_INTROUVABLE, document_id=document_id)
     nature = document.type_document.nature
     if not natures.source_analyse_admise(nature, etude.type_contrat):
         raise conflict(
-            MESSAGE_DOCUMENT_NON_ANALYSABLE,
+            _message_source_refusee(etude.type_contrat, MESSAGE_DOCUMENT_NON_ANALYSABLE),
             raison="document_non_analysable",
             nature=nature,
             type_contrat=etude.type_contrat,
@@ -691,18 +791,6 @@ async def contenu_du_document(drive: DriveClient, drive_file_id: str) -> bytes:
     contenu = await drive.telecharger(drive_file_id)
     _refuser_trop_lourd(len(contenu))
     return contenu
-
-
-def _verifier_etude(db: Session, etude_id: int) -> Etude:
-    """Étude éligible à une analyse de phasage — une CC n'en a pas (§5.6)."""
-    etude = etudes.obtenir(db, etude_id)
-    if not attend_un_phasage(etude):
-        raise conflict(
-            MESSAGE_TYPE_CONTRAT,
-            raison="type_contrat_sans_phasage",
-            numero=etude.numero,
-        )
-    return etude
 
 
 def _ouvrir_analyse(
@@ -791,9 +879,9 @@ async def deposer(
 ) -> DepotPhasage:
     """Dépose un fichier et ouvre l'analyse qu'il lance (PHA-01, PHA-03, PHA-08).
 
-    `nature` est celle que l'utilisateur a choisie au dépôt — `phasage`, `PC`, `CE` ou `BC`,
-    sans valeur présélectionnée : la route l'exige. L'étude doit l'admettre
-    (`verifier_nature` : pas de BC sous une étude CE).
+    `nature` est celle que l'utilisateur a choisie au dépôt — `phasage`, `PC`, `CE`, `CC` ou
+    `BC`, sans valeur présélectionnée : la route l'exige. L'étude doit l'admettre
+    (`verifier_nature` : pas de BC sous une étude CE, rien que la CC sous une étude CC).
 
     Ordre des opérations, et ce qu'il garantit (NFR-06) :
 
@@ -831,7 +919,9 @@ async def deposer(
     etapes: dict[str, float] = {}
     with chronometrage.mesurer_dans(etapes, "verifications"):
         texte_contexte = contexte_de_depot(contexte)
-        etude = await run_in_threadpool(_verifier_etude, db, etude_id)
+        # Toute étude admet une analyse — une CC, celle de sa seule CC (§5.6) : c'est la
+        # nature qui se contrôle.
+        etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
         verifier_nature(etude, nature)
         verifier_fichier(nom_fichier, contenu)
         nom_depose = documents.nom_fichier_sur(nom_fichier)
@@ -918,7 +1008,8 @@ async def lancer_depuis_document(
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> DepotPhasage:
-    """Lance l'analyse d'un document de l'étude — sa PC, sa CE ou son BC (PHA-08).
+    """Lance l'analyse d'un document de l'étude — sa PC, sa CE ou son BC, ou la CC d'une étude
+    CC (PHA-08).
 
     Même parcours que le dépôt (`deposer`), à ceci près que **rien n'est déposé** : un Google
     Docs ou un Google Slides est exporté en PDF par le Drive, en mémoire, pour la seule analyse
@@ -928,9 +1019,10 @@ async def lancer_depuis_document(
 
     Refus, avant toute écriture : `404` (document d'une autre étude), `409
     document_non_analysable` (ni PC, ni CE, ni BC admis sous l'étude : une CE sous un BC, une
-    CC), `409 format_non_analysable` (ni Google Docs, ni Slides, ni PDF), `409
-    document_absent_du_drive`, `400 export_trop_volumineux` (le Drive n'exporte pas au-delà de
-    10 Mo : la consigne dit d'exporter le document et de le déposer), `400
+    CC sous une CE ; sous une CC, tout autre document que la CC), `409 format_non_analysable`
+    (ni Google Docs, ni Slides, ni PDF), `409 document_absent_du_drive`, `400
+    export_trop_volumineux` (le Drive n'exporte pas au-delà de 10 Mo : la consigne dit
+    d'exporter le document et de le déposer), `400
     fichier_trop_volumineux`, puis ceux du dépôt — contexte (`422`), analyse ouverte sans
     reprise (`409`), clé du fournisseur, MET-10.
 
@@ -942,7 +1034,7 @@ async def lancer_depuis_document(
     etapes: dict[str, float] = {}
     with chronometrage.mesurer_dans(etapes, "verifications"):
         texte_contexte = contexte_de_depot(contexte)
-        etude = await run_in_threadpool(_verifier_etude, db, etude_id)
+        etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
         document = await run_in_threadpool(_document_analysable, db, etude, document_id)
         source = _Source(
             drive_file_id=document.drive_file_id,
@@ -1163,11 +1255,13 @@ class _Preparation:
     #: alors par un export, et non comme un fichier déposé.
     nature: str
     document_de_l_etude: bool
+    #: Ce que l'appel doit à sa source, choisi une fois (`sorte_analyse`).
+    sorte: SorteAnalyse
     contexte: str | None
-    resultat_precedent: ExtractionPhasage | None
+    resultat_precedent: Extraction | None
     #: Ce que l'étude sait déjà (PHA-09), pour une nouvelle analyse ; `None` pour « compléter »,
     #: dont la fiche de base la reprend déjà (§15.47), et pour une étude qui ne sait rien.
-    fiche_etude: FicheEtude | None
+    fiche_etude: FicheEtude | FicheConventionCadre | None
     consignes: Consignes
 
 
@@ -1212,9 +1306,9 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
     # La fiche de base n'a de sens qu'avec un contexte qui la modifie : « compléter » en pose
     # toujours un, et sans lui l'appel rendrait la même fiche.
     precedent = preparation.resultat_precedent if preparation.contexte else None
-    demande: DemandeAnalyse[ExtractionPhasage] = DemandeAnalyse(
+    demande: DemandeAnalyse[Any] = DemandeAnalyse(
         document=DocumentAAnalyser(nom=preparation.nom_fichier, contenu=contenu),
-        schema=ExtractionPhasage,
+        schema=preparation.sorte.schema,
         contexte=preparation.contexte,
         resultat_precedent=precedent,
         consignes=preparation.consignes,
@@ -1266,7 +1360,8 @@ def _preparer_appel(analyse_id: int) -> _Preparation | None:
                 extra={"analyse_id": analyse_id},
             )
             return None
-        precedent = resultat_valide(ligne)
+        precedent = resultat_lu(ligne)
+        sorte = sorte_analyse(ligne.source)
         return _Preparation(
             fournisseur=fournisseur_ia(db),
             etude_id=ligne.etude_id,
@@ -1274,23 +1369,27 @@ def _preparer_appel(analyse_id: int) -> _Preparation | None:
             drive_file_id=ligne.drive_file_id,
             nature=ligne.source,
             document_de_l_etude=not ligne.fichier_depose,
+            sorte=sorte,
             contexte=ligne.contexte,
             resultat_precedent=precedent,
-            fiche_etude=_fiche_etude(db, ligne.etude_id) if precedent is None else None,
-            consignes=prompts_ia.consignes(db, prompts_ia.ANALYSE_PHASAGE),
+            fiche_etude=_fiche_etude(db, ligne.etude_id, sorte) if precedent is None else None,
+            consignes=prompts_ia.consignes(db, sorte.analyse),
         )
 
 
-def _fiche_etude(db: Session, etude_id: int) -> FicheEtude | None:
-    """La fiche de l'étude (PHA-09), tirée de son JSON — ou `None` si elle n'en a pas, s'il ne
-    sait encore rien de ce que l'analyse écrit, ou s'il est illisible : l'analyse procède
-    alors comme sur un premier phasage, et l'incident est journalisé."""
+def _fiche_etude(
+    db: Session, etude_id: int, sorte: SorteAnalyse
+) -> FicheEtude | FicheConventionCadre | None:
+    """La fiche de l'étude (PHA-09), tirée de son JSON dans la forme que sa sorte d'analyse
+    attend (`SorteAnalyse.fiche`) — ou `None` si elle n'en a pas, s'il ne sait encore rien de ce
+    que l'analyse écrit, ou s'il est illisible : l'analyse procède alors comme sur un premier
+    document, et l'incident est journalisé."""
     ligne = etudes_json.chercher(db, etude_id)
     modele = _json_en_vigueur(ligne)
     if modele is not None:
         # Un JSON valide que le schéma d'extraction refuse est illisible pour la fiche.
         with suppress(ValueError):
-            return phasage_resultat.fiche_etude(modele)
+            return sorte.fiche(modele)
     if ligne is not None:
         logger.warning(
             "fiche de l'étude non transmise : JSON d'étude illisible",
@@ -1299,7 +1398,7 @@ def _fiche_etude(db: Session, etude_id: int) -> FicheEtude | None:
     return None
 
 
-def _consigner_resultat(analyse_id: int, resultat: ResultatAnalyse[ExtractionPhasage]) -> bool:
+def _consigner_resultat(analyse_id: int, resultat: ResultatAnalyse[Any]) -> bool:
     """Range le résultat et compte l'appel (PHA-07) — sans décider de l'état.
 
     Rend `False` si l'analyse n'est plus `en_cours` (abandonnée ou remplacée pendant l'appel) :
@@ -1444,17 +1543,22 @@ def _prealable_evaluation(
 
     Se termine toujours par un commit : la lecture de HubSpot qui suit se fait sans
     transaction ouverte ni verrou tenu.
+
+    Le résultat d'une convention cadre est `prete` sans plus : il n'a ni manque bloquant, ni
+    rien à confronter à la transaction — ni intervenant, ni montant (§5.6). HubSpot n'est pas lu.
     """
     ligne = _verrouiller(db, analyse_id)
     prealable: _Prealable | None = None
     if ligne is not None and ligne.etat in depuis:
-        extraction = resultat_valide(ligne)
+        extraction = resultat_lu(ligne)
         if extraction is None:
             _poser(
                 ligne,
                 etat=ETAT_ANALYSE_ECHOUEE,
                 erreur={"code": "sans_resultat", "message": MESSAGE_SANS_RESULTAT},
             )
+        elif isinstance(extraction, ExtractionConventionCadre):
+            _poser(ligne, etat=ETAT_ANALYSE_PRETE)
         elif phasage_resultat.manques_bloquants(extraction):
             _poser(ligne, etat=_etat_conclu(None))
         else:
@@ -1799,17 +1903,25 @@ def _exiger_reprenable(ligne: AnalysePhasage) -> None:
         raise conflict(MESSAGE_ANALYSE_EN_COURS, raison="analyse_en_cours", etat=ligne.etat)
 
 
-def _reprenable_avec_resultat(
-    db: Session, etude_id: int
-) -> tuple[AnalysePhasage, ExtractionPhasage]:
+def _reprenable_avec_resultat(db: Session, etude_id: int) -> tuple[AnalysePhasage, Extraction]:
     """L'analyse ouverte, reprenable, et son résultat — ce que « compléter » et « répartir »
     reprennent ; `409` si elle n'a pas de résultat à reprendre."""
     ligne = obtenir_ouverte(db, etude_id)
     _exiger_reprenable(ligne)
-    extraction = resultat_valide(ligne)
+    extraction = resultat_lu(ligne)
     if extraction is None:
         raise conflict(MESSAGE_SANS_RESULTAT, raison="analyse_sans_resultat", etat=ligne.etat)
     return ligne, extraction
+
+
+MESSAGE_SANS_PHASES: Final[str] = (
+    "Une convention cadre n'a pas de phases : il n'y a rien à répartir ni à corriger ici."
+)
+
+
+def _refus_sans_phases(ligne: AnalysePhasage) -> AppError:
+    """Le refus d'une action sur les phases d'une analyse de convention cadre, qui n'en a pas."""
+    return conflict(MESSAGE_SANS_PHASES, raison="analyse_sans_phases", etat=ligne.etat)
 
 
 def _relire_reprenable(db: Session, analyse_id: int) -> AnalysePhasage:
@@ -1925,6 +2037,8 @@ async def repartir(
     répartition.
     """
     ligne, extraction = await run_in_threadpool(_reprenable_avec_resultat, db, etude_id)
+    if not isinstance(extraction, ExtractionPhasage):
+        raise _refus_sans_phases(ligne)
     erreurs = phasage_resultat.erreurs_repartition(extraction.phases, repartition)
     if erreurs:
         raise champ_refuse("phases", " ".join(erreurs), type_="value_error")
@@ -1984,6 +2098,123 @@ MESSAGE_CORRECTION_INCOHERENTE: Final[str] = (
 )
 
 
+MESSAGE_CORRECTION_PAS_UNE_CC: Final[str] = (
+    "Cette analyse ne lit pas une convention cadre : corrigez ses phases, ses livrables ou ses "
+    "éléments client."
+)
+MESSAGE_CORRECTION_CC_VIDE: Final[str] = (
+    "Envoyez la description, les objectifs et le type de client de la convention cadre."
+)
+MESSAGE_SYNTHESE_CC: Final[str] = (
+    "La synthèse d'une convention cadre se corrige avec sa description, ses objectifs et son "
+    "type de client."
+)
+
+
+async def _corriger_convention_cadre(
+    db: Session,
+    *,
+    ligne: AnalysePhasage,
+    corrections: CorrectionAnalyseIn,
+    principal: Principal,
+    hubspot: HubSpotClient | None,
+    request: Any,
+) -> AnalysePhasage:
+    """La correction de l'aperçu d'une analyse de convention cadre prête (§5.6) : sa
+    description, ses objectifs et son type de client remplacent ceux du résultat conservé —
+    sans appel à l'IA, et sans rien à confronter à HubSpot. Mêmes refus que pour un phasage
+    (`409 analyse_non_prete`, MET-10), et ceux de la forme : `422` sur `convention_cadre` pour
+    une analyse qui n'est pas celle d'une CC, ou une correction de CC vide ; `422` sur `synthese`,
+    que `convention_cadre` porte ; `409 analyse_sans_phases` pour des phases, des livrables ou des
+    éléments client envoyés à une CC."""
+    if not natures.est_convention_cadre(ligne.source):
+        raise champ_refuse("convention_cadre", MESSAGE_CORRECTION_PAS_UNE_CC, type_="value_error")
+    listes = (corrections.phases, corrections.livrables, corrections.elements_client)
+    if any(liste is not None for liste in listes):
+        raise _refus_sans_phases(ligne)
+    if corrections.synthese is not None:
+        raise champ_refuse("synthese", MESSAGE_SYNTHESE_CC, type_="value_error")
+    correction: ConventionCadreCorrigeeIn | None = corrections.convention_cadre
+    if correction is None:
+        raise champ_refuse("convention_cadre", MESSAGE_CORRECTION_CC_VIDE, type_="missing")
+    extraction = resultat_lu(ligne)
+    if ligne.etat != ETAT_ANALYSE_PRETE or not isinstance(extraction, ExtractionConventionCadre):
+        raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
+    corrigee = convention_cadre.extraction_corrigee(
+        extraction,
+        description=correction.description,
+        objectifs=correction.objectifs,
+        type_client=correction.type_client,
+    )
+    await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=ligne.etude_id,
+        action=synchronisation_action.ACTION_PHASAGE,
+        principal=principal,
+        hubspot=hubspot,
+        request=request,
+    )
+    # Rien à confronter à la transaction : la correction se range telle quelle.
+    return await run_in_threadpool(
+        lambda: _ranger_correction(
+            db,
+            analyse_id=ligne.id,
+            etat_lu=ETAT_ANALYSE_PRETE,
+            corrigee=corrigee,
+            details={
+                "listes": ["convention_cadre"],
+                "description": corrigee.synthese.description is not None,
+                "nb_objectifs": len(corrigee.synthese.objectifs),
+                "type_client": corrigee.type_client,
+            },
+            principal=principal,
+            request=request,
+        )
+    )
+
+
+def _ranger_correction(
+    db: Session,
+    *,
+    analyse_id: int,
+    etat_lu: str,
+    corrigee: Extraction,
+    details: Mapping[str, Any],
+    principal: Principal,
+    request: Any,
+    avant: Callable[[AnalysePhasage], None] | None = None,
+) -> AnalysePhasage:
+    """Range une correction sur la ligne relue verrouillée et journalise (`phasage.correction`,
+    PHA-07) — l'aperçu recalculé est celui de la ligne.
+
+    La ligne doit être **encore** dans l'état `etat_lu`, celui sur lequel la correction a été
+    construite : relue dans un autre, elle a bougé depuis, et la correction est refusée (`409
+    analyse_non_prete`), comme sur une analyse close. `avant` fait sur la ligne ce qui est propre
+    à la sorte d'analyse — contrôles, qui refusent sans rien écrire, et ce qui accompagne le
+    résultat corrigé —, avant le rangement du résultat et le journal."""
+    ligne = _verrouiller(db, analyse_id)
+    if ligne is None or ligne.etat != etat_lu:
+        raise conflict(
+            MESSAGE_PAS_APPLICABLE,
+            raison="analyse_non_prete",
+            etat=None if ligne is None else ligne.etat,
+        )
+    if avant is not None:
+        avant(ligne)
+    ligne.resultat = corrigee.model_dump(mode="json")
+    _journaliser_action(
+        db,
+        ligne,
+        principal=principal,
+        action=audit.ACTION_PHASAGE_CORRECTION,
+        details=details,
+        request=request,
+    )
+    db.commit()
+    db.refresh(ligne)
+    return ligne
+
+
 async def corriger(
     db: Session,
     *,
@@ -2023,7 +2254,20 @@ async def corriger(
     (`correction_incoherente`, écarts nommés), sans rien enregistrer : l'analyse reste prête et
     l'aperçu inchangé. C'est le garde-fou de l'analyse, plus strict que la fenêtre de
     génération, qui enregistre la correction puis refuse la génération (GEN-17).
+
+    **Convention cadre** (§5.6) : la correction porte sa synthèse et son type de client
+    (`convention_cadre`), et elle seule (`_corriger_convention_cadre`).
     """
+    ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
+    if natures.est_convention_cadre(ligne.source) or corrections.convention_cadre is not None:
+        return await _corriger_convention_cadre(
+            db,
+            ligne=ligne,
+            corrections=corrections,
+            principal=principal,
+            hubspot=hubspot,
+            request=request,
+        )
     phases = None if corrections.phases is None else _phases_envoyees(corrections.phases)
     livrables = (
         None
@@ -2036,7 +2280,6 @@ async def corriger(
         else [element.model_dump() for element in corrections.elements_client]
     )
     synthese = None if corrections.synthese is None else corrections.synthese.model_dump()
-    ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
     if ligne.etat not in ETATS_CORRIGEABLES:
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
     extraction = resultat_valide(ligne)
@@ -2213,71 +2456,65 @@ def _consigner_correction(
     donne (PHA-10, `_etat_conclu`) : `incomplete` s'il reste un manque bloquant — rien n'est
     confronté —, sinon `en_attente` ou `prete` selon le contrôle, comme au retour du
     fournisseur."""
-    ligne = _verrouiller(db, analyse_id)
-    etat_lu = ETAT_ANALYSE_INCOMPLETE if incomplete else ETAT_ANALYSE_PRETE
-    if ligne is None or ligne.etat != etat_lu:
-        raise conflict(
-            MESSAGE_PAS_APPLICABLE,
-            raison="analyse_non_prete",
-            etat=None if ligne is None else ligne.etat,
+
+    def controler_et_reporter(ligne: AnalysePhasage) -> None:
+        # Le prix du JEH par défaut de l'aperçu, comme à l'application : un réglage changé
+        # depuis l'analyse ne doit pas changer le prix des phases qui le reçoivent quand on
+        # corrige autre chose. Le réglage courant ne sert qu'à défaut ; une nouvelle analyse ou
+        # une revérification le reprend. Rien n'est confronté tant qu'il reste un manque
+        # bloquant (PHA-10).
+        conserve = complement_conserve(ligne)
+        controle = (
+            None
+            if phasage_resultat.manques_bloquants(corrigee)
+            else controler(
+                db,
+                ligne,
+                corrigee,
+                lecture,
+                saisie=saisie,
+                prix_jeh=None if conserve is None else conserve.prix_jeh,
+            )
         )
-    # Le prix du JEH par défaut de l'aperçu, comme à l'application : un réglage changé depuis
-    # l'analyse ne doit pas changer le prix des phases qui le reçoivent quand on corrige autre
-    # chose. Le réglage courant ne sert qu'à défaut ; une nouvelle analyse ou une revérification
-    # le reprend. Rien n'est confronté tant qu'il reste un manque bloquant (PHA-10).
-    conserve = complement_conserve(ligne)
-    controle = (
-        None
-        if phasage_resultat.manques_bloquants(corrigee)
-        else controler(
-            db,
-            ligne,
-            corrigee,
-            lecture,
-            saisie=saisie,
-            prix_jeh=None if conserve is None else conserve.prix_jeh,
-        )
-    )
-    if controle is not None and controle.ecarts and not incomplete:
-        codes = [ecart["ecart"] for ecart in controle.ecarts]
-        cites = ", ".join(libelles.libelle(libelles.ECARTS_PHASAGE, code) for code in codes)
-        raise conflict(
-            MESSAGE_CORRECTION_INCOHERENTE.format(ecarts=cites),
-            raison=RAISON_CORRECTION_INCOHERENTE,
-            ecarts=codes,
-        )
-    ligne.resultat = corrigee.model_dump(mode="json")
-    if saisie is not None:
-        ligne.repartition = phasage_resultat.repartition_persistee(saisie)
-    elif phases_modulables:
-        # Une répartition rangée se lit phase par phase, à leur rang : des phases ajoutées,
-        # retirées ou déplacées la décaleraient. Un seul intervenant n'en a pas besoin, et s'il
-        # en revient un second, elle se ressaisit sur les phases actuelles.
-        ligne.repartition = None
-    if controle is not None:
-        ligne.complement = controle.complement.persiste()
-    if incomplete:
-        _poser(
-            ligne,
-            etat=_etat_conclu(controle),
-            ecarts=() if controle is None else controle.ecarts,
-        )
-    _journaliser_action(
+        if controle is not None and controle.ecarts and not incomplete:
+            codes = [ecart["ecart"] for ecart in controle.ecarts]
+            cites = ", ".join(libelles.libelle(libelles.ECARTS_PHASAGE, code) for code in codes)
+            raise conflict(
+                MESSAGE_CORRECTION_INCOHERENTE.format(ecarts=cites),
+                raison=RAISON_CORRECTION_INCOHERENTE,
+                ecarts=codes,
+            )
+        if saisie is not None:
+            ligne.repartition = phasage_resultat.repartition_persistee(saisie)
+        elif phases_modulables:
+            # Une répartition rangée se lit phase par phase, à leur rang : des phases ajoutées,
+            # retirées ou déplacées la décaleraient. Un seul intervenant n'en a pas besoin, et
+            # s'il en revient un second, elle se ressaisit sur les phases actuelles.
+            ligne.repartition = None
+        if controle is not None:
+            ligne.complement = controle.complement.persiste()
+        if incomplete:
+            _poser(
+                ligne,
+                etat=_etat_conclu(controle),
+                ecarts=() if controle is None else controle.ecarts,
+            )
+
+    return _ranger_correction(
         db,
-        ligne,
-        principal=principal,
-        action=audit.ACTION_PHASAGE_CORRECTION,
+        analyse_id=analyse_id,
+        etat_lu=ETAT_ANALYSE_INCOMPLETE if incomplete else ETAT_ANALYSE_PRETE,
+        corrigee=corrigee,
         details={
             "listes": listes,
             "nb_phases": len(corrigee.phases),
             "nb_livrables": len(corrigee.livrables),
             "nb_elements_client": len(corrigee.elements_client),
         },
+        principal=principal,
         request=request,
+        avant=controler_et_reporter,
     )
-    db.commit()
-    db.refresh(ligne)
-    return ligne
 
 
 def verifier_contexte(contexte: str) -> str:
@@ -2439,37 +2676,38 @@ async def appliquer(
     await run_in_threadpool(db.commit)
 
     # PHA-04 rejoué sur la transaction que la resynchronisation vient de lire, gardée par le
-    # client — rien ne l'a écrite depuis —, et sur les contacts relus avec leurs noms.
-    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
-    lecture = await _lire_transaction(etude, client)
-    lus = await run_in_threadpool(parametres.valeurs, db, _CLES_PARAMETRES)
-    ligne, modele, extraction = await run_in_threadpool(
-        _ecrire_application,
-        db,
-        analyse_id=ligne.id,
-        lecture=lecture,
-        lus=lus,
-        principal=principal,
-        request=request,
+    # client — rien ne l'a écrite depuis —, et sur les contacts relus avec leurs noms. Une
+    # convention cadre n'a rien à confronter : n'écrivant que ses dates, elle ne lit rien de
+    # plus que ce que `montants_hubspot.ecrire` relit de la transaction.
+    lecture = None
+    if not natures.est_convention_cadre(ligne.source):
+        etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
+        lecture = await _lire_transaction(etude, client)
+    ecrite = await run_in_threadpool(
+        lambda: _ecrire_application(
+            db, analyse_id=ligne.id, lecture=lecture, principal=principal, request=request
+        )
     )
     # Un refus de HubSpot lève ici (`502`), la base annulée : rien n'est appliqué — ni les
-    # montants, ni les dates que le document écrit (PHA-09), défaites avec eux.
+    # montants, ni les dates et la garantie que le document écrit (PHA-09), défaites avec eux.
+    # Une convention cadre n'écrit que ses dates, sans montant ni ligne (§5.6, §15.37).
     ecriture = await montants_hubspot.ecrire(
         db,
         client,
-        etude_id=ligne.etude_id,
-        modele=modele,
-        lus=lus,
-        dates=differences_analyse.dates_a_ecrire(extraction.dates),
+        etude_id=ecrite.ligne.etude_id,
+        cible=ecrite.cible,
         action=audit.ACTION_PHASAGE_MONTANTS,
-        details={"analyse_id": ligne.id, "source": ligne.source},
+        details={"analyse_id": ecrite.ligne.id, "source": ecrite.ligne.source},
         principal=principal,
         request=request,
         retard_admis=True,
     )
-    await run_in_threadpool(db.refresh, ligne)
-    avertissement = AVERTISSEMENT_MONTANTS_A_SYNCHRONISER if ecriture.en_retard else None
-    return Application(ligne=ligne, modele=modele, avertissement=avertissement)
+    await run_in_threadpool(db.refresh, ecrite.ligne)
+    return Application(
+        ligne=ecrite.ligne,
+        modele=ecrite.modele,
+        avertissement=ecrite.retard if ecriture.en_retard else None,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -2488,19 +2726,75 @@ AVERTISSEMENT_MONTANTS_A_SYNCHRONISER: Final[str] = (
     "L'analyse est appliquée et ses montants sont écrits dans HubSpot ; ETIC Docs les affichera "
     "à la prochaine synchronisation."
 )
+#: Idem pour une convention cadre, qui n'écrit que ses dates.
+AVERTISSEMENT_DATES_A_SYNCHRONISER: Final[str] = (
+    "La convention cadre est appliquée et ses dates sont écrites dans HubSpot ; ETIC Docs les "
+    "affichera à la prochaine synchronisation."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Appliquee:
+    """Ce que l'écriture de l'application laisse à `appliquer` : l'analyse close, le modèle
+    écrit, ce qui part dans HubSpot, et l'avertissement d'une resynchronisation en retard."""
+
+    ligne: AnalysePhasage
+    modele: EtudeJsonV7
+    cible: montants_hubspot.Cible
+    retard: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Projetee:
+    """Ce que la sorte d'analyse fait écrire, une fois ses contrôles passés : la projection du
+    JSON, ce que l'audit de l'application en garde, la lecture de HubSpot contre laquelle le
+    JSON écrit est confronté — `None` : rien à confronter —, la cible écrite dans HubSpot et
+    l'avertissement d'une resynchronisation en retard."""
+
+    projection: etudes_json.ProjectionPhasage
+    details: dict[str, Any]
+    confrontation: tuple[Mapping[str, Any], Sequence[ContactAssocie]] | None
+    cible: montants_hubspot.Cible
+    retard: str
+
+
+def _application_convention_cadre(
+    db: Session, ligne: AnalysePhasage, bloc: dict[str, Any]
+) -> _Projetee:
+    """L'application d'une analyse de convention cadre (§5.6) : sa synthèse et son type de
+    client dans le JSON, par la projection de l'aperçu (`convention_cadre.projeter`), ses dates
+    seules dans HubSpot. Rien n'est confronté à la transaction : une CC n'a ni intervenant, ni
+    montant, et ce qu'elle écrit — synthèse, type de client, bloc `phasage` — n'entre dans
+    aucun contrôle de cohérence du JSON (`coherence_json.constats`) : ceux de la
+    resynchronisation qui précède restent justes."""
+    extraction = resultat_lu(ligne)
+    if not isinstance(extraction, ExtractionConventionCadre):
+        raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
+    return _Projetee(
+        projection=convention_cadre.projeter(
+            db, etude_id=ligne.etude_id, extraction=extraction, phasage=bloc
+        ),
+        details={},
+        confrontation=None,
+        cible=montants_hubspot.cible_du_document(
+            convention_cadre.proprietes_du_document(extraction)
+        ),
+        retard=AVERTISSEMENT_DATES_A_SYNCHRONISER,
+    )
 
 
 def _ecrire_application(
     db: Session,
     *,
     analyse_id: int,
-    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
-    lus: parametres.Lus,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]] | None,
     principal: Principal,
     request: Any,
-) -> tuple[AnalysePhasage, Any, ExtractionPhasage]:
+) -> _Appliquee:
     """Contrôle une dernière fois, écrit, clôt et journalise — dans une seule transaction, que
-    `montants_hubspot.ecrire` ne valide qu'une fois HubSpot écrit (`appliquer`).
+    `montants_hubspot.ecrire` ne valide qu'une fois HubSpot écrit (`appliquer`). Ossature
+    commune aux deux sortes d'analyse ; seuls les contrôles et la projection leur sont propres
+    (`_application_phasage`, `_application_convention_cadre`).
 
     Tout est dans la même transaction (NFR-06) : si l'écriture du JSON — ou dans HubSpot —
     échoue, l'analyse n'est pas marquée appliquée, et réciproquement. Aucun demi-état ne
@@ -2526,12 +2820,60 @@ def _ecrire_application(
     if ligne.etat != ETAT_ANALYSE_PRETE:
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
 
+    # La date d'application n'est posée sur la ligne qu'une fois les contrôles passés : un refus
+    # valide l'état nouveau de l'analyse, qui n'est pas appliquée.
+    applique_le = datetime.now(UTC)
+    bloc = {**_bloc_phasage(ligne), "applique_le": applique_le.isoformat()}
+    if natures.est_convention_cadre(ligne.source):
+        projetee = _application_convention_cadre(db, ligne, bloc)
+    elif lecture is None:  # pragma: no cover - `appliquer` lit HubSpot pour toute autre source
+        raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
+    else:
+        projetee = _application_phasage(db, ligne, lecture, bloc)
+    ligne.applique_le = applique_le
+    ligne_json, modele = etudes_json.appliquer_phasage(
+        db,
+        projection=projetee.projection,
+        phasage=bloc,
+        principal=principal,
+        request=request,
+        details={"source": ligne.source, **projetee.details},
+    )
+    if projetee.confrontation is not None:
+        transaction, contacts = projetee.confrontation
+        etudes_json.synchroniser_coherence(
+            db,
+            etude=etudes.obtenir(db, ligne.etude_id),
+            charge={
+                **ligne_json.payload,
+                "transaction": coherence_json.transaction_hubspot(transaction),
+            },
+            lecture=(transaction, contacts),
+            request=request,
+        )
+    _poser(ligne, etat=ETAT_ANALYSE_APPLIQUEE)
+    db.flush()
+    return _Appliquee(ligne, modele, projetee.cible, projetee.retard)
+
+
+def _application_phasage(
+    db: Session,
+    ligne: AnalysePhasage,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    bloc: dict[str, Any],
+) -> _Projetee:
+    """L'application d'un phasage ou d'un document commercial : PHA-04 rejoué sur le résultat
+    conservé — une analyse incomplète ou un écart refusent, l'état nouveau validé aussitôt —,
+    puis ses blocs projetés dans le JSON, et ses lignes, montants, dates et garantie dans
+    HubSpot, tirés du modèle projeté — celui qu'`etudes_json.appliquer_phasage` écrit. Les
+    réglages des paramètres (prix du JEH, pourcentages des frais) sont lus une fois, ici."""
     extraction = resultat_valide(ligne)
     if extraction is None or phasage_resultat.manques_bloquants(extraction):
         _poser(ligne, etat=ETAT_ANALYSE_INCOMPLETE)
         db.commit()
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
 
+    lus = parametres.valeurs(db, _CLES_PARAMETRES)
     # Le prix du JEH par défaut de l'aperçu confirmé, celui que garde le complément de la ligne
     # `prete` : un réglage changé depuis ne doit pas faire appliquer — et écrire dans HubSpot —
     # autre chose que ce qui a été montré. Le réglage courant ne sert qu'à défaut.
@@ -2554,54 +2896,37 @@ def _ecrire_application(
             etat=ligne.etat,
             ecarts=[ecart["ecart"] for ecart in controle.ecarts],
         )
-
     blocs = phasage_resultat.blocs_phasage(extraction, controle.complement)
-    ligne.applique_le = datetime.now(UTC)
     # Le prix du JEH par défaut appliqué, et à quelles phases (PHA-04) : l'audit en garde trace.
     defaut = phasage_resultat.prix_par_defaut(extraction, controle.complement)
-    bloc = _bloc_phasage(ligne)
+    document = differences_analyse.proprietes_du_document(extraction)
+
     projection = etudes_json.projeter_phasage(
         db, etude_id=ligne.etude_id, blocs=blocs, phasage=bloc
     )
-    # Le montant total que le document imprime, s'il diffère de celui que l'application écrira
-    # (PHA-09) : annoncé à l'aperçu, il n'arrête rien, et l'audit le garde.
+    projete = projection.ecriture.modele
+    # Le montant total que le document imprime, s'il diffère de celui que l'application
+    # écrira (PHA-09) : annoncé à l'aperçu, il n'arrête rien, et l'audit le garde.
     imprime = extraction.montant_total_imprime
     if imprime is not None:
-        projete = projection.ecriture.modele
         calcule = montants_hubspot.montants_cibles(
             projete, montants_hubspot.regles_etude(db, projete, lus=lus)
         ).montant
         if not differences_analyse.montant_imprime_different(imprime, calcule):
             imprime = None
-    ligne_json, modele = etudes_json.appliquer_phasage(
-        db,
+    return _Projetee(
         projection=projection,
-        phasage=bloc,
-        principal=principal,
-        request=request,
         details={
-            "source": ligne.source,
             "prix_jeh_par_defaut": None if defaut is None else asdict(defaut),
             "montant_total_imprime": imprime,
         },
+        # Contre la transaction projetée, et le JSON tel que la resynchronisation qui suivra
+        # son écriture le laissera — son bloc `transaction`, reflet de la projetée : les
+        # montants que `montants_hubspot.ecrire` va écrire n'ouvrent pas d'incohérence.
+        confrontation=(controle.transaction or lecture[0], lecture[1]),
+        cible=montants_hubspot.cible_etude(db, projete, lus=lus, document=document),
+        retard=AVERTISSEMENT_MONTANTS_A_SYNCHRONISER,
     )
-    # Contre la transaction projetée, et le JSON tel que la resynchronisation qui suivra son
-    # écriture le laissera — son bloc `transaction`, reflet de la projetée : les montants que
-    # `montants_hubspot.ecrire` va écrire n'ouvrent pas d'incohérence.
-    projetee = controle.transaction or lecture[0]
-    etudes_json.synchroniser_coherence(
-        db,
-        etude=etudes.obtenir(db, ligne.etude_id),
-        charge={
-            **ligne_json.payload,
-            "transaction": coherence_json.transaction_hubspot(projetee),
-        },
-        lecture=(projetee, lecture[1]),
-        request=request,
-    )
-    _poser(ligne, etat=ETAT_ANALYSE_APPLIQUEE)
-    db.flush()
-    return ligne, modele, extraction
 
 
 def _journaliser_action(

@@ -640,8 +640,9 @@ export function repartirPhasage(
 
 /**
  * Correction de l'aperçu d'une analyse, avant confirmation (PHA-06, PHA-10) : phases (et la
- * répartition de leurs JEH), livrables, éléments client ou synthèse. Rien n'est écrit au JSON
- * d'étude ; une correction que la transaction contredit est refusée (409), l'analyse restant prête.
+ * répartition de leurs JEH), livrables, éléments client ou synthèse — ou, sur l'analyse d'une
+ * convention cadre, sa synthèse et son type de client (§5.6). Rien n'est écrit au JSON d'étude ;
+ * une correction que la transaction contredit est refusée (409), l'analyse restant prête.
  */
 export function corrigerPhasage(
   hubspotDealId: string,
@@ -655,6 +656,7 @@ export function corrigerPhasage(
       livrables: corrections.livrables,
       elements_client: corrections.elements_client,
       synthese: corrections.synthese,
+      convention_cadre: corrections.convention_cadre,
     },
   });
 }
@@ -851,10 +853,23 @@ export interface SyntheseCorrigee {
   limites: string | null;
 }
 
+/**
+ * L'aperçu d'une analyse de convention cadre corrigé (`ConventionCadreCorrigeeIn`, §5.6), envoyé
+ * entier : la description (`null` : aucune), les objectifs, un par ligne, et le type de client
+ * (`null` : non précisé).
+ */
+export interface ConventionCadreCorrigee {
+  description: string | null;
+  objectifs: string[];
+  type_client: TypeClient | null;
+}
+
 /** Ce que l'aperçu d'une analyse renvoie (`CorrectionAnalyseIn`) : les listes de l'éditeur, ou
- * la synthèse, que seule l'analyse corrige. */
+ * la synthèse, que seule l'analyse corrige — ou `convention_cadre` seule sur l'analyse d'une
+ * CC. */
 export interface CorrectionAnalyseEnvoyee extends CorrectionsEnvoyees {
   synthese?: SyntheseCorrigee;
+  convention_cadre?: ConventionCadreCorrigee;
 }
 
 /**

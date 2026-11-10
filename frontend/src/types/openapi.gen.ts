@@ -919,8 +919,8 @@ export interface paths {
          *     **Lecture** : `eticdocs.read` suffit, et un `read` voit donc l'état sans disposer d'aucune
          *     action (HUB-07). Route distincte de `/contexte` : l'aperçu d'une analyse prête projette le
          *     JSON d'étude complet, et le calculer à chaque ouverture de la carte ferait payer ce travail
-         *     à toutes les transactions, y compris celles qui n'ont pas de phasage. La carte ne l'appelle
-         *     qu'au premier affichage de son onglet Phasage, que `phasage_attendu` du contexte fait exister.
+         *     à toutes les transactions, y compris celles qui n'ont pas d'analyse. La carte ne l'appelle
+         *     qu'au premier affichage de son onglet Analyse.
          *
          *     Rien n'est lu de HubSpot ici : l'état et le complément sont en base (NFR-10).
          */
@@ -1014,10 +1014,12 @@ export interface paths {
         put?: never;
         /**
          * Corrige les phases et les livrables d'une analyse prête, avant confirmation (PHA-06)
-         * @description Corrige le résultat de l'analyse prête ; l'aperçu servi en retour est recalculé.
+         * @description Corrige le résultat de l'analyse prête ; l'aperçu servi en retour est recalculé. Sur une
+         *     convention cadre : sa synthèse et son type de client (`convention_cadre`).
          *
-         *     Mêmes refus que l'admin : `409 analyse_non_prete`, `422` sur `phases`, `409
-         *     correction_incoherente` (PHA-04, rien d'enregistré), et ceux de MET-10.
+         *     Mêmes refus que l'admin : `409 analyse_non_prete`, `422` sur `phases` ou
+         *     `convention_cadre`, `409 correction_incoherente` (PHA-04, rien d'enregistré), `409
+         *     analyse_sans_phases`, et ceux de MET-10.
          */
         post: operations["phasage_corriger_api_v1_carte_phasage_corriger_post"];
         delete?: never;
@@ -2537,7 +2539,8 @@ export interface paths {
          *     Les phases se corrigent à leur place, avec la répartition de leurs JEH quand la transaction
          *     a plusieurs intervenants ; les livrables et les éléments à fournir par le client sont
          *     remplacés dans leur nouvel ordre, ces derniers avec leurs phases ; la synthèse est remplacée
-         *     en entier (PHA-10). Rien n'est écrit au JSON d'étude : la confirmation reste celle de PHA-06.
+         *     en entier (PHA-10). Une analyse de convention cadre ne prend que `convention_cadre` (§5.6).
+         *     Rien n'est écrit au JSON d'étude : la confirmation reste celle de PHA-06.
          *
          *     Refus, sans rien enregistrer : `409 analyse_non_prete` ; `422` sur `phases` (nombre changé,
          *     phase qui ne tombe pas juste) ; `409 correction_incoherente` si la transaction contredit la
@@ -3048,7 +3051,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "phasage" | "PC" | "CE" | "BC";
+            source: "phasage" | "PC" | "CE" | "CC" | "BC";
             /** Source Libelle */
             source_libelle: string;
             /**
@@ -3121,7 +3124,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "phasage" | "PC" | "CE" | "BC";
+            source: "phasage" | "PC" | "CE" | "CC" | "BC";
             /** Source Libelle */
             source_libelle: string;
             /**
@@ -3149,6 +3152,8 @@ export interface components {
             phases: components["schemas"]["PhaseCarteOut"][];
             synthese: components["schemas"]["SyntheseCarteOut"];
             totaux: components["schemas"]["TotauxCarteOut"];
+            /** Type Client */
+            type_client?: ("particulier" | "entreprise") | null;
         };
         /**
          * ApercuGenerationCarteIn
@@ -3441,7 +3446,7 @@ export interface components {
              * @description Nature du document déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, `CE` (étude CE seulement) ou `BC` (étude BC seulement).
              * @enum {string}
              */
-            nature: "phasage" | "PC" | "CE" | "BC";
+            nature: "phasage" | "PC" | "CE" | "CC" | "BC";
             /**
              * Reprise
              * @description Remplace l'analyse ouverte par une nouvelle (PHA-05, §15.40).
@@ -3471,7 +3476,7 @@ export interface components {
              * @description Nature du document déposé (PHA-08), choisie sans valeur présélectionnée : `phasage`, `PC`, `CE` (étude CE seulement) ou `BC` (étude BC seulement).
              * @enum {string}
              */
-            nature: "phasage" | "PC" | "CE" | "BC";
+            nature: "phasage" | "PC" | "CE" | "CC" | "BC";
         };
         /** Body_importer_document_api_v1_documents_post */
         Body_importer_document_api_v1_documents_post: {
@@ -3636,9 +3641,9 @@ export interface components {
         /**
          * ChangementsOut
          * @description Ce que l'application d'une analyse prête changera (PHA-09) : les six blocs, dans l'ordre
-         *     de l'écran ; les propriétés HubSpot mises à jour, montants puis dates ; l'avertissement,
-         *     non bloquant, d'un montant total imprimé par le document qui n'est pas celui que
-         *     l'application écrira — `null` sinon.
+         *     de l'écran ; les propriétés HubSpot mises à jour, montants puis dates et garantie ;
+         *     l'avertissement, non bloquant, d'un montant total imprimé par le document qui n'est pas
+         *     celui que l'application écrira — `null` sinon.
          *
          *     Se lit sur les changements calculés par le service (`analyse_phasage.changements`) :
          *     `model_validate(..., from_attributes=True)`.
@@ -3766,7 +3771,7 @@ export interface components {
             /** Contexte */
             contexte: string | null;
             /** Natures */
-            natures: ("phasage" | "PC" | "CE" | "BC")[];
+            natures: ("phasage" | "PC" | "CE" | "CC" | "BC")[];
         };
         /**
          * ContexteIn
@@ -3781,12 +3786,31 @@ export interface components {
             contexte: string;
         };
         /**
+         * ConventionCadreCorrigeeIn
+         * @description L'aperçu d'une analyse de convention cadre corrigé (§5.6) — envoyé entier : la
+         *     description, vide ou absente si la CC n'en donne pas ; les objectifs, un par entrée et par
+         *     ligne, quinze au plus, aucun compris ; le type de client, `null` s'il n'est pas dit. Ce qui
+         *     est laissé vide garde, à l'application, la valeur de l'étude ; une description ou des
+         *     objectifs que l'étude n'a pas non plus se saisiront à la génération (GEN-20).
+         */
+        ConventionCadreCorrigeeIn: {
+            /** Description */
+            description?: string | null;
+            /** Objectifs */
+            objectifs?: string[];
+            /** Type Client */
+            type_client?: ("particulier" | "entreprise") | null;
+        };
+        /**
          * CorrectionAnalyseIn
          * @description Ce que l'éditeur de l'aperçu d'une analyse renvoie : les listes de la fenêtre de
          *     génération, et la synthèse, que seule l'analyse corrige (PHA-10) — omise, elle n'est pas
-         *     touchée.
+         *     touchée. Sur une analyse de convention cadre, qui n'a ni phase ni liste, `convention_cadre`
+         *     seule, qui porte sa synthèse (§5.6). L'une sur l'analyse de l'autre est refusée
+         *     (`analyse_phasage.corriger`).
          */
         CorrectionAnalyseIn: {
+            convention_cadre?: components["schemas"]["ConventionCadreCorrigeeIn"] | null;
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
             /** Livrables */
@@ -3965,9 +3989,11 @@ export interface components {
         /**
          * CorrectionPhasageCarteIn
          * @description Corps de « corriger » l'aperçu d'une analyse depuis la carte (PHA-06, PHA-10) : la
-         *     transaction, et les listes ou la synthèse corrigées — la forme de l'admin.
+         *     transaction, et les listes ou la synthèse corrigées — ou la synthèse et le type de client
+         *     d'une convention cadre —, la forme de l'admin.
          */
         CorrectionPhasageCarteIn: {
+            convention_cadre?: components["schemas"]["ConventionCadreCorrigeeIn"] | null;
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
             /** Hubspot Deal Id */
@@ -4228,8 +4254,8 @@ export interface components {
         /**
          * DocumentAnalysableOut
          * @description Un document de l'étude qui peut être la source d'une analyse (PHA-08) : une PC, une CE
-         *     ou un BC admis sous le type de contrat de l'étude, généré (Google Docs ou Slides) ou
-         *     importé en PDF. `id` est le `document_id` à envoyer pour lancer l'analyse.
+         *     ou un BC admis sous le type de contrat de l'étude, ou la CC d'une étude CC, généré (Google
+         *     Docs ou Slides) ou importé en PDF. `id` est le `document_id` à envoyer pour lancer l'analyse.
          */
         DocumentAnalysableOut: {
             /**
@@ -4245,7 +4271,7 @@ export interface components {
              * Nature
              * @enum {string}
              */
-            nature: "PC" | "CE" | "BC";
+            nature: "PC" | "CE" | "CC" | "BC";
             /** Nature Libelle */
             nature_libelle: string;
             /** Nom Fichier */
@@ -4932,6 +4958,8 @@ export interface components {
             depot_possible: boolean;
             /** Documents Analysables */
             documents_analysables: components["schemas"]["DocumentAnalysableOut"][];
+            /** Natures */
+            natures: ("phasage" | "PC" | "CE" | "CC" | "BC")[];
             /**
              * Phasage Attendu
              * @default true
@@ -6287,7 +6315,7 @@ export interface components {
             /** Fichier */
             fichier?: string | null;
             /** Source */
-            source?: ("phasage" | "PC" | "CE" | "BC") | null;
+            source?: ("phasage" | "PC" | "CE" | "CC" | "BC") | null;
         };
         /**
          * Phase
@@ -7199,6 +7227,8 @@ export interface components {
          *     une convention cadre n'a pas de montant (§5.1.1).
          */
         Transaction: {
+            /** Garantie Mois */
+            garantie_mois?: number | null;
             /** Montant */
             montant?: number | null;
             /** Montant Eco Participation */

@@ -176,7 +176,7 @@ async def _porter_dans_hubspot(
         db,
         hubspot,
         etude_id=etude_id,
-        modele=correction.modele,
+        cible=await run_in_threadpool(montants_hubspot.cible_etude, db, correction.modele),
         action=audit.ACTION_CORRECTION_HUBSPOT,
         details={},
         principal=principal,

@@ -39,6 +39,7 @@ from typing import Protocol, runtime_checkable
 
 from app.core.constants import SOURCE_ANALYSE_PHASAGE, SOURCES_ANALYSE
 from app.integrations.base import IntegrationError
+from app.schemas.extraction_convention_cadre import FicheConventionCadre
 from app.schemas.extraction_phasage import FicheEtude, Manque, ResultatExtraction
 
 #: Longueur maximale du contexte complémentaire de l'étude (PHA-01, PHA-05) : quelques
@@ -130,10 +131,11 @@ class DemandeAnalyse[ResultatT: ResultatExtraction]:
     que le fournisseur modifie selon le contexte, et dont il garde ce que le contexte ne touche
     pas. Absent au premier appel d'une analyse, qui part du document.
 
-    `nature` est la source analysée (PHA-08) : `phasage`, `PC`, `CE` ou `BC` — elle choisit la
-    consigne qui accompagne le document (`prompt.consigne_analyse`). `fiche_etude` est ce que
-    l'étude sait déjà (PHA-09) : les blocs du JSON que l'analyse écrit, sans intervenant ni
-    identifiant HubSpot (`FicheEtude`, `extra="forbid"`), que le document met à jour. Une
+    `nature` est la source analysée (PHA-08) : `phasage`, `PC`, `CE`, `CC` ou `BC` — elle
+    choisit la consigne qui accompagne le document (`prompt.consigne_analyse`) et
+    l'introduction de la fiche. `fiche_etude` est ce que l'étude sait déjà (PHA-09) : les blocs
+    du JSON que l'analyse écrit, sans intervenant ni identifiant HubSpot (`FicheEtude`, ou
+    `FicheConventionCadre` pour une CC, `extra="forbid"`), que le document met à jour. Une
     nouvelle analyse la porte ; « compléter » non, sa fiche de base la reprenant déjà
     (§15.47) — les deux ensemble sont refusés.
     """
@@ -145,7 +147,7 @@ class DemandeAnalyse[ResultatT: ResultatExtraction]:
     #: Textes donnés au modèle, en vigueur pour cette analyse (`services/prompts_ia.py`).
     consignes: Consignes = field(kw_only=True)
     nature: str = field(default=SOURCE_ANALYSE_PHASAGE, kw_only=True)
-    fiche_etude: FicheEtude | None = field(default=None, kw_only=True)
+    fiche_etude: FicheEtude | FicheConventionCadre | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.nature not in SOURCES_ANALYSE:

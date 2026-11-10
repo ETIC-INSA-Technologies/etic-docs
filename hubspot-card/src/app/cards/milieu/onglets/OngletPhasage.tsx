@@ -7,7 +7,12 @@
  *
  * Les actions suivent `phasageOuvert` : un phasage incohérent seul les laisse ouvertes, c'est en
  * le reprenant qu'on le corrige (MET-10). Sans droit d'écriture, l'état et l'aperçu restent
- * lisibles, sans bouton. L'onglet n'existe pas pour une convention cadre, qui n'a pas de phases.
+ * lisibles, sans bouton.
+ *
+ * Une convention cadre, qui n'a pas de phases, suit un parcours réduit (§5.6) : sa CC seule se
+ * dépose ou s'analyse, l'aperçu n'en montre que la synthèse et le type de client, et sa
+ * correction a son propre éditeur (`CorrectionConventionCadre`). Rien n'y bloque : ni écart, ni
+ * manque bloquant.
  */
 
 import {
@@ -40,6 +45,7 @@ import {
 import { BoutonReprise } from '../../components/phasage/BoutonReprise.tsx';
 import { ContexteAnalyse } from '../../components/phasage/ContexteAnalyse.tsx';
 import { CorrectionApercu } from '../../components/phasage/CorrectionApercu.tsx';
+import { CorrectionConventionCadre } from '../../components/phasage/CorrectionConventionCadre.tsx';
 import { EcartsPhasage } from '../../components/phasage/EcartsPhasage.tsx';
 import { FichierPhasage } from '../../components/phasage/FichierPhasage.tsx';
 import { IssuesAttente } from '../../components/phasage/IssuesAttente.tsx';
@@ -58,7 +64,7 @@ import {
   SaisiesContext,
   useSaisies,
 } from '../../hooks/useSaisies.ts';
-import { varianteEtatAnalyse } from '../../phasage.ts';
+import { type ParcoursAnalyse, varianteEtatAnalyse } from '../../phasage.ts';
 import { EtatVide } from '../../components/EtatVide.tsx';
 import { ESPACE_ENTRE_SECTIONS, Section } from '../../components/Section.tsx';
 
@@ -84,9 +90,11 @@ function etapePhasage(analyse: AnalysePhasage | null): number {
 function DetailAnalyse({
   analyse,
   phasage,
+  parcours,
 }: {
   analyse: AnalysePhasage;
   phasage: EtatPhasageCarte;
+  parcours: ParcoursAnalyse;
 }) {
   const { phasageOuvert, portalId, nomsIntervenants } = useEtude();
   // Une correction de l'aperçu ouverte retient « Appliquer le phasage ».
@@ -103,6 +111,7 @@ function DetailAnalyse({
     analyse.etat === ETAT_ANALYSE_EN_ATTENTE;
   const prete = analyse.etat === ETAT_ANALYSE_PRETE;
   const bloquants = analyse.manques.filter((manque) => manque.bloquant).length;
+  const { conventionCadre } = parcours;
 
   return (
     <SaisiesContext.Provider value={saisies.signaler}>
@@ -131,7 +140,7 @@ function DetailAnalyse({
         {analyse.etat === ETAT_ANALYSE_EN_COURS ? (
           <Flex direction="column" gap="extra-small">
             <LoadingSpinner
-              label="Analyse du document en cours…"
+              label={parcours.enCours}
               size="extra-small"
               showLabel
             />
@@ -153,6 +162,7 @@ function DetailAnalyse({
             ecriture={phasageOuvert}
             actionEnCours={phasage.actionEnCours}
             onCorriger={phasage.corriger}
+            conventionCadre={conventionCadre}
           />
         ) : null}
 
@@ -182,6 +192,7 @@ function DetailAnalyse({
               prixJehDefaut={analyse.prix_jeh_defaut}
               portalId={portalId}
               nomsIntervenants={nomsIntervenants}
+              conventionCadre={conventionCadre}
             />
           ) : (
             <Text>Le résultat de l’analyse n’a pas pu être préparé.</Text>
@@ -216,16 +227,25 @@ function DetailAnalyse({
                 {analyse.apercu ? (
                   <Section
                     titre="Corriger le résultat"
-                    description="Modifiez vous-même les phases, les livrables et les éléments client avant d’appliquer."
+                    description={parcours.corriger}
                   >
-                    <CorrectionApercu
-                      key={`correction-${versionAnalyse}`}
-                      analyse={analyse}
-                      apercu={analyse.apercu}
-                      nomsIntervenants={nomsIntervenants}
-                      actionEnCours={phasage.actionEnCours}
-                      onCorriger={phasage.corriger}
-                    />
+                    {conventionCadre ? (
+                      <CorrectionConventionCadre
+                        key={`correction-${versionAnalyse}`}
+                        apercu={analyse.apercu}
+                        actionEnCours={phasage.actionEnCours}
+                        onCorriger={phasage.corriger}
+                      />
+                    ) : (
+                      <CorrectionApercu
+                        key={`correction-${versionAnalyse}`}
+                        analyse={analyse}
+                        apercu={analyse.apercu}
+                        nomsIntervenants={nomsIntervenants}
+                        actionEnCours={phasage.actionEnCours}
+                        onCorriger={phasage.corriger}
+                      />
+                    )}
                   </Section>
                 ) : null}
                 {/* PHA-05 sur une analyse prête : dire à Claude ce qui est à changer, plutôt que
@@ -240,16 +260,13 @@ function DetailAnalyse({
                     actionEnCours={phasage.actionEnCours}
                     principale={false}
                     retenu={saisies.cles.has('correction')}
-                    placeholder="Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
+                    placeholder={parcours.exemplePrecision}
                     onCompleter={phasage.completer}
                   />
                 </Section>
               </>
             ) : null}
-            <Section
-              titre="Appliquer"
-              description="Remplace la synthèse, les phases, les livrables et les éléments client de l’étude."
-            >
+            <Section titre="Appliquer" description={parcours.appliquer}>
               {/* Ce que l'application change dans HubSpot (§15.39), rédigé par le serveur. */}
               {analyse.apercu?.montants_hubspot?.message ? (
                 <Text testId="montants-application">
@@ -302,7 +319,14 @@ function DetailAnalyse({
   );
 }
 
-export function OngletPhasage({ phasage }: { phasage: EtatPhasageCarte }) {
+export function OngletPhasage({
+  phasage,
+  parcours,
+}: {
+  phasage: EtatPhasageCarte;
+  /** Étude CC : sa CC seule se dépose et s'analyse (§5.6). */
+  parcours: ParcoursAnalyse;
+}) {
   const { phasageOuvert } = useEtude();
   const { analyse } = phasage;
   // Un suivi arrêté, ou un aperçu qui manque : relire l'état.
@@ -351,7 +375,7 @@ export function OngletPhasage({ phasage }: { phasage: EtatPhasageCarte }) {
               disabled={phasage.actionEnCours !== null}
               onClick={phasage.ouvrirDepot}
             >
-              {analyse ? 'Déposer un nouveau document' : 'Déposer un document'}
+              {analyse ? parcours.deposerNouveau : parcours.deposer}
             </LoadingButton>
           ) : null}
         </Flex>
@@ -364,18 +388,20 @@ export function OngletPhasage({ phasage }: { phasage: EtatPhasageCarte }) {
       ) : null}
 
       {phasage.chargement ? (
-        <LoadingSpinner
-          label="Lecture de l’analyse…"
-          size="extra-small"
-          showLabel
-        />
+        <LoadingSpinner label={parcours.lecture} size="extra-small" showLabel />
       ) : null}
 
       {analyse === null && !phasage.chargement && !phasage.erreur ? (
         <EtatVide image="task" message="Aucune analyse pour cette étude." />
       ) : null}
 
-      {analyse ? <DetailAnalyse analyse={analyse} phasage={phasage} /> : null}
+      {analyse ? (
+        <DetailAnalyse
+          analyse={analyse}
+          phasage={phasage}
+          parcours={parcours}
+        />
+      ) : null}
 
       {phasageOuvert ? (
         <DocumentsAnalysables

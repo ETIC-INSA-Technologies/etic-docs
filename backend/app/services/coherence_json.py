@@ -89,6 +89,12 @@ FRAIS: Final[dict[str, str]] = {
 #: (`PROPRIETE_NB_JEH`) : un nombre, lu à côté des montants.
 CHAMP_NB_JEH: Final[str] = "nombre_de_jeh"
 
+#: Durée de la garantie, en mois : propriété HubSpot de la transaction (« Durée de la garantie
+#: (en mois) »), et champ du bloc `transaction` qui la reflète — un nombre, qu'une analyse écrit
+#: dans HubSpot quand son document la donne (PHA-09).
+PROPRIETE_GARANTIE: Final[str] = "garantie"
+CHAMP_GARANTIE: Final[str] = "garantie_mois"
+
 #: Champ du bloc `transaction` du montant total sans frais (`PROPRIETE_PRIX_TOTAL`).
 CHAMP_SANS_FRAIS: Final[str] = "montant_total_sans_frais"
 
@@ -261,11 +267,13 @@ def transaction_hubspot(proprietes: Mapping[str, Any]) -> dict[str, float | None
     génération refuse la donnée manquante (GEN-04) en disant où la renseigner : rien n'est
     calculé ici à sa place — un défaut appliqué en silence changerait les montants d'une étude
     au gré des Paramètres. Un frais à `"0"` est un montant négocié à zéro, pas une absence.
-    S'y ajoute le nombre de JEH (`nombre_de_jeh`), un nombre et non un montant.
+    S'y ajoutent le nombre de JEH (`nombre_de_jeh`) et la durée de la garantie en mois
+    (`garantie`), des nombres et non des montants.
     """
     return {
         **_bloc(proprietes, montant_hubspot, PROPRIETES_MONTANTS),
         CHAMP_NB_JEH: _nombre_hubspot(proprietes, PROPRIETE_NB_JEH),
+        CHAMP_GARANTIE: _nombre_hubspot(proprietes, PROPRIETE_GARANTIE),
     }
 
 
@@ -933,6 +941,7 @@ def constats_crees(avant: Sequence[Constat], apres: Sequence[Constat]) -> list[C
 CHAMPS_COMPARES: Final[tuple[str, ...]] = (
     *(f"transaction.{champ}" for champ in PROPRIETES_MONTANTS),
     f"transaction.{CHAMP_NB_JEH}",
+    f"transaction.{CHAMP_GARANTIE}",
     *(f"dates.{champ}" for champ in PROPRIETES_DATES),
     "personnes.intervenants",
     "personnes.clients",

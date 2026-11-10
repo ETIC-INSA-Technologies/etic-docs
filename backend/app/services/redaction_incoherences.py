@@ -55,7 +55,7 @@ from app.core.constants import (
     PROPRIETE_PRIX_TOTAL,
 )
 from app.core.errors import CODE_INVALID_CONTRACT_TYPE
-from app.core.typographie import INSECABLE, enumeration, montant_francais
+from app.core.typographie import INSECABLE, duree_en_mois, enumeration, montant_francais
 from app.schemas.etude import VerificationMontantsOut
 from app.schemas.incoherence import LigneComparaison
 from app.services import roles_hubspot
@@ -94,6 +94,14 @@ def _nombre(valeur: object) -> str | None:
     if float(valeur).is_integer():
         return f"{int(valeur):,}".replace(",", " ")
     return f"{valeur:,.2f}".replace(",", " ").replace(".", ",")
+
+
+def _mois(valeur: object) -> str | None:
+    """Une durée de garantie, écrite comme l'aperçu de l'analyse qui l'écrit dans HubSpot
+    (`core/typographie.duree_en_mois`)."""
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
+        return None
+    return duree_en_mois(valeur)
 
 
 def _montant(valeur: object) -> str | None:
@@ -233,6 +241,8 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
             docs_affiche, hubspot_affiche = _date(etic_docs), _date(hubspot)
         elif chemin == "transaction.nombre_de_jeh":
             docs_affiche, hubspot_affiche = _nombre(etic_docs), _nombre(hubspot)
+        elif chemin == "transaction.garantie_mois":
+            docs_affiche, hubspot_affiche = _mois(etic_docs), _mois(hubspot)
         else:
             docs_affiche, hubspot_affiche = _montant(etic_docs), _montant(hubspot)
         comparaison.append(_ligne(libelle, docs_affiche, hubspot_affiche))

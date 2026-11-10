@@ -1,4 +1,6 @@
 import {
+  DetailItem,
+  DetailList,
   SectionCard,
   StatGrid,
   StatTile,
@@ -6,6 +8,8 @@ import {
   formaterNombre,
 } from "@etic-insa/ui";
 import { useNomContact } from "../hooks/useEtudes";
+import { objectifsDuJson, TYPES_CLIENT } from "../lib/conventionCadre";
+import type { ParcoursAnalyse } from "../lib/phasage";
 import type { ApercuPhasage as Apercu, EtudeJsonPayload, ResultatAnalyse } from "../types/api";
 import { CarteElements, CarteSynthese, TableauPhases } from "./ContenuEtude";
 
@@ -17,9 +21,45 @@ import { CarteElements, CarteSynthese, TableauPhases } from "./ContenuEtude";
  * phases avec leurs semaines, leurs intervenants et leurs JEH, livrables, éléments à fournir
  * par le client, totaux — avec les mêmes blocs que l'aperçu de l'étude, qu'il remplacera. Les
  * intervenants y sont nommés depuis HubSpot, comme partout ailleurs (MET-18).
+ *
+ * L'analyse d'une CC n'écrit que la synthèse et le type de client (§5.6) — ni phase, ni
+ * livrable, ni montant : son parcours a son aperçu.
  */
-export function ApercuPhasage({ apercu }: { apercu: Apercu }) {
-  const payload = apercu.json_etude;
+export function ApercuPhasage({ apercu, parcours }: { apercu: Apercu; parcours: ParcoursAnalyse }) {
+  if (parcours.conventionCadre) return <ApercuConventionCadre payload={apercu.json_etude} />;
+  return <ApercuEtude payload={apercu.json_etude} />;
+}
+
+/** L'aperçu d'une convention cadre : sa description, ses objectifs — un par ligne du JSON,
+ *  chacun une puce du document — et son type de client. */
+function ApercuConventionCadre({ payload }: { payload: EtudeJsonPayload }) {
+  const objectifs = objectifsDuJson(payload.synthese?.objectifs);
+  const typeClient = TYPES_CLIENT.find((type) => type.valeur === payload.type_client);
+
+  return (
+    <SectionCard titre="Synthèse">
+      <DetailList disposition="pile" className="max-w-prose text-pretty">
+        <DetailItem libelle="Description">
+          {payload.synthese?.description && (
+            <span className="whitespace-pre-line">{payload.synthese.description}</span>
+          )}
+        </DetailItem>
+        <DetailItem libelle="Objectifs">
+          {objectifs.length > 0 && (
+            <ul className="list-disc space-y-1 pl-5">
+              {objectifs.map((objectif, rang) => (
+                <li key={rang}>{objectif}</li>
+              ))}
+            </ul>
+          )}
+        </DetailItem>
+        <DetailItem libelle="Type de client">{typeClient?.libelle ?? "Non précisé"}</DetailItem>
+      </DetailList>
+    </SectionCard>
+  );
+}
+
+function ApercuEtude({ payload }: { payload: EtudeJsonPayload }) {
   const nomContact = useNomContact();
 
   return (

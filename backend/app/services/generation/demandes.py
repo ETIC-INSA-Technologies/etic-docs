@@ -46,7 +46,7 @@ from app.core.constants import TYPES_AVEC_PHASAGE
 from app.models import Balise, TypeDocument
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.etude_json.v7 import ElementClient, Livrable, Phase
-from app.services import acompte, type_client
+from app.services import acompte, etudes_json, type_client
 from app.services.acompte import MontantsAcompte
 from app.services.rendus.marqueurs import AnalyseDocs, AnalysePresentation
 from app.services.resolution_balises import (
@@ -370,11 +370,7 @@ def demande_synthese_cc(
     if not synthese_cc_demandee(type_contrat, cles_template, balises):
         return ()
     synthese = modele.synthese
-    # Le séparateur de l'écriture (`etudes_json.appliquer_synthese_cc`), et lui seul : un
-    # objectif accepté ne revient jamais coupé en deux.
-    objectifs = tuple(
-        ligne.strip() for ligne in (synthese.objectifs or "").split("\n") if ligne.strip()
-    )
+    objectifs = tuple(etudes_json.objectifs_en_lignes(synthese.objectifs))
     description = (synthese.description or "").strip() or None
     return (
         DemandeSyntheseCc(

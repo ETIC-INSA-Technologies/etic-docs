@@ -28,6 +28,7 @@ import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
 import { phasesDuResultat } from '../../phasage.ts';
 import { EditeurCorrections } from '../corrections/EditeurCorrections.tsx';
 import { Section } from '../Section.tsx';
+import { EditeurConventionCadre } from './CorrectionConventionCadre.tsx';
 import { CorrectionSynthese } from './CorrectionSynthese.tsx';
 
 /** « 3 facultatifs » : le libellé du repli, repris dans le compte. */
@@ -119,6 +120,8 @@ interface ProprietesACompleter {
   ecriture: boolean;
   actionEnCours: ActionPhasage | null;
   onCorriger: (corrections: CorrectionAnalyseEnvoyee) => void;
+  /** L'analyse d'une CC : sa synthèse se corrige avec son type de client (§5.6). */
+  conventionCadre: boolean;
 }
 
 export function ACompleter({
@@ -127,6 +130,7 @@ export function ACompleter({
   ecriture,
   actionEnCours,
   onCorriger,
+  conventionCadre,
 }: ProprietesACompleter) {
   const [choisi, setChoisi] = useState<ManquePhasage | null>(null);
   // Ouvert, l'éditeur retient « Appliquer » : la saisie serait perdue sans un mot.
@@ -176,7 +180,17 @@ export function ACompleter({
           <Text format={{ fontWeight: 'demibold' }}>
             {choisi.element_libelle}
           </Text>
-          {cible.type === 'synthese' ? (
+          {cible.type === 'synthese' && conventionCadre && analyse.apercu ? (
+            // Une CC corrige sa synthèse avec ses objectifs et son type de client (§5.6).
+            <EditeurConventionCadre
+              apercu={analyse.apercu}
+              actionEnCours={actionEnCours}
+              onCorriger={onCorriger}
+              onAnnuler={() => {
+                setChoisi(null);
+              }}
+            />
+          ) : cible.type === 'synthese' ? (
             <CorrectionSynthese
               synthese={elements.synthese}
               enregistrement={actionEnCours === 'correction'}

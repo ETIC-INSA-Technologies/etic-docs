@@ -143,9 +143,7 @@ async def fixer(
         db,
         client,
         etude_id=etude_id,
-        modele=modele,
-        regles=regles,
-        fixes=fixes,
+        cible=montants_hubspot.cible(modele, regles, fixes=fixes),
         action=audit.ACTION_FRAIS_FIXATION,
         # « 15 % » et « 182,93 € » ne disent pas la même intention : la saisie est gardée.
         details={"saisies": {nom: saisie.model_dump() for nom, saisie in saisies.items()}},

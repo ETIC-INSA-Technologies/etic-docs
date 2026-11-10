@@ -1217,6 +1217,40 @@ def projeter_phasage(
     return ProjectionPhasage(etude, ligne, _preparer(db, etude=etude, ligne=ligne, payload=charge))
 
 
+def projeter_convention_cadre(
+    db: Session,
+    *,
+    etude_id: int,
+    description: str | None,
+    objectifs: Sequence[str],
+    type_client: str | None,
+    phasage: Mapping[str, Any],
+) -> ProjectionPhasage:
+    """L'aperçu de l'application d'une analyse de convention cadre (§5.6), sans rien écrire —
+    `appliquer_phasage` pose ensuite la même projection.
+
+    Écriture chirurgicale, comme la fenêtre de GEN-20 (`appliquer_synthese_cc`) : la description
+    et les objectifs du bloc `synthese` sont remplacés — un objectif par ligne, `limites`
+    conservé —, le type de client aussi, et le bloc `phasage` dit l'analyse. Ce que le document
+    ne dit pas — description `None`, aucun objectif, type de client `None` — garde la valeur du
+    JSON (PHA-09). Ni phase, ni livrable, ni élément client, ni montant : une CC n'en a pas."""
+    etude = etudes.obtenir(db, etude_id)
+    ligne = chercher(db, etude_id)
+    remplacements: dict[str, str | None] = {}
+    if description is not None:
+        remplacements["description"] = description
+    if objectifs:
+        remplacements["objectifs"] = objectifs_en_texte(objectifs)
+    charge = _synthese_cc(ligne, remplacements)
+    if type_client is not None:
+        charge["type_client"] = type_client
+    charge["phasage"] = dict(phasage)
+    # Une CC n'a pas de livrable : rien à confronter aux PVFR de l'étude.
+    return ProjectionPhasage(
+        etude, ligne, _preparer(db, etude=etude, ligne=ligne, payload=charge, documents_livrable=())
+    )
+
+
 def appliquer_phasage(
     db: Session,
     *,
@@ -1734,6 +1768,30 @@ def appliquer_type_client(
 # --- Synthèse d'une convention cadre, saisie à la génération (GEN-20) ------------------------
 
 
+def objectifs_en_lignes(objectifs: str | None) -> list[str]:
+    """Les objectifs du bloc `synthese` d'une CC, un par ligne, sans les lignes vides — la
+    lecture de `objectifs_en_texte`, et elle seule : un objectif écrit ne revient jamais coupé
+    en deux."""
+    return [ligne.strip() for ligne in (objectifs or "").split("\n") if ligne.strip()]
+
+
+def objectifs_en_texte(objectifs: Sequence[str]) -> str | None:
+    """Les objectifs d'une CC tels que le bloc `synthese` les porte : un par ligne — la zone du
+    template, à puces, en fait une puce chacun ; `None` s'il n'y en a aucun."""
+    return "\n".join(objectifs) or None
+
+
+def _synthese_cc(
+    ligne: EtudeJson | None, remplacements: Mapping[str, str | None]
+) -> dict[str, Any]:
+    """Le payload de l'étude, sa synthèse réécrite par une CC : les champs de `remplacements`
+    (description, objectifs un par ligne) remplacés, les autres — `limites` toujours —
+    conservés. L'écriture de GEN-20 comme l'application d'une analyse."""
+    charge = dict(ligne.payload) if ligne is not None else {}
+    charge["synthese"] = {**charge.get("synthese", {}), **remplacements}
+    return charge
+
+
 def appliquer_synthese_cc(
     db: Session,
     *,
@@ -1755,12 +1813,9 @@ def appliquer_synthese_cc(
     """
     etude = etudes.obtenir(db, etude_id)
     ligne = chercher(db, etude_id)
-    charge = dict(ligne.payload) if ligne is not None else {}
-    charge["synthese"] = {
-        **charge.get("synthese", {}),
-        "description": description,
-        "objectifs": "\n".join(objectifs),
-    }
+    charge = _synthese_cc(
+        ligne, {"description": description, "objectifs": objectifs_en_texte(objectifs)}
+    )
     ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
 

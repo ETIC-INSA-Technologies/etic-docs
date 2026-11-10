@@ -13,9 +13,9 @@ Les valeurs sont **rédigées** ici, prêtes à afficher, comme partout où un c
 vers un écran (`schemas/phasage.py`).
 
 **Propriétés HubSpot** (`proprietes_hubspot`) : celles que l'application mettra à jour — les
-montants, par le calcul unique de `montants_hubspot`, et les dates de signature et de fin
-d'étude que le document écrit —, chacune avec sa valeur actuelle et la nouvelle. C'est ce que
-l'aperçu marque d'un « ! » jaune avant la confirmation (§15.46).
+montants, par le calcul unique de `montants_hubspot`, puis les dates de signature et de fin
+d'étude et la durée de la garantie que le document écrit —, chacune avec sa valeur actuelle et
+la nouvelle. C'est ce que l'aperçu marque d'un « ! » jaune avant la confirmation (§15.46).
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from app.schemas.extraction_phasage import (
     AcompteExtrait,
     DatesExtraites,
     ElementClientExtrait,
+    ExtractionPhasage,
     LivrableExtrait,
     PhaseExtraite,
     SyntheseExtraite,
@@ -225,18 +226,35 @@ def _nom_phase(phase: Any) -> str:
     return f"Phase {phase.numero} — {phase.titre}"
 
 
+def _bloc_synthese(
+    actuel: EtudeJsonV7 | None, projete: EtudeJsonV7, champs: Sequence[str]
+) -> DifferencesBloc:
+    """La synthèse, comparée sur les `champs` que le document décide — une synthèse actuelle
+    toute vide compte comme absente."""
+    synthese = None if actuel is None else actuel.synthese.model_dump(include=set(champs))
+    if synthese is not None and not any(synthese.values()):
+        synthese = None
+    return _unique("synthese", synthese, projete.synthese.model_dump(include=set(champs)), champs)
+
+
+def _bloc_type_client(actuel: EtudeJsonV7 | None, projete: EtudeJsonV7) -> DifferencesBloc:
+    client = None if actuel is None else actuel.type_client
+    return _unique(
+        "type_client",
+        None if client is None else {"type_client": client},
+        None if projete.type_client is None else {"type_client": projete.type_client},
+        ("type_client",),
+    )
+
+
 def differences(actuel: EtudeJsonV7 | None, projete: EtudeJsonV7) -> tuple[DifferencesBloc, ...]:
     """Ce que l'application changerait au JSON, bloc par bloc (PHA-09), dans l'ordre de l'écran.
 
     `actuel` : le JSON en vigueur, `None` pour une étude qui n'en a pas encore — tout est alors
     ajouté."""
-    synthese = None if actuel is None else actuel.synthese.model_dump()
-    if synthese is not None and not any(synthese.values()):
-        synthese = None
     acompte = None if actuel is None or actuel.acompte is None else actuel.acompte.model_dump()
-    client = None if actuel is None or actuel.type_client is None else actuel.type_client
     return (
-        _unique("synthese", synthese, projete.synthese.model_dump(), _CHAMPS_SYNTHESE),
+        _bloc_synthese(actuel, projete, _CHAMPS_SYNTHESE),
         _liste(
             "phases",
             [] if actuel is None else actuel.phases,
@@ -270,22 +288,30 @@ def differences(actuel: EtudeJsonV7 | None, projete: EtudeJsonV7) -> tuple[Diffe
             None if projete.acompte is None else projete.acompte.model_dump(),
             _CHAMPS_ACOMPTE,
         ),
-        _unique(
-            "type_client",
-            None if client is None else {"type_client": client},
-            None if projete.type_client is None else {"type_client": projete.type_client},
-            ("type_client",),
-        ),
+        _bloc_type_client(actuel, projete),
+    )
+
+
+#: Champs de la synthèse qu'une convention cadre décide : ses limites ne se lisent pas (§5.6).
+_CHAMPS_SYNTHESE_CC: Final[tuple[str, ...]] = ("description", "objectifs")
+
+
+def differences_convention_cadre(
+    actuel: EtudeJsonV7 | None, projete: EtudeJsonV7
+) -> tuple[DifferencesBloc, ...]:
+    """Ce que l'application d'une analyse de convention cadre changerait au JSON (§5.6) : sa
+    synthèse — description et objectifs — et son type de client, les deux seuls blocs qu'elle
+    écrit."""
+    return (
+        _bloc_synthese(actuel, projete, _CHAMPS_SYNTHESE_CC),
+        _bloc_type_client(actuel, projete),
     )
 
 
 # --- HubSpot ---------------------------------------------------------------------------------
 
 
-def dates_a_ecrire(dates: DatesExtraites | None) -> dict[str, str]:
-    """Les dates de la transaction que le document écrit (PHA-09), par propriété HubSpot
-    logique (`coherence_json.PROPRIETES_DATES` : `date_signature`, `date_de_fin`), au format
-    `AAAA-MM-JJ` d'une propriété date — celles qu'il ne donne pas laissent HubSpot."""
+def _dates_a_ecrire(dates: DatesExtraites | None) -> dict[str, str]:
     if dates is None:
         return {}
     valeurs = {"signature": dates.signature, "fin_etude": dates.fin_etude}
@@ -296,11 +322,23 @@ def dates_a_ecrire(dates: DatesExtraites | None) -> dict[str, str]:
     }
 
 
+def proprietes_du_document(extraction: ExtractionPhasage) -> dict[str, str | int]:
+    """Les propriétés de la transaction que le document écrit (PHA-09), par nom HubSpot
+    logique : les dates (`coherence_json.PROPRIETES_DATES` : `date_signature`, `date_de_fin`),
+    au format `AAAA-MM-JJ` d'une propriété date, et la durée de la garantie en mois
+    (`garantie`) — celles qu'il ne donne pas laissent HubSpot. L'application les écrit avec les
+    montants (`montants_hubspot.ecrire`)."""
+    proprietes: dict[str, str | int] = {**_dates_a_ecrire(extraction.dates)}
+    if extraction.garantie_mois is not None:
+        proprietes[coherence_json.PROPRIETE_GARANTIE] = extraction.garantie_mois
+    return proprietes
+
+
 def proprietes_hubspot(annonce: montants_hubspot.Annonce) -> tuple[ProprieteHubSpot, ...]:
     """Les propriétés de la transaction que l'application mettra à jour (§15.46) : l'écart de
-    l'`annonce` — les montants du calcul unique, puis les dates que le document écrit —, chacune
-    avec sa valeur dans le reflet que le JSON garde de HubSpot. Ce que l'écriture n'enverra
-    pas, parce que HubSpot le porte déjà, n'est pas annoncé."""
+    l'`annonce` — les montants du calcul unique, puis les dates et la garantie que le document
+    écrit —, chacune avec sa valeur dans le reflet que le JSON garde de HubSpot. Ce que
+    l'écriture n'enverra pas, parce que HubSpot le porte déjà, n'est pas annoncé."""
     return tuple(
         ProprieteHubSpot(
             propriete=nom,

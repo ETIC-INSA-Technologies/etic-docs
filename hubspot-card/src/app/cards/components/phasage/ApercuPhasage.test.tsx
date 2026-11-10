@@ -27,6 +27,7 @@ function rendre(
     livrables,
     elements_client: [],
     totaux: { prix_total: 0, nb_jeh_total: 0, jeh_par_intervenant: [] },
+    type_client: null,
   };
   const rendu = createRenderer('crm.record.tab');
   rendu.render(

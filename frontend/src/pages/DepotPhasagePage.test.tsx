@@ -287,7 +287,6 @@ describe("page de dépôt du phasage", () => {
       ["fichier_trop_volumineux", 400, "Fichier trop volumineux"],
       ["contenu_incoherent", 400, "Fichier refusé"],
       ["analyse_deja_ouverte", 409, "Une analyse est déjà en cours"],
-      ["type_contrat_sans_phasage", 409, "Étude sans phasage"],
       ["etude_incoherente", 409, "Étude incohérente avec sa transaction"],
     ];
 
@@ -423,6 +422,22 @@ describe("nature du document déposé (PHA-08)", () => {
       "Proposition commerciale",
       "Convention d'étude",
     ]);
+  });
+
+  it("ne propose que la convention cadre sur une étude CC, et la joint au dépôt", async () => {
+    const { corps } = simulerDepot(() => reponseJson(ANALYSE), null, ["CC"]);
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await choisirFichier(pdf("cc.pdf"), null);
+    const nature = screen.getByLabelText("Nature du document");
+    expect(await optionsDe(nature)).toEqual(["Convention cadre"]);
+    // L'exemple du contexte est celui d'une CC, sans phase.
+    expect(screen.queryByPlaceholderText(/phase/)).toBeNull();
+
+    await choisir(nature, "Convention cadre");
+    deposer();
+    await screen.findByText("Document déposé, analyse lancée");
+    expect((corps[0] as FormData).get("nature")).toBe("CC");
   });
 
   it("joint la nature choisie au dépôt", async () => {

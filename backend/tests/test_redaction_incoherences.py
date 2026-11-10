@@ -9,6 +9,7 @@ import pytest
 
 from app.core.typographie import INSECABLE, montant_francais
 from app.integrations.hubspot import ContactAssocie
+from app.services import montants_hubspot
 from app.services.coherence_json import controles_phasage_en_echec
 from app.services.redaction_incoherences import (
     RedactionEcart,
@@ -166,6 +167,22 @@ def test_un_episode_sans_controles_ne_renvoie_pas_a_la_repartition() -> None:
     assert rediger("phasage_incoherent", {}).message == (
         "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
     )
+
+
+def test_la_garantie_se_compare_en_mois_comme_l_apercu_l_annonce() -> None:
+    """La durée de la garantie s'écrit comme à l'aperçu de l'analyse qui l'écrit dans HubSpot
+    (`montants_hubspot.rediger_valeur`) : « 3 mois », une décimale que seul HubSpot porte
+    gardée telle quelle."""
+    details = {
+        "champs": ["transaction.garantie_mois"],
+        "valeurs": {"transaction.garantie_mois": {"etic_docs": 3, "hubspot": 1.5}},
+    }
+
+    [(_, etic_docs, hubspot)] = _lignes("json_divergent", details, hubspot_deal_id="DEAL-1")
+
+    assert (etic_docs, hubspot) == ("3 mois", "1,5 mois")
+    assert montants_hubspot.rediger_valeur("garantie", 3) == etic_docs
+    assert montants_hubspot.rediger_valeur("garantie", 1.5) == hubspot
 
 
 def test_un_episode_consigne_sans_valeurs_ne_les_invente_pas() -> None:

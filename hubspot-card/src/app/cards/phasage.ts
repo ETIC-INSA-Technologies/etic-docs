@@ -18,6 +18,7 @@ import {
   ETAT_ANALYSE_EN_COURS,
   ETAT_ANALYSE_INCOMPLETE,
   ETAT_ANALYSE_PRETE,
+  type ContexteCarte,
   type EtatAnalyse,
   type RepartitionPhasage,
   type ResultatAnalyse,
@@ -67,4 +68,64 @@ export function phasesDuResultat(
       repartition?.phases.find((reparties) => reparties.numero === phase.numero)
         ?.intervenants ?? [],
   }));
+}
+
+/**
+ * Ce qui distingue à l'écran l'analyse d'une convention cadre (§5.6) — sa CC seule, sa synthèse
+ * et son type de client, ni phase ni montant — de celle d'un phasage ou d'un document
+ * commercial. Choisi une fois depuis le contexte (`parcoursAnalyse`), puis passé tel quel.
+ */
+export interface ParcoursAnalyse {
+  /** Le parcours réduit d'une CC : son aperçu, sa correction et son contenu ont leur forme. */
+  conventionCadre: boolean;
+  /** Titre de la fenêtre de la page de dépôt. */
+  titreDepot: string;
+  deposer: string;
+  deposerNouveau: string;
+  lecture: string;
+  enCours: string;
+  corriger: string;
+  exemplePrecision: string;
+  appliquer: string;
+}
+
+const PARCOURS_PHASAGE: ParcoursAnalyse = {
+  conventionCadre: false,
+  titreDepot: 'Déposer un document à analyser',
+  deposer: 'Déposer un document',
+  deposerNouveau: 'Déposer un nouveau document',
+  lecture: 'Lecture de l’analyse…',
+  enCours: 'Analyse du document en cours…',
+  corriger:
+    'Modifiez vous-même les phases, les livrables et les éléments client avant d’appliquer.',
+  exemplePrecision:
+    'Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11).',
+  appliquer:
+    'Remplace la synthèse, les phases, les livrables et les éléments client de l’étude.',
+};
+
+const PARCOURS_CONVENTION_CADRE: ParcoursAnalyse = {
+  conventionCadre: true,
+  titreDepot: 'Déposer la convention cadre',
+  deposer: 'Déposer la convention cadre',
+  deposerNouveau: 'Déposer une nouvelle convention cadre',
+  lecture: 'Lecture de l’analyse…',
+  enCours: 'Analyse de la convention cadre en cours…',
+  corriger:
+    'Modifiez vous-même la description, les objectifs et le type de client avant d’appliquer.',
+  exemplePrecision:
+    'Les objectifs sont ceux de l’article 2 ; le client est une entreprise.',
+  appliquer:
+    'Remplace la description, les objectifs et le type de client de l’étude.',
+};
+
+/** Le parcours d'une étude, d'après son contexte : une étude qui n'attend pas de phasage est
+ *  une convention cadre, dont l'analyse ne lit qu'elle (§5.6). Sans étude, celui du phasage —
+ *  l'onglet n'est alors pas affiché. */
+export function parcoursAnalyse(
+  contexte: Pick<ContexteCarte, 'etude' | 'phasage_attendu'> | null,
+): ParcoursAnalyse {
+  return contexte?.etude && !contexte.phasage_attendu
+    ? PARCOURS_CONVENTION_CADRE
+    : PARCOURS_PHASAGE;
 }

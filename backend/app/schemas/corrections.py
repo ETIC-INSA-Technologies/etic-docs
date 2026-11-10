@@ -30,7 +30,14 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude_json import IntervenantPhase
@@ -43,8 +50,29 @@ from app.schemas.etude_json.v7 import (
     MOTIF_ID_LIVRABLE,
     PrixJeh,
     Synthese,
+    TypeClient,
     verifier_phase,
 )
+from app.schemas.extraction_convention_cadre import LONGUEUR_MAX_OBJECTIF, NOMBRE_MAX_OBJECTIFS
+from app.schemas.extraction_phasage import vide_en_none
+
+#: Un objectif d'une convention cadre (GEN-20) : une ligne non vide, sans retour à la ligne —
+#: chaque objectif est une puce du document, et les lignes du JSON les séparent. Quinze objectifs
+#: à cette longueur tiennent dans le champ du JSON (`LONGUEUR_MAX_TEXTE`). Partagé par la fenêtre
+#: de génération et la correction de l'aperçu d'une analyse de CC.
+ObjectifCc = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=LONGUEUR_MAX_OBJECTIF,
+        pattern=r"^[^\r\n]*$",
+    ),
+]
+#: La description d'une convention cadre : un court paragraphe, non vide.
+DescriptionCc = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LONGUEUR_MAX_TEXTE)
+]
 
 # --- Ce que l'éditeur reçoit ------------------------------------------------------------
 
@@ -241,6 +269,21 @@ class ElementClientCorrigeIn(BaseModel):
     phases: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list)
 
 
+class ConventionCadreCorrigeeIn(BaseModel):
+    """L'aperçu d'une analyse de convention cadre corrigé (§5.6) — envoyé entier : la
+    description, vide ou absente si la CC n'en donne pas ; les objectifs, un par entrée et par
+    ligne, quinze au plus, aucun compris ; le type de client, `null` s'il n'est pas dit. Ce qui
+    est laissé vide garde, à l'application, la valeur de l'étude ; une description ou des
+    objectifs que l'étude n'a pas non plus se saisiront à la génération (GEN-20)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Une description vide ou blanche n'en est pas une : absente.
+    description: Annotated[DescriptionCc | None, BeforeValidator(vide_en_none)] = None
+    objectifs: list[ObjectifCc] = Field(default_factory=list, max_length=NOMBRE_MAX_OBJECTIFS)
+    type_client: TypeClient | None = None
+
+
 class CorrectionsIn(BaseModel):
     """Ce que l'éditeur renvoie : les phases, les livrables, les éléments à fournir par le
     client, ou plusieurs d'entre eux — une liste omise n'est pas touchée."""
@@ -261,6 +304,9 @@ class SyntheseCorrigeeIn(Synthese):
 class CorrectionAnalyseIn(CorrectionsIn):
     """Ce que l'éditeur de l'aperçu d'une analyse renvoie : les listes de la fenêtre de
     génération, et la synthèse, que seule l'analyse corrige (PHA-10) — omise, elle n'est pas
-    touchée."""
+    touchée. Sur une analyse de convention cadre, qui n'a ni phase ni liste, `convention_cadre`
+    seule, qui porte sa synthèse (§5.6). L'une sur l'analyse de l'autre est refusée
+    (`analyse_phasage.corriger`)."""
 
     synthese: SyntheseCorrigeeIn | None = None
+    convention_cadre: ConventionCadreCorrigeeIn | None = None

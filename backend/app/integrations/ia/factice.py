@@ -40,6 +40,7 @@ from pydantic import BaseModel, ValidationError
 from app.core import libelles
 from app.integrations.base import IntegrationError
 from app.integrations.ia.base import DemandeAnalyse, ReponseRejeteeError, ResultatAnalyse
+from app.schemas.extraction_convention_cadre import ExtractionConventionCadre
 from app.schemas.extraction_phasage import (
     ElementClientExtrait,
     ExtractionPhasage,
@@ -94,8 +95,9 @@ class FournisseurIAFactice:
             raise reponse
 
         brut = reponse.model_dump()
-        if demande.fiche_etude is not None and demande.schema is ExtractionPhasage:
-            brut = fusion_avec_fiche(brut, demande.fiche_etude.model_dump())
+        fusion = _FUSIONS_AVEC_FICHE.get(demande.schema)
+        if demande.fiche_etude is not None and fusion is not None:
+            brut = fusion(brut, demande.fiche_etude.model_dump())
         try:
             # Revalidation contre le schéma **de la demande**, et non contre le type de
             # l'objet programmé : c'est ce que fait le fournisseur réel de la réponse reçue.
@@ -228,6 +230,28 @@ def fusion_avec_fiche(resultat: dict[str, Any], fiche: dict[str, Any]) -> dict[s
         manque for manque in fusion["manques"] if _encore_nul(fusion, manque["champ"])
     ]
     return fusion
+
+
+def fusion_avec_fiche_cc(resultat: dict[str, Any], fiche: dict[str, Any]) -> dict[str, Any]:
+    """Idem pour une convention cadre : la description nulle, les objectifs vides ou le type de
+    client nul du document prennent ceux de la fiche, et les manques qu'elle lève sont retirés."""
+    fusion = dict(resultat)
+    synthese = dict(fusion["synthese"])
+    _completer(synthese, fiche["synthese"], tuple(synthese))
+    fusion["synthese"] = synthese
+    if fusion.get("type_client") is None:
+        fusion["type_client"] = fiche.get("type_client")
+    fusion["manques"] = [
+        manque for manque in fusion["manques"] if _encore_nul(fusion, manque["champ"])
+    ]
+    return fusion
+
+
+#: La fusion avec la fiche de l'étude, selon le schéma de la demande — celui que la sorte
+#: d'analyse a choisi (`analyse_phasage.sorte_analyse`) ; aucune pour un autre schéma.
+_FUSIONS_AVEC_FICHE: Final[
+    dict[type[BaseModel], Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]]
+] = {ExtractionPhasage: fusion_avec_fiche, ExtractionConventionCadre: fusion_avec_fiche_cc}
 
 
 def _encore_nul(fiche: dict[str, Any], chemin: str) -> bool:

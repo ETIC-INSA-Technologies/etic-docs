@@ -10,13 +10,14 @@ import {
 import { ACCEPTER_PHASAGE, TAILLE_MAX_PHASAGE_OCTETS } from "../../api/phasage";
 import { useFichierPhasage } from "../../hooks/useFichierPhasage";
 import { useDeposerPhasage } from "../../hooks/usePhasage";
-import { EXEMPLE_CONTEXTE_DEPOT } from "../../lib/phasage";
+import type { ParcoursAnalyse } from "../../lib/phasage";
+import type { NatureSource } from "../../types/api";
 import { ChampContexte } from "./ChampContexte";
 import { ChampNature } from "./ChampNature";
 
 /**
- * Dépôt d'un PDF — sa nature (phasage, PC, CE ou BC) obligatoire, sans valeur présélectionnée
- * —, avec ou sans reprise de zéro, et le contexte de l'étude — pré-rempli, commun à tous — que
+ * Dépôt d'un PDF — sa nature (phasage, PC, CE ou BC ; la CC seule sur une étude CC)
+ * obligatoire, sans valeur présélectionnée —, avec ou sans reprise de zéro, et le contexte de l'étude — pré-rempli, commun à tous — que
  * la première analyse reçoit avec le document (PHA-01). Ce qui est envoyé le remplace ; un
  * champ vidé l'efface.
  *
@@ -28,6 +29,8 @@ export function FormulaireDepot({
   etudeId,
   contexte,
   reprise = false,
+  natures,
+  parcours,
   libelleBouton,
   principale = true,
 }: {
@@ -35,6 +38,9 @@ export function FormulaireDepot({
   /** Le contexte de l'étude, qui pré-remplit le champ ; `null` sans contexte. */
   contexte: string | null;
   reprise?: boolean;
+  /** Les natures que l'étude admet, servies avec son état : seules proposées. */
+  natures: readonly NatureSource[];
+  parcours: ParcoursAnalyse;
   libelleBouton: string;
   /** L'action principale de l'écran (bouton orange) ; sinon un bouton secondaire. */
   principale?: boolean;
@@ -70,7 +76,12 @@ export function FormulaireDepot({
 
   return (
     <div className="flex flex-col gap-4">
-      <ChampNature valeur={pdf.nature} onChange={pdf.setNature} desactive={fige} />
+      <ChampNature
+        valeur={pdf.nature}
+        onChange={pdf.setNature}
+        desactive={fige}
+        admises={natures}
+      />
       <FormField
         // Format et taille : la zone de dépôt les dit déjà (R16).
         libelle="Document"
@@ -91,7 +102,7 @@ export function FormulaireDepot({
         libelle="Contexte de l'étude (facultatif)"
         valeur={pdf.contexte}
         onChange={pdf.setContexte}
-        exemple={EXEMPLE_CONTEXTE_DEPOT}
+        exemple={parcours.exempleContexte}
         desactive={fige}
       />
       {depot.error && !reprise ? <ErrorBanner erreur={depot.error} /> : null}

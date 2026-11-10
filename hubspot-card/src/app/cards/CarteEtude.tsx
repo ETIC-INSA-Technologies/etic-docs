@@ -4,7 +4,7 @@
  *
  * Elle porte **toutes** les actions de l'étude : l'en-tête (HUB-04, HUB-05), le bandeau des
  * incohérences et sa correction (§5.1.1), puis cinq onglets — Documents (HUB-01, HUB-08,
- * HUB-10, MET-20), Intervenants (HUB-03, HUB-09, HUB-12), Contenu (lecture seule), Phasage
+ * HUB-10, MET-20), Intervenants (HUB-03, HUB-09, HUB-12), Contenu (lecture seule), Analyse
  * (HUB-07) et Trésorerie (HUB-02, HUB-11). Une action interdite est masquée, l'en-tête dit
  * pourquoi.
  *
@@ -36,6 +36,7 @@ import {
 import { usePhasage } from './hooks/usePhasage.ts';
 import { EtudeMilieu } from './milieu/EtudeMilieu.tsx';
 import { SansEtude } from './milieu/SansEtude.tsx';
+import { parcoursAnalyse } from './phasage.ts';
 
 /**
  * `actions` ouvre la page de dépôt du phasage dans une fenêtre HubSpot (`openIframeModal`,
@@ -67,35 +68,32 @@ export function CarteEtude({
   /*
    * AUTH-09 — la page de dépôt n'a pas de session, son jeton à usage unique lui suffit. Il n'y a
    * rien à refermer avant : le phasage se déroule dans son onglet. La fermeture de la fenêtre rend
-   * la main à la carte, qui relit l'état de l'analyse.
+   * la main à la carte, qui relit l'état de l'analyse. Une étude CC n'y dépose que sa CC (§5.6).
    */
+  const avecEtude = Boolean(carte.contexte?.etude);
+  // Le parcours de l'analyse, choisi une fois ici et passé à l'onglet qui le montre.
+  const parcours = parcoursAnalyse(carte.contexte ?? null);
+  const { titreDepot } = parcours;
   const ouvrirPageDepot = useCallback(
     (url: string, auRetour: () => void) => {
       actions.openIframeModal(
-        {
-          uri: url,
-          title: 'Déposer un document à analyser',
-          width: 720,
-          height: 640,
-        },
+        { uri: url, title: titreDepot, width: 720, height: 640 },
         auRetour,
       );
     },
-    [actions],
+    [actions, titreDepot],
   );
 
   // HUB-07 — l'analyse a son propre appel (NFR-10), lancé au premier affichage de l'onglet
-  // Phasage, qui n'existe que si l'étude attend un phasage. Monté ici, au-dessus de
-  // l'aiguillage : le suivi d'une analyse survit à un changement d'onglet.
+  // Analyse — une convention cadre comprise, analysée à partir de sa CC (§5.6). Monté ici,
+  // au-dessus de l'aiguillage : le suivi d'une analyse survit à un changement d'onglet.
   const [phasageAffiche, setPhasageAffiche] = useState(false);
   const signalerPhasageAffiche = useCallback(() => {
     setPhasageAffiche(true);
   }, []);
   const phasage = usePhasage(hubspotDealId, {
-    actif:
-      carte.statut === 'pret' &&
-      carte.contexte?.phasage_attendu === true &&
-      phasageAffiche,
+    // Sans étude, la route répondrait `404` (HUB-06).
+    actif: carte.statut === 'pret' && avecEtude && phasageAffiche,
     rafraichirContexte: carte.rafraichirContexte,
     ouvrirPageDepot,
   });
@@ -139,6 +137,7 @@ export function CarteEtude({
           contexte={contexte}
           carte={carte}
           phasage={phasage}
+          parcours={parcours}
           onPhasageAffiche={signalerPhasageAffiche}
           bandeau={bandeau}
           hubspotDealId={hubspotDealId}

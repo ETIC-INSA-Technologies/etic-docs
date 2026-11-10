@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   Alert,
   AlertDescription,
@@ -13,22 +13,17 @@ import {
   FieldLegend,
   FieldSet,
   FormField,
-  Input,
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
   Label,
-  RadioGroup,
-  RadioGroupItem,
   SelectField,
   StatusBadge,
   Switch,
   Textarea,
-  TooltipButton,
   formaterMontant,
 } from "@etic-insa/ui";
-import { PlusIcon, XIcon } from "lucide-react";
 import { useIntervenants, useNomContact } from "../../hooks/useEtudes";
 import {
   type ChoixAcompte,
@@ -37,6 +32,7 @@ import {
 } from "../../hooks/useGeneration";
 import { useSaisieSignalee } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
+import { objectifsSaisis } from "../../lib/conventionCadre";
 import type { RefusConfirmation } from "../../lib/generation";
 import { nomsIndisponibles } from "../../lib/intervenants";
 import { libelleOptionDemande } from "../../lib/livrables";
@@ -53,6 +49,7 @@ import type {
   Regeneration,
   TypeClient,
 } from "../../types/api";
+import { ChampsObjectifs, ChoixTypeClient } from "../ChampsConventionCadre";
 import { BadgeStatutDocument } from "../documents/BadgeStatutDocument";
 import { CorrectionGeneration } from "./CorrectionGeneration";
 
@@ -291,11 +288,6 @@ function DemandeLivrable({
   );
 }
 
-const TYPES_CLIENT: readonly { valeur: TypeClient; libelle: string }[] = [
-  { valeur: "particulier", libelle: "Particulier" },
-  { valeur: "entreprise", libelle: "Entreprise" },
-];
-
 /**
  * GEN-14 — le client est-il un particulier ou une entreprise ? Pré-rempli par le serveur
  * (dernier choix, sinon d'après l'entreprise associée). Choisir l'autre l'enregistre aussitôt
@@ -327,36 +319,14 @@ function DemandeTypeClient({
 
   return (
     <div className="flex flex-col gap-2">
-      <FieldSet>
-        <FieldLegend variant="label">Type de client</FieldLegend>
-        <RadioGroup
-          value={choix}
-          onValueChange={(valeur) => choisir(valeur as TypeClient)}
-          disabled={occupe || enregistrement.isPending}
-          className="flex flex-wrap gap-4"
-        >
-          {TYPES_CLIENT.map(({ valeur, libelle }) => (
-            <Field key={valeur} orientation="horizontal" className="w-auto">
-              <RadioGroupItem value={valeur} id={`type-client-${valeur}`} />
-              <FieldLabel htmlFor={`type-client-${valeur}`} className="font-normal">
-                {libelle}
-              </FieldLabel>
-            </Field>
-          ))}
-        </RadioGroup>
-      </FieldSet>
+      <ChoixTypeClient
+        valeur={choix}
+        onChange={(valeur) => valeur && choisir(valeur)}
+        desactive={occupe || enregistrement.isPending}
+      />
       {enregistrement.error ? <ErrorBanner erreur={enregistrement.error} /> : null}
     </div>
   );
-}
-
-/** Nombre d'objectifs que le serveur accepte pour une convention cadre. */
-const OBJECTIFS_CC_MAXIMUM = 15;
-
-/** Un objectif en cours de saisie : `id` garde la ligne stable quand une autre est retirée. */
-interface ObjectifSaisi {
-  id: number;
-  texte: string;
 }
 
 /**
@@ -378,10 +348,7 @@ function DemandeSyntheseCc({
 }) {
   const enregistrement = useEnregistrerSyntheseCc(String(apercu.etude_id));
   const [description, setDescription] = useState(demande.description ?? "");
-  const [objectifs, setObjectifs] = useState<ObjectifSaisi[]>(() =>
-    (demande.objectifs.length > 0 ? demande.objectifs : [""]).map((texte, id) => ({ id, texte })),
-  );
-  const prochainId = useRef(objectifs.length);
+  const [objectifs, setObjectifs] = useState(() => objectifsSaisis(demande.objectifs, 1));
   const textes = objectifs.map((objectif) => objectif.texte.trim());
   const modifie =
     description.trim() !== (demande.description ?? "") ||
@@ -389,10 +356,6 @@ function DemandeSyntheseCc({
   const valide = description.trim() !== "" && textes.every((texte) => texte !== "");
   const aJour = demande.enregistre && !modifie;
   useSaisieSignalee("synthese_cc", modifie);
-
-  function modifier(id: number, texte: string) {
-    setObjectifs((avant) => avant.map((o) => (o.id === id ? { ...o, texte } : o)));
-  }
 
   return (
     <FieldSet className="gap-3">
@@ -411,63 +374,31 @@ function DemandeSyntheseCc({
           onChange={(e) => setDescription(e.target.value)}
         />
       </FormField>
-      <ol className="flex flex-col gap-2">
-        {objectifs.map((objectif, rang) => (
-          <li key={objectif.id} className="flex items-end gap-2">
-            <FormField libelle={`Objectif ${rang + 1}`} className="min-w-0 flex-1">
-              <Input
-                required
-                value={objectif.texte}
-                disabled={occupe}
-                onChange={(e) => modifier(objectif.id, e.target.value)}
-              />
-            </FormField>
-            {objectifs.length > 1 && (
-              <TooltipButton
-                variant="ghost"
-                size="icon"
-                destructif
-                infobulle={`Retirer l'objectif ${rang + 1}`}
-                disabled={occupe}
-                onClick={() => setObjectifs((avant) => avant.filter((o) => o.id !== objectif.id))}
-              >
-                <XIcon />
-              </TooltipButton>
-            )}
-          </li>
-        ))}
-      </ol>
-      <div className="flex flex-wrap items-center gap-2">
-        {objectifs.length < OBJECTIFS_CC_MAXIMUM && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={occupe}
-            onClick={() => {
-              const id = prochainId.current++;
-              setObjectifs((avant) => [...avant, { id, texte: "" }]);
-            }}
-          >
-            <PlusIcon data-icon="inline-start" />
-            Ajouter un objectif
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={occupe || !valide || aJour}
-          enCours={enregistrement.isPending}
-          onClick={() =>
-            enregistrement.mutate(
-              { ...apercu.cible, description: description.trim(), objectifs: textes },
-              { onSuccess: onApercu },
-            )
-          }
-        >
-          Enregistrer
-        </Button>
-        {aJour && <StatusBadge ton="success">Enregistré</StatusBadge>}
-      </div>
+      <ChampsObjectifs
+        objectifs={objectifs}
+        onChange={setObjectifs}
+        minimum={1}
+        desactive={occupe}
+        actions={
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={occupe || !valide || aJour}
+              enCours={enregistrement.isPending}
+              onClick={() =>
+                enregistrement.mutate(
+                  { ...apercu.cible, description: description.trim(), objectifs: textes },
+                  { onSuccess: onApercu },
+                )
+              }
+            >
+              Enregistrer
+            </Button>
+            {aJour && <StatusBadge ton="success">Enregistré</StatusBadge>}
+          </>
+        }
+      />
       {enregistrement.error ? <ErrorBanner erreur={enregistrement.error} /> : null}
     </FieldSet>
   );

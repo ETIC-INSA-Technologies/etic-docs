@@ -279,6 +279,7 @@ def test_les_frais_et_le_montant_sont_ecrits_dans_hubspot(
         "montant_frais_gestion": 564.71,
         "montant_eco_participation": 2200.0,
         "nombre_de_jeh": None,
+        "garantie_mois": None,
     }
     # La saisie devient la règle (§15.39) — sans montant : HubSpot seul les porte.
     assert payload["regles_frais"] == {

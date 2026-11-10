@@ -88,6 +88,7 @@ CHAMPS_JSON_HUBSPOT: Final[tuple[str, ...]] = (
     "transaction.montant_frais_gestion",
     "transaction.montant_eco_participation",
     "transaction.nombre_de_jeh",
+    "transaction.garantie_mois",
     "dates.signature",
     "dates.fin_etude",
     "personnes.intervenants",
@@ -208,11 +209,19 @@ ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE: Final[str] = "hubspot_indisponible"
 
 # Sources d'une analyse (PHA-08, §15.43), miroir du CHECK de `analyses_phasage.source` et du
 # champ `source` du bloc `phasage` du JSON d'etude : le phasage technique, ou une proposition
-# commerciale, une convention d'etude ou un bon de commande — les codes des natures analysables
-# (`core/natures.NATURES_ANALYSABLES`, qui dit sous quel type de contrat chacune se lit ;
-# `test_natures.py` les confronte).
+# commerciale, une convention d'etude, une convention cadre ou un bon de commande — les codes
+# des natures analysables (`core/natures.NATURES_ANALYSABLES`, qui dit sous quel type de contrat
+# chacune se lit ; `test_natures.py` les confronte). La convention cadre a son analyse propre
+# (§5.6) : sa synthese, son type de client et ses deux dates, sans phase ni montant.
 SOURCE_ANALYSE_PHASAGE: Final[str] = "phasage"
-SOURCES_ANALYSE: Final[tuple[str, ...]] = (SOURCE_ANALYSE_PHASAGE, "PC", "CE", "BC")
+SOURCE_ANALYSE_CC: Final[str] = TYPE_CONTRAT_CC
+SOURCES_ANALYSE: Final[tuple[str, ...]] = (
+    SOURCE_ANALYSE_PHASAGE,
+    "PC",
+    "CE",
+    SOURCE_ANALYSE_CC,
+    "BC",
+)
 
 # --- Permissions applicatives (AUTH-02) -------------------------------------------------
 # Declarees et attribuees dans ETIC Members, jamais stockees dans la base d'ETIC Docs.

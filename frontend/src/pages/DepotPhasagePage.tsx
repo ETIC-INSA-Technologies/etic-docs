@@ -21,7 +21,7 @@ import { ChampNature } from "../components/phasage/ChampNature";
 import { useFichierPhasage } from "../hooks/useFichierPhasage";
 import { useContexteDepot, useDeposerAvecJeton } from "../hooks/usePhasage";
 import { refusChamp } from "../lib/erreurs";
-import { EXEMPLE_CONTEXTE_DEPOT } from "../lib/phasage";
+import { parcoursAnalyse } from "../lib/phasage";
 import type { NatureSource } from "../types/api";
 
 /**
@@ -144,6 +144,8 @@ function FormulaireDepot({
   const depot = useDeposerAvecJeton();
   // Son refus est prononcé AVANT l'envoi : le lien n'a pas été présenté, il sert encore.
   const pdf = useFichierPhasage(contexte ?? "");
+  // Une étude qui n'admet pas de phasage est une CC : son analyse ne lit qu'elle (§5.6).
+  const parcours = parcoursAnalyse(natures.includes("phasage"));
 
   if (depot.isSuccess) return <Depose nomFichier={depot.data.fichier} etat={depot.data.etat_libelle} />;
 
@@ -199,7 +201,7 @@ function FormulaireDepot({
           libelle="Contexte de l'étude (facultatif)"
           valeur={pdf.contexte}
           onChange={pdf.setContexte}
-          exemple={EXEMPLE_CONTEXTE_DEPOT}
+          exemple={parcours.exempleContexte}
           desactive={depot.isPending}
         />
       </div>
@@ -285,11 +287,6 @@ const CONDUITES: Record<string, { titre: string; conduite: string }> = {
     titre: "Une analyse est déjà en cours",
     conduite:
       "Suivez-la depuis la carte ETIC Docs de la transaction\xa0: c'est là que s'abandonne une analyse ouverte ou que se reprend une analyse de zéro avec un autre document.",
-  },
-  type_contrat_sans_phasage: {
-    titre: "Étude sans phasage",
-    conduite:
-      "Cette étude n'attend pas de phasage technique. Vérifiez la transaction sur laquelle le lien a été ouvert.",
   },
   etude_incoherente: {
     titre: "Étude incohérente avec sa transaction",

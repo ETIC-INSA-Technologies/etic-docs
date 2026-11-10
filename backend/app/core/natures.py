@@ -31,6 +31,7 @@ from app.core.constants import (
     FAMILLE_COMMERCIAL,
     FAMILLE_CONTRACTUEL,
     FAMILLE_INTERVENANT,
+    SOURCE_ANALYSE_CC,
     TYPES_AVEC_PHASAGE,
     TYPES_CONTRAT,
 )
@@ -121,7 +122,7 @@ class DefinitionNature:
     #: ce numéro, cité par sa référence (`RM2`) et par son nom de fichier.
     numero_intervenant: bool = False
     #: Un document de cette nature peut être la source d'une analyse (PHA-08, §15.43) : la PC,
-    #: la CE et le BC, sous les contrats où ils se génèrent (`source_analyse_admise`).
+    #: la CE, la CC et le BC, sous les contrats où ils se génèrent (`source_analyse_admise`).
     source_analyse: bool = False
 
 
@@ -165,6 +166,7 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         FAMILLE_CONTRACTUEL,
         _SIGNATAIRE,
         accepte_avenants=True,
+        source_analyse=True,
     ),
     DefinitionNature(
         "BC",
@@ -344,14 +346,21 @@ def source_analyse_admise(nature: str | None, type_contrat: str) -> bool:
     """Vrai si un document de cette nature peut être la source d'une analyse d'une étude de ce
     type de contrat (PHA-08) : la CE sous une étude CE, le BC sous une étude BC, la PC sous
     l'une ou l'autre — les contrats où elle se génère (`contrats_admis`) qui ont un phasage
-    (`constants.TYPES_AVEC_PHASAGE`). Un type libre n'en est jamais une."""
+    (`constants.TYPES_AVEC_PHASAGE`) —, et sous un contrat sans phasage, la seule nature de ce
+    contrat : la CC sous une étude CC (§5.6). Un type libre n'en est jamais une."""
     definie = definition(nature)
     return (
         definie is not None
         and definie.source_analyse
-        and type_contrat in TYPES_AVEC_PHASAGE
         and type_contrat in contrats_admis(nature)
+        and (type_contrat in TYPES_AVEC_PHASAGE or definie.code == type_contrat)
     )
+
+
+def est_convention_cadre(source: str) -> bool:
+    """Vrai pour la source d'une analyse de convention cadre (§5.6) : l'analyse propre d'une
+    CC, sans phase ni montant — le seul test de la sorte d'une analyse, partout."""
+    return source == SOURCE_ANALYSE_CC
 
 
 def porte_numero_intervenant(nature: str | None) -> bool:

@@ -5,7 +5,6 @@ import {
   DetailItem,
   DetailList,
   Disclosure,
-  EmptyState,
   ErrorBanner,
   ExternalLink,
   QueryBoundary,
@@ -23,10 +22,12 @@ import {
   analyseAttendUneDecision,
   analyseEnAttenteDUneIssue,
   analyseFermee,
+  type ParcoursAnalyse,
+  parcoursAnalyse,
   separerManques,
   tonEtatAnalyse,
 } from "../lib/phasage";
-import type { AnalysePhasage, DocumentAnalysable } from "../types/api";
+import type { AnalysePhasage, DocumentAnalysable, NatureSource } from "../types/api";
 import { ApercuPhasage, ApercuResultat } from "./ApercuPhasage";
 import { ACompleter } from "./phasage/ACompleter";
 import { ChangementsAnalyse } from "./phasage/ChangementsAnalyse";
@@ -55,6 +56,9 @@ import { LancerDepuisDocument } from "./phasage/LancerDepuisDocument";
  */
 export function PhasageEtude({ etudeId }: { etudeId: string }) {
   const etat = useEtatPhasage(etudeId);
+  // Le parcours se choisit une fois, d'après ce que le serveur sert : une convention cadre
+  // n'attend pas de phasage, son analyse ne lit qu'elle (§5.6).
+  const parcours = parcoursAnalyse(etat.data?.phasage_attendu ?? true);
 
   return (
     <QueryBoundary
@@ -63,33 +67,27 @@ export function PhasageEtude({ etudeId }: { etudeId: string }) {
       squelette={<SkeletonCard />}
     >
       {(donnees) =>
-        !donnees.phasage_attendu ? (
-          <SansPhasage />
-        ) : donnees.analyse ? (
+        donnees.analyse ? (
           <SuiviAnalyse
             etudeId={etudeId}
             analyse={donnees.analyse}
             depotPossible={donnees.depot_possible}
             documents={donnees.documents_analysables}
+            natures={donnees.natures}
+            parcours={parcours}
             enInterrogation={etat.isFetching}
             onActualiser={() => void etat.refetch()}
           />
         ) : (
-          <PremiereAnalyse etudeId={etudeId} documents={donnees.documents_analysables} />
+          <PremiereAnalyse
+            etudeId={etudeId}
+            documents={donnees.documents_analysables}
+            natures={donnees.natures}
+            parcours={parcours}
+          />
         )
       }
     </QueryBoundary>
-  );
-}
-
-/** Une convention cadre n'a pas de phases propres : il n'y a pas de phasage à attendre, et
- *  proposer d'en déposer un serait une invitation à se tromper. */
-function SansPhasage() {
-  return (
-    <EmptyState
-      titre="Pas de phasage pour une convention cadre"
-      description="Cette étude n'attend pas de phasage technique&nbsp;: une convention cadre n'a pas de phases propres. Le contenu technique est porté par les bons de commande qui s'y rattachent."
-    />
   );
 }
 
@@ -98,9 +96,13 @@ function SansPhasage() {
 function PremiereAnalyse({
   etudeId,
   documents,
+  natures,
+  parcours,
 }: {
   etudeId: string;
   documents: readonly DocumentAnalysable[];
+  natures: readonly NatureSource[];
+  parcours: ParcoursAnalyse;
 }) {
   return (
     <div className="flex flex-col gap-4">
@@ -108,9 +110,21 @@ function PremiereAnalyse({
         titre="Déposer un document"
         description="Aucune analyse n'a encore eu lieu pour cette étude."
       >
-        <FormulaireDepot etudeId={etudeId} contexte={null} libelleBouton="Déposer le document" />
+        <FormulaireDepot
+          etudeId={etudeId}
+          contexte={null}
+          natures={natures}
+          parcours={parcours}
+          libelleBouton="Déposer le document"
+        />
       </SectionCard>
-      <LancerDepuisDocument etudeId={etudeId} documents={documents} contexte={null} reprise={false} />
+      <LancerDepuisDocument
+        etudeId={etudeId}
+        documents={documents}
+        contexte={null}
+        reprise={false}
+        parcours={parcours}
+      />
     </div>
   );
 }
@@ -122,6 +136,8 @@ function SuiviAnalyse({
   analyse,
   depotPossible,
   documents,
+  natures,
+  parcours,
   enInterrogation,
   onActualiser,
 }: {
@@ -129,6 +145,8 @@ function SuiviAnalyse({
   analyse: AnalysePhasage;
   depotPossible: boolean;
   documents: readonly DocumentAnalysable[];
+  natures: readonly NatureSource[];
+  parcours: ParcoursAnalyse;
   enInterrogation: boolean;
   onActualiser: () => void;
 }) {
@@ -144,7 +162,7 @@ function SuiviAnalyse({
   return (
     <div className="flex flex-col gap-4">
       <SectionCard
-        titre="Analyse"
+        titre={parcours.titre}
         description={
           <span className="inline-flex flex-wrap items-center gap-x-1">
             {analyse.source_libelle} :{" "}
@@ -177,7 +195,7 @@ function SuiviAnalyse({
           </div>
         }
       >
-        <EtatCourant analyse={analyse} />
+        <EtatCourant analyse={analyse} parcours={parcours} />
       </SectionCard>
 
       {/* Une correction ouverte, où qu'elle soit, retient la confirmation. */}
@@ -190,17 +208,28 @@ function SuiviAnalyse({
             etudeId={etudeId}
             analyse={analyse}
             corrigeable={analyse.etat !== "en_attente"}
+            conventionCadre={parcours.conventionCadre}
           />
         )}
 
         {analyseEnAttenteDUneIssue(analyse.etat) && (
-          <IssuesAttente etudeId={etudeId} analyse={analyse} />
+          <IssuesAttente
+            etudeId={etudeId}
+            analyse={analyse}
+            natures={natures}
+            parcours={parcours}
+          />
         )}
 
         {analyse.etat === "incomplete" && (
           <>
             {analyse.resultat && <ApercuResultat resultat={analyse.resultat} />}
-            <Confirmation etudeId={etudeId} saisieEnCours={saisies.enCours} bloquee />
+            <Confirmation
+              etudeId={etudeId}
+              saisieEnCours={saisies.enCours}
+              parcours={parcours}
+              bloquee
+            />
           </>
         )}
 
@@ -213,29 +242,31 @@ function SuiviAnalyse({
             <CorrectionApercu
               etudeId={etudeId}
               analyse={analyse}
+              parcours={parcours}
               ouverte={correctionOuverte}
               onOuverteChange={(ouverte) => setCorrection(ouverte ? analyse.updated_at : null)}
             />
-            {!correctionOuverte && <ApercuPhasage apercu={analyse.apercu} />}
+            {!correctionOuverte && <ApercuPhasage apercu={analyse.apercu} parcours={parcours} />}
             <Disclosure titre="Compléter le contexte" variante="carte">
               <div className="flex flex-col gap-3">
                 <p className="max-w-prose text-sm text-muted-foreground">
-                  Ce qu'il faut changer, dit simplement : une phase à scinder ou à fusionner, un
-                  livrable oublié, un élément mal compris. Le contexte de l'étude, commun à tous,
-                  est remplacé par ce texte, et l'analyse relancée à partir du résultat affiché.
+                  Ce qu'il faut changer, dit simplement : {parcours.aPreciser}. Le contexte de
+                  l'étude, commun à tous, est remplacé par ce texte, et l'analyse relancée à partir
+                  du résultat affiché.
                 </p>
                 <FormulaireContexte
                   etudeId={etudeId}
                   contexteEtude={analyse.contexte}
                   principale={false}
                   retenu={saisies.cles.has("correction")}
-                  exemple="Scinde la phase 2 en deux&nbsp;: développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
+                  exemple={parcours.exemplePrecision}
                 />
               </div>
             </Disclosure>
             <Confirmation
               etudeId={etudeId}
               saisieEnCours={saisies.enCours}
+              parcours={parcours}
               bloquee={bloquants.length > 0}
             />
           </>
@@ -248,6 +279,7 @@ function SuiviAnalyse({
           documents={documents}
           contexte={analyse.contexte}
           reprise={!depotPossible}
+          parcours={parcours}
         />
       )}
 
@@ -256,6 +288,8 @@ function SuiviAnalyse({
           <FormulaireDepot
             etudeId={etudeId}
             contexte={analyse.contexte}
+            natures={natures}
+            parcours={parcours}
             libelleBouton="Déposer le document"
           />
         </SectionCard>
@@ -277,10 +311,14 @@ function SuiviAnalyse({
 function Confirmation({
   etudeId,
   saisieEnCours,
+  parcours,
   bloquee = false,
 }: {
   etudeId: string;
   saisieEnCours: boolean;
+  /** Ce que la confirmation remplace : une CC n'écrit que sa synthèse, son type de client et
+   *  ses dates (§5.6). */
+  parcours: ParcoursAnalyse;
   /** Un manque bloquant reste : rien ne s'applique tant que la liste « À compléter » le porte. */
   bloquee?: boolean;
 }) {
@@ -294,14 +332,7 @@ function Confirmation({
   return (
     <SectionCard titre="Avant de confirmer">
       <div className="flex flex-col gap-3">
-        <p className="max-w-prose text-sm">
-          Confirmer remplace intégralement, dans le JSON d'étude, la synthèse, les phases et leurs
-          intervenants, les livrables et les éléments à fournir par le client par ce qui est
-          affiché ci-dessus. Le reste du JSON — identité de l'étude, dates, personnes — n'est pas
-          touché, et les documents déjà générés ne sont pas modifiés. Les montants sont ensuite
-          écrits dans la transaction HubSpot : le montant total sans frais et les JEH des phases
-          facturées, les frais selon leur règle, et le montant total.
-        </p>
+        <p className="max-w-prose text-sm">{parcours.confirmation}</p>
         <p className="max-w-prose text-sm text-muted-foreground">
           Une correction faite à la main sur ces blocs sera donc remplacée.
         </p>

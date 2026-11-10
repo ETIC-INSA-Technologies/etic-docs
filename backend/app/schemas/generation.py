@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import libelles
 from app.schemas.common import SORTIE_COMPLETE
@@ -25,10 +25,13 @@ from app.schemas.corrections import (
     DemandeElementsClientOut,
     DemandeLivrablesOut,
     DemandePhasesOut,
+    DescriptionCc,
+    ObjectifCc,
 )
 from app.schemas.document import DocumentGestionOut, StatutDocument, TypeAvenantOut
 from app.schemas.etude import DocumentCarteIn, IdentifiantTransaction, IncoherencePrevue
-from app.schemas.etude_json.v7 import LONGUEUR_MAX_TEXTE, PourcentageAcompte, TypeClient
+from app.schemas.etude_json.v7 import PourcentageAcompte, TypeClient
+from app.schemas.extraction_convention_cadre import NOMBRE_MAX_OBJECTIFS
 from app.schemas.type_document import CibleDocument, FamilleDocument
 
 #: Issue d'une régénération (GEN-06). `remplacement` : le brouillon généré cède sa place, son
@@ -453,25 +456,9 @@ class TypeClientGenerationCarteIn(ApercuGenerationCarteIn):
     type_client: TypeClient
 
 
-#: Un objectif d'une convention cadre : une ligne non vide, sans retour à la ligne — chaque
-#: objectif est une puce du document, et les lignes du JSON les séparent. Quinze objectifs à
-#: cette longueur tiennent dans le champ du JSON (`LONGUEUR_MAX_TEXTE`).
-_LONGUEUR_MAX_OBJECTIF_CC = 1_000
-ObjectifCc = Annotated[
-    str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=_LONGUEUR_MAX_OBJECTIF_CC,
-        pattern=r"^[^\r\n]*$",
-    ),
-]
-#: Les objectifs d'une convention cadre : au moins un, quinze au plus.
-ObjectifsCc = Annotated[list[ObjectifCc], Field(min_length=1, max_length=15)]
-#: La description d'une convention cadre : un court paragraphe, non vide.
-DescriptionCc = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LONGUEUR_MAX_TEXTE)
-]
+#: Les objectifs d'une convention cadre (`ObjectifCc`, partagé avec la correction de l'aperçu de
+#: son analyse) : au moins un, quinze au plus.
+ObjectifsCc = Annotated[list[ObjectifCc], Field(min_length=1, max_length=NOMBRE_MAX_OBJECTIFS)]
 
 
 class SyntheseCcGenerationIn(GenerationIn):
