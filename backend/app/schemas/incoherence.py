@@ -52,12 +52,24 @@ class LigneComparaison(BaseModel):
     hubspot: str
 
 
-class ElementARattacherOut(BaseModel):
-    """Un livrable ou un élément client à rattacher à une phase : sa liste, et son rang dans
-    cette liste, à partir de 0 — ce que l'éditeur de la correction ouvre seul."""
+class ElementACorrigerOut(BaseModel):
+    """Ce que l'éditeur de la correction du contenu ouvre : une liste, et le rang d'un élément
+    dans cette liste, à partir de 0 — `null` : la liste entière, où chaque élément à reprendre
+    est signalé."""
 
-    type: Literal["livrable", "element_client"]
-    rang: int
+    type: Literal["phase", "livrable", "element_client"]
+    rang: int | None
+
+
+class ReparationContenuOut(BaseModel):
+    """Correction d'une incohérence dans le contenu de l'étude (GEN-17), sans HubSpot : le
+    bouton, son libellé rédigé, et ce qu'il ouvre — sur la carte comme dans l'admin."""
+
+    libelle: str
+    elements: list[ElementACorrigerOut]
+    #: Numéros des phases dont la répartition des JEH est à reprendre : l'éditeur les ouvre « à
+    #: corriger », même quand il ne voit pas l'écart (un intervenant cité deux fois).
+    phases: list[int]
 
 
 class IncoherenceOut(BaseModel):
@@ -76,10 +88,9 @@ class IncoherenceOut(BaseModel):
     comparaison: list[LigneComparaison]
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
-    #: Livrables et éléments client rattachés à aucune phase (GEN-16) : la fiche de l'étude
-    #: propose « Rattacher aux phases », qui ouvre leur correction. Vide pour toute autre
-    #: incohérence.
-    a_rattacher: list[ElementARattacherOut]
+    #: Phasage incohérent qui se répare dans le contenu — répartition des JEH, éléments
+    #: rattachés à aucune phase (GEN-16) : la fiche de l'étude propose son bouton. `null` sinon.
+    reparation_contenu: ReparationContenuOut | None
     detectee_at: datetime
     verifiee_at: datetime
     #: `null` tant que l'incohérence est ouverte.

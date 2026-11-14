@@ -4675,18 +4675,19 @@ export interface components {
             ecart_libelle: string;
         };
         /**
-         * ElementARattacherOut
-         * @description Un livrable ou un élément client à rattacher à une phase : sa liste, et son rang dans
-         *     cette liste, à partir de 0 — ce que l'éditeur de la correction ouvre seul.
+         * ElementACorrigerOut
+         * @description Ce que l'éditeur de la correction du contenu ouvre : une liste, et le rang d'un élément
+         *     dans cette liste, à partir de 0 — `null` : la liste entière, où chaque élément à reprendre
+         *     est signalé.
          */
-        ElementARattacherOut: {
+        ElementACorrigerOut: {
             /** Rang */
-            rang: number;
+            rang: number | null;
             /**
              * Type
              * @enum {string}
              */
-            type: "livrable" | "element_client";
+            type: "phase" | "livrable" | "element_client";
         };
         /**
          * ElementClient
@@ -5497,8 +5498,6 @@ export interface components {
          *     carte l'affiche : un titre (la nature), l'écart côte à côte et la conduite à tenir.
          */
         IncoherenceCarteOut: {
-            /** A Rattacher */
-            a_rattacher: components["schemas"]["ElementARattacherOut"][];
             /** Actions Fermees */
             actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation" | "synthese_cc_generation" | "canal_slack")[];
             /** Comparaison */
@@ -5509,6 +5508,7 @@ export interface components {
             message: string;
             /** Nature Libelle */
             nature_libelle: string;
+            reparation_contenu: components["schemas"]["ReparationContenuOut"] | null;
         };
         /**
          * IncoherenceOut
@@ -5518,8 +5518,6 @@ export interface components {
          *     Les deux sont rédigés par le serveur.
          */
         IncoherenceOut: {
-            /** A Rattacher */
-            a_rattacher: components["schemas"]["ElementARattacherOut"][];
             /** Comparaison */
             comparaison: components["schemas"]["LigneComparaison"][];
             /** Details */
@@ -5553,6 +5551,7 @@ export interface components {
              * @description Nature telle qu'elle s'affiche (`libelles.libelle_incoherence`).
              */
             readonly nature_libelle: string;
+            reparation_contenu: components["schemas"]["ReparationContenuOut"] | null;
             /**
              * Verifiee At
              * Format: date-time
@@ -6699,6 +6698,19 @@ export interface components {
         ReglesFrais: {
             eco_participation: components["schemas"]["RegleFrais"];
             frais_gestion: components["schemas"]["RegleFrais"];
+        };
+        /**
+         * ReparationContenuOut
+         * @description Correction d'une incohérence dans le contenu de l'étude (GEN-17), sans HubSpot : le
+         *     bouton, son libellé rédigé, et ce qu'il ouvre — sur la carte comme dans l'admin.
+         */
+        ReparationContenuOut: {
+            /** Elements */
+            elements: components["schemas"]["ElementACorrigerOut"][];
+            /** Libelle */
+            libelle: string;
+            /** Phases */
+            phases: number[];
         };
         /**
          * RepartitionCarteIn

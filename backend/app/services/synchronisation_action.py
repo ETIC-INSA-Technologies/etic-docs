@@ -77,6 +77,7 @@ mieux qu'une exception dont la justification ne tient plus.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, Final
 
@@ -167,15 +168,22 @@ def actions_fermees(nature: str) -> list[str]:
     return [action for action in ACTIONS if refuse(nature, action)]
 
 
-def _refus_incoherent(numero: str, natures: list[str]) -> AppError:
-    """Refus d'agir sur une étude restée incohérente avec sa transaction (MET-10)."""
-    citees = ", ".join(libelles.libelle(libelles.NATURES_INCOHERENCE, nature) for nature in natures)
+def _refus_incoherent(numero: str, fermantes: Sequence[Incoherence]) -> AppError:
+    """Refus d'agir sur une étude restée incohérente avec sa transaction (MET-10). Il cite les
+    incohérences sous le titre que leur bandeau affiche, et renvoie à leur consigne."""
+    titres = [
+        libelles.libelle_incoherence(incoherence.nature, incoherence.details or {})
+        for incoherence in fermantes
+    ]
+    consigne = (
+        "suivez d'abord sa consigne" if len(titres) == 1 else "suivez d'abord leurs consignes"
+    )
     return conflict(
-        f"L'étude {numero} est incohérente avec sa transaction HubSpot ({citees}) : "
-        "corrigez-la avant de relancer cette action.",
+        f"L'étude {numero} est incohérente avec sa transaction HubSpot ({', '.join(titres)}) : "
+        f"{consigne}, puis relancez cette action.",
         raison=RAISON_ETUDE_INCOHERENTE,
         numero=numero,
-        natures=natures,
+        natures=[incoherence.nature for incoherence in fermantes],
     )
 
 
@@ -207,15 +215,16 @@ def _refuser_si_incoherente(
                 },
             )
         return ouvertes
-    natures = [
-        incoherence.nature for incoherence in ouvertes if actions_fermees(incoherence.nature)
-    ]
+    fermantes = [incoherence for incoherence in ouvertes if actions_fermees(incoherence.nature)]
+    # Lus avant le `commit`, qui expire les incohérences.
+    natures = [incoherence.nature for incoherence in fermantes]
+    refus = _refus_incoherent(numero, fermantes)
     db.commit()
     logger.warning(
         "action refusée : étude incohérente avec sa transaction",
         extra={"etude_id": etude_id, "action": action, "natures": natures},
     )
-    raise _refus_incoherent(numero, natures)
+    raise refus
 
 
 async def resynchroniser_avant(

@@ -412,7 +412,7 @@ def _incoherence_out(incoherence: Incoherence) -> IncoherenceCarteOut:
         comparaison=texte.comparaison,
         message=texte.message,
         actions_fermees=synchronisation_action.actions_fermees(incoherence.nature),  # type: ignore[arg-type]
-        a_rattacher=incoherences.a_rattacher(incoherence),
+        reparation_contenu=incoherences.reparation_contenu(texte),
     )
 
 

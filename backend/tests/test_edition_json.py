@@ -638,7 +638,8 @@ def test_une_phase_mal_repartie_entre_ses_intervenants_est_annoncee_puis_listee(
     assert phasage["comparaison"] == []
     assert phasage["message"] == (
         "Phase 1 : 8 JEH répartis sur 10 et intervenant cité plusieurs fois. "
-        "Reprenez la répartition des JEH dans le phasage de l'étude."
+        "Reprenez la répartition des JEH : « Corriger la répartition des JEH » sur la carte ou "
+        "dans l'admin, « Corriger » dans la fenêtre de génération."
     )
 
     assert _editer(client, entetes_manage, etude.id, payload).status_code == 200

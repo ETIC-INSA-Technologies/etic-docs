@@ -6,7 +6,7 @@ import { analyseAttendUneDecision } from "../../lib/phasage";
 import type {
   AnalysePhasage,
   CorrectionEtude,
-  ElementARattacher,
+  ReparationContenu,
   Etude,
   Incoherence,
 } from "../../types/api";
@@ -47,8 +47,9 @@ function placerCorrections(
  * Une incohérence se lève quand sa cause disparaît : correction dans HubSpot puis
  * synchronisation (MET-09), correction du JSON d'étude, ou la correction que le serveur propose
  * (ADM-06), sur la ligne qu'elle lève. Celle qui nomme des livrables ou des éléments client
- * rattachés à aucune phase (GEN-16) porte « Rattacher aux phases », qui ouvre leur correction
- * dans l'Aperçu — tant que le contenu se corrige. Le lien de la transaction est dans l'en-tête, pas ici (R16).
+ * rattachés à aucune phase (GEN-16), ou une répartition des JEH à reprendre, porte le bouton
+ * servi par le serveur (« Rattacher aux phases », « Corriger la répartition des JEH »), qui
+ * ouvre leur correction dans l'Aperçu — tant que le contenu se corrige. Le lien de la transaction est dans l'en-tête, pas ici (R16).
  */
 export function ATraiter({
   etude,
@@ -57,16 +58,17 @@ export function ATraiter({
   verificationMontants,
   analyse,
   onReussite,
-  onRattacher,
+  onReparer,
 }: {
   etude: Etude;
   incoherences: readonly Incoherence[];
   corrections: readonly CorrectionEtude[];
   /** Annonce le retour d'une correction appliquée (R10) ; le bloc a pu disparaître avec elle. */
   onReussite: (message: string) => void;
-  /** Ouvre la correction des éléments à rattacher (« Rattacher aux phases ») ; `null` quand le
-   *  contenu ne se corrige pas : pas de bouton. */
-  onRattacher: ((elements: readonly ElementARattacher[]) => void) | null;
+  /** Ouvre la correction du contenu qui répare une incohérence (« Rattacher aux phases »,
+   *  « Corriger la répartition des JEH ») ; `null` quand le contenu ne se corrige pas : pas de
+   *  bouton. */
+  onReparer: ((reparation: ReparationContenu) => void) | null;
   /** Message du serveur quand les montants n'ont pas pu être comparés, sinon `null`. */
   verificationMontants: string | null;
   analyse: AnalysePhasage | null | undefined;
@@ -100,16 +102,15 @@ export function ATraiter({
       {placee.correction.action_libelle}
     </Button>
   );
-  /** Les boutons d'une ligne : « Rattacher aux phases » et la correction placée, ou rien. */
+  /** Les boutons d'une ligne : la correction du contenu et la correction placée, ou rien. */
   const actionsLigne = (incoherence: Incoherence, placee: CorrectionPlacee | undefined) => {
-    const { a_rattacher } = incoherence;
-    const rattacher = a_rattacher.length > 0 ? onRattacher : null;
-    if (!placee && rattacher === null) return null;
+    const reparation = onReparer === null ? null : incoherence.reparation_contenu;
+    if (!placee && !reparation) return null;
     return (
       <div className="flex flex-wrap gap-2">
-        {rattacher !== null && (
-          <Button variant="outline" size="sm" onClick={() => rattacher(a_rattacher)}>
-            Rattacher aux phases
+        {reparation && onReparer && (
+          <Button variant="outline" size="sm" onClick={() => onReparer(reparation)}>
+            {reparation.libelle}
           </Button>
         )}
         {placee && bouton(placee)}

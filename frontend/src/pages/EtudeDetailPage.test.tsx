@@ -874,7 +874,7 @@ describe("incohérences sur la page d'une étude", () => {
           comparaison: [{ libelle: "Identifiant", etic_docs: "0421", hubspot: "0422" }],
           message: "Corrigez le nom de la transaction dans HubSpot.",
           details: {},
-          a_rattacher: [],
+          reparation_contenu: null,
           detectee_at: "2026-09-13T10:00:00Z",
           verifiee_at: "2026-09-13T10:00:00Z",
           levee_at: null,
@@ -1145,7 +1145,7 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
     comparaison: [],
     message: "Le nom de la transaction donne 0422.",
     details: {},
-    a_rattacher: [],
+    reparation_contenu: null,
     detectee_at: "2026-09-13T10:00:00Z",
     verifiee_at: "2026-09-13T10:00:00Z",
     levee_at: null,
@@ -1447,7 +1447,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
       comparaison: [],
       message: "Rattachez-les à leurs phases.",
       details: {},
-      a_rattacher: elements,
+      reparation_contenu: { libelle: "Rattacher aux phases", elements, phases: [] },
       detectee_at: "2026-09-13T10:00:00Z",
       verifiee_at: "2026-09-13T10:00:00Z",
       levee_at: null,
@@ -1512,6 +1512,48 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
     expect(lectures).toBe(2);
     expect(editeur.getByDisplayValue("Relu")).toBeDefined();
     expect(editeur.queryByDisplayValue("Maquette")).toBeNull();
+  });
+
+  it("« Corriger la répartition des JEH » ouvre les phases, celle à reprendre signalée", async () => {
+    // 101 cité deux fois : le compte de l'éditeur tombe juste, l'incohérence seule le voit.
+    const phase = CONTENU.phases[0];
+    const partage = [
+      { hubspot_contact_id: "101", nb_jeh: 5 },
+      { hubspot_contact_id: "102", nb_jeh: 5 },
+    ];
+    simulerEtude({
+      contenu: {
+        ...CONTENU,
+        phases: [
+          { ...phase, intervenants: [...partage, { hubspot_contact_id: "101", nb_jeh: 2 }] },
+          { ...phase, numero: 2, titre: "Recette", intervenants: partage },
+        ],
+        intervenants: ["101", "102"],
+      },
+      incoherences: [
+        {
+          ...aRattacher([]),
+          nature_libelle: "Phasage incohérent",
+          reparation_contenu: {
+            libelle: "Corriger la répartition des JEH",
+            elements: [{ type: "phase", rang: null }],
+            phases: [1],
+          },
+        },
+      ],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    fireEvent.click(
+      await within(aTraiter).findByRole("button", { name: "Corriger la répartition des JEH" }),
+    );
+    const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
+    const editeur = within(titre.closest("[data-slot=card]") as HTMLElement);
+
+    expect(editeur.getByText("Phase 2")).toBeDefined();
+    expect(editeur.getAllByText("Répartition des JEH à reprendre.")).toHaveLength(1);
+    expect(editeur.queryByRole("heading", { name: "Livrables" })).toBeNull();
   });
 
   it("ne propose pas le bouton quand le contenu ne se corrige pas", async () => {
@@ -1643,7 +1685,11 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
   });
 
   it("ne propose pas le bouton quand rien n'est à rattacher", async () => {
-    simulerEtude({ contenu: CONTENU, incoherences: [aRattacher([])] });
+    // Rien que le serveur sache ouvrir (un épisode consigné sans ses valeurs) : pas de bouton.
+    simulerEtude({
+      contenu: CONTENU,
+      incoherences: [{ ...aRattacher([]), reparation_contenu: null }],
+    });
     rendrePageEtude();
 
     const aTraiter = await screen.findByRole("list", { name: "À traiter" });

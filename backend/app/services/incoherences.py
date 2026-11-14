@@ -59,7 +59,7 @@ from app.core.horloge import en_utc
 from app.core.logging import HORS_JOURNAL_ERREURS
 from app.models import Etude, Incoherence
 from app.schemas.etude import IncoherencePrevue
-from app.schemas.incoherence import ElementARattacherOut, IncoherenceOut
+from app.schemas.incoherence import ElementACorrigerOut, IncoherenceOut, ReparationContenuOut
 from app.services import audit, redaction_incoherences
 from app.services.numero_etude import Ecart
 from app.services.tri import jointure_externe, ordonner, paginer
@@ -180,15 +180,22 @@ def redaction(incoherence: Incoherence) -> redaction_incoherences.Redaction:
     )
 
 
-def a_rattacher(incoherence: Incoherence) -> list[ElementARattacherOut]:
-    """Livrables et éléments client qu'une incohérence consignée dit rattachés à aucune phase
-    (GEN-16) : ce que « Rattacher aux phases » ouvre, sur la carte comme dans l'admin."""
-    return [
-        ElementARattacherOut(type=type_, rang=rang)  # type: ignore[arg-type]
-        for type_, rang in redaction_incoherences.a_rattacher(
-            incoherence.nature, incoherence.details or {}
-        )
-    ]
+def reparation_contenu(
+    texte: redaction_incoherences.Redaction,
+) -> ReparationContenuOut | None:
+    """La correction du contenu qu'une incohérence rédigée propose (répartition des JEH,
+    rattachement aux phases, GEN-16) : son bouton, sur la carte comme dans l'admin."""
+    correction = texte.correction
+    if correction is None:
+        return None
+    return ReparationContenuOut(
+        libelle=correction.libelle,
+        elements=[
+            ElementACorrigerOut(type=type_, rang=rang)  # type: ignore[arg-type]
+            for type_, rang in correction.elements
+        ],
+        phases=correction.phases,
+    )
 
 
 def redaction_constat(constat: Constat) -> redaction_incoherences.Redaction:
@@ -244,7 +251,7 @@ def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[Incoher
                 comparaison=texte.comparaison,
                 message=texte.message,
                 details=dict(ligne.details or {}),
-                a_rattacher=a_rattacher(ligne),
+                reparation_contenu=reparation_contenu(texte),
                 detectee_at=ligne.detectee_at,
                 verifiee_at=ligne.verifiee_at,
                 levee_at=ligne.levee_at,

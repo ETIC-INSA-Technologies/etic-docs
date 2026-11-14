@@ -26,7 +26,7 @@
  */
 import type {
   CorrectionsEcriture,
-  ElementARattacher,
+  ElementACorriger,
   ElementClientCorrige,
   LivrableCorrige,
   PhaseCorrigee,
@@ -241,7 +241,7 @@ export function nouvellePhase(
   };
 }
 
-/** L'élément qu'une ligne « À compléter » ou « Rattacher aux phases » ouvre, et lui seul :
+/** L'élément qu'une ligne « À compléter » ou le bouton d'une incohérence ouvre, et lui seul :
  *  `rang` (à partir de 0) désigne sa position dans sa liste, `null` la liste entière. */
 export interface CibleCorrection {
   type: "phase" | "livrable" | "element_client";
@@ -249,12 +249,13 @@ export interface CibleCorrection {
 }
 
 /**
- * Ce que « Rattacher aux phases » ouvre, comme sur la carte : un seul élément à rattacher, lui
- * seul ; plusieurs d'une même liste, cette liste ; des livrables et des éléments client,
- * l'éditeur entier (`undefined`).
+ * Ce que le bouton d'une incohérence ouvre (« Rattacher aux phases », « Corriger la
+ * répartition des JEH »), comme sur la carte : un seul élément, lui seul ; plusieurs d'une même
+ * liste, ou la liste entière, cette liste ; des listes différentes, l'éditeur entier
+ * (`undefined`).
  */
-export function cibleRattachement(
-  elements: readonly ElementARattacher[],
+export function cibleReparation(
+  elements: readonly ElementACorriger[],
 ): CibleCorrection | undefined {
   const [premier] = elements;
   if (premier === undefined || elements.some((element) => element.type !== premier.type)) {

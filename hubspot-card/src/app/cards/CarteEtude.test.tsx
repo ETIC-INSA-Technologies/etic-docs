@@ -53,7 +53,8 @@ import {
   ETAT_ANALYSE_EN_COURS,
   ETAT_ANALYSE_INCOMPLETE,
   type ActionMet10,
-  type ElementARattacher,
+  type ElementACorriger,
+  type ReparationContenu,
   type AnalysePhasage,
   type ApercuGeneration,
   type ApercuSignature,
@@ -262,7 +263,7 @@ const ANALYSE_EN_COURS: AnalysePhasage = {
 
 function incoherence(
   actions_fermees: ActionMet10[],
-  a_rattacher: ElementARattacher[] = [],
+  reparation_contenu: ReparationContenu | null = null,
 ) {
   return {
     id: 1,
@@ -270,9 +271,16 @@ function incoherence(
     comparaison: [],
     message: 'Corrigez le nom de la transaction dans HubSpot.',
     actions_fermees,
-    a_rattacher,
+    reparation_contenu,
   };
 }
+
+/** Le bouton « Rattacher aux phases » d'une incohérence de rattachement (GEN-16). */
+const rattacher = (...elements: ElementACorriger[]): ReparationContenu => ({
+  libelle: 'Rattacher aux phases',
+  elements,
+  phases: [],
+});
 
 beforeEach(() => {
   vi.mocked(chargerPhasage).mockResolvedValue(etatPhasageVide());
@@ -810,7 +818,7 @@ describe('carte d’étude', () => {
           {
             ...incoherence(
               ['generation_document'],
-              [{ type: 'element_client', rang: 0 }],
+              rattacher({ type: 'element_client', rang: 0 }),
             ),
             nature_libelle: 'Rattachement aux phases incomplet',
           },
@@ -828,7 +836,9 @@ describe('carte d’étude', () => {
     });
 
     const rendu = await rendreEtude();
-    rendu.findByTestId(Button, 'rattacher-aux-phases').trigger('onClick');
+    const bouton = rendu.findByTestId(Button, 'reparer-contenu');
+    expect(bouton.text).toBe('Rattacher aux phases');
+    bouton.trigger('onClick');
 
     await rendu.waitFor(() =>
       rendu.find(LoadingButton, avecTexte('Enregistrer la correction')),
@@ -858,7 +868,10 @@ describe('carte d’étude', () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({
         incoherences: [
-          incoherence(['generation_document'], [{ type: 'livrable', rang: 0 }]),
+          incoherence(
+            ['generation_document'],
+            rattacher({ type: 'livrable', rang: 0 }),
+          ),
         ],
       }),
     );
@@ -878,7 +891,7 @@ describe('carte d’étude', () => {
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'contenu');
     await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-contenu'));
-    rendu.findByTestId(Button, 'rattacher-aux-phases').trigger('onClick');
+    rendu.findByTestId(Button, 'reparer-contenu').trigger('onClick');
 
     await rendu.waitFor(() =>
       expect(rendu.findAll(Accordion).map((bloc) => bloc.props.title)).toEqual([
@@ -895,7 +908,7 @@ describe('carte d’étude', () => {
         incoherences: [
           incoherence(
             ['generation_document'],
-            [{ type: 'element_client', rang: 0 }],
+            rattacher({ type: 'element_client', rang: 0 }),
           ),
         ],
       }),
@@ -904,7 +917,68 @@ describe('carte d’étude', () => {
     const rendu = await rendreEtude();
 
     rendu.find(Alert, { title: 'Transaction renommée' });
-    expect(rendu.maybeFindByTestId(Button, 'rattacher-aux-phases')).toBeNull();
+    expect(rendu.maybeFindByTestId(Button, 'reparer-contenu')).toBeNull();
+  });
+
+  it('« Corriger la répartition des JEH » ouvre les phases, la phase fausse à corriger', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          incoherence(['generation_document'], {
+            libelle: 'Corriger la répartition des JEH',
+            elements: [{ type: 'phase', rang: null }],
+            phases: [1, 2],
+          }),
+        ],
+      }),
+    );
+    const phase = CORRECTIONS.phases[0]!;
+    const partage = [
+      { hubspot_contact_id: '11', nb_jeh: 1 },
+      { hubspot_contact_id: '12', nb_jeh: 1 },
+    ];
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: {
+        ...CORRECTIONS,
+        phases: [
+          // 2 JEH répartis sur 3 : l'éditeur le voit.
+          { ...phase, intervenants: partage },
+          // 11 cité deux fois : l'éditeur n'en lit qu'une, le compte lui semble juste ; c'est
+          // l'incohérence qui la signale.
+          {
+            ...phase,
+            numero: 2,
+            titre: 'Réalisation',
+            nb_jeh: 2,
+            intervenants: [{ hubspot_contact_id: '11', nb_jeh: 1 }, ...partage],
+          },
+          {
+            ...phase,
+            numero: 3,
+            titre: 'Recette',
+            nb_jeh: 2,
+            intervenants: partage,
+          },
+        ],
+        intervenants: ['11', '12'],
+      },
+    });
+
+    const rendu = await rendreEtude();
+    const bouton = rendu.findByTestId(Button, 'reparer-contenu');
+    expect(bouton.text).toBe('Corriger la répartition des JEH');
+    bouton.trigger('onClick');
+
+    await rendu.waitFor(() =>
+      rendu.find(LoadingButton, avecTexte('Enregistrer la correction')),
+    );
+    // Les phases seules ; les fausses s'ouvrent, à corriger.
+    expect(rendu.findAll(Accordion).map((bloc) => bloc.props.title)).toEqual([
+      'Phase 1 · Cadrage · 3 JEH · sem. 1 à 2 · à corriger',
+      'Phase 2 · Réalisation · 2 JEH · sem. 1 à 2 · à corriger',
+      'Phase 3 · Recette · 2 JEH · sem. 1 à 2',
+    ]);
   });
 
   it('garde l’éditeur ouvert sur un refus, et l’efface à l’annulation', async () => {

@@ -203,16 +203,31 @@ export interface Incoherence {
    */
   actions_fermees: ActionMet10[];
   /**
-   * Livrables et elements client rattaches a aucune phase (GEN-16) : le bandeau propose
-   * « Rattacher aux phases », qui ouvre leur correction dans l'onglet Contenu. Vide sinon.
+   * Phasage incoherent qui se repare dans l'onglet Contenu — repartition des JEH, elements
+   * rattaches a aucune phase (GEN-16) : le bandeau propose son bouton. `null` sinon.
    */
-  a_rattacher: ElementARattacher[];
+  reparation_contenu: ReparationContenu | null;
 }
 
-/** Un element a rattacher (`ElementARattacherOut`) : sa liste, et son rang a partir de 0. */
-export interface ElementARattacher {
-  type: 'livrable' | 'element_client';
-  rang: number;
+/** Correction d'une incoherence dans l'onglet Contenu (`ReparationContenuOut`). */
+export interface ReparationContenu {
+  /** Libelle du bouton, redige par le serveur. */
+  libelle: string;
+  elements: ElementACorriger[];
+  /**
+   * Numeros des phases dont la repartition des JEH est a reprendre : l'editeur les ouvre « a
+   * corriger », meme quand il ne voit pas l'ecart (un intervenant cite deux fois).
+   */
+  phases: number[];
+}
+
+/**
+ * Ce que l'editeur ouvre (`ElementACorrigerOut`) : une liste, et le rang d'un element a partir
+ * de 0 ; `null` : la liste entiere, ou chaque element a reprendre est signale.
+ */
+export interface ElementACorriger {
+  type: 'phase' | 'livrable' | 'element_client';
+  rang: number | null;
 }
 
 /**

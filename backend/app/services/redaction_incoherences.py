@@ -70,11 +70,41 @@ _SUIVRE_OU_CORRIGER: Final[str] = (
     "Si HubSpot est juste, {action} depuis la carte HubSpot ; sinon, {correction} dans HubSpot."
 )
 
+#: Les boutons de la resynchronisation, nommés comme ils s'affichent. Une incohérence portée par
+#: le JSON (`json_divergent`, `phasage_incoherent`, `montant_incoherent`) se recalcule à chaque
+#: écriture du JSON, resynchronisation comprise, mais pas à l'ouverture de la carte
+#: (`incoherences.NATURES_ETUDE_EXISTANTE`) : une correction faite dans HubSpot ne la lève qu'à
+#: la resynchronisation suivante.
+_RESYNCHRONISER: Final[str] = (
+    "« Rafraîchir la synchro » sur la carte, « Resynchroniser depuis HubSpot » dans l'admin"
+)
+_PUIS_RESYNCHRONISER: Final[str] = f"puis resynchronisez ({_RESYNCHRONISER})"
+#: L'autre issue d'un phasage qui ne concorde plus avec la transaction : le corriger lui-même.
+_OU_CORRIGER_PHASES: Final[str] = ", ou corrigez les phases depuis l'onglet « Contenu » de la carte"
+#: Le bouton d'alignement des montants (`montants_hubspot.libelle_alignement`).
+_ECRIRE: Final[str] = f"depuis la carte (« {libelles.BOUTON_ECRIRE_HUBSPOT} »)"
+
+
+@dataclass(frozen=True, slots=True)
+class CorrectionContenu:
+    """Ce qu'un phasage incohérent se répare dans la correction du contenu (GEN-17), sans
+    HubSpot : le libellé du bouton de la carte, les éléments à ouvrir — `(type, rang)`, rang à
+    partir de 0, `None` pour la liste entière —, et les numéros des phases dont la répartition
+    des JEH est à reprendre, que l'éditeur signale même quand il ne voit pas l'écart (un
+    intervenant cité deux fois, qu'il ne lit qu'une)."""
+
+    libelle: str
+    elements: list[tuple[str, int | None]]
+    phases: list[int]
+
 
 @dataclass(frozen=True, slots=True)
 class Redaction:
     comparaison: list[LigneComparaison]
     message: str
+    #: La correction du contenu qui répare l'incohérence, dont le message nomme le bouton ;
+    #: `None` : elle ne se répare pas là.
+    correction: CorrectionContenu | None = None
 
 
 def _ligne(libelle: str, etic_docs: object, hubspot: object) -> LigneComparaison:
@@ -247,7 +277,8 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
             docs_affiche, hubspot_affiche = _montant(etic_docs), _montant(hubspot)
         comparaison.append(_ligne(libelle, docs_affiche, hubspot_affiche))
     consigne = (
-        "Resynchronisez l'étude pour reprendre HubSpot, ou corrigez la transaction dans HubSpot."
+        f"Si HubSpot est juste, reprenez ses valeurs : {_RESYNCHRONISER}. Sinon, corrigez la "
+        "transaction dans HubSpot, puis faites de même."
     )
     return Redaction(comparaison, " ".join([*_sans_valeurs(sans_valeurs), consigne]))
 
@@ -296,8 +327,13 @@ _PROPRIETE_DU_TOTAL: Final[Mapping[str, str]] = {
 }
 
 
+def _combien(valeur: object) -> int:
+    """Le nombre d'éléments d'une liste consignée ; 0 pour toute autre valeur."""
+    return len(valeur) if isinstance(valeur, list) else 0
+
+
 def _non_associes(etic_docs: object) -> str:
-    nombre = len(etic_docs) if isinstance(etic_docs, list) else 0
+    nombre = _combien(etic_docs)
     if nombre == 1:
         return "Un contact cité dans les phases n'est pas associé à la transaction."
     sujet = f"{nombre} contacts" if nombre else "Des contacts"
@@ -338,29 +374,35 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
     if a_corriger:
         # Le phasage fait foi (§15.39) : un écart est une saisie à la main dans HubSpot, que la
         # carte répare en y écrivant les montants et les lignes du phasage (`montants_hubspot`).
-        actions.append(
-            f"réécrivez {enumeration(a_corriger)} de la transaction depuis la carte (« Écrire dans "
-            "HubSpot »)"
-        )
+        actions.append(f"réécrivez {enumeration(a_corriger)} de la transaction {_ECRIRE}")
     if CONTROLE_INTERVENANT_NON_ASSOCIE in controles:
         actions.append(
             "associez à la transaction les contacts cités dans les phases, avec le libellé "
-            f"« {_libelle_intervenant()} »"
+            f"« {_libelle_intervenant()} », {_PUIS_RESYNCHRONISER}"
         )
-    rattachement = [controle for controle in controles if controle in CONTROLES_RATTACHEMENT]
     consignes: list[str] = []
+    reparation = _reparation_contenu(details, controles)
     if actions:
-        consignes.append(_phrase(" et ".join(actions) + ", ou reprenez le phasage de l'étude"))
-    elif CONTROLE_REPARTITION_JEH_PHASE in controles:
-        # Écart interne au phasage : HubSpot n'y est pour rien, le corriger n'y changerait rien.
-        consignes.append("Reprenez la répartition des JEH dans le phasage de l'étude.")
-    elif not rattachement:
+        # Corriger les phases est l'autre issue d'un total qui ne concorde plus ; le bouton de
+        # la correction du contenu la donne déjà s'il ouvre les phases.
+        ouvre_phases = reparation is not None and any(
+            type_ == "phase" for type_, _ in reparation[0].elements
+        )
+        alternative = _OU_CORRIGER_PHASES if a_corriger and not ouvre_phases else ""
+        consignes.append(_phrase(" et ".join(actions) + alternative))
+    elif reparation is None:
         # Épisode consigné sans ses contrôles : rien ne dit où est l'écart.
-        consignes.append("Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude.")
-    if rattachement:
-        un_seul = len(_elements_a_rattacher(details)) == 1
-        consignes.append(_CONSIGNE_RATTACHEMENT_UN if un_seul else _CONSIGNE_RATTACHEMENT_PLUSIEURS)
-    return Redaction(comparaison, " ".join([*constats, *_sans_valeurs(sans_valeurs), *consignes]))
+        consignes.append(
+            _phrase(
+                f"corrigez la transaction dans HubSpot, {_PUIS_RESYNCHRONISER}{_OU_CORRIGER_PHASES}"
+            )
+        )
+    correction = None
+    if reparation is not None:
+        correction, consigne = reparation
+        consignes.append(consigne)
+    message = " ".join([*constats, *_sans_valeurs(sans_valeurs), *consignes])
+    return Redaction(comparaison, message, correction)
 
 
 def _lignes_phases(paire: Mapping[str, Any]) -> list[str]:
@@ -395,24 +437,64 @@ _RATTACHEMENTS: Final[tuple[tuple[str, str, str], ...]] = (
     (CONTROLE_LIVRABLE_SANS_PHASE, "livrables", "livrable"),
     (CONTROLE_ELEMENT_CLIENT_SANS_PHASE, "elements_client", "element_client"),
 )
-#: Où les corriger, le message valant partout où il s'affiche : le bouton du bandeau de la
-#: carte et de « À traiter » dans l'admin, la correction de la fenêtre de génération.
-_OU_RATTACHER: Final[str] = (
-    "« Rattacher aux phases » sur la carte ou dans l'admin, « Corriger » dans la fenêtre de "
-    "génération."
-)
-_CONSIGNE_RATTACHEMENT_UN: Final[str] = f"Rattachez-le à une phase : {_OU_RATTACHER}"
-_CONSIGNE_RATTACHEMENT_PLUSIEURS: Final[str] = f"Rattachez-les à leurs phases : {_OU_RATTACHER}"
+#: La correction du contenu ailleurs que sous le bouton de l'incohérence (bandeau de la carte,
+#: « À traiter » dans l'admin).
+_AUTRES_CORRECTIONS: Final[str] = "« Corriger » dans la fenêtre de génération"
+
+#: Libellé du bouton de la carte et de l'admin selon ce que la correction du contenu ouvre.
+_LIBELLE_RATTACHER: Final[str] = "Rattacher aux phases"
+_LIBELLE_REPARTIR: Final[str] = "Corriger la répartition des JEH"
+_LIBELLE_CONTENU: Final[str] = "Corriger le contenu"
 
 
-def a_rattacher(nature: str, details: Mapping[str, Any]) -> list[tuple[str, int]]:
-    """Les livrables et les éléments client qu'un phasage incohérent dit rattachés à aucune
-    phase (GEN-16), en `(type, rang)` — `livrable` ou `element_client`, rang à partir de 0 :
-    ce que « Rattacher aux phases » ouvre dans la correction du contenu. Vide pour toute autre
-    incohérence, ou un épisode consigné sans ses valeurs."""
-    if nature != INCOHERENCE_PHASAGE_INCOHERENT:
-        return []
-    return _elements_a_rattacher(details)
+def _reparation_contenu(
+    details: Mapping[str, Any], controles: list[str]
+) -> tuple[CorrectionContenu, str] | None:
+    """La correction du contenu qui répare un phasage incohérent, et sa consigne — `None` s'il
+    ne se répare qu'avec HubSpot. La répartition des JEH (une phase mal répartie, un contact
+    cité qui n'est pas associé à la transaction) s'ouvre sur les phases, où chacune à reprendre
+    est signalée ; le rattachement, sur les seuls éléments en cause (GEN-16). La consigne nomme
+    le bouton partout où elle s'affiche : bandeau de la carte, fenêtre de génération, admin."""
+    gestes: list[str] = []
+    phases: list[int] = []
+    repartir = rattacher = False
+    if CONTROLE_REPARTITION_JEH_PHASE in controles:
+        repartir = True
+        gestes.append("reprenez la répartition des JEH")
+        fautives = (_valeurs(details, CONTROLE_REPARTITION_JEH_PHASE) or {}).get("phases")
+        phases = [
+            phase["numero"]
+            for phase in (fautives if isinstance(fautives, list) else [])
+            if isinstance(phase, Mapping) and isinstance(phase.get("numero"), int)
+        ]
+    elif CONTROLE_INTERVENANT_NON_ASSOCIE in controles:
+        # L'éditeur ne répartit qu'entre les intervenants de la transaction : la répartition
+        # enregistrée là n'en cite plus d'autre. La reprendre couvre donc aussi ce cas.
+        repartir = True
+        cites = (_valeurs(details, CONTROLE_INTERVENANT_NON_ASSOCIE) or {}).get("etic_docs")
+        sujet = "s'il n'intervient pas" if _combien(cites) == 1 else "s'ils n'interviennent pas"
+        gestes.append(
+            f"{sujet}, enregistrez la répartition des JEH, qui ne cite que les intervenants de "
+            "la transaction"
+        )
+    elements: list[tuple[str, int | None]] = [("phase", None)] if repartir else []
+    if any(controle in CONTROLES_RATTACHEMENT for controle in controles):
+        rattacher = True
+        a_rattacher = _elements_a_rattacher(details)
+        gestes.append(
+            "rattachez-le à une phase" if len(a_rattacher) == 1 else "rattachez-les à leurs phases"
+        )
+        elements.extend(a_rattacher)
+    if not gestes:
+        return None
+    if repartir and rattacher:
+        libelle = _LIBELLE_CONTENU
+    else:
+        libelle = _LIBELLE_REPARTIR if repartir else _LIBELLE_RATTACHER
+    consigne = _phrase(
+        f"{enumeration(gestes)} : « {libelle} » sur la carte ou dans l'admin, {_AUTRES_CORRECTIONS}"
+    )
+    return CorrectionContenu(libelle, elements, phases), consigne
 
 
 def _elements_a_rattacher(details: Mapping[str, Any]) -> list[tuple[str, int]]:
@@ -436,7 +518,7 @@ _COMPOSANTES_MONTANT: Final[Mapping[str, str]] = {
 #: Les montants sont écrits par ETIC Docs (§15.39) : un écart est une saisie à la main dans
 #: HubSpot, que la carte répare.
 _CONSIGNE_MONTANT: Final[str] = (
-    "Recalculez le montant depuis la carte (« Écrire dans HubSpot »), ou refixez les frais de "
+    f"Recalculez le montant {_ECRIRE}, ou refixez les frais de "
     "l'étude dans son onglet « Trésorerie », qui écrit le montant avec eux."
 )
 

@@ -80,6 +80,7 @@ export function EditeurCorrections({
   phasesModulables = false,
   prixJeh = null,
   cible,
+  phasesAReprendre = [],
   avertissement,
   libelleEnregistrer,
   occupe,
@@ -105,6 +106,9 @@ export function EditeurCorrections({
    *  compléter », « Rattacher aux phases ») : le reste part tel quel avec sa liste, et ne retient
    *  pas l'envoi. Absente : tout l'éditeur. */
   cible?: CibleCorrection;
+  /** Numéros des phases qu'une incohérence envoie reprendre : leur répartition est signalée à
+   *  reprendre, même quand l'éditeur ne voit pas l'écart (un intervenant cité deux fois). */
+  phasesAReprendre?: readonly number[];
   /** L'avertissement bref qui précède l'écriture. */
   avertissement: ReactNode;
   libelleEnregistrer: string;
@@ -195,6 +199,8 @@ export function EditeurCorrections({
                 phase={phase}
                 intervenants={intervenants}
                 defautPrix={prixJeh?.defaut ?? null}
+                // Le numéro servi : celui de la phase telle que l'incohérence l'a lue.
+                aReprendre={phase.origine !== null && phasesAReprendre.includes(phase.origine)}
                 occupe={occupe}
                 onModifier={(champs) => modifierPhase(rang, champs)}
                 // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
@@ -460,6 +466,7 @@ function EditeurPhase({
   phase,
   intervenants,
   defautPrix,
+  aReprendre,
   occupe,
   onModifier,
   onRetirer,
@@ -468,6 +475,8 @@ function EditeurPhase({
   intervenants: readonly string[];
   /** Le prix du JEH par défaut, montré dans un champ de prix vide. */
   defautPrix: number | null;
+  /** Une incohérence envoie reprendre sa répartition. */
+  aReprendre: boolean;
   occupe: boolean;
   onModifier: (champs: Partial<PhaseSaisie>) => void;
   /** Absent : la phase ne se retire pas. */
@@ -475,7 +484,10 @@ function EditeurPhase({
 }) {
   const nomContact = useNomContact();
   const erreurs = erreursPhase(phase);
-  const reste = resteARepartir(phase, intervenants);
+  // Ce que l'éditeur voit de la répartition ; à défaut, ce que l'incohérence en dit.
+  const reste =
+    resteARepartir(phase, intervenants) ??
+    (aReprendre ? "Répartition des JEH à reprendre." : null);
   const prixJeh = phase.prixJeh;
 
   return (

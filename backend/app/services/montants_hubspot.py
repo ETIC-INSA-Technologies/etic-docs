@@ -528,7 +528,7 @@ def libelle_alignement(
     except AppError:
         return None
     texte = _rediger_annonce(annoncer(modele, cible_etude(db, modele)))
-    return None if texte is None else f"Écrire dans HubSpot : {texte}"
+    return None if texte is None else f"{libelles.BOUTON_ECRIRE_HUBSPOT} : {texte}"
 
 
 # --- Écriture -------------------------------------------------------------------------------

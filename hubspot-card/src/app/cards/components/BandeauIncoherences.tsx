@@ -14,9 +14,10 @@
  * Le bloc porte aussi l'échec de la dernière correction, affiché sous le bouton qui l'a
  * déclenchée — dans l'état vide comme sur une étude existante.
  *
- * Une incohérence qui nomme des livrables ou des éléments client rattachés à aucune phase
- * (`a_rattacher`, GEN-16) porte « Rattacher aux phases » quand le parent sait ouvrir leur
- * correction (`onRattacher`) : l'onglet Contenu, sur ces seuls éléments.
+ * Un phasage incohérent qui se répare dans l'onglet Contenu (`reparation_contenu`) — répartition
+ * des JEH, livrables et éléments client rattachés à aucune phase (GEN-16) — porte son bouton,
+ * au libellé rédigé par le serveur, quand le parent sait ouvrir cette correction (`onReparer`) :
+ * l'onglet Contenu, sur les seuls éléments en cause.
  *
  * Sous les incohérences, l'avertissement « vérification des montants impossible » (§15.37) : ce
  * que HubSpot ne renseigne pas pour qu'un contrôle des montants compare. Ce n'est pas une
@@ -36,14 +37,14 @@ import { TableauEcart } from './TableauEcart.tsx';
 import type { ErreurApi } from '../api/client.ts';
 import type {
   CorrectionCarte,
-  ElementARattacher,
   Incoherence,
+  ReparationContenu,
   VerificationMontants,
 } from '../api/types.ts';
 import { AlerteErreur } from './erreurs.tsx';
 
-/** Ouvre la correction des éléments à rattacher (« Rattacher aux phases »). */
-export type OuvrirRattachement = (elements: ElementARattacher[]) => void;
+/** Ouvre la correction du contenu sur ce qu'elle répare. */
+export type OuvrirReparation = (reparation: ReparationContenu) => void;
 
 interface ProprietesBandeauIncoherences {
   incoherences: Incoherence[];
@@ -58,8 +59,8 @@ interface ProprietesBandeauIncoherences {
   /** Échec de la dernière correction, avec la conduite à tenir. */
   erreurCorrection: ErreurApi | null;
   onCorriger: () => void;
-  /** Ouvre la correction des éléments à rattacher ; `null` : elle n'est pas offerte ici. */
-  onRattacher: OuvrirRattachement | null;
+  /** Ouvre la correction du contenu ; `null` : elle n'est pas offerte ici. */
+  onReparer: OuvrirReparation | null;
 }
 
 export function BandeauIncoherences({
@@ -69,39 +70,44 @@ export function BandeauIncoherences({
   correctionEnCours,
   erreurCorrection,
   onCorriger,
-  onRattacher,
+  onReparer,
 }: ProprietesBandeauIncoherences) {
   if (incoherences.length === 0 && !erreurCorrection && !verificationMontants) {
     return null;
   }
   return (
     <Flex direction="column" gap="extra-small">
-      {incoherences.map((incoherence) => (
-        <Alert
-          key={incoherence.id}
-          title={incoherence.nature_libelle}
-          variant={incoherence.actions_fermees.length > 0 ? 'error' : 'warning'}
-        >
-          <Flex direction="column" gap="extra-small">
-            <TableauEcart lignes={incoherence.comparaison} />
-            <Text>{incoherence.message}</Text>
-            {onRattacher && incoherence.a_rattacher.length > 0 ? (
-              <Flex direction="row">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  testId="rattacher-aux-phases"
-                  onClick={() => {
-                    onRattacher(incoherence.a_rattacher);
-                  }}
-                >
-                  Rattacher aux phases
-                </Button>
-              </Flex>
-            ) : null}
-          </Flex>
-        </Alert>
-      ))}
+      {incoherences.map((incoherence) => {
+        const reparation = incoherence.reparation_contenu;
+        return (
+          <Alert
+            key={incoherence.id}
+            title={incoherence.nature_libelle}
+            variant={
+              incoherence.actions_fermees.length > 0 ? 'error' : 'warning'
+            }
+          >
+            <Flex direction="column" gap="extra-small">
+              <TableauEcart lignes={incoherence.comparaison} />
+              <Text>{incoherence.message}</Text>
+              {onReparer && reparation ? (
+                <Flex direction="row">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    testId="reparer-contenu"
+                    onClick={() => {
+                      onReparer(reparation);
+                    }}
+                  >
+                    {reparation.libelle}
+                  </Button>
+                </Flex>
+              ) : null}
+            </Flex>
+          </Alert>
+        );
+      })}
       {verificationMontants ? (
         <Alert title="Montants non vérifiés" variant="warning">
           {verificationMontants.message}

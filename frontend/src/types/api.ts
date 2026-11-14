@@ -94,8 +94,11 @@ export type IntervenantConnu = S["IntervenantConnu"];
 /* -- Incohérences étude ↔ transaction (§5.1.1) ---------------------------- */
 
 export type Incoherence = S["IncoherenceOut"];
-/** Livrable ou élément client rattaché à aucune phase : sa liste, son rang à partir de 0. */
-export type ElementARattacher = S["ElementARattacherOut"];
+/** Correction d'une incohérence dans le contenu : libellé du bouton, éléments, phases à
+ *  reprendre. */
+export type ReparationContenu = S["ReparationContenuOut"];
+/** Ce que l'éditeur ouvre : une liste, et un rang à partir de 0 (`null` : la liste entière). */
+export type ElementACorriger = S["ElementACorrigerOut"];
 export type LigneComparaison = S["LigneComparaison"];
 export type ParamsIncoherences = Query<"lister_incoherences_api_v1_incoherences_get">;
 export type TriIncoherences = NonNullable<ParamsIncoherences["tri"]>;

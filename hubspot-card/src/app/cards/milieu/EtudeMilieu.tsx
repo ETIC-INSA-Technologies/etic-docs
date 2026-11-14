@@ -20,9 +20,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ReactNode } from 'react';
 
-import type { ElementARattacher } from '../api/types.ts';
+import type { ReparationContenu } from '../api/types.ts';
 import type { ContexteAvecEtude } from '../components/AiguillageCarte.tsx';
-import type { OuvrirRattachement } from '../components/BandeauIncoherences.tsx';
+import type { OuvrirReparation } from '../components/BandeauIncoherences.tsx';
 import { AlerteErreur } from '../components/erreurs.tsx';
 import {
   FournisseurEtude,
@@ -40,9 +40,9 @@ import { useRetribution } from '../hooks/useRetribution.ts';
 import { EnTeteEtude } from './EnTeteEtude.tsx';
 import { FournisseurFenetreGeneration } from './generation/FenetreUnique.tsx';
 import {
-  demandeRattachement,
+  demandeReparation,
   OngletContenu,
-  type DemandeRattachement,
+  type DemandeReparation,
 } from './onglets/OngletContenu.tsx';
 import { OngletDocuments } from './onglets/OngletDocuments.tsx';
 import { OngletIntervenants } from './onglets/OngletIntervenants.tsx';
@@ -112,9 +112,9 @@ interface ProprietesEtudeMilieu {
   onPhasageAffiche: () => void;
   /**
    * Bandeau des incohérences et sa correction, partagé avec l'état sans étude ; rendu avec ce
-   * qui ouvre le rattachement aux phases, ou `null` quand il n'est pas offert.
+   * qui ouvre la correction du contenu, ou `null` quand elle n'est pas offerte.
    */
-  bandeau: (onRattacher: OuvrirRattachement | null) => ReactNode;
+  bandeau: (onReparer: OuvrirReparation | null) => ReactNode;
   hubspotDealId: string;
   portalId: number;
 }
@@ -302,26 +302,25 @@ export function EtudeMilieu({
     choisirOnglet('intervenants');
   }, [choisirOnglet]);
 
-  // « Rattacher aux phases » (bandeau, GEN-16) : l'onglet Contenu ouvre sa correction sur les
-  // éléments en cause. Offert avec la correction du contenu : une étude à phases, le phasage
-  // ouvert. Le contenu est relu, même sous l'onglet déjà affiché : l'éditeur s'ouvre sur cette
-  // lecture, et la demande tombe quand il se referme.
-  const [rattachement, setRattachement] = useState<DemandeRattachement | null>(
-    null,
-  );
+  // Le bouton d'une incohérence qui se répare dans le contenu (bandeau : répartition des JEH,
+  // rattachement aux phases) : l'onglet Contenu ouvre sa correction sur les éléments en cause.
+  // Offert avec la correction du contenu : une étude à phases, le phasage ouvert. Le contenu
+  // est relu, même sous l'onglet déjà affiché : l'éditeur s'ouvre sur cette lecture, et la
+  // demande tombe quand il se referme.
+  const [reparation, setReparation] = useState<DemandeReparation | null>(null);
   const { corrections: correctionsLues, relire: relireContenu } = contenu;
-  const rattacher = useCallback(
-    (elements: ElementARattacher[]) => {
-      setRattachement(demandeRattachement(elements, correctionsLues));
+  const reparer = useCallback(
+    (demandee: ReparationContenu) => {
+      setReparation(demandeReparation(demandee, correctionsLues));
       relireContenu();
       choisirOnglet('contenu');
     },
     [choisirOnglet, correctionsLues, relireContenu],
   );
-  const oublierRattachement = useCallback(() => {
-    setRattachement(null);
+  const oublierReparation = useCallback(() => {
+    setReparation(null);
   }, []);
-  const rattachementOffert = contexte.phasage_attendu && phasageOuvert;
+  const reparationOfferte = contexte.phasage_attendu && phasageOuvert;
 
   return (
     <FournisseurEtude valeur={valeur}>
@@ -337,7 +336,7 @@ export function EtudeMilieu({
             onResynchroniser={carte.lancerResynchronisation}
           />
 
-          {bandeau(rattachementOffert ? rattacher : null)}
+          {bandeau(reparationOfferte ? reparer : null)}
 
           {carte.erreurResynchronisation ? (
             <AlerteErreur erreur={carte.erreurResynchronisation} />
@@ -384,8 +383,8 @@ export function EtudeMilieu({
               <OngletContenu
                 contenu={contenu}
                 conventionCadre={parcours.conventionCadre}
-                rattachement={rattachement}
-                onRattachementTraite={oublierRattachement}
+                reparation={reparation}
+                onReparationTraitee={oublierReparation}
               />
             </Tab>
             <Tab tabId="phasage" title="Analyse">

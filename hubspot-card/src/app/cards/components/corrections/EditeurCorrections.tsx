@@ -102,6 +102,9 @@ interface ProprietesEditeur {
   /** Un seul élément à compléter (PHA-10) : son type et son rang, à partir de 0 ; `rang` nul :
    *  la liste entière de ce type. Les autres éléments partent inchangés. */
   cible?: CibleEditeur | undefined;
+  /** Numéros des phases qu'une incohérence envoie reprendre : ouvertes « à corriger », même
+   *  quand l'éditeur ne voit pas l'écart (un intervenant cité deux fois, qu'il ne lit qu'une). */
+  phasesAReprendre?: readonly number[];
 }
 
 /** L'élément qu'une ligne « Compléter » ouvre : le type de liste et le rang dans cette liste. */
@@ -127,6 +130,7 @@ export function EditeurCorrections({
   onEnregistrer,
   onAnnuler,
   cible,
+  phasesAReprendre = [],
 }: ProprietesEditeur) {
   // Vrai pour la liste qui se montre : toutes sans cible, celle visée avec.
   const ciblee = (type: CibleEditeur['type']) =>
@@ -240,10 +244,14 @@ export function EditeurCorrections({
               <PhaseEditee
                 key={phase.cle}
                 ouvert={seul}
+                // Le numéro servi : celui de la phase telle que l'incohérence l'a lue.
+                aReprendre={
+                  phase.origine !== null &&
+                  phasesAReprendre.includes(phase.origine)
+                }
                 phase={phase}
                 intervenants={intervenants}
                 nomsIntervenants={nomsIntervenants}
-                repartitionStricte={repartitionStricte}
                 prix={prixJeh}
                 occupe={occupe}
                 onModifier={(champs) => {
@@ -470,18 +478,19 @@ function PhaseEditee({
   phase,
   intervenants,
   nomsIntervenants,
-  repartitionStricte,
   prix,
   occupe,
   onModifier,
   onRetirer,
   ouvert,
+  aReprendre,
 }: {
   ouvert?: boolean;
+  /** Une incohérence envoie reprendre sa répartition. */
+  aReprendre: boolean;
   phase: PhaseSaisie;
   intervenants: readonly string[];
   nomsIntervenants: ReadonlyMap<string, string>;
-  repartitionStricte: boolean;
   /** Le prix du JEH, quand il se corrige ; `null` : pas de champ de prix. */
   prix: PrixJehCorrigeable | null;
   occupe: boolean;
@@ -506,10 +515,12 @@ function PhaseEditee({
     // « Facturée », le cas courant, ne s'écrit pas.
     phase.statut !== 'facturee' && statut ? statut.label : null,
   );
+  // Une répartition qui ne tombe pas juste s'ouvre à corriger même là où elle n'empêche pas
+  // d'enregistrer (la correction du contenu) : c'est elle que le bandeau envoie reprendre.
   return (
     <BlocRepliable
       resume={resume}
-      aCorriger={erreurs.length > 0 || (repartitionStricte && reste !== null)}
+      aCorriger={erreurs.length > 0 || reste !== null || aReprendre}
       ouvert={ouvert}
     >
       <Input

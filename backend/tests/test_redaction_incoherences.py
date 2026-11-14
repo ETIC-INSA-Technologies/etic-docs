@@ -12,6 +12,7 @@ from app.integrations.hubspot import ContactAssocie
 from app.services import montants_hubspot
 from app.services.coherence_json import controles_phasage_en_echec
 from app.services.redaction_incoherences import (
+    CorrectionContenu,
     RedactionEcart,
     issues_analyse,
     rediger,
@@ -30,6 +31,11 @@ def test_le_prix_par_defaut_se_dit_avec_son_montant_et_ses_phases(phases, cible)
         f"Prix du JEH par défaut ({montant_francais(450)}) appliqué {cible}, dont le phasage ne "
         "donne pas le prix."
     )
+
+
+def correction_contenu(nature: str, details: dict[str, Any]) -> CorrectionContenu | None:
+    """Le bouton de la correction du contenu que la rédaction sert avec son message."""
+    return rediger(nature, details).correction
 
 
 def _lignes(nature: str, details: dict[str, Any], **kwargs: Any) -> list[tuple[str, str, str]]:
@@ -153,20 +159,74 @@ def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> Non
         },
     }
 
+    # Associer les contacts dans HubSpot ne lève l'incohérence qu'à la resynchronisation, que la
+    # consigne nomme ; s'ils n'interviennent pas, la correction du contenu les retire.
     assert rediger("phasage_incoherent", details).message == (
         "2 contacts cités dans les phases ne sont pas associés à la transaction. Réécrivez "
         "« Nombre de JEH » de la transaction depuis la carte (« Écrire dans HubSpot ») et "
         "associez à la transaction les "
-        "contacts cités dans les phases, avec le libellé « Intervenant.e », ou reprenez le "
-        "phasage de l'étude."
+        "contacts cités dans les phases, avec le libellé « Intervenant.e », puis "
+        "resynchronisez (« Rafraîchir la synchro » sur la carte, « Resynchroniser depuis "
+        "HubSpot » dans l'admin). S'ils n'interviennent pas, enregistrez la répartition des JEH, "
+        "qui ne cite que les intervenants de la transaction : « Corriger la répartition des "
+        "JEH » sur la carte ou dans l'admin, « Corriger » dans la fenêtre de génération."
     )
+    reparation = correction_contenu("phasage_incoherent", details)
+    assert reparation is not None
+    assert (reparation.libelle, reparation.elements) == (
+        "Corriger la répartition des JEH",
+        [("phase", None)],
+    )
+
+
+def test_un_contact_non_associe_seul_se_dit_au_singulier() -> None:
+    details = {
+        "controles": ["intervenant_non_associe"],
+        "valeurs": {"intervenant_non_associe": {"etic_docs": ["7"], "hubspot": None}},
+    }
+
+    assert rediger("phasage_incoherent", details).message.endswith(
+        "S'il n'intervient pas, enregistrez la répartition des JEH, qui ne cite que les "
+        "intervenants de la transaction : « Corriger la répartition des JEH » sur la carte ou "
+        "dans l'admin, « Corriger » dans la fenêtre de génération."
+    )
+
+
+def test_un_total_et_un_rattachement_gardent_l_issue_des_phases() -> None:
+    """« Rattacher aux phases » n'ouvre pas les phases : l'autre issue du total reste dite."""
+    details = {
+        "controles": ["total_jeh", "livrable_sans_phase"],
+        "valeurs": {
+            "total_jeh": {"etic_docs": 12, "hubspot": 13.0},
+            "livrable_sans_phase": {"livrables": [{"nom": "Site", "position": 1}]},
+        },
+    }
+
+    assert (
+        "(« Écrire dans HubSpot »), ou corrigez les phases depuis l'onglet « Contenu » de la "
+        "carte. Rattachez-le à une phase : « Rattacher aux phases »"
+    ) in rediger("phasage_incoherent", details).message
 
 
 def test_un_episode_sans_controles_ne_renvoie_pas_a_la_repartition() -> None:
     """Rien ne dit où est l'écart : la consigne reste générale plutôt que fausse."""
     assert rediger("phasage_incoherent", {}).message == (
-        "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
+        "Corrigez la transaction dans HubSpot, puis resynchronisez (« Rafraîchir la synchro » "
+        "sur la carte, « Resynchroniser depuis HubSpot » dans l'admin), ou corrigez les phases "
+        "depuis l'onglet « Contenu » de la carte."
     )
+    assert correction_contenu("phasage_incoherent", {}) is None
+
+
+def test_un_json_divergent_nomme_les_boutons_de_la_resynchronisation() -> None:
+    """Corrigé dans HubSpot ou non, l'écart ne se lève qu'en resynchronisant : la consigne
+    nomme le bouton tel qu'il s'affiche."""
+    assert rediger("json_divergent", {"champs": []}).message == (
+        "Si HubSpot est juste, reprenez ses valeurs : « Rafraîchir la synchro » sur la carte, "
+        "« Resynchroniser depuis HubSpot » dans l'admin. Sinon, corrigez la transaction dans "
+        "HubSpot, puis faites de même."
+    )
+    assert correction_contenu("json_divergent", {"champs": []}) is None
 
 
 def test_la_garantie_se_compare_en_mois_comme_l_apercu_l_annonce() -> None:
@@ -244,11 +304,23 @@ def test_la_repartition_se_dit_une_phrase_par_phase_sans_renvoyer_a_hubspot() ->
     assert redaction.comparaison == []
     assert redaction.message == (
         "Phase 1 : 4 JEH répartis sur 10. Phase 2 : intervenant cité plusieurs fois. "
-        "Reprenez la répartition des JEH dans le phasage de l'étude."
+        "Reprenez la répartition des JEH : « Corriger la répartition des JEH » sur la carte ou "
+        "dans l'admin, « Corriger » dans la fenêtre de génération."
+    )
+    reparation = correction_contenu("phasage_incoherent", details)
+    assert reparation is not None
+    # Les deux phases à reprendre, l'intervenant cité deux fois compris : l'éditeur ne le voit
+    # pas, l'incohérence le lui dit.
+    assert (reparation.libelle, reparation.elements, reparation.phases) == (
+        "Corriger la répartition des JEH",
+        [("phase", None)],
+        [1, 2],
     )
 
 
 def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
+    """HubSpot pour le total, la correction du contenu pour la répartition : corriger l'un ne
+    répare pas l'autre, la consigne dit les deux."""
     details = {
         "controles": ["total_jeh", "repartition_jeh_phase"],
         "valeurs": {"total_jeh": {"etic_docs": 12, "hubspot": 13.0}},
@@ -257,8 +329,40 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
     assert _lignes("phasage_incoherent", details) == [("Nombre total de JEH", "12", "13")]
     assert rediger("phasage_incoherent", details).message == (
         "Répartition des JEH d'une phase incohérente. Réécrivez « Nombre de JEH » de la "
-        "transaction depuis la carte (« Écrire dans HubSpot »), ou reprenez le phasage de "
-        "l'étude."
+        "transaction depuis la carte (« Écrire dans HubSpot »). Reprenez la répartition des "
+        "JEH : « Corriger la répartition des JEH » sur la carte ou dans l'admin, « Corriger » "
+        "dans la fenêtre de génération."
+    )
+
+
+def test_un_total_seul_propose_aussi_de_corriger_les_phases() -> None:
+    details = {
+        "controles": ["total_jeh"],
+        "valeurs": {"total_jeh": {"etic_docs": 12, "hubspot": 13.0}},
+    }
+
+    assert rediger("phasage_incoherent", details).message == (
+        "Réécrivez « Nombre de JEH » de la transaction depuis la carte (« Écrire dans "
+        "HubSpot »), ou corrigez les phases depuis l'onglet « Contenu » de la carte."
+    )
+    assert correction_contenu("phasage_incoherent", details) is None
+
+
+def test_la_repartition_et_le_rattachement_ouvrent_tout_le_contenu() -> None:
+    details = {
+        "controles": ["repartition_jeh_phase", "livrable_sans_phase"],
+        "valeurs": {"livrable_sans_phase": {"livrables": [{"nom": "Site", "position": 2}]}},
+    }
+
+    assert rediger("phasage_incoherent", details).message.endswith(
+        "Reprenez la répartition des JEH et rattachez-le à une phase : « Corriger le contenu » "
+        "sur la carte ou dans l'admin, « Corriger » dans la fenêtre de génération."
+    )
+    reparation = correction_contenu("phasage_incoherent", details)
+    assert reparation is not None
+    assert (reparation.libelle, reparation.elements) == (
+        "Corriger le contenu",
+        [("phase", None), ("livrable", 1)],
     )
 
 

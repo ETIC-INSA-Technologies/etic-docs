@@ -40,7 +40,7 @@ import {
   UploadIcon,
 } from "lucide-react";
 import { LienRouteur } from "../app/LienRouteur";
-import { ApercuEtude, type DemandeRattachement } from "../components/etude/ApercuEtude";
+import { ApercuEtude, type DemandeReparation } from "../components/etude/ApercuEtude";
 import { ATraiter } from "../components/etude/ATraiter";
 import { GardeFiche } from "../components/etude/GardeFiche";
 import { DocumentsEtude } from "../components/etude/DocumentsEtude";
@@ -71,7 +71,7 @@ import {
   nomEtude,
   numeroConventionCadre,
 } from "../lib/etudes";
-import type { ElementARattacher, Etude, EtudeJson } from "../types/api";
+import type { ReparationContenu, Etude, EtudeJson } from "../types/api";
 
 
 /**
@@ -170,22 +170,23 @@ function FicheEtude({
   const [suppressionOuverte, setSuppressionOuverte] = useState(false);
   // Chaque demande d'import de l'en-tête ouvre l'import de l'onglet Documents.
   const [demandesImport, setDemandesImport] = useState(0);
-  // « Rattacher aux phases » de « À traiter » ouvre la correction du contenu dans l'Aperçu,
+  // Le bouton d'une incohérence dans « À traiter » (« Rattacher aux phases », « Corriger la
+  // répartition des JEH ») ouvre la correction du contenu dans l'Aperçu,
   // offert tant qu'elle s'ouvre (des phases, la lecture réussie). Le contenu est d'abord relu :
-  // les rangs à rattacher visent celui en vigueur, pas une lecture qui a pu dater. Relu sans
+  // les rangs visés visent celui en vigueur, pas une lecture qui a pu dater. Relu sans
   // phase, en échec ou interrompu par une autre lecture, rien ne s'ouvre. Un onglet de la fiche
   // à l'autre, la garde de navigation laisse passer.
   const contenu = useContenuCorrigeable(id);
-  const [rattachement, setRattachement] = useState<DemandeRattachement | null>(null);
-  const rattacher = (elements: readonly ElementARattacher[]) => {
+  const [reparation, setReparation] = useState<DemandeReparation | null>(null);
+  const reparer = (demandee: ReparationContenu) => {
     if (onglet !== "apercu") naviguer(adresseOnglet(id, "apercu"));
     void contenu.refetch().then((relu) => {
       if (relu.isSuccess && !relu.isFetching && relu.data.corrections) {
-        setRattachement({ elements });
+        setReparation({ demandee });
       }
     });
   };
-  const oublierRattachement = useCallback(() => setRattachement(null), []);
+  const oublierReparation = useCallback(() => setReparation(null), []);
   // L'éditeur du JSON n'est monté qu'à la première ouverture de son onglet, puis le reste.
   const [jsonOuvert, setJsonOuvert] = useState(onglet === "json");
   if (onglet === "json" && !jsonOuvert) setJsonOuvert(true);
@@ -310,7 +311,7 @@ function FicheEtude({
         incoherences={incoherences.data?.items ?? []}
         corrections={aCorriger ? (corrections.data ?? []) : []}
         onReussite={annoncer}
-        onRattacher={contenu.data?.corrections ? rattacher : null}
+        onReparer={contenu.data?.corrections ? reparer : null}
         verificationMontants={json.data?.verification_montants?.message ?? null}
         analyse={analyse}
       />
@@ -345,8 +346,8 @@ function FicheEtude({
               <ApercuEtude
                 etudeId={id}
                 json={donnees}
-                rattachement={rattachement}
-                onRattachementTraite={oublierRattachement}
+                reparation={reparation}
+                onReparationTraitee={oublierReparation}
                 onReussite={annoncer}
               />
             )}

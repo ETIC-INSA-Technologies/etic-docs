@@ -24,7 +24,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { AiguillageCarte } from './components/AiguillageCarte.tsx';
 import {
   BandeauIncoherences,
-  type OuvrirRattachement,
+  type OuvrirReparation,
 } from './components/BandeauIncoherences.tsx';
 import { AlerteErreur } from './components/erreurs.tsx';
 import type { EmplacementOnglet, ProprietesExtension } from './extension.ts';
@@ -99,9 +99,9 @@ export function CarteEtude({
   });
 
   // §5.1.1, MET-15 — incohérences ouvertes et correction proposée, au-dessus de tout : la
-  // correction est offerte même écritures suspendues, c'est elle qui les débloque. Le
-  // rattachement aux phases s'ouvre dans l'onglet Contenu : seule une étude en offre un.
-  const bandeau = (onRattacher: OuvrirRattachement | null) => (
+  // correction est offerte même écritures suspendues, c'est elle qui les débloque. La
+  // correction du contenu s'ouvre dans l'onglet Contenu : seule une étude en offre une.
+  const bandeau = (onReparer: OuvrirReparation | null) => (
     <BandeauIncoherences
       incoherences={carte.incoherences}
       verificationMontants={carte.contexte?.verification_montants ?? null}
@@ -109,7 +109,7 @@ export function CarteEtude({
       correctionEnCours={carte.correctionEnCours}
       erreurCorrection={carte.erreurCorrection}
       onCorriger={carte.lancerCorrection}
-      onRattacher={onRattacher}
+      onReparer={onReparer}
     />
   );
 

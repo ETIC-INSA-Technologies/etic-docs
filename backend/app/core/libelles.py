@@ -639,6 +639,10 @@ def libelle(table: Mapping[str, str], valeur: str) -> str:
 #: (GEN-16) : les phases, leurs JEH et leurs prix sont justes, il manque un rattachement.
 TITRE_RATTACHEMENT_INCOMPLET: Final[str] = "Rattachement aux phases incomplet"
 
+#: Début du bouton de la carte qui aligne les montants de la transaction (§15.39), que les
+#: consignes des incohérences citent tel quel.
+BOUTON_ECRIRE_HUBSPOT: Final[str] = "Écrire dans HubSpot"
+
 
 def libelle_incoherence(nature: str, details: Mapping[str, Any]) -> str:
     """Titre d'une incohérence : le libellé de sa nature, sauf pour un phasage incohérent

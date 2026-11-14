@@ -38,7 +38,7 @@ from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.etude_json.v7 import TypeClient
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
-from app.schemas.incoherence import ActionMet10, ElementARattacherOut, LigneComparaison
+from app.schemas.incoherence import ActionMet10, LigneComparaison, ReparationContenuOut
 from app.schemas.phasage import (
     AnalyseBaseOut,
     ChangementsOut,
@@ -216,10 +216,9 @@ class IncoherenceCarteOut(BaseModel):
     #: à rattacher, qui se signale sans retirer aucun bouton ; un phasage incohérent n'y met ni
     #: le phasage ni les fenêtres de la génération (aperçu, correction, acompte).
     actions_fermees: list[ActionMet10]
-    #: Livrables et éléments client rattachés à aucune phase (GEN-16) : le bandeau propose
-    #: « Rattacher aux phases », qui ouvre leur correction dans l'onglet Contenu. Vide pour
-    #: toute autre incohérence.
-    a_rattacher: list[ElementARattacherOut]
+    #: Phasage incohérent qui se répare dans l'onglet Contenu — répartition des JEH, éléments
+    #: rattachés à aucune phase (GEN-16) : le bandeau propose son bouton. `null` sinon.
+    reparation_contenu: ReparationContenuOut | None
 
 
 class CorrectionOut(BaseModel):

@@ -391,10 +391,12 @@ def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None
     assert libelles.libelle_incoherence("phasage_incoherent", details) == (
         "Rattachement aux phases incomplet"
     )
-    assert redaction_incoherences.a_rattacher("phasage_incoherent", details) == [
-        ("livrable", 0),
-        ("element_client", 0),
-    ]
+    reparation = redaction.correction
+    assert reparation is not None
+    assert (reparation.libelle, reparation.elements) == (
+        "Rattacher aux phases",
+        [("livrable", 0), ("element_client", 0)],
+    )
 
 
 def test_gen16_un_seul_element_a_rattacher_se_dit_au_singulier() -> None:
@@ -413,7 +415,7 @@ def test_gen16_un_seul_element_a_rattacher_se_dit_au_singulier() -> None:
     )
     avec_jeh = {**details, "controles": [*details["controles"], "total_jeh"]}
     assert libelles.libelle_incoherence("phasage_incoherent", avec_jeh) == "Phasage incohérent"
-    assert redaction_incoherences.a_rattacher("montant_incoherent", details) == []
+    assert redaction_incoherences.rediger("montant_incoherent", details).correction is None
 
 
 def test_gen16_le_rattachement_n_est_pas_un_ecart_d_analyse() -> None:
@@ -573,15 +575,16 @@ async def test_gen16_signale_a_l_edition_refuse_la_generation_et_se_leve_au_ratt
     assert "generation_document" in signale["actions_fermees"]
     assert "correction_generation" not in signale["actions_fermees"]
     assert signale["nature_libelle"] == "Rattachement aux phases incomplet"
-    assert signale["a_rattacher"] == [
-        {"type": "livrable", "rang": 0},
-        {"type": "element_client", "rang": 0},
-    ]
-    # La fiche de l'étude, dans l'admin, sert les mêmes éléments.
+    assert signale["reparation_contenu"] == {
+        "libelle": "Rattacher aux phases",
+        "elements": [{"type": "livrable", "rang": 0}, {"type": "element_client", "rang": 0}],
+        "phases": [],
+    }
+    # La fiche de l'étude, dans l'admin, sert la même correction.
     (dans_l_admin,) = client.get(
         f"/api/v1/incoherences?etude={etude.id}", headers=entetes_manage
     ).json()["items"]
-    assert dans_l_admin["a_rattacher"] == signale["a_rattacher"]
+    assert dans_l_admin["reparation_contenu"] == signale["reparation_contenu"]
 
     with pytest.raises(AppError) as capture:
         await synchronisation_action.resynchroniser_avant(
@@ -591,6 +594,12 @@ async def test_gen16_signale_a_l_edition_refuse_la_generation_et_se_leve_au_ratt
             principal=principal_manage,
         )
     assert capture.value.details["raison"] == "etude_incoherente"
+    # Le refus cite l'incohérence sous le titre de son bandeau, et renvoie à sa consigne.
+    assert capture.value.message == (
+        f"L'étude {etude.numero} est incohérente avec sa transaction HubSpot (Rattachement aux "
+        "phases incomplet) : suivez d'abord sa consigne, puis relancez cette action."
+    )
+    assert capture.value.details["natures"] == ["phasage_incoherent"]
     await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude.id,

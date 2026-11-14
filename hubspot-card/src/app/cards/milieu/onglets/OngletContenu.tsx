@@ -14,8 +14,9 @@
  * (`phasageOuvert`) : un phasage incohérent laisse la correction ouverte, c'est elle qui le
  * répare (MET-10).
  *
- * « Rattacher aux phases », dans le bandeau d'une incohérence de rattachement (GEN-16), mène ici
- * (`rattachement`) : l'éditeur s'ouvre, dès la correction lue, sur les seuls éléments en cause.
+ * Le bouton d'une incohérence qui se répare ici — répartition des JEH, rattachement aux phases
+ * (GEN-16) — mène à cet onglet (`reparation`) : l'éditeur s'ouvre, dès la correction lue, sur
+ * les seuls éléments en cause.
  */
 
 import { Button, Flex, LoadingSpinner } from '@hubspot/ui-extensions';
@@ -24,7 +25,7 @@ import { useState } from 'react';
 import type {
   ContenuEtude,
   CorrectionsContenu,
-  ElementARattacher,
+  ReparationContenu,
 } from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
@@ -40,22 +41,25 @@ import { objectifsDe } from '../../components/ObjectifsCc.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import type { EtatContenu } from '../../hooks/useContenu.ts';
 
-/** Ce que « Rattacher aux phases » ouvre ; un nouvel objet à chaque demande. */
-export interface DemandeRattachement {
+/** Ce que le bouton du bandeau ouvre ; un nouvel objet à chaque demande. */
+export interface DemandeReparation {
   /** `undefined` : l'éditeur entier. */
   cible: CibleEditeur | undefined;
+  /** Numéros des phases à ouvrir « à corriger ». */
+  phasesAReprendre: readonly number[];
   /** Les corrections lues au moment de la demande : les rangs visent la lecture suivante. */
   avant: CorrectionsContenu | null;
 }
 
 /**
- * Un seul élément à rattacher : lui seul ; plusieurs d'une même liste : cette liste, où ils
- * s'ouvrent d'emblée, à corriger ; des livrables et des éléments client : l'éditeur entier.
+ * Un seul élément : lui seul ; plusieurs d'une même liste, ou la liste entière : cette liste,
+ * où ceux à reprendre s'ouvrent d'emblée, à corriger ; des listes différentes : l'éditeur
+ * entier.
  */
-export function demandeRattachement(
-  elements: readonly ElementARattacher[],
+export function demandeReparation(
+  { elements, phases }: ReparationContenu,
   avant: CorrectionsContenu | null,
-): DemandeRattachement {
+): DemandeReparation {
   const [premier] = elements;
   const memeListe =
     premier !== undefined &&
@@ -67,6 +71,7 @@ export function demandeRattachement(
           rang: elements.length === 1 ? premier.rang : null,
         }
       : undefined,
+    phasesAReprendre: phases,
     avant,
   };
 }
@@ -75,23 +80,24 @@ export function demandeRattachement(
 interface Ouverture {
   intervenants: readonly string[];
   cible: CibleEditeur | undefined;
+  phasesAReprendre: readonly number[];
 }
 
 interface ProprietesOngletContenu {
   contenu: EtatContenu;
   /** Étude CC : la synthèse seule, sans totaux, listes ni correction. */
   conventionCadre: boolean;
-  /** Demande de « Rattacher aux phases » en cours ; `null` : aucune. */
-  rattachement: DemandeRattachement | null;
+  /** Demande du bandeau en cours ; `null` : aucune. */
+  reparation: DemandeReparation | null;
   /** L'éditeur qu'elle a ouvert est refermé : la demande est traitée. */
-  onRattachementTraite: () => void;
+  onReparationTraitee: () => void;
 }
 
 export function OngletContenu({
   contenu,
   conventionCadre,
-  rattachement,
-  onRattachementTraite,
+  reparation,
+  onReparationTraitee,
 }: ProprietesOngletContenu) {
   const { nomsIntervenants, phasageOuvert } = useEtude();
   // `null` : l'éditeur est fermé.
@@ -113,18 +119,19 @@ export function OngletContenu({
   // Chaque demande du bandeau — un nouvel objet — ouvre l'éditeur une fois, sur la correction
   // relue depuis : celle d'avant peut dater, et ses rangs viser un autre élément. Ajusté au
   // rendu, comme ci-dessus.
-  const [rattachementServi, setRattachementServi] =
-    useState<DemandeRattachement | null>(null);
+  const [reparationServie, setReparationServie] =
+    useState<DemandeReparation | null>(null);
   if (
-    rattachement !== null &&
-    rattachement !== rattachementServi &&
+    reparation !== null &&
+    reparation !== reparationServie &&
     corrections !== null &&
-    corrections !== rattachement.avant
+    corrections !== reparation.avant
   ) {
-    setRattachementServi(rattachement);
+    setReparationServie(reparation);
     setOuverture({
       intervenants: corrections.intervenants,
-      cible: rattachement.cible,
+      cible: reparation.cible,
+      phasesAReprendre: reparation.phasesAReprendre,
     });
   }
   const erreurCorrection = contenu.erreurCorrection ? (
@@ -157,10 +164,11 @@ export function OngletContenu({
           enregistrement={contenu.enregistrement}
           occupe={contenu.enregistrement}
           cible={ouverture.cible}
+          phasesAReprendre={ouverture.phasesAReprendre}
           onFermer={() => {
             setOuverture(null);
             contenu.oublierRefus();
-            onRattachementTraite();
+            onReparationTraitee();
           }}
           onCorriger={contenu.corriger}
         />
@@ -210,6 +218,7 @@ export function OngletContenu({
               setOuverture({
                 intervenants: corrections.intervenants,
                 cible: undefined,
+                phasesAReprendre: [],
               });
             }}
           >

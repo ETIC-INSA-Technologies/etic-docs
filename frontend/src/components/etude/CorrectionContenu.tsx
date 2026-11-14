@@ -16,8 +16,9 @@ type Corrections = NonNullable<ContenuCorrigeable["corrections"]>;
  * que la fenêtre : la correction s'enregistre, et ce qu'elle rend incohérent est annoncé puis
  * listé dans « À traiter » (MET-17).
  *
- * « Rattacher aux phases », dans « À traiter », l'ouvre sur les seuls éléments en cause
- * (`cible`). Comme la correction d'une analyse, une cible n'envoie que sa liste : les autres,
+ * Le bouton d'une incohérence dans « À traiter » (« Rattacher aux phases », « Corriger la
+ * répartition des JEH ») l'ouvre sur les seuls éléments en cause (`cible`), les phases à
+ * reprendre signalées (`phasesAReprendre`). Comme la correction d'une analyse, une cible n'envoie que sa liste : les autres,
  * que l'éditeur ne montre pas, ne sont ni réécrites ni contrôlées — des phases renvoyées
  * seraient écrites dans HubSpot (MET-19), et refusées pour une phase à 0 JEH.
  *
@@ -30,6 +31,7 @@ export function CorrectionContenu({
   corrections,
   intervenantsOuverture,
   cible,
+  phasesAReprendre,
   onFermer,
   onEnregistree,
 }: {
@@ -39,6 +41,8 @@ export function CorrectionContenu({
   intervenantsOuverture: readonly string[];
   /** Ce que l'éditeur montre ; absente : tout. */
   cible?: CibleCorrection;
+  /** Numéros des phases qu'une incohérence envoie reprendre, signalées dans l'éditeur. */
+  phasesAReprendre?: readonly number[];
   onFermer: () => void;
   /** Correction écrite ; `incoherences` : le nombre d'incohérences qu'elle a créées. */
   onEnregistree: (incoherences: number) => void;
@@ -69,6 +73,7 @@ export function CorrectionContenu({
           intervenants={corrections.intervenants}
           repartitionStricte={false}
           cible={cible}
+          phasesAReprendre={phasesAReprendre}
           avertissement="Enregistrer modifie le JSON d'étude."
           libelleEnregistrer="Enregistrer la correction"
           occupe={correction.isPending}

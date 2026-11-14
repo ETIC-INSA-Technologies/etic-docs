@@ -152,8 +152,10 @@ interface ProprietesEditeurCorrectionJson {
   onFermer: () => void;
   /** Enregistre ; vrai si la correction l'est — l'éditeur se referme alors. */
   onCorriger: (corps: CorrectionsEnvoyees) => Promise<boolean>;
-  /** Ce que l'éditeur montre seul (« Rattacher aux phases ») ; absent : tout. */
+  /** Ce que l'éditeur montre seul (le bouton d'une incohérence) ; absent : tout. */
   cible?: CibleEditeur | undefined;
+  /** Numéros des phases que l'incohérence envoie reprendre, ouvertes « à corriger ». */
+  phasesAReprendre?: readonly number[];
 }
 
 /**
