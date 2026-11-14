@@ -70,7 +70,7 @@ class ManqueOut(BaseModel):
     pas — aucune phase, une phase sans JEH, non située, ou numérotée deux fois —, qui retient
     l'analyse `incomplete` ; faux pour le reste, qui n'empêche pas l'application. Les bloquants
     viennent d'abord. `element_libelle` nomme la ligne « À compléter » en langage métier
-    (« Phase 2 — nombre de JEH », `libelles.libelle_element_phasage`) : ni l'admin ni la carte
+    (« Phase 2 - nombre de JEH », `libelles.libelle_element_phasage`) : ni l'admin ni la carte
     ne traduisent le chemin. `cible` dit l'éditeur qu'elle ouvre.
     """
 

@@ -372,7 +372,7 @@ describe("type de client (GEN-14)", () => {
               {
                 cle: "siret",
                 source: "hubspot.entreprise.siret",
-                libelle: "Entreprise — propriété HubSpot « siret »",
+                libelle: "Entreprise - propriété HubSpot « siret »",
                 origine: "hubspot",
                 origine_libelle: "HubSpot",
                 message: "Aucune entreprise n'est associée à la transaction.",
@@ -482,7 +482,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
             {
               cle: "acompte",
               source: "acompte.montant_ht",
-              libelle: "Acompte — montant HT",
+              libelle: "Acompte - montant HT",
               origine: "acompte",
               origine_libelle: "Acompte",
               message: "L'acompte n'est pas encore enregistré.",

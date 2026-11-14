@@ -148,7 +148,7 @@ const RESULTAT_INCOMPLET = {
 
 const MANQUE_JEH_PHASE_2 = {
   champ: "phases[1].nb_jeh",
-  element_libelle: "Phase 2 — nombre de JEH",
+  element_libelle: "Phase 2 - nombre de JEH",
   raison: "Le document n'indique pas le nombre de JEH de cette phase.",
   bloquant: true,
   cible: { type: "phase", rang: 1 },
@@ -156,7 +156,7 @@ const MANQUE_JEH_PHASE_2 = {
 
 const MANQUE_DESCRIPTION_PHASE_1 = {
   champ: "phases[0].description",
-  element_libelle: "Phase 1 — description",
+  element_libelle: "Phase 1 - description",
   raison: "Aucune description pour cette phase.",
   bloquant: false,
   cible: { type: "phase", rang: 0 },
@@ -164,7 +164,7 @@ const MANQUE_DESCRIPTION_PHASE_1 = {
 
 const MANQUE_OBJECTIFS = {
   champ: "synthese.objectifs",
-  element_libelle: "Synthèse — objectifs",
+  element_libelle: "Synthèse - objectifs",
   raison: "Le document n'énonce pas d'objectifs.",
   bloquant: false,
   cible: { type: "synthese", rang: null },
@@ -568,16 +568,16 @@ describe("phasage d'une étude", () => {
     await screen.findByText("À compléter");
     expect(screen.getByText("1 pour appliquer · 2 facultatifs")).toBeTruthy();
     // Le bloquant est nommé par son élément ; le chemin brut ne sort jamais.
-    expect(screen.getByText("Phase 2 — nombre de JEH")).toBeTruthy();
+    expect(screen.getByText("Phase 2 - nombre de JEH")).toBeTruthy();
     expect(screen.queryByText(/phases\[/)).toBeNull();
     // Les facultatifs sont repliés sous leur compte.
     const replie = screen.getByRole("button", { name: /Facultatifs/ });
     expect(replie.textContent).toContain("2");
     expect(replie.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("Phase 1 — description")).toBeNull();
+    expect(screen.queryByText("Phase 1 - description")).toBeNull();
     fireEvent.click(replie);
-    expect(await screen.findByText("Phase 1 — description")).toBeTruthy();
-    expect(screen.getByText("Synthèse — objectifs")).toBeTruthy();
+    expect(await screen.findByText("Phase 1 - description")).toBeTruthy();
+    expect(screen.getByText("Synthèse - objectifs")).toBeTruthy();
   });
 
   it("n'applique pas une analyse incomplète : le bouton reste désactivé", async () => {
@@ -618,7 +618,7 @@ describe("phasage d'une étude", () => {
     ]);
     rendre();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Compléter Phase 2 — nombre de JEH" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Compléter Phase 2 - nombre de JEH" }));
 
     // Seule la phase 2 est ouverte : ni la phase 1, ni les livrables.
     await screen.findByText("Phase 2", { selector: "p" });
@@ -657,7 +657,7 @@ describe("phasage d'une étude", () => {
 
     // Les facultatifs sont repliés : on les déplie d'abord.
     fireEvent.click(await screen.findByRole("button", { name: /Facultatifs/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Compléter Synthèse — objectifs" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Compléter Synthèse - objectifs" }));
 
     expect(screen.getByLabelText<HTMLTextAreaElement>("Description").value).toBe(
       "Refonte du site vitrine",
@@ -690,7 +690,7 @@ describe("phasage d'une étude", () => {
     ]);
     rendre();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Compléter Phase 2 — nombre de JEH" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Compléter Phase 2 - nombre de JEH" }));
     await screen.findByText("Phase 2", { selector: "p" });
     fireEvent.change(screen.getByLabelText("JEH"), { target: { value: "0" } });
 
@@ -1674,7 +1674,7 @@ describe("analyse d'une convention cadre", () => {
 
     await screen.findByText("À compléter");
     fireEvent.click(screen.getByRole("button", { name: /Facultatifs/ }));
-    expect(await screen.findByText("Synthèse — objectifs")).toBeTruthy();
+    expect(await screen.findByText("Synthèse - objectifs")).toBeTruthy();
     const appliquer = screen.getByRole<HTMLButtonElement>("button", {
       name: "Confirmer et appliquer au JSON d'étude",
     });

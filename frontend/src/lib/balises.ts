@@ -219,11 +219,11 @@ export function sourcesDeProvenance(
 
 /**
  * Libellé d'une donnée sans sa provenance quand l'écran la montre déjà à côté : sous le badge
- * « Intervenant », « Intervenant — prénom » se lit « Prénom ». Le serveur garde le préfixe,
+ * « Intervenant », « Intervenant - prénom » se lit « Prénom ». Le serveur garde le préfixe,
  * dont ont besoin les messages de génération, lus hors de tout contexte.
  */
 export function sansProvenance(libelle: string, libelleProvenance: string): string {
-  const prefixe = `${libelleProvenance} — `;
+  const prefixe = `${libelleProvenance} - `;
   if (libelleProvenance === "" || !libelle.startsWith(prefixe)) return libelle;
   return capitaliser(libelle.slice(prefixe.length));
 }

@@ -66,7 +66,7 @@ class BaliseIn(BaseModel):
     titre: str = Field(
         min_length=1,
         max_length=LONGUEUR_TITRE,
-        description="Nom lisible de la balise (« Acompte — montant HT »).",
+        description="Nom lisible de la balise (« Acompte - montant HT »).",
     )
     description: str | None = Field(
         default=None, max_length=1000, description="Explication facultative de la balise."

@@ -411,7 +411,7 @@ def test_gen19_le_catalogue_porte_les_deux_contacts_sans_photo():
             assert source.provenance == "contacts_etic"
             assert source.origine == "annuaire"
     assert not [chemin for chemin in chemins if "photo" in chemin]
-    assert chemins["contacts.chef_projet.telephone"].libelle == "Chef de projet — téléphone"
+    assert chemins["contacts.chef_projet.telephone"].libelle == "Chef de projet - téléphone"
 
 
 def test_gen19_les_balises_se_resolvent_depuis_le_membre(make_etude):
@@ -457,7 +457,7 @@ def test_gen19_un_telephone_absent_refuse_en_nommant_le_membre(make_etude):
     ).manquantes
 
     assert manquante.origine == "annuaire"
-    assert manquante.libelle == "Responsable suivi d'étude — téléphone"
+    assert manquante.libelle == "Responsable suivi d'étude - téléphone"
     assert "Octave Quidamoz" in manquante.message
     assert "fiche ETIC Members" in manquante.message
 

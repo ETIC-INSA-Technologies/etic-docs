@@ -848,7 +848,7 @@ def _champs_contact(role: str) -> dict[str, _Champ]:
     }
     return {
         f"{role}.{nom}": _Champ(
-            libelle=f"{role_libelle} — {intitule.lower()}",
+            libelle=f"{role_libelle} - {intitule.lower()}",
             origine=ORIGINE_DONNEE_HUBSPOT,
             extraire=extraire,
         )
@@ -917,7 +917,7 @@ def _champs_officier(siege: str, intitule: str) -> dict[str, _Champ]:
 
     return {
         f"{siege}.{nom}": _Champ(
-            libelle=f"{intitule} — {libelle_champ.lower()}",
+            libelle=f"{intitule} - {libelle_champ.lower()}",
             origine=ORIGINE_DONNEE_ANNUAIRE,
             extraire=champ(lecture),
         )
@@ -1034,7 +1034,7 @@ def _champs_fiche_membre(
 
     return {
         f"{prefixe}.{nom}": _Champ(
-            libelle=f"{intitule} — {libelle_champ.lower()}",
+            libelle=f"{intitule} - {libelle_champ.lower()}",
             origine=ORIGINE_DONNEE_ANNUAIRE,
             extraire=champ(lecture, article),
         )
@@ -1317,27 +1317,27 @@ def _nombre_factures(vue: _Vue) -> Any:
 #: Acompte et solde (GEN-18), calculés par `services/acompte.py` sur le choix enregistré.
 _CHAMPS_ACOMPTE: Final[dict[str, _Champ]] = {
     "acompte.actif": _Champ(
-        "Acompte — demandé (Oui / Non)", ORIGINE_DONNEE_ACOMPTE, _acompte_actif
+        "Acompte - demandé (Oui / Non)", ORIGINE_DONNEE_ACOMPTE, _acompte_actif
     ),
     "acompte.pourcentage": _Champ(
-        "Acompte — pourcentage",
+        "Acompte - pourcentage",
         ORIGINE_DONNEE_ACOMPTE,
         _acompte(lambda _, pourcentage: pourcentage_francais(pourcentage)),
     ),
     "acompte.nombre_factures": _Champ(
-        "Acompte — nombre de factures (« 2 factures », « 1 facture »)",
+        "Acompte - nombre de factures (« 2 factures », « 1 facture »)",
         ORIGINE_DONNEE_ACOMPTE,
         _nombre_factures,
     ),
-    "acompte.montant_ht": _montant_acompte("Acompte — montant HT", lambda m: m.acompte_ht),
-    "acompte.montant_ttc": _montant_acompte("Acompte — montant TTC", lambda m: m.acompte_ttc),
+    "acompte.montant_ht": _montant_acompte("Acompte - montant HT", lambda m: m.acompte_ht),
+    "acompte.montant_ttc": _montant_acompte("Acompte - montant TTC", lambda m: m.acompte_ttc),
     "solde.pourcentage": _Champ(
-        "Solde — pourcentage (100 % sans acompte)",
+        "Solde - pourcentage (100 % sans acompte)",
         ORIGINE_DONNEE_ACOMPTE,
         _acompte(lambda _, pourcentage: pourcentage_francais(round(100 - pourcentage, 2))),
     ),
-    "solde.montant_ht": _montant_acompte("Solde — montant HT", lambda m: m.solde_ht),
-    "solde.montant_ttc": _montant_acompte("Solde — montant TTC", lambda m: m.solde_ttc),
+    "solde.montant_ht": _montant_acompte("Solde - montant HT", lambda m: m.solde_ht),
+    "solde.montant_ttc": _montant_acompte("Solde - montant TTC", lambda m: m.solde_ttc),
 }
 
 
@@ -1522,12 +1522,12 @@ _CHAMPS_ETUDE_CALCULES: Final[dict[str, _Champ]] = {
         lambda vue: _oui_non(vue.generation.dernier_avenant is not None),
     ),
     "etude.dernier_avenant.numero": _Champ(
-        "Dernier avenant signé — numéro",
+        "Dernier avenant signé - numéro",
         ORIGINE_DONNEE_CONFIGURATION,
         _derniere_modification(lambda g: g.dernier_avenant, lambda m: m.numero),
     ),
     "etude.dernier_avenant.reference": _Champ(
-        "Dernier avenant signé — référence",
+        "Dernier avenant signé - référence",
         ORIGINE_DONNEE_CONFIGURATION,
         _derniere_modification(lambda g: g.dernier_avenant, lambda m: m.reference),
     ),
@@ -1537,22 +1537,22 @@ _CHAMPS_ETUDE_CALCULES: Final[dict[str, _Champ]] = {
         lambda vue: _oui_non(vue.generation.dernier_rectificatif is not None),
     ),
     "etude.dernier_rectificatif.numero": _Champ(
-        "Dernier bon de commande rectificatif signé — numéro",
+        "Dernier bon de commande rectificatif signé - numéro",
         ORIGINE_DONNEE_CONFIGURATION,
         _derniere_modification(lambda g: g.dernier_rectificatif, lambda m: m.numero),
     ),
     "etude.dernier_rectificatif.reference": _Champ(
-        "Dernier bon de commande rectificatif signé — référence",
+        "Dernier bon de commande rectificatif signé - référence",
         ORIGINE_DONNEE_CONFIGURATION,
         _derniere_modification(lambda g: g.dernier_rectificatif, lambda m: m.reference),
     ),
     "etude.contrat_en_vigueur.reference": _Champ(
-        "Contrat en vigueur — référence",
+        "Contrat en vigueur - référence",
         ORIGINE_DONNEE_CONFIGURATION,
         lambda vue: _contrat_en_vigueur(vue)[1],
     ),
     "etude.contrat_en_vigueur.designation": _Champ(
-        "Contrat en vigueur — désignation",
+        "Contrat en vigueur - désignation",
         ORIGINE_DONNEE_CONFIGURATION,
         lambda vue: " ".join(_contrat_en_vigueur(vue)),
     ),
@@ -1632,89 +1632,89 @@ CHAMPS: Final[dict[str, _Champ]] = {
         "Type de client (Particulier / Entreprise)", ORIGINE_DONNEE_HUBSPOT, _type_client
     ),
     "entreprise.nom": _Champ(
-        "Entreprise — raison sociale", ORIGINE_DONNEE_HUBSPOT, _entreprise("name")
+        "Entreprise - raison sociale", ORIGINE_DONNEE_HUBSPOT, _entreprise("name")
     ),
     "entreprise.adresse": _Champ(
-        "Entreprise — adresse", ORIGINE_DONNEE_HUBSPOT, _entreprise("address")
+        "Entreprise - adresse", ORIGINE_DONNEE_HUBSPOT, _entreprise("address")
     ),
     "entreprise.code_postal": _Champ(
-        "Entreprise — code postal", ORIGINE_DONNEE_HUBSPOT, _entreprise("zip")
+        "Entreprise - code postal", ORIGINE_DONNEE_HUBSPOT, _entreprise("zip")
     ),
-    "entreprise.ville": _Champ("Entreprise — ville", ORIGINE_DONNEE_HUBSPOT, _entreprise("city")),
-    "entreprise.pays": _Champ("Entreprise — pays", ORIGINE_DONNEE_HUBSPOT, _entreprise("country")),
+    "entreprise.ville": _Champ("Entreprise - ville", ORIGINE_DONNEE_HUBSPOT, _entreprise("city")),
+    "entreprise.pays": _Champ("Entreprise - pays", ORIGINE_DONNEE_HUBSPOT, _entreprise("country")),
     "intervenant.prenom": _Champ(
-        "Intervenant — prénom",
+        "Intervenant - prénom",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: personne.prenom),
     ),
     "intervenant.nom": _Champ(
-        "Intervenant — nom",
+        "Intervenant - nom",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: personne.nom),
     ),
     "intervenant.nom_complet": _Champ(
-        "Intervenant — prénom et nom",
+        "Intervenant - prénom et nom",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: sans_vide(personne.prenom, personne.nom)),
     ),
     "intervenant.email": _Champ(
-        "Intervenant — e-mail",
+        "Intervenant - e-mail",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: personne.email),
     ),
     "intervenant.adresse": _Champ(
-        "Intervenant — adresse",
+        "Intervenant - adresse",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: personne.adresse),
     ),
     "intervenant.code_postal": _Champ(
-        "Intervenant — code postal",
+        "Intervenant - code postal",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: personne.code_postal),
     ),
     # Propriété **texte** du portail, pas une date HubSpot : `texte` par défaut, pour recopier
     # ce qui est saisi ; le format `date` reste admis là où le portail est tenu à l'ISO.
     "intervenant.date_naissance": _Champ(
-        "Intervenant — date de naissance",
+        "Intervenant - date de naissance",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: personne.date_naissance),
         formats_admis=(FORMAT_BALISE_TEXTE, FORMAT_BALISE_DATE),
     ),
     "intervenant.nationalite": _Champ(
-        "Intervenant — nationalité",
+        "Intervenant - nationalité",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: personne.nationalite),
     ),
     "intervenant.numero_securite_sociale": _Champ(
-        "Intervenant — numéro de sécurité sociale",
+        "Intervenant - numéro de sécurité sociale",
         ORIGINE_DONNEE_HUBSPOT,
         _intervenant(lambda personne: personne.numero_securite_sociale),
     ),
     "intervenant.nb_jeh": _Champ(
-        "Intervenant — nombre de JEH",
+        "Intervenant - nombre de JEH",
         ORIGINE_DONNEE_PHASAGE,
         _intervenant(lambda personne: personne.nb_jeh or _INTERVENANT_SANS_JEH),
     ),
     "intervenant.taux_retribution": _Champ(
-        "Intervenant — taux de rétribution",
+        "Intervenant - taux de rétribution",
         ORIGINE_DONNEE_RETRIBUTION,
         _intervenant(lambda personne: _pourcentage(personne.taux_retribution)),
     ),
     # Rétribution brute (GEN-08) : la somme de celle de ses phases (`intervenant.phases`).
     "intervenant.retribution": _montant_champ(
-        "Intervenant — rétribution brute totale",
+        "Intervenant - rétribution brute totale",
         ORIGINE_DONNEE_RETRIBUTION,
         lambda vue: _retribution_totale(vue),
     ),
     # Numéro d'intervenant (§15.29) : le rang de son premier RM dans l'étude, `{NUMINTER}` des
     # anciens templates ; et la référence de son RM, qu'un RMAV cite.
     "intervenant.numero": _Champ(
-        "Intervenant — numéro (rang de son premier RM)",
+        "Intervenant - numéro (rang de son premier RM)",
         ORIGINE_DONNEE_CONFIGURATION,
         _du_document_intervenant(lambda _, numero: numero),
     ),
     "intervenant.reference_rm": _Champ(
-        "Intervenant — référence de son RM (3732/RM2)",
+        "Intervenant - référence de son RM (3732/RM2)",
         ORIGINE_DONNEE_CONFIGURATION,
         _du_document_intervenant(
             lambda vue, numero: references.reference_rm(_reference_etude(vue), numero)
@@ -1722,49 +1722,49 @@ CHAMPS: Final[dict[str, _Champ]] = {
     ),
     # Avenant (§15.14) : son rang et le document qu'il complète, lus en base à la génération.
     "avenant.numero": _Champ(
-        "Avenant — numéro", ORIGINE_DONNEE_CONFIGURATION, _avenant(lambda av: av.numero)
+        "Avenant - numéro", ORIGINE_DONNEE_CONFIGURATION, _avenant(lambda av: av.numero)
     ),
     # Rang de l'avenant qu'il remplace : vide pour un premier avenant (`_SANS_OBJET`), que
     # `{{#if avenant.a_un_precedent is Oui}}` sait écarter.
     "avenant.numero_precedent": _Champ(
-        "Avenant — numéro de l'avenant précédent",
+        "Avenant - numéro de l'avenant précédent",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: av.numero - 1 if av.numero > 1 else _SANS_OBJET),
     ),
     "avenant.a_un_precedent": _Champ(
-        "Avenant — a un avenant précédent (Oui / Non)",
+        "Avenant - a un avenant précédent (Oui / Non)",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: _oui_non(av.numero > 1)),
     ),
     # Références (§15.29) : le document complété, et l'avenant précédent de la même nature —
     # vide pour un premier avenant, comme son numéro.
     "avenant.reference_origine": _Champ(
-        "Avenant — référence du document complété (3732/CE, 3732/RM2)",
+        "Avenant - référence du document complété (3732/CE, 3732/RM2)",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: av.reference_origine),
     ),
     "avenant.reference_precedente": _Champ(
-        "Avenant — référence de l'avenant précédent (3732/CE/AV1)",
+        "Avenant - référence de l'avenant précédent (3732/CE/AV1)",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: av.reference_precedente or _SANS_OBJET),
     ),
     "avenant.code_origine": _Champ(
-        "Avenant — code du document complété",
+        "Avenant - code du document complété",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: av.code_origine),
     ),
     "avenant.type_origine": _Champ(
-        "Avenant — type du document complété",
+        "Avenant - type du document complété",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: av.type_origine),
     ),
     "avenant.fichier_origine": _Champ(
-        "Avenant — nom du document complété",
+        "Avenant - nom du document complété",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: av.fichier_origine),
     ),
     "avenant.date_origine": _date_champ(
-        "Avenant — date de signature du document complété",
+        "Avenant - date de signature du document complété",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: av.date_origine),
     ),
@@ -1825,7 +1825,7 @@ def _champs_livrable(intitule: str) -> dict[str, _Champ]:
         "format": "format",
     }
     return {
-        nom: _Champ(f"{intitule} — {libelle_champ}", ORIGINE_DONNEE_PHASAGE, _lecture(nom))
+        nom: _Champ(f"{intitule} - {libelle_champ}", ORIGINE_DONNEE_PHASAGE, _lecture(nom))
         for nom, libelle_champ in formes.items()
     }
 
@@ -1920,27 +1920,27 @@ def _du_livrable(lecture: Callable[[Any], Any]) -> Callable[[_LivrableLu], Any]:
 #: Champs d'un livrable, élément de `livrables` ou livrable désigné.
 _CHAMPS_LIVRABLE: Final[dict[str, _Champ]] = {
     "numero": _Champ(
-        "Livrable — numéro (L1, L2…)", ORIGINE_DONNEE_PHASAGE, lambda lu: lu.numerote.numero
+        "Livrable - numéro (L1, L2…)", ORIGINE_DONNEE_PHASAGE, lambda lu: lu.numerote.numero
     ),
     **{
         nom: dataclasses.replace(champ, extraire=_du_livrable(champ.extraire))
         for nom, champ in _champs_livrable("Livrable").items()
     },
     # Numéro de la phase qui produit le livrable (GEN-16) — un élément client n'en a pas.
-    "phase": _Champ("Livrable — phase", ORIGINE_DONNEE_PHASAGE, _du_livrable(_lecture("phase"))),
+    "phase": _Champ("Livrable - phase", ORIGINE_DONNEE_PHASAGE, _du_livrable(_lecture("phase"))),
     # Décision du 2026-10-20 : livraison à la fin de sa phase, recette selon qu'il est final.
     "semaine_livraison": _Champ(
-        "Livrable — semaine de livraison",
+        "Livrable - semaine de livraison",
         ORIGINE_DONNEE_PHASAGE,
         lambda lu: lu.numerote.semaine_livraison,
     ),
     "duree_recette": _Champ(
-        "Livrable — durée de recette, en semaines",
+        "Livrable - durée de recette, en semaines",
         ORIGINE_DONNEE_CONFIGURATION,
         lambda lu: lu.duree_recette,
     ),
     "piece_validation": _Champ(
-        "Livrable — pièce de validation (…/PVFR<n>, …/PVF)",
+        "Livrable - pièce de validation (…/PVFR<n>, …/PVF)",
         ORIGINE_DONNEE_PHASAGE,
         lambda lu: lu.numerote.piece_validation,
     ),
@@ -2008,14 +2008,14 @@ _CHAMPS_ELEMENT_CLIENT: Final[dict[str, _Champ]] = {
         for nom, champ in _champs_livrable("Élément à fournir").items()
     },
     "date_livraison": _date_champ(
-        "Élément à fournir — date de livraison",
+        "Élément à fournir - date de livraison",
         ORIGINE_DONNEE_PHASAGE,
         lambda lu: (
             None if lu.premiere_phase is None else _date_de_phase("date_debut")(lu.premiere_phase)
         ),
     ),
     "semaine_livraison": _Champ(
-        "Élément à fournir — semaine de livraison",
+        "Élément à fournir - semaine de livraison",
         ORIGINE_DONNEE_PHASAGE,
         _de_la_premiere_phase("semaine_debut"),
     ),
@@ -2093,11 +2093,11 @@ def _champs_intervenant_etude() -> dict[str, _Champ]:
         "telephone": ("téléphone", _identite("phone")),
     }
     champs = {
-        nom: _Champ(f"Intervenant de l'étude — {intitule}", ORIGINE_DONNEE_HUBSPOT, lecture)
+        nom: _Champ(f"Intervenant de l'étude - {intitule}", ORIGINE_DONNEE_HUBSPOT, lecture)
         for nom, (intitule, lecture) in identite.items()
     }
     champs["nb_jeh"] = _Champ(
-        "Intervenant de l'étude — nombre de JEH",
+        "Intervenant de l'étude - nombre de JEH",
         ORIGINE_DONNEE_PHASAGE,
         lambda personne: personne.nb_jeh or _INTERVENANT_SANS_JEH,
     )
@@ -2252,11 +2252,11 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
     (« Phase », « Phase de l'intervenant »)."""
 
     def champ(nom: str, lecture: Callable[[Phase], Any]) -> _Champ:
-        return _Champ(f"{intitule} — {nom}", ORIGINE_DONNEE_PHASAGE, _de_la_phase(lecture))
+        return _Champ(f"{intitule} - {nom}", ORIGINE_DONNEE_PHASAGE, _de_la_phase(lecture))
 
     def date_(nom: str, attribut: str) -> _Champ:
         return _date_champ(
-            f"{intitule} — {nom}", ORIGINE_DONNEE_PHASAGE, _de_la_phase(_date_de_phase(attribut))
+            f"{intitule} - {nom}", ORIGINE_DONNEE_PHASAGE, _de_la_phase(_date_de_phase(attribut))
         )
 
     return {
@@ -2265,12 +2265,12 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
         "description": champ("description", _lecture("description")),
         "nb_jeh": champ("nombre de JEH", _lecture("nb_jeh")),
         "prix_jeh": _montant_champ(
-            f"{intitule} — prix du JEH",
+            f"{intitule} - prix du JEH",
             ORIGINE_DONNEE_PHASAGE,
             _de_la_phase(_lecture("prix_jeh")),
         ),
         "prix_phase": _montant_champ(
-            f"{intitule} — prix", ORIGINE_DONNEE_PHASAGE, _de_la_phase(_prix_phase)
+            f"{intitule} - prix", ORIGINE_DONNEE_PHASAGE, _de_la_phase(_prix_phase)
         ),
         # Une phase offerte telle que les documents d'ETIC l'impriment (§15.26) : « OFFERT »
         # pour estimation, et des cases vides au budget à côté de son montant « OFFERT ».
@@ -2281,7 +2281,7 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
             _du_budget(_lecture("nb_jeh")),
         ),
         "prix_jeh_budget": _montant_champ(
-            f"{intitule} — prix du JEH au budget (vide si offerte)",
+            f"{intitule} - prix du JEH au budget (vide si offerte)",
             ORIGINE_DONNEE_PHASAGE,
             _de_la_phase(_du_budget(_lecture("prix_jeh"))),
         ),
@@ -2294,7 +2294,7 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
         "date_debut": date_("date de début", "date_debut"),
         "date_fin": date_("date de fin", "date_fin"),
         "livrables": _Champ(
-            f"{intitule} — livrables rattachés",
+            f"{intitule} - livrables rattachés",
             ORIGINE_DONNEE_PHASAGE,
             _livrables_de_la_phase,
             format_defaut=FORMAT_BALISE_LISTE,
@@ -2302,12 +2302,12 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
         ),
         # La phrase de recette d'une diapositive de phase (§15.28), dans le bloc qui la garde.
         "livrables_noms": _Champ(
-            f'{intitule} — noms de ses livrables (« "A" et "B" »)',
+            f'{intitule} - noms de ses livrables (« "A" et "B" »)',
             ORIGINE_DONNEE_PHASAGE,
             _noms_des_livrables,
         ),
         "livrables_reperes": _Champ(
-            f'{intitule} — repères de ses livrables (« "Livrable L2" et "Livrable L3" »)',
+            f'{intitule} - repères de ses livrables (« "Livrable L2" et "Livrable L3" »)',
             ORIGINE_DONNEE_PHASAGE,
             _reperes_des_livrables,
         ),
@@ -2365,15 +2365,15 @@ def _champs_phase_intervenant() -> dict[str, _Champ]:
     return {
         **champs,
         "nb_jeh": dataclasses.replace(
-            champs["nb_jeh"], libelle="Phase de l'intervenant — JEH de la phase, tous intervenants"
+            champs["nb_jeh"], libelle="Phase de l'intervenant - JEH de la phase, tous intervenants"
         ),
         "jeh_intervenant": _Champ(
-            "Phase de l'intervenant — ses JEH",
+            "Phase de l'intervenant - ses JEH",
             ORIGINE_DONNEE_PHASAGE,
             lambda lue: lue.jeh_intervenant,
         ),
         "retribution": _montant_champ(
-            "Phase de l'intervenant — sa rétribution brute",
+            "Phase de l'intervenant - sa rétribution brute",
             ORIGINE_DONNEE_RETRIBUTION,
             _retribution_phase,
         ),
@@ -2421,7 +2421,7 @@ COLLECTIONS: Final[dict[str, _Collection]] = {
     # Les phases de l'intervenant désigné d'un RM ou d'un RMAV, composables comme `phases` : la
     # ligne modèle d'un tableau des phases du RM écrit `{{phase_intervenant.titre}}`.
     "intervenant.phases": _Collection(
-        libelle="Intervenant — ses phases",
+        libelle="Intervenant - ses phases",
         origine=ORIGINE_DONNEE_PHASAGE,
         extraire=_phases_intervenant,
         ligne=_ligne_phase_intervenant,
@@ -2564,7 +2564,7 @@ def _champs_civilite(
         return extraire
 
     return {
-        nom: _Champ(f"{intitule} — {intitule_forme}", origine, champ(rendus))
+        nom: _Champ(f"{intitule} - {intitule_forme}", origine, champ(rendus))
         for nom, (intitule_forme, rendus) in _FORMES_CIVILITE.items()
     }
 
@@ -2781,7 +2781,7 @@ def _analyser_propriete(source: str) -> _CheminAnalyse | None:
         return None
     return _CheminAnalyse(
         libelle=(
-            f"{libelle(libelles.PROVENANCES_BALISE, designee.provenance)} — propriété HubSpot "
+            f"{libelle(libelles.PROVENANCES_BALISE, designee.provenance)} - propriété HubSpot "
             f"« {designee.nom} »"
         ),
         origine=ORIGINE_DONNEE_HUBSPOT,
@@ -3006,7 +3006,7 @@ def _analyser_collection(
             return absence or [rendu(valeur) for valeur in extraites]
 
         return _CheminAnalyse(
-            libelle=f"{entree.libelle} (toutes les lignes)",
+            libelle=entree.libelle,
             origine=entree.origine,
             formats_admis=(FORMAT_BALISE_LISTE,),
             format_defaut=FORMAT_BALISE_LISTE,
@@ -3135,7 +3135,7 @@ def catalogue() -> list[SourceCatalogue]:
             proposees.append(
                 SourceCatalogue(
                     chemin=f"{racine}[].{nom}",
-                    libelle=f"{entree.libelle} (toutes les lignes)",
+                    libelle=entree.libelle,
                     origine=entree.origine,
                     provenance=_provenance_catalogue(racine),
                     format_defaut=FORMAT_BALISE_LISTE,
@@ -3385,7 +3385,7 @@ def resoudre(
 # Un champ d'élément est rendu dans le **format par défaut** de son entrée du catalogue
 # (`prix_phase` en montant, `date_debut` en date), et son texte est exactement celui de la
 # source indexée équivalente : un élément sans valeur requise est la même donnée manquante
-# (GEN-04), au même libellé (« Phase — titre n° 2 ») et avec la même phrase d'action.
+# (GEN-04), au même libellé (« Phase - titre n° 2 ») et avec la même phrase d'action.
 #
 # Les index sont **à partir de 0**, comme toute séquence Python ; le rang affiché dans une
 # donnée manquante, lui, commence à 1.

@@ -1053,7 +1053,7 @@ export interface ManquePhasage {
   raison: string;
   /** Retient l'analyse en `incomplete` et grise « Appliquer » (PHA-10) ; sinon, facultatif. */
   bloquant: boolean;
-  /** Intitulé de la ligne « À compléter », rédigé : « Phase 2 — nombre de JEH ». */
+  /** Intitulé de la ligne « À compléter », rédigé : « Phase 2 - nombre de JEH ». */
   element_libelle: string;
   /** L'élément que la ligne ouvre à la correction, et lui seul. */
   cible: CibleManque;

@@ -1,6 +1,6 @@
 /**
  * « À compléter » (PHA-10) : ce que l'analyse n'a pas pu établir. Une ligne par manque, nommée par
- * son élément (« Phase 2 — nombre de JEH »), les bloquants d'abord ; les facultatifs, repliés en
+ * son élément (« Phase 2 - nombre de JEH »), les bloquants d'abord ; les facultatifs, repliés en
  * une ligne. Chaque ligne ouvre l'éditeur de la fenêtre de génération **sur ce seul élément** :
  * jamais le formulaire entier. La synthèse, que la fenêtre ne porte pas, a le sien
  * (`CorrectionSynthese`).

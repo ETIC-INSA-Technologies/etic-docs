@@ -411,7 +411,7 @@ def test_gen02_un_chemin_absent_du_contexte_est_manquant_et_nomme_sa_provenance(
     manquante = manque("phases[7].titre", FORMAT_BALISE_TEXTE)
     assert manquante.source == "phases[7].titre"
     assert manquante.origine == ORIGINE_DONNEE_PHASAGE
-    assert "Phase — titre" in manquante.libelle
+    assert "Phase - titre" in manquante.libelle
 
 
 def test_gen02_une_balise_dont_la_source_est_inconnue_designe_la_configuration() -> None:
@@ -500,7 +500,7 @@ def test_gen04_une_propriete_hubspot_vide_est_manquante_pas_remplie_a_blanc() ->
     """HubSpot rend une propriété non renseignée en **chaîne vide**, jamais en `null`."""
     manquante = manque("client.telephone", FORMAT_BALISE_TEXTE)
     assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
-    assert manquante.libelle == "Client.e — téléphone"
+    assert manquante.libelle == "Client.e - téléphone"
     assert "HubSpot" in manquante.message
 
 
@@ -1088,7 +1088,7 @@ def test_gen04_une_propriete_du_portail_vide_ou_non_lue_est_manquante() -> None:
     for manquante in (vide, absente):
         assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
         assert manquante.source == "hubspot.entreprise.siret"
-        assert manquante.libelle == "Entreprise — propriété HubSpot « siret »"
+        assert manquante.libelle == "Entreprise - propriété HubSpot « siret »"
 
 
 def test_gen04_une_propriete_d_entreprise_sans_entreprise_associee_dit_quoi_faire() -> None:

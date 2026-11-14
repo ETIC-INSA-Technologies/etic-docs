@@ -196,9 +196,9 @@ def test_le_chemin_d_un_manque_se_lit_en_langage_metier(chemin: str, attendu: st
 @pytest.mark.parametrize(
     ("chemin", "attendu"),
     [
-        ("phases[1].nb_jeh", "Phase 2 — nombre de JEH"),
+        ("phases[1].nb_jeh", "Phase 2 - nombre de JEH"),
         ("phases", "Phases"),
-        ("synthese.limites", "Synthèse — limites de l'étude"),
+        ("synthese.limites", "Synthèse - limites de l'étude"),
     ],
 )
 def test_une_ligne_a_completer_nomme_l_element_puis_son_champ(chemin: str, attendu: str) -> None:

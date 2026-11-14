@@ -46,7 +46,7 @@ const PRENOM_CLIENT = {
   format: "texte",
   format_libelle: "Texte",
   provenance: "client",
-  source_libelle: "Client — propriété HubSpot « firstname »",
+  source_libelle: "Client - propriété HubSpot « firstname »",
   propriete_hubspot: "firstname",
   types_document_ids: [],
 } satisfies Balise;

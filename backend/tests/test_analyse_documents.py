@@ -791,7 +791,7 @@ def test_pha10_une_phase_sans_jeh_retient_l_analyse_incomplete(
     assert analyse["etat"] == "incomplete"
     bloquant, facultatif = analyse["manques"]
     assert bloquant["bloquant"] is True
-    assert bloquant["element_libelle"] == "Phase 2 — nombre de JEH"
+    assert bloquant["element_libelle"] == "Phase 2 - nombre de JEH"
     assert bloquant["cible"] == {"type": "phase", "rang": 1}
     assert facultatif["bloquant"] is False
     assert facultatif["cible"] == {"type": "synthese", "rang": None}
@@ -819,7 +819,7 @@ def test_pha10_trois_jeh_saisis_rendent_l_analyse_prete_sans_appel_au_fournisseu
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["etat"] == "prete"
     assert [m["element_libelle"] for m in reponse.json()["manques"]] == [
-        "Synthèse — limites de l'étude"
+        "Synthèse - limites de l'étude"
     ]
     assert reponse.json()["apercu"]["json_etude"]["phases"][1]["nb_jeh"] == 3
     assert len(ia_factice.appels) == 1
@@ -850,7 +850,7 @@ def test_pha10_la_synthese_se_complete_sans_appel_au_fournisseur(
         "objectifs": None,
         "limites": "Hors hébergement",
     }
-    assert [m["element_libelle"] for m in analyse["manques"]] == ["Phase 2 — nombre de JEH"]
+    assert [m["element_libelle"] for m in analyse["manques"]] == ["Phase 2 - nombre de JEH"]
     assert [phase["nb_jeh"] for phase in analyse["resultat"]["phases"]] == [8, None]
     assert len(ia_factice.appels) == 1
 

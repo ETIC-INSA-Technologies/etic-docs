@@ -536,9 +536,11 @@ def test_0039_une_cle_garantie_deja_prise_ne_change_que_la_source() -> None:
 
 
 def test_0039_la_liste_de_reference_porte_la_balise_de_la_garantie() -> None:
-    """La migration renomme vers la balise de la liste : un import ultérieur la retrouve."""
+    """La migration renomme vers la balise de la liste : un import ultérieur la retrouve. Son
+    titre a perdu depuis le tiret cadratin (0055)."""
     (garantie,) = [b for b in LISTE if b.cle == _GARANTIE]
-    assert (garantie.source, garantie.titre) == M0039.APRES
+    source, titre = M0039.APRES
+    assert (garantie.source, garantie.titre) == (source, titre.replace("—", "-"))
     assert not any(b.source == _TYPE_DE_LIVRABLE for b in LISTE)
 
 
@@ -581,3 +583,33 @@ def test_0050_la_description_devient_le_titre_et_y_revient() -> None:
         # Seules les espaces de bord d'une description vidée ne reviennent pas.
         bordee = (6, "etude.date", "etude.date", "Date du contrat ")
         assert _lire(connexion) == (avant - {bordee}) | {(*bordee[:3], "Date du contrat")}
+
+
+# --- Migration 0055 ---------------------------------------------------------------------
+
+(_CHEMIN_0055,) = (LISTE_REFERENCE.parents[1] / "alembic" / "versions").glob("0055_*.py")
+M0055 = charger_module(_CHEMIN_0055)
+
+
+def test_0055_les_titres_perdent_le_tiret_cadratin_et_la_mention_toutes_les_lignes() -> None:
+    """Chaque séparateur « — » d'un titre devient « - », la mention « (toutes les lignes) » qui
+    le termine disparaît ; un « — » collé, une mention au milieu et les descriptions restent."""
+    with sa.create_engine("sqlite://").begin() as connexion:
+        connexion.execute(sa.text("CREATE TABLE balises (id INT, titre TEXT, description TEXT)"))
+        connexion.execute(
+            sa.text(
+                "INSERT INTO balises VALUES (1, 'Acompte — montant HT', 'a — b'), "
+                "(2, 'Phase — date de fin (toutes les lignes)', NULL), (3, 'etude.titre', NULL), "
+                "(4, 'Période 2025—2026 (toutes les lignes) incluses', NULL)"
+            )
+        )
+
+        with Operations.context(MigrationContext.configure(connexion)):
+            M0055.upgrade()
+        lignes = connexion.execute(sa.text("SELECT id, titre, description FROM balises"))
+        assert {tuple(ligne) for ligne in lignes} == {
+            (1, "Acompte - montant HT", "a — b"),
+            (2, "Phase - date de fin", None),
+            (3, "etude.titre", None),
+            (4, "Période 2025—2026 (toutes les lignes) incluses", None),
+        }

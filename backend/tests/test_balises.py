@@ -99,7 +99,7 @@ def test_adm03_le_referentiel_liste_les_balises_triees_avec_leurs_types(
     assert par_cle["intervenant"]["intervenant"] is True
     assert par_cle["activite"]["provenance"] == "entreprise"
     assert par_cle["activite"]["propriete_hubspot"] == "secteur"
-    assert par_cle["activite"]["source_libelle"] == "Entreprise — propriété HubSpot « secteur »"
+    assert par_cle["activite"]["source_libelle"] == "Entreprise - propriété HubSpot « secteur »"
     assert par_cle["activite"]["types_document_ids"] == []
     assert par_cle["activite"]["created_at"]
     assert par_cle["activite"]["updated_at"]

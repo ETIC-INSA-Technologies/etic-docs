@@ -727,7 +727,7 @@ class _Composition:
                 DonneeManquante(
                     cle="livrable.phase",
                     source=f"livrables[{index + 1}].phase",
-                    libelle=f"Livrable — phase n° {index + 1}",
+                    libelle=f"Livrable - phase n° {index + 1}",
                     origine=ORIGINE_DONNEE_PHASAGE,
                     message=(
                         f"Le livrable n° {index + 1} est rattaché à la phase {numero}, que "

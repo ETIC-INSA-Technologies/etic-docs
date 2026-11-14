@@ -797,5 +797,5 @@ def test_met20_balise_de_livrable_et_balise_d_element_sont_une_meme_grammaire() 
     assert resolution_balises.texte_element("livrables", 1, "phase", vue) == "1"
     assert resolution_balises.texte_element("livrables", 1, "nom", vue) == "Site"
     assert resolution_balises.libelle_source("livrables[2].numero") == (
-        "Livrable — numéro (L1, L2…) n° 2"
+        "Livrable - numéro (L1, L2…) n° 2"
     )

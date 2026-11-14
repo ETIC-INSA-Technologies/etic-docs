@@ -8,7 +8,7 @@ import { CorrectionSynthese } from "./CorrectionSynthese";
 
 /**
  * PHA-10 — ce que l'analyse n'a pas pu établir, avant le résultat. Une ligne par manque,
- * nommée par son élément (« Phase 2 — nombre de JEH ») : les bloquants d'abord, comptés avec
+ * nommée par son élément (« Phase 2 - nombre de JEH ») : les bloquants d'abord, comptés avec
  * les facultatifs, qui sont repliés. Chaque ligne ouvre la correction de CET élément
  * seulement, sans nouvel appel à l'IA ; une ligne comblée quitte la liste au prochain état
  * servi.

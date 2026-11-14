@@ -455,12 +455,12 @@ def libelle_champ_phasage(chemin: str) -> str:
 
 
 #: Séparateur entre l'élément et son champ dans la ligne « À compléter » (PHA-10).
-SEPARATEUR_ELEMENT: Final[str] = " — "
+SEPARATEUR_ELEMENT: Final[str] = " - "
 
 
 def libelle_element_phasage(chemin: str) -> str:
     """Chemin d'un manque tel que la liste « À compléter » le nomme (PHA-10) : l'élément, puis
-    son champ — `phases[1].nb_jeh` devient « Phase 2 — nombre de JEH », `phases` « Phases »."""
+    son champ : `phases[1].nb_jeh` devient « Phase 2 - nombre de JEH », `phases` « Phases »."""
     morceaux = _morceaux_phasage(chemin)
     if len(morceaux) <= 1:
         return morceaux[0] if morceaux else chemin

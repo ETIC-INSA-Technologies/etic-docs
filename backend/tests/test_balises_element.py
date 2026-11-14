@@ -294,7 +294,7 @@ def test_gen04_un_element_sans_valeur_requise_est_une_donnee_manquante() -> None
     assert isinstance(manquante, DonneeManquante)
     assert manquante.cle == "livrable.format"
     assert manquante.source == "livrables[2].format"
-    assert manquante.libelle == "Livrable — format n° 2"
+    assert manquante.libelle == "Livrable - format n° 2"
     assert manquante.origine == ORIGINE_DONNEE_PHASAGE
 
 

@@ -247,11 +247,11 @@ describe("listes et recherche", () => {
 
 describe("libellé d'une donnée sous sa provenance", () => {
   it("retire la provenance que l'écran montre déjà, et seulement elle", () => {
-    expect(sansProvenance("Intervenant — prénom et nom", "Intervenant")).toBe("Prénom et nom");
-    expect(sansProvenance("Phase de l'intervenant — titre", "Intervenant")).toBe(
-      "Phase de l'intervenant — titre",
+    expect(sansProvenance("Intervenant - prénom et nom", "Intervenant")).toBe("Prénom et nom");
+    expect(sansProvenance("Phase de l'intervenant - titre", "Intervenant")).toBe(
+      "Phase de l'intervenant - titre",
     );
-    expect(sansProvenance("Président — nom", "Bureau")).toBe("Président — nom");
-    expect(sansProvenance("Intervenant — nom", "")).toBe("Intervenant — nom");
+    expect(sansProvenance("Président - nom", "Bureau")).toBe("Président - nom");
+    expect(sansProvenance("Intervenant - nom", "")).toBe("Intervenant - nom");
   });
 });
