@@ -1049,7 +1049,7 @@ def _refus(erreur: IntegrationError, *, etape: str, defaite: bool) -> AppError:
     elif statut == 404:
         cause = (
             f"HubSpot n'a pas pu écrire {objet} : la transaction ou l'une de ses lignes est "
-            "introuvable (statut 404) — supprimée ou fusionnée entre-temps."
+            "introuvable (statut 404) - supprimée ou fusionnée entre-temps."
         )
     elif statut == 429:
         cause = (

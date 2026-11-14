@@ -462,7 +462,7 @@ REGLAGES: Final[Mapping[str, Reglage]] = MappingProxyType(
         CLE_SLACK_CANAL_ALERTES: Reglage(
             admis=canal_slack_valide,
             refus="L'identifiant d'un canal Slack commence par C ou G, suivi de lettres "
-            "majuscules et de chiffres (C0123ABCD) — dans Slack, détails du canal, en bas. "
+            "majuscules et de chiffres (C0123ABCD) - dans Slack, détails du canal, en bas. "
             "Vide : aucune alerte.",
         ),
     }

@@ -309,7 +309,7 @@ def enregistrer(
         )
     if not _MOTIF_ACTION.match(action or ""):
         raise invalid_request(
-            f"Action d'audit invalide : « {action} » — forme attendue « domaine.action ».",
+            f"Action d'audit invalide : « {action} » - forme attendue « domaine.action ».",
             action=action,
             actions_connues=list(ACTIONS_CONNUES),
         )

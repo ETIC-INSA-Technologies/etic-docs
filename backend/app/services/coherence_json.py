@@ -949,6 +949,6 @@ CHAMPS_COMPARES: Final[tuple[str, ...]] = (
 
 if set(CHAMPS_COMPARES) != set(CHAMPS_JSON_HUBSPOT):  # pragma: no cover - garde-fou d'import
     raise RuntimeError(
-        "MET-17 : les champs comparés et core.constants.CHAMPS_JSON_HUBSPOT ont divergé — un "
+        "MET-17 : les champs comparés et core.constants.CHAMPS_JSON_HUBSPOT ont divergé - un "
         "champ sans libellé sortirait brut dans le message d'incohérence."
     )

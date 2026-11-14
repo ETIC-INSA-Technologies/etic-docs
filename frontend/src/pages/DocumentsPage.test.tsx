@@ -622,7 +622,7 @@ describe("filtres de la liste", () => {
 
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "Type de document" }).textContent).toContain(
-        "FA — Facture (archivé)",
+        "FA - Facture (archivé)",
       ),
     );
     expect(
@@ -1584,7 +1584,7 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
   it("demande le document d'origine parmi les documents signés du type complété", async () => {
     const corps: FormData[] = [];
     simulerAvenant(corps);
-    const modale = await preparerAvenant(/^AV — Avenant$/);
+    const modale = await preparerAvenant(/^AV - Avenant$/);
 
     fireEvent.click(await modale.findByRole("combobox", { name: /Document d'origine/ }));
     await screen.findByRole("option", { name: "0421_CE.pdf" });
@@ -1639,7 +1639,7 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
         ],
       }),
     );
-    const modale = await preparerAvenant(/^AV — Avenant$/);
+    const modale = await preparerAvenant(/^AV - Avenant$/);
     await choisirOrigine(modale, "0421_CE.pdf");
     fireEvent.click(boutonImporter(modale));
 
@@ -1655,7 +1655,7 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
     simulerAvenant([], () =>
       reponseErreur("conflict", 409, { raison: "document_parent_non_signe" }),
     );
-    const modale = await preparerAvenant(/^AV — Avenant$/);
+    const modale = await preparerAvenant(/^AV - Avenant$/);
     await choisirOrigine(modale, "0421_CE.pdf");
     fireEvent.click(boutonImporter(modale));
 

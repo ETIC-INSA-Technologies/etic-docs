@@ -91,7 +91,7 @@ def _verifier_coherence_du_module() -> None:
     connus = set(STATUTS_DOCUMENT)
     if set(TRANSITIONS) != connus:
         raise RuntimeError(
-            "DATA-03 : la machine à états ne couvre pas exactement STATUTS_DOCUMENT — "
+            "DATA-03 : la machine à états ne couvre pas exactement STATUTS_DOCUMENT - "
             f"attendu {sorted(connus)}, obtenu {sorted(TRANSITIONS)}. Voir DATABASE.md §6."
         )
     for depuis, arrivees in (*TRANSITIONS.items(), *TRANSITIONS_SIGNATURE.items()):
@@ -239,7 +239,7 @@ def refus_transition(*, depuis: str, vers: str, prefixe: str = "") -> AppError:
     return AppError(
         CODE_INVALID_STATUS_TRANSITION,
         f"{prefixe}Transition de statut refusée : « {STATUTS_DOCUMENT_LIBELLES[depuis]} » → "
-        f"« {STATUTS_DOCUMENT_LIBELLES[vers]} » — {detail}",
+        f"« {STATUTS_DOCUMENT_LIBELLES[vers]} » - {detail}",
         409,
         details={
             "statut_actuel": depuis,

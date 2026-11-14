@@ -335,7 +335,7 @@ export function DialogueImport({
         onValeurChange={choisirType}
         options={types.map((type) => ({
           valeur: String(type.id),
-          libelle: `${type.code_affiche} — ${type.libelle}`,
+          libelle: `${type.code_affiche} - ${type.libelle}`,
         }))}
         placeholder="Choisir un type…"
       />

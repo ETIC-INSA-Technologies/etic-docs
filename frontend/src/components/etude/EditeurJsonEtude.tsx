@@ -341,7 +341,7 @@ function RejetValidation({ erreur }: { erreur: unknown }) {
         <ul className="rounded-lg border border-destructive/30 px-4 py-3">
           {champs.map((champ, index) => (
             <li key={index} className="font-mono text-xs">
-              {champ.chemin || "(racine)"} — {champ.msg ?? champ.type ?? "invalide"}
+              {champ.chemin || "(racine)"} - {champ.msg ?? champ.type ?? "invalide"}
             </li>
           ))}
         </ul>

@@ -244,7 +244,7 @@ export function MenuDocument({
           key={type.id}
           overlay={fenetrePour({
             cle: `avenant-${document.id}-${type.id}`,
-            titre: `${type.libelle} — ${document.nom_fichier}`,
+            titre: `${type.libelle} - ${document.nom_fichier}`,
             typesProposables: [],
             typeImpose: type.id,
             // Un avenant reprend l'intervenant de son origine, côté serveur.

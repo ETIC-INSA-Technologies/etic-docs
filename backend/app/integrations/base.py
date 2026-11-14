@@ -133,7 +133,7 @@ class IntegrationError(Exception):
         message_amont: str | None = None,
         corps: Any = None,
     ) -> None:
-        super().__init__(f"{service}: {code} — {message}")
+        super().__init__(f"{service}: {code} - {message}")
         self.service = service
         self.code = code
         self.message = message

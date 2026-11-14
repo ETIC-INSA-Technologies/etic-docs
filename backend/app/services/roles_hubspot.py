@@ -94,11 +94,11 @@ def _verifier_coherence_du_module() -> None:
     if roles_mappes != set(ROLES_METIER):
         raise RuntimeError(
             "MET-03 : le mapping des rôles HubSpot ne couvre pas exactement "
-            f"ROLES_METIER — attendu {sorted(ROLES_METIER)}, obtenu {sorted(roles_mappes)}."
+            f"ROLES_METIER - attendu {sorted(ROLES_METIER)}, obtenu {sorted(roles_mappes)}."
         )
     if len(_LIBELLE_VERS_ROLE) != len(_ROLE_VERS_LIBELLE):
         raise RuntimeError(
-            "MET-03 : deux rôles métier partagent le même libellé HubSpot — le mapping doit "
+            "MET-03 : deux rôles métier partagent le même libellé HubSpot - le mapping doit "
             "rester bijectif."
         )
 

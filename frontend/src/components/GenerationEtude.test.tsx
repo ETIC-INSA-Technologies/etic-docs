@@ -191,7 +191,7 @@ function rendre(routesUtilisees: Route[] = routes()) {
 
 /** Le libellé d'un type dans la liste des types. */
 function libelleType(typeDocument: TypeDocument) {
-  return `${typeDocument.code_affiche} — ${typeDocument.libelle}`;
+  return `${typeDocument.code_affiche} - ${typeDocument.libelle}`;
 }
 
 /** Choisit un type puis lance la vérification, comme l'écran l'impose. */
@@ -210,7 +210,7 @@ describe("choix du document à générer", () => {
     const select = await screen.findByLabelText("Type de document");
 
     const libelles = await optionsDe(select);
-    expect(libelles).toContain("CE — Convention d'étude");
+    expect(libelles).toContain("CE - Convention d'étude");
     // Un type sans template n'a rien à copier : le serveur refuserait la génération.
     expect(libelles.every((libelle) => !libelle.startsWith("FA"))).toBe(true);
     // Un avenant ne se génère que depuis son document d'origine.

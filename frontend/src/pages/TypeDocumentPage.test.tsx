@@ -382,7 +382,7 @@ describe("page d'un type de document", () => {
     const menu = await plusDActions();
     fireEvent.click(menu.getByRole("menuitem", { name: "Supprimer le type" }));
     const confirmation = within(await screen.findByRole("alertdialog"));
-    expect(confirmation.getByText(/CE — Convention d'étude sera supprimé définitivement/)).toBeDefined();
+    expect(confirmation.getByText(/CE - Convention d'étude sera supprimé définitivement/)).toBeDefined();
     fireEvent.click(confirmation.getByRole("button", { name: "Supprimer" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/types-document"));

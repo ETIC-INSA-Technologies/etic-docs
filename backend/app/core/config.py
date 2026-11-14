@@ -396,7 +396,7 @@ def check_startup_configuration(settings: Settings) -> None:
             detail = "absente" if not valeur.strip() else "laissee a une valeur d'exemple"
             problemes.append(
                 f"{nom} : variable {detail}. Renseigner une valeur reelle "
-                f"{_INDICATIONS_SECRETS.get(nom, '(voir .env.example)')} — l'application ne "
+                f"{_INDICATIONS_SECRETS.get(nom, '(voir .env.example)')} - l'application ne "
                 "demarre pas sans elle (NFR-02)."
             )
 
@@ -406,7 +406,7 @@ def check_startup_configuration(settings: Settings) -> None:
     if not settings.est_dev and settings.DATABASE_URL.startswith("sqlite"):
         problemes.append(
             f"DATABASE_URL : moteur SQLite ({settings.DATABASE_URL!r}) interdit hors dev. "
-            "ETIC Docs s'appuie sur PostgreSQL (JSONB, index GIN) — voir DATABASE.md."
+            "ETIC Docs s'appuie sur PostgreSQL (JSONB, index GIN) - voir DATABASE.md."
         )
 
     # 4. Robustesse du secret de session : un secret court est signable par force brute.
@@ -449,7 +449,7 @@ def check_startup_configuration(settings: Settings) -> None:
             if _MOTIF_ORIGINE_LOCALE.match(origine) or origine.startswith("http://"):
                 problemes.append(
                     f"CORS_ORIGINS : origine {origine!r} interdite en production "
-                    "(origine locale ou non chiffree) — les cookies de session sont envoyes "
+                    "(origine locale ou non chiffree) - les cookies de session sont envoyes "
                     "avec les requetes cross-origin autorisees."
                 )
         if not settings.ADMIN_BASE_URL.startswith("https://"):
@@ -465,7 +465,7 @@ def check_startup_configuration(settings: Settings) -> None:
             valeur = str(getattr(settings, nom))
             if not valeur.startswith("https://"):
                 problemes.append(
-                    f"{nom} : {valeur!r} doit etre en HTTPS hors dev — le secret d'application "
+                    f"{nom} : {valeur!r} doit etre en HTTPS hors dev - le secret d'application "
                     "et les jetons ETIC Members ne transitent jamais en clair."
                 )
 
@@ -477,7 +477,7 @@ def check_startup_configuration(settings: Settings) -> None:
         detail = "absente" if not settings.HUBSPOT_PORTAL_ID else "non numerique"
         problemes.append(
             f"HUBSPOT_PORTAL_ID : variable {detail}. Renseigner le Hub ID du portail HubSpot "
-            "d'ETIC (voir .env.example) — les requetes de la carte venant d'un autre portail "
+            "d'ETIC (voir .env.example) - les requetes de la carte venant d'un autre portail "
             "sont refusees (AUTH-03)."
         )
 
@@ -499,7 +499,7 @@ def check_startup_configuration(settings: Settings) -> None:
         ):
             problemes.append(
                 f"LIVECONSENT_API_BASE : {settings.LIVECONSENT_API_BASE!r} doit etre en HTTPS "
-                "hors dev — la cle secrete du prestataire ne transite jamais en clair."
+                "hors dev - la cle secrete du prestataire ne transite jamais en clair."
             )
 
     # 10. Slack : facultatif, vide le desactive. Renseigne, ce doit etre un jeton de bot — un
@@ -522,6 +522,6 @@ def check_startup_configuration(settings: Settings) -> None:
     if problemes:
         details = "\n".join(f"  - {probleme}" for probleme in problemes)
         raise RuntimeError(
-            "Configuration de demarrage invalide — ETIC Docs refuse de demarrer "
+            "Configuration de demarrage invalide - ETIC Docs refuse de demarrer "
             f"(APP_ENV={settings.APP_ENV}) :\n{details}"
         )

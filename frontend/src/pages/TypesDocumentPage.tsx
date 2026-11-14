@@ -342,7 +342,7 @@ export function TypesDocumentPage() {
         titre="Supprimer le type"
         description={
           aSupprimer
-            ? `Le type ${aSupprimer.code_affiche} — ${aSupprimer.libelle} sera supprimé définitivement.`
+            ? `Le type ${aSupprimer.code_affiche} - ${aSupprimer.libelle} sera supprimé définitivement.`
             : undefined
         }
         libelleConfirmer="Supprimer"

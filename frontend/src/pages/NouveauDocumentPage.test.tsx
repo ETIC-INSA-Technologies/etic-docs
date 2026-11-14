@@ -54,7 +54,7 @@ function simuler() {
 
 /** Choisit le type et lance la vérification : l'aperçu, avec « Générer le document ». */
 async function verifier() {
-  await choisir(await screen.findByLabelText("Type de document"), "CE — Convention d'étude");
+  await choisir(await screen.findByLabelText("Type de document"), "CE - Convention d'étude");
   fireEvent.click(screen.getByRole("button", { name: "Vérifier" }));
   expect(await screen.findByRole("button", { name: "Générer le document" })).toBeDefined();
 }

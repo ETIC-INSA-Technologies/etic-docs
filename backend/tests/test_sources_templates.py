@@ -149,7 +149,7 @@ def test_les_phases_de_l_intervenant_sont_celles_du_json_ou_il_figure() -> None:
     ne figure pas ; ses JEH sur chacune, pas ceux de la phase."""
     etude, sien = _etude(), intervenant()
     assert valeur("intervenant.phases", FORMAT_BALISE_LISTE, contexte=etude, intervenant=sien) == (
-        "Phase 1 — Étude de l'existant : 4 JEH\nPhase 2 — Développement : 1 JEH"
+        "Phase 1 - Étude de l'existant : 4 JEH\nPhase 2 - Développement : 1 JEH"
     )
     vue = _vue(etude, intervenant=sien)
     assert resolution_balises.elements("intervenant.phases", vue) == 2

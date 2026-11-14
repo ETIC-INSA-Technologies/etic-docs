@@ -437,7 +437,7 @@ def test_gen16_une_phase_offerte_s_imprime_offert_dans_tous_ses_formats() -> Non
     assert resolution.valeurs["projection"].split("\n")[1] == "OFFERT"
     assert (
         resolution.valeurs["liste"].split("\n")[1]
-        == f"Phase 2 — Formation : 2{INSECABLE}JEH, OFFERT"
+        == f"Phase 2 - Formation : 2{INSECABLE}JEH, OFFERT"
     )
     vue = resolution.vue
     assert texte_element("phases", 1, "prix_phase", vue) == "OFFERT"
@@ -507,7 +507,7 @@ def test_gen16_une_phase_a_0_jeh_s_imprime_offerte() -> None:
     resolution = resolution_balises.resoudre(
         etude, [Balise("liste", "phases", FORMAT_BALISE_LISTE)], generation=contexte_generation()
     )
-    assert resolution.valeurs["liste"] == "Phase 1 — Cadrage : OFFERT"
+    assert resolution.valeurs["liste"] == "Phase 1 - Cadrage : OFFERT"
 
 
 def test_gen04_une_phase_sans_prix_du_jeh_connu_reste_manquante() -> None:

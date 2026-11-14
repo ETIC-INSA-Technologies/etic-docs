@@ -1226,7 +1226,7 @@ def _date_champ(libelle_champ: str, origine: str, extraire: Callable[[_Vue], Any
 _ACOMPTE_SANS_TOTAL: Final[_Absence] = _Absence(
     ORIGINE_DONNEE_HUBSPOT,
     "Le montant total de l'étude n'est pas connu : appliquez l'analyse d'un document depuis "
-    "l'onglet « Analyse » de la carte — ETIC Docs écrit alors les montants dans HubSpot —, ou "
+    "l'onglet « Analyse » de la carte (ETIC Docs écrit alors les montants dans HubSpot), ou "
     "fixez les frais dans son onglet « Trésorerie », puis relancez la génération.",
 )
 
@@ -1244,7 +1244,7 @@ _MONTANT_ABSENT: Final[_Absence] = _Absence(
 _FRAIS_ABSENT: Final[_Absence] = _Absence(
     ORIGINE_DONNEE_HUBSPOT,
     "Ce frais n'est pas renseigné dans la transaction : fixez-le dans l'onglet « Trésorerie » "
-    "de la carte, ou appliquez l'analyse d'un document — ETIC Docs l'écrit alors dans HubSpot —, "
+    "de la carte, ou appliquez l'analyse d'un document (ETIC Docs l'écrit alors dans HubSpot), "
     "puis relancez la génération.",
 )
 
@@ -1796,7 +1796,7 @@ def _ligne_phase(lue: _PhaseLue) -> str | None:
         return None
     # « 0 JEH, OFFERT » serait un défaut : une phase à 0 JEH ne dit que son prix.
     jeh = f"{phase.nb_jeh}{INSECABLE}JEH, " if phase.nb_jeh else ""
-    return f"Phase {phase.numero} — {phase.titre} : {jeh}{prix}"
+    return f"Phase {phase.numero} - {phase.titre} : {jeh}{prix}"
 
 
 def _ligne_livrable(livrable: Any) -> str | None:
@@ -1807,7 +1807,7 @@ def _ligne_livrable(livrable: Any) -> str | None:
 def _ligne_phase_intervenant(lue: _PhaseLue) -> str | None:
     """Ligne d'une phase de l'intervenant désigné : **ses** JEH, pas ceux de la phase."""
     phase = lue.phase
-    return f"Phase {phase.numero} — {phase.titre} : {lue.jeh_intervenant}{INSECABLE}JEH"
+    return f"Phase {phase.numero} - {phase.titre} : {lue.jeh_intervenant}{INSECABLE}JEH"
 
 
 def _champs_livrable(intitule: str) -> dict[str, _Champ]:
@@ -2326,7 +2326,7 @@ def _retribution_decimale(lue: _PhaseLue) -> Decimal | _Absence | None:
         return _Absence(
             ORIGINE_DONNEE_PHASAGE,
             f"Le prix du JEH de la phase {lue.phase.numero} n'est pas renseigné : il vient de "
-            "l'analyse d'un document — appliquez une analyse qui le renseigne, ou corrigez-le "
+            "l'analyse d'un document - appliquez une analyse qui le renseigne, ou corrigez-le "
             "dans le JSON d'étude.",
         )
     # Au centime, la moitié vers le haut (`typographie.au_centime`) : le montant s'imprime au

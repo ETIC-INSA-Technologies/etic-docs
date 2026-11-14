@@ -393,7 +393,7 @@ function FicheType({ type, types }: { type: TypeDocument; types: TypeDocument[] 
         ouvert={suppressionOuverte}
         onOuvertChange={setSuppressionOuverte}
         titre="Supprimer le type"
-        description={`Le type ${type.code_affiche} — ${type.libelle} sera supprimé définitivement.`}
+        description={`Le type ${type.code_affiche} - ${type.libelle} sera supprimé définitivement.`}
         libelleConfirmer="Supprimer"
         onConfirmer={async () => {
           await suppression.mutateAsync(type.id);

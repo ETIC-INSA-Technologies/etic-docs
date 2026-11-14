@@ -274,7 +274,7 @@ describe("liste des types de documents", () => {
 
     fireEvent.click((await ouvrirMenu("CE")).getByRole("menuitem", { name: "Supprimer" }));
     const boite = within(await screen.findByRole("alertdialog"));
-    expect(boite.getByText(/Le type CE — Convention d'étude/)).toBeDefined();
+    expect(boite.getByText(/Le type CE - Convention d'étude/)).toBeDefined();
     fireEvent.click(boite.getByRole("button", { name: "Supprimer" }));
 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

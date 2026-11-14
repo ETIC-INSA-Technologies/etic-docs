@@ -179,7 +179,7 @@ function optionsTypes(types: readonly TypeDocument[], saisie: string) {
     .sort((a, b) => Number(a.archive) - Number(b.archive) || comparerFr(a.code, b.code))
     .map((type) => ({
       valeur: type.code,
-      libelle: `${type.code_affiche} — ${type.libelle}${type.archive ? " (archivé)" : ""}`,
+      libelle: `${type.code_affiche} - ${type.libelle}${type.archive ? " (archivé)" : ""}`,
     }));
   // Un `?type=` que le référentiel ne connaît pas (lien ancien, code supprimé) reste affiché :
   // le filtre ne doit pas dire « Tous les types » pendant qu'il filtre.

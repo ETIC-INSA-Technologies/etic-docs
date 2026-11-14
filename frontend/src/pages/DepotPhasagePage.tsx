@@ -291,7 +291,7 @@ const CONDUITES: Record<string, { titre: string; conduite: string }> = {
   etude_incoherente: {
     titre: "Étude incohérente avec sa transaction",
     conduite:
-      "Corrigez la transaction dans HubSpot — la carte ETIC Docs nomme l'écart —, puis demandez un nouveau lien pour redéposer le document.",
+      "Corrigez la transaction dans HubSpot (la carte ETIC Docs nomme l'écart), puis demandez un nouveau lien pour redéposer le document.",
   },
 };
 

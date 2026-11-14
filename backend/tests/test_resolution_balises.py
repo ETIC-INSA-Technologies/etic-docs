@@ -329,8 +329,8 @@ def test_gen02_une_liste_entiere_rend_une_ligne_par_element() -> None:
     """Un template n'a pas de boucle : `{{phases}}` occupe autant de lignes qu'il y a de phases."""
     rendu = valeur("phases", FORMAT_BALISE_LISTE)
     assert rendu.split("\n") == [
-        "Phase 1 — Étude de l'existant : 4 JEH, 1 600,00 €",
-        "Phase 2 — Développement : 6 JEH, 2 400,00 €",
+        "Phase 1 - Étude de l'existant : 4 JEH, 1 600,00 €",
+        "Phase 2 - Développement : 6 JEH, 2 400,00 €",
     ]
 
 
@@ -369,7 +369,7 @@ def test_gen02_un_element_se_designe_par_son_rang_a_partir_de_un() -> None:
 
 
 def test_gen02_un_element_sans_champ_rend_sa_ligne() -> None:
-    assert valeur("phases[2]", FORMAT_BALISE_TEXTE).startswith("Phase 2 — Développement")
+    assert valeur("phases[2]", FORMAT_BALISE_TEXTE).startswith("Phase 2 - Développement")
 
 
 def test_gen04_une_liste_vide_est_une_donnee_manquante_pas_un_blanc() -> None:
@@ -657,8 +657,8 @@ def test_gen07_le_contexte_intervenant_remplit_identite_phases_jeh_et_retributio
     assert valeur("intervenant.nb_jeh", FORMAT_BALISE_TEXTE, intervenant=sien) == "10"
     assert valeur("intervenant.taux_retribution", FORMAT_BALISE_TEXTE, intervenant=sien) == ("55 %")
     assert valeur("intervenant.phases", FORMAT_BALISE_LISTE, intervenant=sien).split("\n") == [
-        "Phase 1 — Étude de l'existant : 4 JEH",
-        "Phase 2 — Développement : 6 JEH",
+        "Phase 1 - Étude de l'existant : 4 JEH",
+        "Phase 2 - Développement : 6 JEH",
     ]
     assert valeur(
         "intervenant.phases[].jeh_intervenant", FORMAT_BALISE_LISTE, intervenant=sien

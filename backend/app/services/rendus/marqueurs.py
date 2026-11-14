@@ -712,7 +712,7 @@ class _Lecture:
             self.constater(
                 CodeConstat.DIRECTIVE_MAL_PLACEE,
                 f"{lieu}la condition sur « {condition.cible} » interroge un élément des "
-                f"{element} : elle ne se pose que dans leur modèle — une forme ou un groupe "
+                f"{element} : elle ne se pose que dans leur modèle - une forme ou un groupe "
                 f"d'une diapositive répétée sur les {element}, ou la ligne modèle de leur "
                 "tableau.",
             )
@@ -1853,7 +1853,7 @@ def _lire_diapositive(
     if len(noms & _DIRECTIVES_DE_RENDU) > 1:
         lecture.constater(
             CodeConstat.DIRECTIVE_MAL_PLACEE,
-            f"{lieu} : une diapositive ne porte qu'un rendu — « {{{{#repeat}}}} », "
+            f"{lieu} : une diapositive ne porte qu'un rendu - « {{{{#repeat}}}} », "
             "« {{#grid}} » ou « {{#timeline}} ».",
         )
     repetee = _liste_repetee(lecture, lues, lieu, "repeat")
@@ -2537,7 +2537,7 @@ def _verifier_directive_slides(
         if not lecture.ancienne_syntaxe(directive.cle, f"{lieu} : "):
             lecture.constater(
                 CodeConstat.DIRECTIVE_INCONNUE,
-                f"{lieu} : directive inconnue « {{{{#{directive.nom}}}}} » — "
+                f"{lieu} : directive inconnue « {{{{#{directive.nom}}}}} » - "
                 f"{', '.join(sorted(DIRECTIVES_SLIDES))}.",
             )
         return None
@@ -2554,7 +2554,7 @@ def _verifier_directive_slides(
         if directive.parametre not in LISTES:
             lecture.constater(
                 CodeConstat.LISTE_INCONNUE,
-                f"{lieu} : liste inconnue « {directive.parametre} » — {', '.join(sorted(LISTES))}.",
+                f"{lieu} : liste inconnue « {directive.parametre} » - {', '.join(sorted(LISTES))}.",
             )
             return None
         if directive.nom == "grid" and not any(
@@ -2565,7 +2565,7 @@ def _verifier_directive_slides(
         ):
             lecture.constater(
                 CodeConstat.CARTE_ABSENTE,
-                f"{lieu} : la grille des {directive.parametre} n'a aucune carte — un groupe de "
+                f"{lieu} : la grille des {directive.parametre} n'a aucune carte - un groupe de "
                 "formes qui porte des balises d'élément.",
             )
     elif directive.nom == "section" and not directive.parametre:
@@ -2798,7 +2798,7 @@ def _zone(lecture: _Lecture, elements: Sequence[ElementPage], lieu: str) -> Elem
     if zone is None:
         lecture.constater(
             CodeConstat.ZONE_ABSENTE,
-            f"{lieu} : le tableau n'a pas de zone — une forme au texte alternatif « zone » qui "
+            f"{lieu} : le tableau n'a pas de zone - une forme au texte alternatif « zone » qui "
             "borne sa place.",
         )
     return zone
@@ -2908,7 +2908,7 @@ def _colonnes_libelle(
     if rang == 0:
         lecture.constater(
             CodeConstat.LIGNE_MODELE_IRREGULIERE,
-            f"{lieu} : l'échéancier n'a pas de ligne d'en-tête au-dessus de sa ligne modèle — "
+            f"{lieu} : l'échéancier n'a pas de ligne d'en-tête au-dessus de sa ligne modèle - "
             "les unités de temps s'y écrivent.",
         )
         return None
@@ -2918,7 +2918,7 @@ def _colonnes_libelle(
     if libelles >= tableau.nb_colonnes or len(tableau.largeurs_colonnes_emu) != tableau.nb_colonnes:
         lecture.constater(
             CodeConstat.LIGNE_MODELE_IRREGULIERE,
-            f"{lieu} : l'échéancier n'a pas de colonne de temps — laissez vides, dans la ligne "
+            f"{lieu} : l'échéancier n'a pas de colonne de temps - laissez vides, dans la ligne "
             "modèle, les cellules des colonnes de temps.",
         )
         return None
@@ -2993,6 +2993,6 @@ def _verifier_renvois(lecture: _Lecture, resultat: _LecturePresentation) -> None
             lecture.constater(
                 CodeConstat.SECTION_INCONNUE,
                 f"{lieu} : « {balise.forme} » renvoie à la section « {balise.parametre} », "
-                f"qu'aucune diapositive n'ouvre — « {{{{#section {balise.parametre}}}}} » dans "
+                f"qu'aucune diapositive n'ouvre - « {{{{#section {balise.parametre}}}}} » dans "
                 "ses notes.",
             )

@@ -118,7 +118,7 @@ export function ApercuGenere({
 
   return (
     <SectionCard
-      titre={`${apercu.type_code_affiche} — ${apercu.type_libelle}`}
+      titre={`${apercu.type_code_affiche} - ${apercu.type_libelle}`}
       actions={<Badge variant="outline">{apercu.famille_libelle}</Badge>}
     >
       <div className="flex flex-col gap-4">
