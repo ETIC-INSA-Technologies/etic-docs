@@ -625,12 +625,15 @@ class ContexteGeneration:
     reference_document: str | None = None
     #: Numéro de l'intervenant du document (§15.29) — celui de son RM —, `None` s'il n'en a pas.
     numero_intervenant: int | None = None
+    #: Identifiants des livrables qu'un PVFR envoyé en signature ou signé valide (§15.29) : leur
+    #: pièce de validation est ce PVFR, celle des autres le PVF.
+    livrables_avec_pvfr: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
 class ContexteLivrable:
     """Un livrable du JSON d'étude et ce que sa place dans l'étude lui donne : son numéro L<n>
-    (sa position dans la liste), la fin de sa phase, sa pièce de validation. Construit par
+    (sa position dans la liste), la fin de sa phase. Construit par
     `livrables_numerotes`, seule numérotation des livrables ; c'est aussi le livrable que désigne
     un **document de livrable** (MET-20, le PVFR, `documents.verifier_livrable`)."""
 
@@ -640,9 +643,6 @@ class ContexteLivrable:
     semaine_livraison: int | None = None
     #: Livrable **final** : rattaché à la dernière phase non optionnelle (`phase_finale`).
     final: bool = False
-    #: Pièce qui le valide (§15.29) : le PVF pour un livrable final (`3732/PVF`), son PVFR pour
-    #: un livrable intermédiaire (`3732/PVFR2`).
-    piece_validation: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1869,29 +1869,21 @@ def livrables_numerotes(modele: EtudeJsonV7) -> list[ContexteLivrable]:
     à partir de 1 (MET-20). La seule numérotation des livrables : la résolution, la fenêtre de
     génération et la désignation d'un livrable la partagent.
 
-    Chacun porte aussi ce que sa place lui donne : la semaine de fin de sa phase, s'il est
-    **final** (rattaché à la dernière phase non optionnelle, `phase_finale`), et sa pièce de
-    validation (§15.29) — le procès-verbal de fin d'étude pour un livrable final (`3732/PVF`),
-    son PVFR pour un livrable intermédiaire (`3732/PVFR2`, `3985/BC1/PVFR2` sous un BC). Une
-    seule règle du livrable final : la durée de sa recette et sa pièce de validation la
-    partagent, et plusieurs livrables finaux ont tous le PVF pour pièce.
+    Chacun porte aussi ce que sa place lui donne : la semaine de fin de sa phase et s'il est
+    **final** (rattaché à la dernière phase non optionnelle, `phase_finale`), qui fixe la durée
+    de sa recette. Sa pièce de validation, elle, dépend des PVFR de l'étude (`_piece_validation`).
     """
     fins = {phase.numero: phase.semaine_fin for phase in modele.phases}
     finale = phase_finale(modele.phases)
-    etude = references.reference_etude(modele.etude.numero, modele.etude.type_contrat)
-    numerotes = []
-    for numero, livrable in enumerate(modele.livrables, start=1):
-        final = livrable.phase is not None and livrable.phase == finale
-        numerotes.append(
-            ContexteLivrable(
-                numero=numero,
-                livrable=livrable,
-                semaine_livraison=None if livrable.phase is None else fins.get(livrable.phase),
-                final=final,
-                piece_validation=references.piece_validation(etude, numero, final=final),
-            )
+    return [
+        ContexteLivrable(
+            numero=numero,
+            livrable=livrable,
+            semaine_livraison=None if livrable.phase is None else fins.get(livrable.phase),
+            final=livrable.phase is not None and livrable.phase == finale,
         )
-    return numerotes
+        for numero, livrable in enumerate(modele.livrables, start=1)
+    ]
 
 
 def _duree_recette(numerote: ContexteLivrable, vue: _Vue) -> int:
@@ -1905,15 +1897,34 @@ def _duree_recette(numerote: ContexteLivrable, vue: _Vue) -> int:
 
 @dataclass(frozen=True, slots=True)
 class _LivrableLu:
-    """Un livrable tel que ses champs le lisent : le `ContexteLivrable`, et la durée de sa
-    recette, qui vient des paramètres de la génération (`_duree_recette`)."""
+    """Un livrable tel que ses champs le lisent : le `ContexteLivrable`, lu dans la vue de la
+    génération, qui donne la durée de sa recette et sa pièce de validation. `designe` : le
+    livrable que désigne le document généré (un PVFR, MET-20)."""
 
     numerote: ContexteLivrable
-    duree_recette: int
+    vue: _Vue
+    designe: bool = False
+
+    @property
+    def duree_recette(self) -> int:
+        return _duree_recette(self.numerote, self.vue)
+
+    @property
+    def piece_validation(self) -> str:
+        """Pièce qui valide le livrable (§15.29) : son PVFR s'il en a un envoyé en signature ou
+        signé (`3732/PVFR2`, `3985/BC1/PVFR2` sous un BC), le PVF sinon (`3732/PVF`). Le livrable
+        que désigne le PVFR généré a ce PVFR même pour pièce, avant son envoi."""
+        identifiant = self.numerote.livrable.id
+        pvfr = self.designe or (
+            identifiant is not None and identifiant in self.vue.generation.livrables_avec_pvfr
+        )
+        return references.piece_validation(
+            _reference_etude(self.vue), self.numerote.numero, pvfr=pvfr
+        )
 
 
-def _livrable_lu(numerote: ContexteLivrable, vue: _Vue) -> _LivrableLu:
-    return _LivrableLu(numerote=numerote, duree_recette=_duree_recette(numerote, vue))
+def _livrable_lu(numerote: ContexteLivrable, vue: _Vue, *, designe: bool = False) -> _LivrableLu:
+    return _LivrableLu(numerote=numerote, vue=vue, designe=designe)
 
 
 def _livrables_numerotes(vue: _Vue) -> list[_LivrableLu]:
@@ -1950,8 +1961,8 @@ _CHAMPS_LIVRABLE: Final[dict[str, _Champ]] = {
     ),
     "piece_validation": _Champ(
         "Livrable - pièce de validation (…/PVFR<n>, …/PVF)",
-        ORIGINE_DONNEE_PHASAGE,
-        lambda lu: lu.numerote.piece_validation,
+        ORIGINE_DONNEE_CONFIGURATION,
+        lambda lu: lu.piece_validation,
     ),
 }
 
@@ -2460,7 +2471,7 @@ def _livrable(lecture: Callable[[_LivrableLu], Any]) -> Callable[[_Vue], Any]:
     def extraire(vue: _Vue) -> Any:
         if vue.livrable is None:
             return _HORS_DOCUMENT_LIVRABLE
-        return lecture(_livrable_lu(vue.livrable, vue))
+        return lecture(_livrable_lu(vue.livrable, vue, designe=True))
 
     return extraire
 

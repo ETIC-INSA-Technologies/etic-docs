@@ -108,10 +108,10 @@ def reference_rm(etude: str, numero_intervenant: int) -> str:
     return f"{etude}/RM{numero_intervenant}"
 
 
-def piece_validation(etude: str, numero_livrable: int, *, final: bool) -> str:
-    """Pièce qui valide un livrable : le PVF pour un livrable final (`3732/PVF`), son PVFR sinon
-    (`3732/PVFR2`)."""
-    return f"{etude}/PVF" if final else f"{etude}/PVFR{numero_livrable}"
+def piece_validation(etude: str, numero_livrable: int, *, pvfr: bool) -> str:
+    """Pièce qui valide un livrable : son PVFR s'il en a un (`3732/PVFR2`), le PVF sinon
+    (`3732/PVF`)."""
+    return f"{etude}/PVFR{numero_livrable}" if pvfr else f"{etude}/PVF"
 
 
 def _segment(designation: Designation) -> str:

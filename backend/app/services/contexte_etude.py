@@ -505,7 +505,8 @@ def lire_contexte_generation(
 ) -> resolution_balises.ContexteGeneration:
     """Ce que la génération lit en base pour les balises (`ContexteGeneration`) : les durées de
     recette et le délai de validité d'une proposition (ADM-04), le dernier avenant et le dernier
-    bon de commande rectificatif signés au document d'origine de l'étude (§15.14, §15.27). Lu
+    bon de commande rectificatif signés au document d'origine de l'étude (§15.14, §15.27), les
+    livrables qu'un PVFR envoyé ou signé valide (§15.29). Lu
     avec les contrôles, avant la copie ; la préparation y ajoute ce qui tient au document
     généré, sa référence et le numéro de son intervenant (§15.29).
 
@@ -522,6 +523,7 @@ def lire_contexte_generation(
         delai_validite_proposition_jours=parametres.delai_validite_proposition_jours(db, lus=lus),
         dernier_avenant=dernier_avenant,
         dernier_rectificatif=dernier_rectificatif,
+        livrables_avec_pvfr=documents.livrables_avec_pvfr(db, etude),
     )
 
 

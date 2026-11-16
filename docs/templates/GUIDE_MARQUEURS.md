@@ -96,10 +96,9 @@ Quelques champs se calculent :
 - `livrable.semaine_livraison` : la semaine de fin de sa phase ;
 - `livrable.duree_recette` : en semaines, celle du **livrable final** — rattaché à la dernière
   phase non optionnelle — ou celle d'un livrable intermédiaire (page Paramètres) ;
-- `livrable.piece_validation` : la référence du PVF pour un **livrable final** — rattaché à la
-  dernière phase non optionnelle, comme pour la durée de recette — (`3732/PVF`), celle de son
-  PVFR pour un livrable intermédiaire (`3732/PVFR2`) ; sous un BC, `3985/BC1/PVFR2`. Plusieurs
-  livrables finaux ont tous le PVF pour pièce (§1.7) ;
+- `livrable.piece_validation` : la référence de son PVFR s'il en a un envoyé en signature ou
+  signé (`3732/PVFR2` ; sous un BC, `3985/BC1/PVFR2`), celle du PVF sinon (`3732/PVF`), quelle
+  que soit sa phase. Dans un PVFR, le livrable qu'il désigne a ce PVFR pour pièce (§1.7) ;
 - `element_client.date_livraison` : un élément à fournir par le client est rattaché aux phases
   pendant lesquelles il est nécessaire ; sa date de livraison est la date de début de la
   première de ces phases, dans l'ordre des phases, connue une fois la date de signature connue ;
@@ -358,7 +357,7 @@ un template.
 | `avenant.reference_precedente` | La référence de l'avenant précédent de sa nature, vide pour le premier et pour une rupture | `3732/CE/AV1` | `3985/BC1/AV1` |
 | `intervenant.numero` | Le numéro de l'intervenant du document : le rang de son premier RM dans l'étude | `2` | `1` |
 | `intervenant.reference_rm` | La référence du RM de l'intervenant du document | `3732/RM2` | `3985/BC1/RM1` |
-| `livrable.piece_validation` | La pièce qui valide le livrable : son PVFR, ou le PVF pour un livrable final | `3732/PVFR2`, `3732/PVF` | `3985/BC1/PVFR1`, `3985/BC1/PVF` |
+| `livrable.piece_validation` | La pièce qui valide le livrable : son PVFR envoyé ou signé, le PVF sinon | `3732/PVFR2`, `3732/PVF` | `3985/BC1/PVFR1`, `3985/BC1/PVF` |
 
 Formes des documents : `3732/PC`, `3732/NDA`, `3732/CE`, `3732/CE/AV1`, `3732/CE/RU`,
 `3732/RM2`, `3732/RM2/AV1`, `3732/RM2/RU`, `3732/PVFR2`, `3732/PVF` ; sous une CC, `3985/CC`,

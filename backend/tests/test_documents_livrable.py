@@ -17,7 +17,14 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.models import Document
-from app.services import audit, incoherences, resolution_balises
+from app.services import (
+    audit,
+    contexte_etude,
+    documents,
+    incoherences,
+    resolution_balises,
+    statuts_document,
+)
 from app.services.resolution_balises import ContexteLivrable
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, rattacher_balise
@@ -229,6 +236,28 @@ def _pvfr(db: Session, etude, type_pvfr, livrable_id: str, **champs: Any) -> Doc
     db.add(document)
     db.flush()
     return document
+
+
+def test_seul_un_pvfr_envoye_ou_signe_fait_la_piece_de_validation(
+    client, entetes_manage, etude, type_pvfr, db: Session
+):
+    """§15.29 : la pièce de validation d'un livrable est son PVFR envoyé en signature ou signé,
+    le PVF sinon. Un brouillon n'en est pas une."""
+    premier, second = _ids(client, entetes_manage, etude.id)
+    pv_premier = _pvfr(db, etude, type_pvfr, premier)
+    pv_second = _pvfr(db, etude, type_pvfr, second)
+    pv_second.statut = "envoye"
+    db.flush()
+    assert documents.livrables_avec_pvfr(db, etude) == {second}
+
+    pv_premier.statut = "signe"
+    pv_premier.signe_le = statuts_document.signe_le("signe")
+    db.flush()
+    assert documents.livrables_avec_pvfr(db, etude) == {premier, second}
+    assert contexte_etude.lire_contexte_generation(db, etude).livrables_avec_pvfr == {
+        premier,
+        second,
+    }
 
 
 def _deja_documente(reponse) -> dict[str, Any]:

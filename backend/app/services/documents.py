@@ -749,6 +749,24 @@ def rattacher_livrable(
     return document
 
 
+def livrables_avec_pvfr(db: Session, etude: Etude) -> frozenset[str]:
+    """Identifiants des livrables de l'étude qu'un document de livrable (MET-20, le PVFR)
+    **envoyé en signature ou signé** valide : leur pièce de validation est ce PVFR, celle des
+    autres le PVF (§15.29). Un brouillon n'en est pas une. Lu à chaque génération, jamais
+    stocké."""
+    return frozenset(
+        db.scalars(
+            select(Document.livrable_id).where(
+                Document.etude_id == etude.id,
+                Document.livrable_id.is_not(None),
+                Document.statut.in_(
+                    (statuts_document.STATUT_ENVOYE, statuts_document.STATUT_SIGNE)
+                ),
+            )
+        )
+    )
+
+
 def refuser_livrable_deja_documente(
     db: Session,
     *,

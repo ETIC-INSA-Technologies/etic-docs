@@ -348,43 +348,62 @@ def test_la_recette_du_livrable_final_dure_la_duree_finale() -> None:
     )
 
 
-def test_la_piece_de_validation_du_livrable_final_est_le_pvf() -> None:
-    """Même règle que la durée de recette : L2, rattaché à la dernière phase non optionnelle,
-    est validé par le PVF ; L1 et L3 (phase optionnelle, dernière de la liste) par un PVFR."""
+def _identifiee() -> ContexteEtude:
+    """`_etude`, ses trois livrables identifiés (MET-20) : `0000000a`, `0000000b`, `0000000c`."""
+    livrables = [
+        {"nom": "Rapport d'audit", "phase": 1, "id": "0000000a"},
+        {"nom": "Code source", "phase": 2, "id": "0000000b"},
+        {"nom": "Maquettes mobiles", "phase": 3, "id": "0000000c"},
+    ]
+    return _etude(livrables=livrables)
+
+
+def _avec_pvfr(*identifiants: str) -> Any:
+    """Contexte de génération où ces livrables ont un PVFR envoyé ou signé."""
+    return contexte_generation(livrables_avec_pvfr=frozenset(identifiants))
+
+
+def test_sans_pvfr_tous_les_livrables_sont_valides_par_le_pvf() -> None:
+    """§15.29 : la plupart des études n'ont aucun PVFR. Livrable final ou intermédiaire, chacun
+    a le PVF pour pièce."""
     etude = _etude()
     assert valeur("livrables[].piece_validation", FORMAT_BALISE_LISTE, contexte=etude) == (
-        "0421/PVFR1\n0421/PVF\n0421/PVFR3"
+        "0421/PVF\n0421/PVF\n0421/PVF"
     )
 
 
-def test_plusieurs_livrables_finaux_sont_tous_valides_par_le_pvf() -> None:
-    etude = _etude(
-        livrables=[
-            {"nom": "Code source", "phase": 2},
-            {"nom": "Documentation", "phase": 2},
-            {"nom": "Rapport d'audit", "phase": 1},
-            {"nom": "Notes"},
-        ]
-    )
-    assert valeur("livrables[].piece_validation", FORMAT_BALISE_LISTE, contexte=etude) == (
-        "0421/PVF\n0421/PVF\n0421/PVFR3\n0421/PVFR4"
+def test_un_livrable_valide_par_un_pvfr_a_ce_pvfr_pour_piece() -> None:
+    """L1 et L3 ont un PVFR envoyé ou signé, L2 non : seul L2 est validé par le PVF. La phase
+    n'y est pour rien — elle ne fixe que la durée de la recette."""
+    etude = _identifiee()
+    generation = _avec_pvfr("0000000a", "0000000c")
+    assert (
+        valeur(
+            "livrables[].piece_validation",
+            FORMAT_BALISE_LISTE,
+            contexte=etude,
+            generation=generation,
+        )
+        == "0421/PVFR1\n0421/PVF\n0421/PVFR3"
     )
 
 
 def test_sous_un_bc_la_piece_de_validation_descend_du_bc() -> None:
     """§15.29 : sous le BC n° 1 de la CC 3985, l'étude est `3985/BC1`."""
-    etude = _etude()
-    payload = etude.json_etude.payload
-    bc = payload.etude.model_copy(update={"numero": "39851", "type_contrat": "BC"})
-    numerotes = livrables_numerotes(payload.model_copy(update={"etude": bc}))
-    assert [lu.piece_validation for lu in numerotes] == [
-        "3985/BC1/PVFR1",
-        "3985/BC1/PVF",
-        "3985/BC1/PVFR3",
-    ]
+    etude = _sous_bc(_identifiee())
+    assert (
+        valeur(
+            "livrables[].piece_validation",
+            FORMAT_BALISE_LISTE,
+            contexte=etude,
+            generation=_avec_pvfr("0000000a"),
+        )
+        == "3985/BC1/PVFR1\n3985/BC1/PVF\n3985/BC1/PVF"
+    )
 
 
 def test_le_livrable_designe_d_un_pvfr_porte_les_memes_champs() -> None:
+    """Le livrable que désigne le PVFR généré a ce PVFR pour pièce, même avant son envoi."""
     etude = _etude()
     premier, deuxieme, _ = livrables_numerotes(etude.json_etude.payload)
     lu = {"contexte": etude, "livrable": premier}
@@ -392,7 +411,7 @@ def test_le_livrable_designe_d_un_pvfr_porte_les_memes_champs() -> None:
     assert valeur("livrable.semaine_livraison", FORMAT_BALISE_TEXTE, **lu) == "3"
     assert valeur("livrable.duree_recette", FORMAT_BALISE_TEXTE, **lu) == "1"
     final = {"contexte": etude, "livrable": deuxieme}
-    assert valeur("livrable.piece_validation", FORMAT_BALISE_TEXTE, **final) == "0421/PVF"
+    assert valeur("livrable.piece_validation", FORMAT_BALISE_TEXTE, **final) == "0421/PVFR2"
     assert valeur("livrable.semaine_livraison", FORMAT_BALISE_TEXTE, **final) == "7"
     assert valeur("livrable.duree_recette", FORMAT_BALISE_TEXTE, **final) == "2"
 
