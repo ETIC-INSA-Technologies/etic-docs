@@ -3,7 +3,7 @@
  *  `unstubGlobals`), pas ici. */
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach } from "vitest";
-import { installMatchMedia, setMobileViewport } from "@etic-insa/ui/test";
+import { installMatchMedia, setMobileViewport, setSearchDelay } from "@etic-insa/ui/test";
 
 // Les attentes (`findBy…`, `waitFor`) attendent un état, jamais une durée : 1 s par défaut
 // ne suffit pas quand vitest partage la machine avec d'autres suites. Un délai unique ici,
@@ -14,6 +14,10 @@ configure({ asyncUtilTimeout: 3000 });
 // d'@etic-insa/ui : sans doublure, tout composant qui passe par `useIsMobile` (la coquille,
 // donc toute page montée sous elle) s'afficherait en mobile, sans moyen d'en changer.
 installMatchMedia();
+
+// Les recherches attendent 300 ms de frappe par défaut : une attente réelle à chaque recherche
+// simulée, qu'aucun test n'éprouve. Un `delai` passé explicitement reste respecté.
+setSearchDelay(0);
 
 // Chaque test part de l'affichage « ordinateur », celui de base ; le mobile s'opte explicitement.
 beforeEach(() => setMobileViewport(false));
