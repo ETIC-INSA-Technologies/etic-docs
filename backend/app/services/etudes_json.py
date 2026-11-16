@@ -1312,7 +1312,7 @@ def payload_avec_correction(
     elements_client: Sequence[Mapping[str, Any]] | None = None,
     synthese: Mapping[str, Any] | None = None,
     phases_modulables: bool = False,
-    prix_jeh_defaut: float | None = None,
+    prix_jeh_defaut: int | None = None,
 ) -> dict[str, Any]:
     """Payload courant dont les phases, les livrables, les éléments client et la synthèse sont
     corrigés (GEN-17). La synthèse envoyée remplace le bloc en entier, comme dans l'aperçu

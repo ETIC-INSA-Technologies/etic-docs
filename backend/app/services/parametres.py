@@ -54,7 +54,6 @@ from app.schemas.etude_json.v7 import (
     POURCENTAGE_ACOMPTE_MAXIMUM,
     POURCENTAGE_ACOMPTE_MINIMUM,
     pourcentage_acompte_admis,
-    prix_jeh_admis,
 )
 from app.services import audit
 
@@ -79,11 +78,13 @@ CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[str] = "pourcentage.frais_gestion_de
 CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[str] = "pourcentage.eco_participation_defaut"
 
 #: Prix unitaire du JEH par défaut, en euros (ADM-04, PHA-04) : celui d'une phase dont le
-#: phasage ne donne pas le prix — la colonne est souvent vide. Strictement positif, au centime,
-#: au plus `PRIX_JEH_MAXIMUM` (`prix_jeh_valide`). Lu par `prix_jeh_defaut` au moment où
+#: phasage ne donne pas le prix — la colonne est souvent vide. Un nombre entier d'euros, de 1 à
+#: `PRIX_JEH_MAXIMUM`. Lu par `prix_jeh_defaut` au moment où
 #: l'analyse établit son complément ; l'analyse dit à l'écran quelles phases l'ont reçu
 #: (`phasage_resultat.prix_par_defaut`).
 CLE_PRIX_JEH_DEFAUT: Final[str] = "montant.prix_jeh_defaut"
+#: Le maximum du prix d'une phase, en euros entiers pour le prix par défaut.
+_PRIX_JEH_DEFAUT_MAXIMUM: Final[int] = int(PRIX_JEH_MAXIMUM)
 
 #: Durées de la recette d'un livrable, en semaines (ADM-04, GEN-13) : celle d'un livrable
 #: **intermédiaire**, et celle d'un livrable **final** — rattaché à la dernière phase non
@@ -228,17 +229,6 @@ def pourcentage_acompte_valide(valeur: Any) -> bool:
     """Pourcentage (`pourcentage_valide`) dans la plage unique de l'acompte, de 1 à 99 inclus, au
     centième (`schemas/etude_json/v7.py::pourcentage_acompte_admis`, GEN-18)."""
     return pourcentage_valide(valeur) and pourcentage_acompte_admis(valeur)
-
-
-def prix_jeh_valide(valeur: Any) -> bool:
-    """Prix du JEH en euros (`schemas/etude_json/v7.py::prix_jeh_admis`) : strictement positif,
-    au centime, au plus `PRIX_JEH_MAXIMUM`. `True` n'est pas un nombre ici."""
-    return (
-        isinstance(valeur, (int, float))
-        and not isinstance(valeur, bool)
-        and math.isfinite(valeur)
-        and prix_jeh_admis(valeur)
-    )
 
 
 def _entier_jusqu_a(maximum: int) -> Callable[[Any], bool]:
@@ -416,15 +406,17 @@ REGLAGES: Final[Mapping[str, Reglage]] = MappingProxyType(
             },
         ),
         CLE_PRIX_JEH_DEFAUT: Reglage(
-            admis=prix_jeh_valide,
             # Un prix nul ferait des phases gratuites sans le dire (une phase offerte se marque
-            # offerte, GEN-16) ; au-delà du maximum, c'est une faute de frappe.
-            refus=f"Le prix du JEH est un montant en euros, au centime, de plus de 0 à "
-            f"{PRIX_JEH_MAXIMUM:g} : 450 pour 450 €.",
+            # offerte, GEN-16) ; au-delà du maximum, c'est une faute de frappe. Un nombre entier
+            # d'euros : le prix d'une phase, lui, peut porter des centimes.
+            admis=_entier_jusqu_a(_PRIX_JEH_DEFAUT_MAXIMUM),
+            refus=f"Le prix du JEH par défaut est un nombre entier d'euros, de 1 à "
+            f"{_PRIX_JEH_DEFAUT_MAXIMUM} : 450 pour 450 €.",
             # La médiane des prix unitaires des lignes de produit de phase du portail depuis
             # 09/2025.
-            defaut=450.0,
-            bornes={"minimum_exclu": 0, "maximum": PRIX_JEH_MAXIMUM},
+            defaut=450,
+            bornes={"minimum": 1, "maximum": _PRIX_JEH_DEFAUT_MAXIMUM},
+            entier=True,
         ),
         CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES: _duree_recette(1),
         CLE_DUREE_RECETTE_FINALE_SEMAINES: _duree_recette(2),
@@ -475,7 +467,7 @@ def defauts() -> dict[str, Defaut]:
 
 
 def _vaut_defaut(cle: str, valeur: Any) -> bool:
-    """`valeur` est le défaut de `cle` au registre : 450 et 450.0 le sont tous deux. Appelée sur
+    """`valeur` est le défaut de `cle` au registre : 30 et 30.0 le sont tous deux. Appelée sur
     une valeur déjà admise (`True`, qui vaut 1, ne l'est pour aucun nombre)."""
     reglage = REGLAGES.get(cle)
     return reglage is not None and reglage.defaut is not None and valeur == reglage.defaut
@@ -617,10 +609,10 @@ def pourcentage_acompte_defaut(db: Session, *, lus: Lus = None) -> float:
     return float(_lire(db, CLE_POURCENTAGE_ACOMPTE_DEFAUT, lus))
 
 
-def prix_jeh_defaut(db: Session, *, lus: Lus = None) -> float:
-    """Prix du JEH par défaut, en euros (450.0 = 450 €) — celui d'une phase dont le phasage ne
-    donne pas le prix (PHA-04) : strictement positif, au centime (`prix_jeh_valide`)."""
-    return float(_lire(db, CLE_PRIX_JEH_DEFAUT, lus))
+def prix_jeh_defaut(db: Session, *, lus: Lus = None) -> int:
+    """Prix du JEH par défaut, en euros entiers (450 = 450 €) — celui d'une phase dont le
+    phasage ne donne pas le prix (PHA-04) : de 1 à `PRIX_JEH_MAXIMUM`."""
+    return int(_lire(db, CLE_PRIX_JEH_DEFAUT, lus))
 
 
 def duree_recette_intermediaire_semaines(db: Session, *, lus: Lus = None) -> int:

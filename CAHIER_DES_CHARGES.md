@@ -759,7 +759,7 @@ L'admin est accessible après SSO (§4.2) et réservée aux titulaires de `eticd
 
 - **ADM-04** — Page de **paramètres** applicatifs, extensible au fil du développement. Le Lot 2 y ajoute, avec un libellé et une validation propres :
   - les **pourcentages par défaut** de frais de gestion et d'éco-participation (part du montant total, frais compris, de 0 à moins de 100 %, 15 % et 3 % à défaut de réglage) : la règle d'un frais qui n'en a pas d'enregistrée et que la transaction ne porte pas, appliquée **automatiquement à l'import du phasage** et pré-remplie dans la saisie de la carte (MET-19, HUB-11, §15.39) ;
-  - le **prix du JEH par défaut**, en euros au centime, de plus de 0 à 5 000 € (**450 €** à défaut de réglage : la médiane des prix unitaires des lignes de produit de phase du portail depuis septembre 2025), que reçoit une phase dont le phasage ne donne pas le prix (PHA-04) ;
+  - le **prix du JEH par défaut**, en nombre entier d'euros, de 1 à 5 000 € (**450 €** à défaut de réglage : la médiane des prix unitaires des lignes de produit de phase du portail depuis septembre 2025), que reçoit une phase dont le phasage ne donne pas le prix (PHA-04) ;
   - la **clé API Claude**, en **écriture seule** : une fois enregistrée, elle n'est plus jamais renvoyée en clair ; le champ affiche **son aperçu, au format de la Console du fournisseur** (préfixe de type, trois premiers et quatre derniers caractères de la partie aléatoire : `sk-ant-api03-1FL...ZwAA`), qui permet de la reconnaître dans la liste des clés de la Console ;
   - le **modèle Claude** utilisé pour l'analyse du phasage.
 

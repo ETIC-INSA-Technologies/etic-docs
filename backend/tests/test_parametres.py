@@ -174,7 +174,7 @@ def test_adm04_le_defaut_supprime_le_reglage_plutot_que_de_le_figer(
     client, entetes_manage, db: Session
 ) -> None:
     """Rétablir le défaut supprime la clé (journalisé) : un défaut changé dans le code
-    s'appliquera. 450 et 450.0 sont tous deux le défaut ; rien d'enregistré, rien de journalisé."""
+    s'appliquera. 30 et 30.0 sont tous deux le défaut ; rien d'enregistré, rien de journalisé."""
     client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 12}, headers=entetes_manage)
 
     reponse = client.put(
@@ -190,14 +190,14 @@ def test_adm04_le_defaut_supprime_le_reglage_plutot_que_de_le_figer(
     assert evenement.details["valeur_apres"] is None
 
     avant = len(evenements_audit(db, action="parametre.modification"))
-    for valeur in (450, 450.0):
+    for valeur in (30, 30.0):
         sans_reglage = client.put(
-            f"/api/v1/parametres/{parametres.CLE_PRIX_JEH_DEFAUT}",
+            f"/api/v1/parametres/{parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT}",
             json={"valeur": valeur},
             headers=entetes_manage,
         )
         assert sans_reglage.json() is None
-    assert db.get(Parametre, parametres.CLE_PRIX_JEH_DEFAUT) is None
+    assert db.get(Parametre, parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT) is None
     assert len(evenements_audit(db, action="parametre.modification")) == avant
 
 
@@ -710,27 +710,27 @@ def test_adm04_le_prix_du_jeh_par_defaut_replie_sur_450_et_se_regle(
     client, entetes_manage, db: Session
 ):
     """Sans réglage, 450 € ; réglé, relu tel quel."""
-    assert parametres.prix_jeh_defaut(db) == 450.0
+    assert parametres.prix_jeh_defaut(db) == 450
 
     reponse = client.put(
-        f"/api/v1/parametres/{_CLE_PRIX_JEH}", json={"valeur": 412.5}, headers=entetes_manage
+        f"/api/v1/parametres/{_CLE_PRIX_JEH}", json={"valeur": 412}, headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text
     db.expire_all()
-    assert parametres.prix_jeh_defaut(db) == 412.5
+    assert parametres.prix_jeh_defaut(db) == 412
 
 
 @pytest.mark.parametrize(
     "valeur",
-    [0, -450, 450.001, 5000.01, "450", True, None, float("nan")],
-    ids=["zero", "negatif", "millieme", "au_dela", "texte", "bool", "null", "nan"],
+    [0, -450, 412.5, 0.01, 5001, "450", True, None, float("nan")],
+    ids=["zero", "negatif", "centimes", "un_centime", "au_dela", "texte", "bool", "null", "nan"],
 )
 def test_adm04_un_prix_du_jeh_par_defaut_hors_bornes_est_refuse(
     client, entetes_manage, db: Session, valeur
 ) -> None:
     """Un prix nul ferait des phases gratuites sans le dire ; au-delà de 5000 €, c'est une
-    faute de frappe ; un prix s'écrit au centime."""
+    faute de frappe ; le prix par défaut est un nombre entier d'euros."""
     reponse = client.put(
         f"/api/v1/parametres/{_CLE_PRIX_JEH}",
         content=json.dumps({"valeur": valeur}),
@@ -743,7 +743,7 @@ def test_adm04_un_prix_du_jeh_par_defaut_hors_bornes_est_refuse(
     assert parametres.chercher(db, _CLE_PRIX_JEH) is None
 
 
-@pytest.mark.parametrize("valeur", [0.01, 450, 5000])
+@pytest.mark.parametrize("valeur", [1, 412, 5000])
 def test_adm04_un_prix_du_jeh_par_defaut_admis_est_accepte(client, entetes_manage, valeur):
     reponse = client.put(
         f"/api/v1/parametres/{_CLE_PRIX_JEH}", json={"valeur": valeur}, headers=entetes_manage

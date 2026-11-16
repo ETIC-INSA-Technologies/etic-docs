@@ -98,7 +98,7 @@ const POURCENTAGE = {
   messageNonNombre: "Ce pourcentage s'écrit en chiffres\xa0: 15 pour 15 %.",
 } as const satisfies Partial<ReglageNombre>;
 
-/** Un nombre entier de jours ou de semaines : une saisie qui n'en est pas un reçoit le refus du
+/** Un nombre entier (jours, semaines, euros) : une saisie qui n'en est pas un reçoit le refus du
  *  registre, qui le dit. */
 function entier(unite: Unite, indiceInexploitable: string) {
   return {
@@ -129,17 +129,18 @@ export const ECO_PARTICIPATION: ReglageNombre = {
   libelle: "Éco-participation",
 };
 
-/** Prix du JEH par défaut, en euros au centime (PHA-04). */
+/** Prix du JEH par défaut, en euros entiers (PHA-04) : une saisie décimale reçoit le refus du
+ *  registre, qui le dit. */
 export const PRIX_JEH: ReglageNombre = {
+  ...entier(
+    { singulier: "€", pluriel: "€" },
+    "La valeur enregistrée n'est pas un prix admis\xa0: elle est ignorée tant qu'elle n'est pas corrigée ici.",
+  ),
   cle: CLE_PRIX_JEH_DEFAUT,
   libelle: "Prix du JEH",
-  unite: { singulier: "€", pluriel: "€" },
-  inputMode: "decimal",
   analyser: (texte) => analyserNombre(texte.replace(/€\s*$/, "")),
-  arrondir: arrondiAuCentieme,
+  // Une ancienne valeur au centime, devenue inexploitable, s'affiche à la française (412,5).
   depuis: nombreAuCentieme,
-  indiceInexploitable:
-    "La valeur enregistrée n'est pas un prix admis\xa0: elle est ignorée tant qu'elle n'est pas corrigée ici.",
   messageNonNombre: "Le prix du JEH s'écrit en chiffres\xa0: 450 pour 450 €.",
 };
 

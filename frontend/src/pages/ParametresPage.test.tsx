@@ -67,8 +67,9 @@ const REGLAGES: ReglageParametre[] = [
   regle(
     "montant.prix_jeh_defaut",
     450,
-    "Le prix du JEH est un montant en euros, au centime, de plus de 0 à 5000 : 450 pour 450 €.",
-    { minimum_exclu: 0, maximum: 5000 },
+    "Le prix du JEH par défaut est un nombre entier d'euros, de 1 à 5000 : 450 pour 450 €.",
+    { minimum: 1, maximum: 5000 },
+    true,
   ),
   regle(
     "duree_recette_intermediaire_semaines",
@@ -748,20 +749,21 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(ecritures[1]).toEqual({ cle: "slack.canal_alertes", valeur: "" });
   });
 
-  it("règle le prix du JEH par défaut, en euros au centime (PHA-04)", async () => {
+  it("règle le prix du JEH par défaut, en euros entiers (PHA-04)", async () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const prix = await screen.findByRole<HTMLInputElement>("textbox", { name: "Prix du JEH" });
     expect(prix.value).toBe("450");
 
-    fireEvent.change(prix, { target: { value: "0" } });
-    expect(screen.getByText(/de plus de 0 à 5000 : 450 pour 450 €/)).toBeDefined();
     fireEvent.change(prix, { target: { value: "412,5" } });
+    expect(screen.getByText(/nombre entier d'euros, de 1 à 5000 : 450 pour 450 €/)).toBeDefined();
+    expect(inactif(boutonEnregistrer())).toBe(true);
+    fireEvent.change(prix, { target: { value: "412" } });
     fireEvent.click(boutonEnregistrer());
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
-    expect(ecritures[0]).toEqual({ cle: "montant.prix_jeh_defaut", valeur: 412.5 });
+    expect(ecritures[0]).toEqual({ cle: "montant.prix_jeh_defaut", valeur: 412 });
   });
 
   it("montre le défaut du serveur quand rien n'est réglé, sans texte qui le dise", async () => {
@@ -1213,7 +1215,7 @@ describe("navigation retenue tant qu'un réglage n'est pas enregistré", () => {
     const { router } = rendrePage(<ParametresPage />, "/parametres");
 
     const prix = await screen.findByRole<HTMLInputElement>("textbox", { name: "Prix du JEH" });
-    fireEvent.change(prix, { target: { value: "412,5" } });
+    fireEvent.change(prix, { target: { value: "412" } });
     await act(() => router.navigate("/ailleurs"));
 
     const dialogue = within(await screen.findByRole("alertdialog"));
@@ -1221,7 +1223,7 @@ describe("navigation retenue tant qu'un réglage n'est pas enregistré", () => {
     fireEvent.click(dialogue.getByRole("button", { name: "Rester sur la page" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(router.state.location.pathname).toBe("/parametres");
-    expect(prix.value).toBe("412,5");
+    expect(prix.value).toBe("412");
 
     // Fermer l'onglet ou recharger : le navigateur demande aussi.
     const fermeture = new Event("beforeunload", { cancelable: true });

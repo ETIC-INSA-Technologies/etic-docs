@@ -1527,8 +1527,9 @@ export interface CorrectionsContenu {
   elements_client: ElementClientACorriger[];
   /** Intervenants entre qui répartir les JEH ; un seul : il fait tout. */
   intervenants: string[];
-  /** Prix du JEH par defaut des Parametres : celui d'une phase ajoutee ou videe. */
-  prix_jeh_defaut: number | null;
+  /** Prix du JEH par defaut des Parametres, en euros entiers : celui d'une phase ajoutee ou
+   *  videe. */
+  prix_jeh_defaut: number;
 }
 
 /**

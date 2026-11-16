@@ -681,13 +681,6 @@ PourcentageAcompte = Annotated[
 ]
 
 
-def prix_jeh_admis(prix: float) -> bool:
-    """Vrai si le prix du JEH est strictement positif, au plus `PRIX_JEH_MAXIMUM`, au centime :
-    un prix nul ferait des phases gratuites sans le dire (une phase offerte se marque offerte,
-    GEN-16), un prix au-delà du maximum est une faute de frappe."""
-    return 0 < prix <= PRIX_JEH_MAXIMUM and au_centieme(prix)
-
-
 def _verifier_prix_jeh_au_centime(prix: float) -> float:
     """Un prix s'écrit au centime : une décimale de plus serait arrondie sans le dire."""
     if not au_centieme(prix):
@@ -697,7 +690,7 @@ def _verifier_prix_jeh_au_centime(prix: float) -> float:
 
 #: Prix du JEH saisi, en euros, au centime : celui d'une phase corrigée dans l'aperçu d'une
 #: analyse (PHA-04). 0 est admis — une phase gratuite, imprimée « OFFERT » (GEN-16) — ; le prix
-#: par défaut des Paramètres, lui, reste strictement positif (`prix_jeh_admis`, ADM-04).
+#: par défaut des Paramètres, lui, est un nombre entier d'euros, de 1 au maximum (ADM-04).
 PrixJeh = Annotated[
     float, Field(ge=0, le=PRIX_JEH_MAXIMUM), AfterValidator(_verifier_prix_jeh_au_centime)
 ]

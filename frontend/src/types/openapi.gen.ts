@@ -4188,7 +4188,7 @@ export interface components {
             /** Phases */
             phases: components["schemas"]["PhaseContenuACorrigerOut"][];
             /** Prix Jeh Defaut */
-            prix_jeh_defaut: number | null;
+            prix_jeh_defaut: number;
         };
         /**
          * CorrespondanceHubSpotIn

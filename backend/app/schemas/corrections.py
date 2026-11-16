@@ -195,9 +195,9 @@ class CorrectionsContenuOut(BaseModel):
     livrables: list[LivrableACorrigerOut] = Field(default_factory=list)
     elements_client: list[ElementClientACorrigerOut] = Field(default_factory=list)
     intervenants: list[str] = Field(default_factory=list)
-    #: Prix du JEH par défaut des Paramètres (ADM-04) : celui d'une phase ajoutée, ou dont le
-    #: prix est vidé ; l'éditeur le montre dans un champ vide.
-    prix_jeh_defaut: float | None
+    #: Prix du JEH par défaut des Paramètres (ADM-04), en euros entiers : celui d'une phase
+    #: ajoutée, ou dont le prix est vidé ; l'éditeur le montre dans un champ vide.
+    prix_jeh_defaut: int
 
 
 # --- Ce que l'éditeur renvoie -----------------------------------------------------------
