@@ -25,6 +25,7 @@ from app.core.constants import (
     TAUX_RETRIBUTION_USUEL_MIN_POURCENT,
 )
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
+from app.core.logging import HORS_JOURNAL_ERREURS
 from app.core.taux import en_fraction, en_pourcent
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.retribution import FenetreRetributionOut, TauxRetributionOut
@@ -165,12 +166,14 @@ def _ecrire(
         contact for contact, pourcent in demandes.items() if taux_inhabituel(pourcent)
     )
     if inhabituels:
+        # Un choix confirmé par l'utilisateur, pas un incident : hors du journal des erreurs.
         logger.warning(
             "taux de rétribution inhabituels confirmés",
             extra={
                 "etude_id": etude_id,
                 "nb_inhabituels": len(inhabituels),
                 "taux_pourcent": sorted(demandes.values()),
+                HORS_JOURNAL_ERREURS: True,
             },
         )
     # La ligne écrite ne sert pas ici : la fenêtre de rétribution se sert du modèle validé.

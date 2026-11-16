@@ -92,6 +92,7 @@ from app.core.constants import (
     INCOHERENCE_PHASAGE_INCOHERENT,
 )
 from app.core.errors import AppError, conflict
+from app.core.logging import HORS_JOURNAL_ERREURS
 from app.integrations.hubspot import HubSpotClient
 from app.models import Incoherence
 from app.services import etudes_json, incoherences
@@ -220,9 +221,16 @@ def _refuser_si_incoherente(
     natures = [incoherence.nature for incoherence in fermantes]
     refus = _refus_incoherent(numero, fermantes)
     db.commit()
+    # Hors du journal des erreurs : le refus est rendu à l'utilisateur et l'incohérence se
+    # traite depuis sa page.
     logger.warning(
         "action refusée : étude incohérente avec sa transaction",
-        extra={"etude_id": etude_id, "action": action, "natures": natures},
+        extra={
+            "etude_id": etude_id,
+            "action": action,
+            "natures": natures,
+            HORS_JOURNAL_ERREURS: True,
+        },
     )
     raise refus
 

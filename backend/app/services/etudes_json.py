@@ -76,6 +76,7 @@ from app.core.errors import (
     not_found,
 )
 from app.core.horloge import en_utc
+from app.core.logging import HORS_JOURNAL_ERREURS
 from app.core.taux import en_pourcent
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
@@ -992,9 +993,15 @@ async def resynchroniser(
                 ],
                 request=request,
             )
+            # Hors du journal des erreurs, comme le refus suivant : rendu à l'utilisateur,
+            # l'incohérence consignée se traite depuis sa page.
             logger.warning(
                 "resynchronisation refusée : étude incohérente avec sa transaction",
-                extra={"etude_id": etude.id, "natures": [ecart.nature for ecart in ecarts]},
+                extra={
+                    "etude_id": etude.id,
+                    "natures": [ecart.nature for ecart in ecarts],
+                    HORS_JOURNAL_ERREURS: True,
+                },
             )
             raise ecarts[0].erreur
         contacts, lignes = await lecture_contacts
@@ -1032,7 +1039,11 @@ def _consigner_introuvable(
     )
     logger.warning(
         "resynchronisation refusée : transaction introuvable dans HubSpot",
-        extra={"etude_id": etude.id, "raison": constat.details.get("raison")},
+        extra={
+            "etude_id": etude.id,
+            "raison": constat.details.get("raison"),
+            HORS_JOURNAL_ERREURS: True,
+        },
     )
 
 

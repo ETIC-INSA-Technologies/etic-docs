@@ -18,6 +18,7 @@ import logging
 import pytest
 from sqlalchemy.orm import Session
 
+from app.core.logging import HORS_JOURNAL_ERREURS
 from app.models import Etude
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_ETUDES
@@ -243,6 +244,8 @@ def test_une_transaction_non_conforme_est_refusee_et_tracee_hors_audit(
     assert trace.hubspot_deal_id == "DEAL-1"
     assert trace.code == code
     assert trace.acteur_id == "membre-gestionnaire"
+    # Fonctionnement normal, rendu à l'utilisateur : pas au journal des erreurs.
+    assert getattr(trace, HORS_JOURNAL_ERREURS) is True
 
 
 def test_identifiant_en_double_refuse_et_signale(

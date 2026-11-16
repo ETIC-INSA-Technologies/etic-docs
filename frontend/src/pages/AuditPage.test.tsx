@@ -60,11 +60,11 @@ describe("journal", () => {
     fireEvent.click(ligne);
     await waitFor(() => expect(router.state.location.search).toBe("?evenement=11"));
     const tiroir = within(await screen.findByRole("dialog"));
-    // Pas de code d'action ; identifiants et contexte sont repliés (dépannage, filtres).
+    // Pas de code d'action ; identifiants et contexte, sous « Détails techniques », sont
+    // dépliés d'emblée : on ouvre un journal pour dépanner.
     expect(tiroir.queryByText("document.statut")).toBeNull();
-    expect(tiroir.queryByText("m-1")).toBeNull();
-    expect(tiroir.queryByText(/"apres": "envoye"/)).toBeNull();
-    fireEvent.click(tiroir.getByRole("button", { name: "Détails techniques" }));
+    const repli = tiroir.getByRole("button", { name: "Détails techniques" });
+    expect(repli.getAttribute("aria-expanded")).toBe("true");
     expect(tiroir.getByText(/"apres": "envoye"/)).toBeDefined();
     expect(tiroir.getByText("m-1")).toBeDefined();
     expect(tiroir.getByText("42")).toBeDefined();
@@ -81,7 +81,6 @@ describe("journal", () => {
 
     const tiroir = within(await screen.findByRole("dialog"));
     expect(await tiroir.findByText("Liaison de compte")).toBeDefined();
-    fireEvent.click(tiroir.getByRole("button", { name: "Détails techniques" }));
     expect(tiroir.getByText("7")).toBeDefined();
     expect(tiroir.queryByText(/Identifiant de l'acteur/)).toBeNull();
     expect(tiroir.queryByText(/Corrélation/)).toBeNull();

@@ -45,6 +45,7 @@ from app.core.errors import (
     CODE_STUDY_IDENTIFIER_TAKEN,
     AppError,
 )
+from app.core.logging import HORS_JOURNAL_ERREURS
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude
 from app.services import audit, etudes, etudes_json, incoherences
@@ -99,7 +100,8 @@ def _convention_introuvable(identifiant: IdentifiantEtude, raison: str, **detail
 def _journaliser_refus(
     principal: Principal, hubspot_deal_id: str, erreur: AppError, objet: dict[str, Any]
 ) -> None:
-    """MET-14 : un refus de création est tracé — hors du journal d'audit, par décision §15.6.
+    """MET-14 : un refus de création est tracé — hors du journal d'audit, par décision §15.6, et
+    hors du journal des erreurs : l'utilisateur lit le refus, ce n'est pas un incident.
 
     Un type de contrat que le client HubSpot n'a pas traduit est tracé tel que sur le portail.
     """
@@ -115,6 +117,7 @@ def _journaliser_refus(
             "type_contrat": proprietes.get(PROPRIETE_TYPE_CONTRAT)
             if portail is None
             else portail.valeur,
+            HORS_JOURNAL_ERREURS: True,
         },
     )
 

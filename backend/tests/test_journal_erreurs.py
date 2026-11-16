@@ -188,6 +188,23 @@ async def test_une_nouvelle_tentative_reste_hors_du_journal(
     assert journal.vider() == 0
 
 
+def test_une_nouvelle_tentative_de_googleapiclient_reste_hors_du_journal(
+    journal: JournalErreurs, db: Session
+) -> None:
+    logging.getLogger("googleapiclient.http").warning(
+        "Sleeping %.2f seconds before retry %d of %d for %s: %s %s, after %s",
+        1.07,
+        1,
+        2,
+        "request",
+        "GET",
+        "https://www.googleapis.com/drive/v3/files",
+        BrokenPipeError(32, "Broken pipe"),
+    )
+
+    assert journal.vider() == 0
+
+
 async def _echec_hubspot(respx_router: respx.MockRouter, statut: int) -> IntegrationError:
     respx_router.get(f"{BASE_HUBSPOT}/essai").mock(return_value=httpx.Response(statut))
     async with client_http(BASE_HUBSPOT) as http:

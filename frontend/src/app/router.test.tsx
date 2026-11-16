@@ -59,11 +59,17 @@ function simulerApi(me: Me | null, erreursOuvertes = 0) {
       if (url.includes("/balises/sources")) {
         return Promise.resolve(reponseJson({ provenances: [], sources: [], formats_propriete: [] }));
       }
-      // Compteur de la navigation : les erreurs ouvertes, lues par leur total.
+      // Compteur de la navigation : les erreurs ouvertes, lues par leur total, une critique en
+      // plus des `erreursOuvertes` dès qu'il y en a ; des avertissements qu'il ne doit pas lire.
       if (url.includes("/api/v1/erreurs")) {
-        return Promise.resolve(
-          reponseJson({ items: [], total: erreursOuvertes, limit: 1, offset: 0 }),
-        );
+        const niveau = new URL(url, "http://x").searchParams.get("niveau");
+        const total =
+          niveau === "error"
+            ? erreursOuvertes
+            : niveau === "critical"
+              ? Math.min(erreursOuvertes, 1)
+              : 99;
+        return Promise.resolve(reponseJson({ items: [], total, limit: 1, offset: 0 }));
       }
       if (ROUTES_TABLEAU.some((chemin) => url.includes(chemin))) {
         return Promise.resolve(reponseJson([]));
@@ -278,13 +284,15 @@ describe("arborescence de routes", () => {
     ]);
   });
 
-  it("compte les erreurs ouvertes dans l'entrée du journal des erreurs", async () => {
+  it("compte les erreurs ouvertes, sans les avertissements, dans l'entrée du journal des erreurs", async () => {
     const appels = simulerApi(MEMBRE_MANAGE, 4);
     rendreA("/etudes");
 
     const menu = within(await screen.findByRole("navigation", { name: "Navigation principale" }));
-    expect(await menu.findByRole("link", { name: "Erreurs (4)" })).toBeDefined();
-    expect(appels.some((url) => url.includes("/erreurs?traitee=false"))).toBe(true);
+    // 4 erreurs et 1 critique ; les avertissements ouverts ne comptent pas.
+    expect(await menu.findByRole("link", { name: "Erreurs (5)" })).toBeDefined();
+    const lectures = appels.filter((url) => url.includes("/erreurs?traitee=false"));
+    expect(lectures.every((url) => /niveau=(error|critical)/.test(url))).toBe(true);
   });
 
   it("rend une adresse inconnue hors de la coquille, avec un retour à l'accueil", async () => {

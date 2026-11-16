@@ -29,7 +29,7 @@ function Contenu({ evenement }: { evenement: EvenementAudit }) {
       {/* Ce qui ne sert qu'au dépannage (R11, R17) : les identifiants que demandent les
           filtres du journal, la corrélation de la requête, et le contexte enregistré —
           valeurs sensibles déjà caviardées par le serveur (NFR-04). */}
-      <DetailsTechniques>
+      <DetailsTechniques defautOuvert>
         <DetailList disposition="ligne">
           {evenement.acteur_id && (
             <DetailItem libelle="Identifiant de l'acteur">
@@ -52,8 +52,8 @@ function Contenu({ evenement }: { evenement: EvenementAudit }) {
 }
 
 /**
- * Détail d'un événement du journal (`?evenement=`), en lecture seule : qui, sur quoi, et, replié,
- * le contexte enregistré. `null` : l'événement n'est pas dans la page affichée ;
+ * Détail d'un événement du journal (`?evenement=`), en lecture seule : qui, sur quoi, et, sous
+ * « Détails techniques », le contexte enregistré. `null` : l'événement n'est pas dans la page affichée ;
  * `undefined` : elle se charge encore.
  */
 export function TiroirEvenement({

@@ -66,7 +66,7 @@ function Contenu({ erreur }: { erreur: ErreurJournal }) {
         </SubSection>
       )}
 
-      <DetailsTechniques>
+      <DetailsTechniques defautOuvert>
         <DetailList disposition="ligne">
           <DetailItem libelle="Origine">
             <span className="font-mono break-all">

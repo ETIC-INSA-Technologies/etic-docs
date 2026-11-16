@@ -88,9 +88,9 @@ describe("journal des erreurs", () => {
     const tiroir = within(await screen.findByRole("dialog"));
     expect(tiroir.getByText(/ValueError: x/)).toBeDefined();
     expect(tiroir.getByText("Aucun contexte.")).toBeDefined();
-    // L'origine dans le code ne sert qu'au dépannage : repliée.
-    expect(tiroir.queryByText(/app\.core\.errors/)).toBeNull();
-    fireEvent.click(tiroir.getByRole("button", { name: "Détails techniques" }));
+    // L'origine dans le code, sous « Détails techniques », est dépliée d'emblée.
+    const repli = tiroir.getByRole("button", { name: "Détails techniques" });
+    expect(repli.getAttribute("aria-expanded")).toBe("true");
     expect(tiroir.getByText(/app\.core\.errors/)).toBeDefined();
   });
 

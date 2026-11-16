@@ -109,6 +109,11 @@ DOMAINES_PAR_LOGGER: Final[dict[str, str]] = {
     "app.main": "api",
 }
 
+#: Loggers de bibliothèques tenus hors du journal, comme les tentatives de nos clients
+#: d'`integrations/` : `googleapiclient.http` n'y écrit que ses nouvelles tentatives (connexion
+#: rompue, `429`, `5xx`) et les `403` que `DriveClient` traduit et inscrit lui-même.
+LOGGERS_HORS_JOURNAL: Final[frozenset[str]] = frozenset({"googleapiclient.http"})
+
 #: Noms de service des logs et des `IntegrationError` (`integrations/base.py::SERVICE_*`), et
 #: noms des modules de `integrations/` et `auth/`, rapportés aux étiquettes du journal.
 ALIAS_SERVICES: Final[dict[str, str]] = {
@@ -340,12 +345,13 @@ class JournalErreurs(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         # Ni ce que le journal écrit de lui-même, ni ce que la base ou SQLAlchemy journalisent
         # pendant qu'il écrit : une base en panne s'alimenterait sinon elle-même. Ni ce que son
-        # émetteur a exclu (`HORS_JOURNAL_ERREURS`), ni une exception déjà au journal
-        # (`journalisee`, posé par la couche qui l'y a mise).
+        # émetteur a exclu (`HORS_JOURNAL_ERREURS`, `LOGGERS_HORS_JOURNAL`), ni une exception
+        # déjà au journal (`journalisee`, posé par la couche qui l'y a mise).
         if (
             record.name == __name__
             or threading.current_thread() is self.fil
             or getattr(record, HORS_JOURNAL_ERREURS, False)
+            or record.name in LOGGERS_HORS_JOURNAL
             or (record.exc_info and getattr(record.exc_info[1], "journalisee", False))
         ):
             return
