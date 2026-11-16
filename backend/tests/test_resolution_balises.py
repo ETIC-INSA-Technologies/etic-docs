@@ -1322,6 +1322,62 @@ def test_un_intervenant_de_l_etude_sans_jeh_dit_pourquoi_sans_le_nommer() -> Non
         assert "Temoinvald" not in manquante.message, source
 
 
+@pytest.mark.parametrize(("genre", "titre"), [("male", "Président"), ("female", "Présidente")])
+def test_titre_du_president_s_accorde_a_son_genre(genre: str, titre: str) -> None:
+    assert valeur("president.titre", FORMAT_BALISE_TEXTE, contexte=_president(genre)) == titre
+
+
+def test_titre_d_un_dirigeant_sans_civilite_renvoie_a_sa_fiche_et_un_siege_vacant_le_dit() -> None:
+    manquante = manque("president.titre", FORMAT_BALISE_TEXTE, contexte=_president(None))
+    assert manquante.origine == ORIGINE_DONNEE_ANNUAIRE
+    assert "fiche ETIC Members" in manquante.message
+    vacant = manque("tresorier.titre", FORMAT_BALISE_TEXTE)
+    assert "civilité" not in vacant.message
+    assert resolution_balises.source_connue("secretaire_general.titre")
+
+
+def _intervenant_etude(contact_id: str, prenom: str, nom: str, civilite: str) -> ContactHubSpot:
+    return ContactHubSpot(
+        hubspot_contact_id=contact_id,
+        role_metier="intervenant",
+        proprietes={"firstname": prenom, "lastname": nom, "civilite_contact": civilite},
+    )
+
+
+def test_intervenants_en_une_phrase_chacun_avec_sa_civilite() -> None:
+    source = "etude.intervenants_civilite_nom"
+    personnes = {
+        "intervenants": [
+            {"hubspot_contact_id": INTERVENANT, "taux_retribution": 0.55},
+            {"hubspot_contact_id": "C-INT-2", "taux_retribution": 0.55},
+        ],
+        "clients": [{"hubspot_contact_id": "C-1"}],
+    }
+    paul = _intervenant_etude(INTERVENANT, "Paul", "Roy", "M.")
+    lea = _intervenant_etude("C-INT-2", "Léa", "Martin", "Mme.")
+    vue = contexte(payload=_payload(personnes=personnes), contacts=[paul, lea])
+    assert valeur(source, FORMAT_BALISE_TEXTE, contexte=vue) == "M. Paul Roy et Mme Léa Martin"
+    seule = _intervenant_etude(INTERVENANT, "Léa", "Martin", "Mme.")
+    assert valeur(source, FORMAT_BALISE_TEXTE, contexte=contexte(contacts=[seule])) == (
+        "Mme Léa Martin"
+    )
+    # Un seul sans civilité refuse le tout, en disant où la choisir.
+    sans = lea.model_copy(update={"proprietes": {"firstname": "Léa", "lastname": "Martin"}})
+    vue = contexte(payload=_payload(personnes=personnes), contacts=[paul, sans])
+    assert "« Civilité contact »" in manque(source, FORMAT_BALISE_TEXTE, contexte=vue).message
+    # Un contact dissocié de la transaction le dit, sans masquer la civilité manquante d'un autre.
+    vue = contexte(payload=_payload(personnes=personnes), contacts=[lea])
+    assert "n'est plus associé" in manque(source, FORMAT_BALISE_TEXTE, contexte=vue).message
+    autre = _intervenant_etude(INTERVENANT, "Paul", "", "M.")
+    vue = contexte(payload=_payload(personnes=personnes), contacts=[autre, sans])
+    assert "« Civilité contact »" in manque(source, FORMAT_BALISE_TEXTE, contexte=vue).message
+    # Ni à une étude sans intervenant, ni réservée aux documents intervenant.
+    vide = {"intervenants": [], "clients": [{"hubspot_contact_id": "C-1"}]}
+    vue = contexte(payload=_payload(personnes=vide))
+    assert "aucun intervenant" in manque(source, FORMAT_BALISE_TEXTE, contexte=vue).message
+    assert not resolution_balises.source_intervenant(source)
+
+
 def test_chaque_personne_a_ses_deux_balises_de_civilite() -> None:
     personnes = (
         "client",

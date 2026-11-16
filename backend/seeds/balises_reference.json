@@ -399,6 +399,13 @@
     "types": ["RM", "RMAV"]
   },
   {
+    "cle": "intervenants_civilite_nom",
+    "source": "etude.intervenants_civilite_nom",
+    "format": "texte",
+    "titre": "Intervenants de l'étude - civilité et nom, en une phrase",
+    "types": ["CEAV", "BCAV", "CERU", "BCRU"]
+  },
+  {
     "cle": "livrable.nom",
     "source": "livrable.nom",
     "format": "texte",
@@ -467,6 +474,13 @@
     "format": "texte",
     "titre": "Président - téléphone",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
+  },
+  {
+    "cle": "president.titre",
+    "source": "president.titre",
+    "format": "texte",
+    "titre": "Président - titre accordé",
+    "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRU", "BCRE", "PVFR", "PVF", "RM", "RMAV", "RMRU"]
   },
   {
     "cle": "signataire.civilite",

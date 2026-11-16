@@ -305,7 +305,20 @@ sa propriété « Civilité contact » (`M.` ou `Mme.`). Pour un membre d'ETIC (
 ETIC) : le champ « Civilité » de sa fiche ETIC Members. Si elle n'est pas renseignée, ou si elle
 vaut autre chose, la génération est refusée et le message dit sur quelle fiche la compléter.
 
-Les accords en genre (« Le Président », « La Présidente ») n'ont pas de balise.
+**Accords en genre.** Aucun mot écrit en dur ne s'accorde avec une personne : tournez la phrase,
+ou employez une balise qui suit la civilité.
+
+- Le titre d'un dirigeant : `{{president.titre}}` (« Président », « Présidente »),
+  `{{secretaire_general.titre}}`, `{{tresorier.titre}}`. Posé après le nom, sans article ni
+  possessif : `{{president.civilite}} {{president.nom_complet}}, {{president.titre}}` → « Mme
+  Noa Petit, Présidente » ; dans un bloc de signature, seul sur sa ligne.
+- Les intervenants de l'étude en une phrase, chacun avec sa civilité :
+  `{{intervenants_civilite_nom}}` → « M. Paul Roy et Mme Léa Martin ». Un intervenant sans
+  civilité refuse la génération, comme les autres balises de civilité.
+- La fonction d'un contact HubSpot n'a pas de balise accordée : pas d'article devant, posez-la
+  après le nom, `{{signataire.civilite_longue}} {{signataire.prenom}} {{signataire.nom}},
+  {{signataire.fonction}}` → « Madame Léa Martin, Cheffe d'entreprise », et dans un bloc de
+  signature, seule sur sa ligne. Elle s'imprime telle que HubSpot la tient, majuscule comprise.
 
 ### 1.6 Citer le contrat modifié
 

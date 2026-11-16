@@ -2496,9 +2496,18 @@ _FORMES_CIVILITE: Final[Mapping[str, tuple[str, Mapping[str, str]]]] = MappingPr
     }
 )
 
+#: Titre de chaque siège du bureau, par genre (`<siège>.titre`).
+_TITRES_SIEGE: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
+    {
+        "president": {_MASCULIN: "Président", _FEMININ: "Présidente"},
+        "secretaire_general": {_MASCULIN: "Secrétaire général", _FEMININ: "Secrétaire générale"},
+        "tresorier": {_MASCULIN: "Trésorier", _FEMININ: "Trésorière"},
+    }
+)
+
 #: Sièges du bureau et leur intitulé, comme `_champs_officier` les nomme dans `CHAMPS`.
 _SIEGES_CIVILITE: Final[Mapping[str, str]] = MappingProxyType(
-    {"president": "Président", "secretaire_general": "Secrétaire général", "tresorier": "Trésorier"}
+    {siege: titres[_MASCULIN] for siege, titres in _TITRES_SIEGE.items()}
 )
 
 #: Comment un message de manque désigne chaque contact de la transaction.
@@ -2542,21 +2551,25 @@ def _genre_membre(membre: MembreEtic, intitule: str) -> str | _Absence:
     )
 
 
+def _selon_genre(
+    genre: Callable[[Any], str | _Absence | None], rendus: Mapping[str, str]
+) -> Callable[[Any], Any]:
+    """Ce que `rendus` imprime pour le genre que lit `genre`, ou son `None` ou son `_Absence`."""
+
+    def extraire(source: Any) -> Any:
+        trouve = genre(source)
+        return rendus[trouve] if isinstance(trouve, str) else trouve
+
+    return extraire
+
+
 def _champs_civilite(
     intitule: str, origine: str, genre: Callable[[Any], str | _Absence | None]
 ) -> dict[str, _Champ]:
     """Les deux champs de civilité d'une personne, par nom de champ, sur `genre` : son genre,
     `None` (personne absente, message de l'origine) ou une `_Absence`."""
-
-    def champ(rendus: Mapping[str, str]) -> Callable[[Any], Any]:
-        def extraire(source: Any) -> Any:
-            trouve = genre(source)
-            return rendus[trouve] if isinstance(trouve, str) else trouve
-
-        return extraire
-
     return {
-        nom: _Champ(f"{intitule} - {intitule_forme}", origine, champ(rendus))
+        nom: _Champ(f"{intitule} - {intitule_forme}", origine, _selon_genre(genre, rendus))
         for nom, (intitule_forme, rendus) in _FORMES_CIVILITE.items()
     }
 
@@ -2649,6 +2662,61 @@ CHAMPS.update(
 
 COLLECTIONS["intervenants"].champs.update(
     _champs_civilite("Intervenant de l'étude", ORIGINE_DONNEE_HUBSPOT, _civilite_intervenant_etude)
+)
+
+# Accords en genre : plutôt qu'un mot accordé en dur, une balise qui suit la civilité. Le titre
+# d'un dirigeant (« Président », « Présidente »), et l'équipe de l'étude dans une phrase
+# (« M. Paul Roy et Mme Léa Martin »). Même genre, mêmes refus que les balises de civilité.
+
+CHAMPS.update(
+    {
+        f"{siege}.titre": _Champ(
+            f"{intitule} - titre accordé",
+            ORIGINE_DONNEE_ANNUAIRE,
+            _selon_genre(_civilite_officier(siege, intitule), _TITRES_SIEGE[siege]),
+        )
+        for siege, intitule in _SIEGES_CIVILITE.items()
+    }
+)
+
+_SANS_INTERVENANT: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_HUBSPOT,
+    "L'étude n'a aucun intervenant : associez leurs contacts à la transaction dans HubSpot avec "
+    f"le libellé « {libelle(libelles.ROLES_METIER, roles_hubspot.ROLE_INTERVENANT)} », "
+    f"{_REESSAYER}",
+)
+
+#: Un intervenant du JSON dont le contact n'est plus associé à la transaction, ou sans nom.
+_INTERVENANT_SANS_IDENTITE: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_HUBSPOT,
+    "Un intervenant de l'étude n'a pas de prénom et nom sur sa fiche contact, ou son contact "
+    f"n'est plus associé à la transaction dans HubSpot : complétez-le, {_REESSAYER}",
+)
+
+
+def _intervenants_civilite_nom(vue: _Vue) -> Any:
+    """Les intervenants de l'étude en une phrase, chacun précédé de sa civilité : « M. Paul Roy
+    et Mme Léa Martin ». Un seul sans civilité ou sans nom refuse le tout, comme une liste."""
+    personnes = _intervenants_etude(vue)
+    if isinstance(personnes, _Absence):
+        return personnes
+    if not personnes:
+        return _SANS_INTERVENANT
+    civilite = COLLECTIONS["intervenants"].champs["civilite"].extraire
+    lus = [(civilite(personne), _nom_complet_intervenant(personne)) for personne in personnes]
+    # Comme une projection : une absence qui dit pourquoi l'emporte, où qu'elle soit.
+    absence = next((courte for courte, _nom in lus if isinstance(courte, _Absence)), None)
+    if absence is not None:
+        return absence
+    if any(not isinstance(courte, str) or not nom for courte, nom in lus):
+        return _INTERVENANT_SANS_IDENTITE
+    return enumeration([f"{courte} {nom}" for courte, nom in lus])
+
+
+CHAMPS["etude.intervenants_civilite_nom"] = _Champ(
+    "Intervenants de l'étude - civilité et nom, en une phrase",
+    ORIGINE_DONNEE_HUBSPOT,
+    _intervenants_civilite_nom,
 )
 
 
