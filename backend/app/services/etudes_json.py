@@ -159,6 +159,12 @@ def modele_valide(ligne: EtudeJson) -> EtudeJsonV7:
     return valider_payload(ligne.payload, version=ligne.schema_version)
 
 
+def modele_en_base(db: Session, etude_id: int) -> EtudeJsonV7 | None:
+    """Le JSON d'étude en base, validé (`modele_valide`) ; `None` sans JSON d'étude."""
+    ligne = chercher(db, etude_id)
+    return None if ligne is None else modele_valide(ligne)
+
+
 def seuil_fraicheur_secondes(db: Session | None) -> float:
     """Seuil de péremption en secondes : le paramètre `seuil.fraicheur_heures`, sinon son défaut.
 
@@ -1304,9 +1310,24 @@ def payload_avec_correction(
     phases: Sequence[Mapping[str, Any]] | None,
     livrables: Sequence[Mapping[str, Any]] | None,
     elements_client: Sequence[Mapping[str, Any]] | None = None,
+    synthese: Mapping[str, Any] | None = None,
+    phases_modulables: bool = False,
+    prix_jeh_defaut: float | None = None,
 ) -> dict[str, Any]:
-    """Payload courant dont les phases, les livrables et les éléments client sont corrigés
-    (GEN-17).
+    """Payload courant dont les phases, les livrables, les éléments client et la synthèse sont
+    corrigés (GEN-17). La synthèse envoyée remplace le bloc en entier, comme dans l'aperçu
+    d'une analyse : un champ vidé l'efface.
+
+    `phases_modulables` (onglet « Contenu », les trois listes envoyées — l'appelant en décide ;
+    sinon les origines sont ignorées et les phases corrigées en place) : les phases portent leur
+    `origine` et s'ajoutent, se retirent et se renumérotent comme dans l'aperçu d'une analyse
+    (`phasage_resultat.phases_reconstruites`) — livrables et éléments client envoyés avec
+    elles, qui désignent les numéros nouveaux. Une phase garde sa ligne HubSpot tant que ses
+    valeurs ne changent pas ; celles d'une phase retirée sont supprimées à l'écriture. Le
+    **prix du JEH** s'y corrige aussi : envoyé, il est pris — `None` sur un prix connu, le prix
+    par défaut des Paramètres (`prix_jeh_defaut`) — ; omis, ou `None` sur un prix inconnu, la
+    phase garde le sien ; une phase ajoutée prend le prix par défaut. Une liste vide, une phase
+    ajoutée sans semaines sont refusées en `422` sur `phases`, comme sur une analyse.
 
     La fusion est celle de l'aperçu d'une analyse (`phasage_resultat.appliquer_corrections`) :
     phases à leur place, livrables remplacés dans leur nouvel ordre. Chaque livrable garde
@@ -1323,6 +1344,11 @@ def payload_avec_correction(
         for intervenant in personnes.get("intervenants") or []
         if isinstance(intervenant, Mapping) and intervenant.get("hubspot_contact_id")
     ]
+    modulables = phases is not None and phases_modulables
+    if modulables:
+        if not phases:
+            raise champ_refuse("phases", phasage_resultat.MESSAGE_AUCUNE_PHASE, type_="value_error")
+        charge["phases"] = phasage_resultat.phases_reconstruites(charge.get("phases") or [], phases)
     corrige = phasage_resultat.appliquer_corrections(
         charge,
         phases=phases,
@@ -1330,9 +1356,28 @@ def payload_avec_correction(
         elements_client=elements_client,
         intervenants=intervenants,
     )
+    if modulables:
+        for phase, envoyee in zip(corrige["phases"], phases, strict=True):
+            ajoutee = envoyee.get("origine") is None
+            # Une phase ajoutée doit être située : elle n'a pas de dates en place.
+            if ajoutee and envoyee.get("semaine_debut") is None:
+                raise champ_refuse(
+                    "phases",
+                    phasage_resultat.MESSAGE_PHASE_NON_SITUEE.format(numero=phase["numero"]),
+                    type_="value_error",
+                )
+            # `phase` porte encore le prix en place (`appliquer_corrections` ne le touche pas).
+            en_place = phase.get("prix_jeh")
+            prix = envoyee.get(phasage_resultat.CHAMP_PRIX_JEH, en_place)
+            # Une phase ajoutée, ou au prix vidé, prend le prix par défaut ; une phase en place
+            # garde le sien quand rien ne change, même inconnu (l'éditeur le renvoie vide).
+            vide = prix is None and en_place is not None
+            phase["prix_jeh"] = prix_jeh_defaut if prix is None and (ajoutee or vide) else prix
     if phases is not None:
         phasage_resultat.refuser_phases_non_chiffrees(corrige["phases"])
         corrige["phases"] = lignes_hubspot.delier_modifiees(corrige)
+    if synthese is not None:
+        corrige["synthese"] = dict(synthese)
     return corrige
 
 
@@ -1391,9 +1436,12 @@ async def corriger(
     hubspot: HubSpotClient,
     contexte_audit: Mapping[str, Any],
     elements_client: Sequence[Mapping[str, Any]] | None = None,
+    synthese: Mapping[str, Any] | None = None,
+    phases_modulables: bool = False,
     request: Any = None,
 ) -> Correction:
-    """Écrit les corrections de la fenêtre de génération (GEN-17) et journalise.
+    """Écrit les corrections de la fenêtre de génération et de l'onglet « Contenu » (GEN-17) —
+    la synthèse, de ce dernier seulement — et journalise.
 
     Seconde voie d'écriture des blocs de provenance phasage (exception à §5.4, 2026-10-19) :
     une correction vaut jusqu'à la prochaine application d'un phasage. Même chemin que
@@ -1417,6 +1465,8 @@ async def corriger(
         phases=phases,
         livrables=livrables,
         elements_client=elements_client,
+        synthese=synthese,
+        phases_modulables=phases_modulables,
         lecture=lecture,
         principal=principal,
         contexte_audit=contexte_audit,
@@ -1431,6 +1481,8 @@ def _ecrire_correction(
     phases: Sequence[Mapping[str, Any]] | None,
     livrables: Sequence[Mapping[str, Any]] | None,
     elements_client: Sequence[Mapping[str, Any]] | None,
+    synthese: Mapping[str, Any] | None,
+    phases_modulables: bool,
     lecture: tuple[dict[str, Any], list[ContactAssocie]] | None,
     principal: Principal,
     contexte_audit: Mapping[str, Any],
@@ -1442,7 +1494,13 @@ def _ecrire_correction(
     ligne = chercher(db, etude.id, verrou=True)
     precedent = None if ligne is None else ligne.payload
     charge = payload_avec_correction(
-        ligne, phases=phases, livrables=livrables, elements_client=elements_client
+        ligne,
+        phases=phases,
+        livrables=livrables,
+        elements_client=elements_client,
+        synthese=synthese,
+        phases_modulables=phases_modulables,
+        prix_jeh_defaut=parametres.prix_jeh_defaut(db) if phases_modulables else None,
     )
     if phases is not None and lecture is not None:
         refuser_repartition_non_couvrante(charge["phases"], lecture[1])
@@ -1499,6 +1557,7 @@ def _ecrire_correction(
                     ("phases", phases),
                     ("livrables", livrables),
                     ("elements_client", elements_client),
+                    ("synthese", synthese),
                 )
                 if valeur is not None
             ],
@@ -1655,15 +1714,16 @@ def appliquer_acompte(
     etude_id: int,
     actif: bool,
     pourcentage: float,
-    type_code: str,
+    type_code: str | None,
     principal: Principal,
     request: Any = None,
 ) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écrit le choix de la fenêtre d'acompte dans le bloc `acompte` et journalise (NFR-04).
 
     Écriture chirurgicale, comme les taux de rétribution : le bloc `acompte` est remplacé, rien
-    d'autre. Sa seule provenance est cette fenêtre (§5.4) : une resynchronisation le conserve, une
-    application de phasage aussi. `type_code` (PC, CE, BC) ne sert qu'à l'audit.
+    d'autre. Sa seule provenance est cette fenêtre, ou l'onglet Trésorerie de la carte (§5.4) :
+    une resynchronisation le conserve, une application de phasage aussi. `type_code` (PC, CE,
+    BC ; `None` depuis l'onglet Trésorerie) ne sert qu'à l'audit.
 
     Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10).
     """
@@ -1729,15 +1789,16 @@ def appliquer_type_client(
     *,
     etude_id: int,
     type_client: str,
-    type_code: str,
+    type_code: str | None,
     principal: Principal,
     request: Any = None,
 ) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écrit le type de client choisi dans la fenêtre de génération et journalise (NFR-04).
 
     Écriture chirurgicale, comme l'acompte : le champ `type_client` est remplacé, rien d'autre.
-    Sa seule provenance est cette fenêtre (§5.4) : une resynchronisation le conserve, une
-    application de phasage aussi. `type_code` ne sert qu'à l'audit.
+    Sa seule provenance est cette fenêtre, ou l'onglet Trésorerie de la carte (§5.4) : une
+    resynchronisation le conserve, une application de phasage aussi. `type_code` (`None` depuis
+    l'onglet Trésorerie) ne sert qu'à l'audit.
 
     Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10).
     """

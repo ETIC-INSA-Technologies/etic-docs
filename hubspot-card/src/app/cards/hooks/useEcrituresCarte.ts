@@ -1,7 +1,8 @@
 /**
  * Écritures de la carte portées par le contexte : création d'étude (§5.1.1), resynchronisation
  * (HUB-04), correction d'incohérence (§5.1.1), export PDF (HUB-10), actions de signature
- * électronique (SIG-04, SIG-08) et suppression d'un document (HUB-13).
+ * électronique (SIG-04, SIG-08), suppression d'un document (HUB-13) et rattachement d'un
+ * document orphelin à son livrable (MET-20).
  *
  * Chacune rend le contexte complet, que ce hook remet à la lecture (`appliquerContexte` de
  * `useContexteCarte`) : il ne tient lui-même que l'état de ses boutons et leurs échecs.
@@ -16,6 +17,7 @@ import {
   creerEtude,
   exporterPdf,
   normaliserErreur,
+  rattacherLivrable,
   resynchroniser,
   supprimerDocument,
 } from '../api/client.ts';
@@ -74,6 +76,11 @@ export interface EtatEcrituresCarte {
   lancerSuppression: (
     documentId: number,
     auSucces: () => void,
+  ) => Promise<ErreurApi | null>;
+  /** MET-20 — rattache les documents d'un orphelin à un livrable ; résout `null` au succès. */
+  lancerRattachement: (
+    documentIds: readonly number[],
+    livrableId: string,
   ) => Promise<ErreurApi | null>;
   lancerCreation: () => void;
   lancerCorrection: () => void;
@@ -209,11 +216,11 @@ export function useEcrituresCarte(
   const confirmer = useCallback(
     async (
       ecrire: () => Promise<ContexteCarte>,
-      auSucces: () => void,
+      auSucces?: () => void,
     ): Promise<ErreurApi | null> => {
       try {
         const contexte = await ecrire();
-        auSucces();
+        auSucces?.();
         appliquerContexte(contexte);
         return null;
       } catch (cause) {
@@ -247,6 +254,19 @@ export function useEcrituresCarte(
     [hubspotDealId, confirmer],
   );
 
+  /**
+   * MET-20 — rattache les documents d'un livrable orphelin à un livrable de l'étude, tout ou
+   * rien : le contexte rendu les range sous ce livrable. Un refus (livrable déjà pourvu, `409`)
+   * reste à côté du choix ; pas de fenêtre à refermer.
+   */
+  const lancerRattachement = useCallback(
+    (documentIds: readonly number[], livrableId: string) =>
+      confirmer(() =>
+        rattacherLivrable(hubspotDealId, documentIds, livrableId),
+      ),
+    [hubspotDealId, confirmer],
+  );
+
   return useMemo(
     () => ({
       resynchronisationEnCours,
@@ -261,6 +281,7 @@ export function useEcrituresCarte(
       lancerExportPdf,
       lancerSignature,
       lancerSuppression,
+      lancerRattachement,
       lancerCreation,
       lancerCorrection,
       recharger,
@@ -278,6 +299,7 @@ export function useEcrituresCarte(
       lancerExportPdf,
       lancerSignature,
       lancerSuppression,
+      lancerRattachement,
       lancerCreation,
       lancerCorrection,
       recharger,

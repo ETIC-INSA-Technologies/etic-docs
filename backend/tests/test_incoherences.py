@@ -67,9 +67,13 @@ def test_renommage_signale_sur_la_carte_sans_renumeroter(
         "message",
         "actions_fermees",
         "reparation_contenu",
+        "resynchronisable",
+        "contacts_a_associer",
     }
     assert incoherence["actions_fermees"] == list(synchronisation_action.ACTIONS)
     assert incoherence["reparation_contenu"] is None
+    # Un renommage se revérifie à l'ouverture de la carte : synchroniser n'y change rien.
+    assert incoherence["resynchronisable"] is False
     assert incoherence["nature_libelle"] == "Transaction renommée"
     assert incoherence["comparaison"] == [
         {"libelle": "Identifiant", "etic_docs": "0421", "hubspot": "0999"}

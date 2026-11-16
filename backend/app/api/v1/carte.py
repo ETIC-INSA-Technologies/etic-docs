@@ -24,7 +24,7 @@ intervenants, resynchronisation) ; `/resume` ne lit que la base.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Annotated, Any
@@ -60,6 +60,7 @@ from app.schemas.carte import (
     CanalSlackCarteOut,
     CarteContexteOut,
     CarteDocumentsOut,
+    ContactCiteOut,
     ContenuEtudeCarteOut,
     ContexteCarteIn,
     CorrectionContenuCarteIn,
@@ -77,6 +78,7 @@ from app.schemas.carte import (
     LancementDocumentCarteIn,
     LienCanalSlackCarteOut,
     LivrableSectionCarteOut,
+    RattachementCarteIn,
     RepartitionCarteIn,
     ResumeCarteOut,
     analyse_carte_out,
@@ -90,6 +92,8 @@ from app.schemas.etude import (
 )
 from app.schemas.frais import FraisCarteIn, FraisCarteLectureIn, FraisOut
 from app.schemas.generation import (
+    AcompteCarteIn,
+    AcompteClientCarteOut,
     AcompteGenerationCarteIn,
     ApercuGenerationCarteIn,
     ApercuGenerationOut,
@@ -99,6 +103,7 @@ from app.schemas.generation import (
     ExportPdfCarteIn,
     GenerationCarteIn,
     SyntheseCcGenerationCarteIn,
+    TypeClientCarteIn,
     TypeClientGenerationCarteIn,
     TypeGenerableOut,
 )
@@ -106,6 +111,7 @@ from app.schemas.phasage import LienDepotOut
 from app.schemas.retribution import FenetreRetributionOut, RetributionCarteIn
 from app.schemas.signature import ApercuSignatureOut, SignatureCarteIn
 from app.services import (
+    acompte_client,
     alignement_hubspot,
     analyse_phasage,
     avenants,
@@ -121,6 +127,7 @@ from app.services import (
     nommage,
     noms_intervenants,
     noms_membres,
+    redaction_incoherences,
     retribution,
     suppression_document,
     synchronisation_action,
@@ -413,7 +420,43 @@ def _incoherence_out(incoherence: Incoherence) -> IncoherenceCarteOut:
         message=texte.message,
         actions_fermees=synchronisation_action.actions_fermees(incoherence.nature),  # type: ignore[arg-type]
         reparation_contenu=incoherences.reparation_contenu(texte),
+        resynchronisable=texte.resynchronisable,
+        # Nommés avec les intervenants : par `_contexte_out` (contexte vérifié), par
+        # `_identifier` (écritures).
+        contacts_a_associer=[
+            ContactCiteOut(hubspot_contact_id=contact)
+            for contact in redaction_incoherences.contacts_a_associer(incoherence.nature, details)
+        ],
     )
+
+
+def _contacts_cites(incoherences_: Iterable[IncoherenceCarteOut]) -> list[str]:
+    """Les contacts que les incohérences servies citent sans qu'ils soient intervenants."""
+    return [
+        contact.hubspot_contact_id
+        for incoherence in incoherences_
+        for contact in incoherence.contacts_a_associer
+    ]
+
+
+def _nommes(
+    incoherences_: Sequence[IncoherenceCarteOut],
+    identites: Mapping[str, noms_intervenants.IdentiteIntervenant],
+) -> list[IncoherenceCarteOut]:
+    """Copies des incohérences dont les contacts cités portent leur nom lu dans HubSpot."""
+
+    def nomme(contact: ContactCiteOut) -> ContactCiteOut:
+        lu = identites.get(contact.hubspot_contact_id)
+        return contact.model_copy(update={"nom": None if lu is None else lu.nom})
+
+    return [
+        incoherence.model_copy(
+            update={"contacts_a_associer": [nomme(c) for c in incoherence.contacts_a_associer]}
+        )
+        if incoherence.contacts_a_associer
+        else incoherence
+        for incoherence in incoherences_
+    ]
 
 
 def _correction_proposable(principal: Principal, ouvertes: Sequence[Incoherence]) -> bool:
@@ -430,7 +473,9 @@ def _correction_out(
     correction = alignement_hubspot.proposer_correction(
         db, etude=lecture.etude, ligne_json=lecture.ligne_json, ouvertes=ouvertes
     )
-    return None if correction is None else CorrectionOut(libelle=correction.libelle)
+    if correction is None:
+        return None
+    return CorrectionOut(libelle=correction.libelle, incoherences_levees=list(correction.levees))
 
 
 @dataclass(frozen=True)
@@ -498,9 +543,11 @@ def _contexte_out(
     """Contexte complet de la carte, construit sans lecture : la base est déjà lue
     (`_lire_contexte`, `_correction_out`) et les incohérences ouvertes, connues.
 
-    `identites` : nom et validité des intervenants, s'ils sont déjà connus (sinon `nom` et
-    `validite` restent `null`). `verifie` : faux pour le contexte lu en base seule."""
+    `identites` : nom et validité des intervenants et des contacts que les incohérences citent,
+    s'ils sont déjà connus (sinon `nom` et `validite` restent `null`). `verifie` : faux pour le
+    contexte lu en base seule."""
     etude = lecture.etude
+    servies = [_incoherence_out(incoherence) for incoherence in ouvertes]
     return CarteContexteOut(
         etude=None if etude is None else EtudeCarteOut.model_validate(etude),
         fraicheur=lecture.fraicheur,
@@ -510,7 +557,7 @@ def _contexte_out(
         if etude is not None and principal.a_permission(PERMISSION_MANAGE)
         else None,
         permissions=sorted(principal.permissions_effectives),
-        incoherences=[_incoherence_out(incoherence) for incoherence in ouvertes],
+        incoherences=servies if identites is None else _nommes(servies, identites),
         verification_montants=lecture.verification_montants,
         correction=correction,
         documents=lecture.documents,
@@ -547,30 +594,38 @@ def _contexte_apres_ecriture(
 
 
 async def _identifier(request: Request, contexte: CarteContexteOut) -> CarteContexteOut:
-    """Nomme les intervenants du contexte et dit leur validité, lus dans HubSpot à l'instant
-    (HUB-03, MET-18).
+    """Nomme les intervenants du contexte et dit leur validité, et nomme les contacts que ses
+    incohérences citent, lus dans HubSpot à l'instant, en une lecture (HUB-03, MET-18).
 
     Appliqué à **chaque** contexte servi, écritures comprises : la carte remplace son contexte
     en bloc, et un contexte sans noms les effacerait de l'écran. Jamais levant — HubSpot
     indisponible, `nom` et `validite` restent `null` et la carte affiche l'identifiant.
     """
-    identites = await _lire_identites(request, contexte.intervenants)
+    identites = await _lire_identites(
+        request,
+        [
+            *(intervenant.hubspot_contact_id for intervenant in contexte.intervenants),
+            *_contacts_cites(contexte.incoherences),
+        ],
+    )
     return contexte.model_copy(
-        update={"intervenants": _identifies(contexte.intervenants, identites)}
+        update={
+            "intervenants": _identifies(contexte.intervenants, identites),
+            "incoherences": _nommes(contexte.incoherences, identites),
+        }
     )
 
 
 async def _lire_identites(
-    request: Request, intervenants: Sequence[IntervenantCarteOut]
+    request: Request, contacts: Sequence[str]
 ) -> dict[str, noms_intervenants.IdentiteIntervenant]:
-    """Nom et validité de ces intervenants dans HubSpot, sans appel s'il n'y en a aucun."""
-    if not intervenants:
+    """Nom et validité de ces contacts dans HubSpot — les intervenants, et ceux que les
+    incohérences citent —, en une lecture, sans appel s'il n'y en a aucun."""
+    if not contacts:
         return {}
     # Mesure nommée « noms » : l'en-tête Server-Timing reste stable.
     with chronometrage.mesurer(request, "noms"):
-        return await noms_intervenants.lire(
-            intervenant.hubspot_contact_id for intervenant in intervenants
-        )
+        return await noms_intervenants.lire(contacts)
 
 
 def _identifies(
@@ -638,7 +693,7 @@ async def contexte(
         return _contexte_out(principal, lecture, connues, None, verifie=False)
 
     with chronometrage.mesurer(request, "lecture"):
-        lecture = await run_in_threadpool(_lire_contexte, db, hubspot_deal_id)
+        lecture, connues = await run_in_threadpool(_lire_en_base, db, hubspot_deal_id)
 
     async def verifier_coherence() -> Sequence[Incoherence]:
         with chronometrage.mesurer(request, "coherence"):
@@ -646,9 +701,19 @@ async def contexte(
                 db, hubspot_deal_id=hubspot_deal_id, etude=lecture.etude, request=request
             )
 
-    ouvertes, identites = await ensemble(
-        verifier_coherence(), _lire_identites(request, lecture.intervenants)
-    )
+    # Les contacts cités le sont par un phasage incohérent, que la vérification ne touche pas
+    # (elle ne revoit que l'identité) : lus avec les intervenants, pendant qu'elle tourne.
+    contacts = [
+        *(intervenant.hubspot_contact_id for intervenant in lecture.intervenants),
+        *(
+            contact
+            for incoherence in connues
+            for contact in redaction_incoherences.contacts_a_associer(
+                incoherence.nature, incoherence.details or {}
+            )
+        ),
+    ]
+    ouvertes, identites = await ensemble(verifier_coherence(), _lire_identites(request, contacts))
     correction = None
     if _correction_proposable(principal, ouvertes):
         with chronometrage.mesurer(request, "correction"):
@@ -914,7 +979,7 @@ async def contenu_correction(
         request=request,
     )
     return CorrectionContenuCarteOut(
-        **_contenu_de(correction_generation.contenu_de(etude, correction.modele)),
+        **_contenu_de(correction_generation.contenu_de(db, etude, correction.modele)),
         incoherences_creees=[
             incoherences.annonce(constat) for constat in correction.constats_crees
         ],
@@ -1410,6 +1475,64 @@ async def frais_fixation(
     return await run_in_threadpool(frais.frais_out, db, modele)
 
 
+@router.post(
+    "/acompte-client/lecture", summary="Acompte et type de client de l'étude (GEN-18, GEN-14)"
+)
+async def acompte_client_lecture(
+    db: SessionDb, principal: CarteAction, donnees: TransactionHubSpotIn
+) -> AcompteClientCarteOut:
+    """L'acompte et le type de client que les fenêtres de la génération proposeraient, pour
+    l'onglet Trésorerie : lus dans le JSON en base, sans resynchronisation. Sans type de client
+    enregistré, l'entreprise associée à la transaction le déduit. Refus : `502` si HubSpot ne
+    répond pas à cette lecture.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    return _acompte_client_out(await acompte_client.lire(db, etude=etude))
+
+
+@router.post("/acompte", summary="Enregistre l'acompte de l'étude (GEN-18)")
+async def acompte_fixation(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: AcompteCarteIn
+) -> AcompteClientCarteOut:
+    """L'acompte de l'onglet Trésorerie : le même bloc `acompte` que la fenêtre de génération
+    d'une PC, CE ou BC, sans type de document. Refus : `422` sur `pourcentage`, `502` / `409`
+    de MET-10, qui tolère un phasage incohérent seul.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    lu = await acompte_client.enregistrer_acompte(
+        db,
+        etude=etude,
+        actif=donnees.actif,
+        pourcentage=donnees.pourcentage,
+        principal=principal,
+        request=request,
+    )
+    return _acompte_client_out(lu)
+
+
+@router.post("/type-client", summary="Enregistre le type de client de l'étude (GEN-14)")
+async def type_client_fixation(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: TypeClientCarteIn
+) -> AcompteClientCarteOut:
+    """Le type de client de l'onglet Trésorerie : le même champ que la fenêtre de génération,
+    sans type de document. Refus : `422` sur `type_client`, `502` / `409` de MET-10, qui
+    tolère un phasage incohérent seul.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    lu = await acompte_client.enregistrer_type_client(
+        db, etude=etude, type_client=donnees.type_client, principal=principal, request=request
+    )
+    return _acompte_client_out(lu)
+
+
+def _acompte_client_out(lu: acompte_client.AcompteClient) -> AcompteClientCarteOut:
+    """Validé par attributs, comme les demandes de l'aperçu (`generation/sorties.py`)."""
+    return AcompteClientCarteOut.model_validate(lu, from_attributes=True)
+
+
 @router.get("/canal-slack", summary="Lien du canal Slack des intervenants (HUB-14)")
 async def canal_slack_lecture(
     db: SessionDb, principal: Carte, hubspot_deal_id: DealId
@@ -1501,6 +1624,38 @@ async def supprimer_document(
     return await _contexte_document(db, principal, request, donnees)
 
 
+@router.post("/documents/livrable", summary="Rattache des documents à un autre livrable (MET-20)")
+async def rattacher_livrable(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: RattachementCarteIn
+) -> CarteContexteOut:
+    """Les documents de livrable désignent désormais ce livrable de leur étude, chacun
+    journalisé `document.livrable`, et rend le contexte : les documents d'un livrable
+    **orphelin** rejoignent leur livrable, et leur signalement se lève. Tout ou rien : un refus
+    n'en rattache aucun.
+
+    `eticdocs.write` requis, comme la suppression depuis la carte — l'admin
+    (`PATCH /documents/{id}/livrable`) demande `eticdocs.manage`. Refus : ceux de l'admin, et
+    `404` pour un document d'une autre étude.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+
+    def rattacher() -> None:
+        etude = _etude_de(db, donnees.hubspot_deal_id)
+        # Un document cité deux fois n'est rattaché, et journalisé, qu'une fois.
+        for document_id in dict.fromkeys(donnees.document_ids):
+            _document_de_l_etude(db, etude, document_id)
+            documents.rattacher_livrable(
+                db,
+                document_id=document_id,
+                livrable_id=donnees.livrable_id,
+                principal=principal,
+                request=request,
+            )
+
+    await run_in_threadpool(rattacher)
+    return await _contexte_document(db, principal, request, donnees)
+
+
 @router.post(
     "/documents/signature/apercu",
     summary="Signataires d'un envoi en signature, avant confirmation (SIG-02, SIG-04)",
@@ -1587,7 +1742,10 @@ async def _agir_signature(
 
 
 async def _contexte_document(
-    db: Session, principal: Principal, request: Request, donnees: DocumentCarteIn
+    db: Session,
+    principal: Principal,
+    request: Request,
+    donnees: DocumentCarteIn | RattachementCarteIn,
 ) -> CarteContexteOut:
     """Le contexte rendu par une action sur un document, comme par toute écriture de la carte."""
     with chronometrage.mesurer(request, "lecture"):

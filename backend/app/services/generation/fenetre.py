@@ -114,6 +114,35 @@ def _verifier_cible(
     )
 
 
+async def ecrire_apres_resynchronisation(
+    db: Session,
+    *,
+    etude_id: int,
+    action: str,
+    ecrire: Callable[[HubSpotClient], Awaitable[tuple[EtudeJson, EtudeJsonV7]]],
+    principal: Principal,
+    request: Any = None,
+) -> tuple[HubSpotClient, EtudeJson, EtudeJsonV7]:
+    """La séquence d'un réglage qui écrit le JSON d'étude : resynchronisation (MET-10, au nom
+    de `action` — refus `502` / `409`), écriture, validation aussitôt. Partagée par les
+    fenêtres de la génération et l'onglet Trésorerie de la carte (`acompte_client`).
+
+    Rend le client HubSpot de la resynchronisation, qui a gardé la transaction et ses
+    associations : ce qui suit ne les relit pas. `ecrire` le reçoit aussi."""
+    hubspot = HubSpotClient()
+    await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude_id,
+        action=action,
+        principal=principal,
+        hubspot=hubspot,
+        request=request,
+    )
+    ligne, modele = await ecrire(hubspot)
+    await run_in_threadpool(db.commit)
+    return hubspot, ligne, modele
+
+
 async def enregistrer_fenetre(
     db: Session,
     *,
@@ -153,21 +182,20 @@ async def enregistrer_fenetre(
         hubspot_contact_id=hubspot_contact_id,
         livrable_id=livrable_id,
     )
-    # Un client pour la resynchronisation et l'aperçu : la transaction lue n'est pas relue.
-    hubspot = HubSpotClient()
-    await synchronisation_action.resynchroniser_avant(
+
+    async def ecrire_le_type(hubspot: HubSpotClient) -> tuple[EtudeJson, EtudeJsonV7]:
+        if inspect.iscoroutinefunction(ecrire):
+            return await ecrire(type_document, hubspot)
+        return await run_in_threadpool(ecrire, type_document)  # type: ignore[arg-type]
+
+    hubspot, ligne, modele = await ecrire_apres_resynchronisation(
         db,
         etude_id=etude_id,
         action=action,
+        ecrire=ecrire_le_type,
         principal=principal,
-        hubspot=hubspot,
         request=request,
     )
-    if inspect.iscoroutinefunction(ecrire):
-        ligne, modele = await ecrire(type_document, hubspot)
-    else:
-        ligne, modele = await run_in_threadpool(ecrire, type_document)  # type: ignore[arg-type]
-    await run_in_threadpool(db.commit)
     return await apercu(
         db,
         etude_id=etude_id,

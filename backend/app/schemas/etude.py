@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_f
 from app.core import libelles
 from app.core.libelles import libelle
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.corrections import CorrectionsContenuOut, CorrectionsIn
+from app.schemas.corrections import CorrectionsContenuIn, CorrectionsContenuOut
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.incoherence import LigneComparaison, NatureIncoherence
 
@@ -289,9 +289,9 @@ class ContenuCorrigeableOut(BaseModel):
     corrections: CorrectionsContenuOut | None = None
 
 
-class CorrectionContenuIn(CorrectionsIn):
+class CorrectionContenuIn(CorrectionsContenuIn):
     """Corps de « Corriger le contenu » (GEN-17) : les listes corrigées — formes de la fenêtre
-    de génération — et la confirmation de l'avertissement."""
+    de génération —, la synthèse, et la confirmation de l'avertissement."""
 
     confirmation: bool = False
 

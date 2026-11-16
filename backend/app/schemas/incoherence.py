@@ -91,6 +91,11 @@ class IncoherenceOut(BaseModel):
     #: Phasage incohérent qui se répare dans le contenu — répartition des JEH, éléments
     #: rattachés à aucune phase (GEN-16) : la fiche de l'étude propose son bouton. `null` sinon.
     reparation_contenu: ReparationContenuOut | None
+    #: La consigne demande de synchroniser : la fiche propose « Synchroniser » sur la ligne.
+    resynchronisable: bool
+    #: Contacts HubSpot cités dans les phases sans être associés à la transaction, que l'admin
+    #: nomme à l'affichage (MET-18). Vide sinon.
+    contacts_a_associer: list[str]
     detectee_at: datetime
     verifiee_at: datetime
     #: `null` tant que l'incohérence est ouverte.

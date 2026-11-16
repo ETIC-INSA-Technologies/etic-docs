@@ -16,6 +16,8 @@ import {
   Tabs,
   Tag,
   Text,
+  TextArea,
+  Toggle,
   Tooltip,
 } from '@hubspot/ui-extensions';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,9 +37,13 @@ import {
   creerEtude,
   demanderLienDepot,
   exporterPdf,
+  fixerAcompte,
   fixerFrais,
+  fixerTypeClient,
+  lireAcompteClient,
   lireFrais,
   lireRetribution,
+  rattacherLivrable,
   resynchroniser,
   simulerGeneration,
   supprimerDocument,
@@ -56,6 +62,7 @@ import {
   type ElementACorriger,
   type ReparationContenu,
   type AnalysePhasage,
+  type AcompteClient,
   type ApercuGeneration,
   type ApercuSignature,
   type ContenuEtude,
@@ -109,6 +116,10 @@ vi.mock('./api/client.ts', async (importOriginal) => ({
   apercevoirSignature: vi.fn(),
   agirSignature: vi.fn(),
   supprimerDocument: vi.fn(),
+  rattacherLivrable: vi.fn(),
+  lireAcompteClient: vi.fn(),
+  fixerAcompte: vi.fn(),
+  fixerTypeClient: vi.fn(),
 }));
 
 const RM: TypeGenerable = {
@@ -213,6 +224,21 @@ const FRAIS: FraisEtude = {
   },
 };
 
+const ACOMPTE_CLIENT: AcompteClient = {
+  acompte: {
+    sorte: 'acompte',
+    actif: true,
+    pourcentage: 30,
+    enregistre: false,
+    montants: null,
+  },
+  type_client: {
+    sorte: 'type_client',
+    type_client: 'particulier',
+    enregistre: false,
+  },
+};
+
 const INDISPONIBLE = erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE, {
   statut: 503,
   details: { service_libelle: 'Google Drive' },
@@ -272,6 +298,8 @@ function incoherence(
     message: 'Corrigez le nom de la transaction dans HubSpot.',
     actions_fermees,
     reparation_contenu,
+    resynchronisable: false,
+    contacts_a_associer: [],
   };
 }
 
@@ -285,6 +313,7 @@ const rattacher = (...elements: ElementACorriger[]): ReparationContenu => ({
 beforeEach(() => {
   vi.mocked(chargerPhasage).mockResolvedValue(etatPhasageVide());
   vi.mocked(chargerDossierDrive).mockResolvedValue({ lien: null });
+  vi.mocked(lireAcompteClient).mockResolvedValue(ACOMPTE_CLIENT);
   // Le contexte lu en base seule ne répond pas : la carte suit le seul contexte vérifié, sauf
   // dans les tests de l'affichage progressif.
   vi.mocked(chargerContexteEnBase).mockReturnValue(
@@ -355,6 +384,7 @@ const CORRECTIONS: CorrectionsContenu = {
       semaine_debut: 1,
       semaine_fin: 2,
       intervenants: [],
+      prix_jeh: 300,
     },
   ],
   livrables: [
@@ -370,6 +400,7 @@ const CORRECTIONS: CorrectionsContenu = {
   ],
   elements_client: [],
   intervenants: [],
+  prix_jeh_defaut: 350,
 };
 
 function choisirOnglet(rendu: RenduCarte, onglet: string) {
@@ -513,6 +544,91 @@ describe('carte d’étude', () => {
 
     await rendu.waitFor(() => rendu.findByTestId(Link, 'dossier-drive'));
     expect(appelsPour(chargerDossierDrive, rendu)).toBe(1);
+  });
+
+  it('propose « Rafraîchir la synchro » dans l’alerte qu’une synchronisation lève', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          {
+            ...incoherence(['generation_document']),
+            nature_libelle: 'JSON d’étude corrigé, divergent de HubSpot',
+            resynchronisable: true,
+          },
+        ],
+      }),
+    );
+    vi.mocked(resynchroniser).mockResolvedValue(contexteCarte());
+    const rendu = await rendreEtude();
+
+    rendu
+      .findByTestId(LoadingButton, 'resynchroniser-incoherence')
+      .trigger('onClick');
+
+    await vi.waitFor(() => expect(resynchroniser).toHaveBeenCalled());
+    await rendu.waitFor(() =>
+      expect(
+        rendu.maybeFindByTestId(LoadingButton, 'resynchroniser-incoherence'),
+      ).toBeNull(),
+    );
+  });
+
+  it('nomme les contacts à associer, par leur identifiant à défaut de nom', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          {
+            ...incoherence(['generation_document']),
+            nature_libelle: 'Phasage incohérent',
+            contacts_a_associer: [
+              { hubspot_contact_id: '7', nom: 'Marie Dupont' },
+              { hubspot_contact_id: '8', nom: null },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const rendu = await rendreEtude();
+
+    rendu
+      .find(Alert, { title: 'Phasage incohérent' })
+      .find(Text, avecTexte('À associer : Marie Dupont, Contact 8'));
+  });
+
+  it('place la correction du serveur dans l’alerte qu’elle lève', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          { ...incoherence(['generation_document']), id: 1 },
+          {
+            ...incoherence(['generation_document']),
+            id: 2,
+            nature_libelle: 'Montant de la transaction incohérent',
+          },
+        ],
+        correction: {
+          libelle: 'Écrire dans HubSpot : montant total 15 840,00 €',
+          incoherences_levees: [2],
+        },
+      }),
+    );
+    const rendu = await rendreEtude();
+
+    const alerte = rendu.find(Alert, {
+      title: 'Montant de la transaction incohérent',
+    });
+    expect(
+      alerte.find(
+        LoadingButton,
+        avecTexte('Écrire dans HubSpot : montant total 15 840,00 €'),
+      ),
+    ).toBeDefined();
+    expect(
+      rendu
+        .find(Alert, { title: 'Transaction renommée' })
+        .maybeFind(LoadingButton),
+    ).toBeNull();
   });
 
   it('cherche de nouveau un dossier Drive absent quand les documents changent', async () => {
@@ -901,6 +1017,36 @@ describe('carte d’étude', () => {
     expect(appelsPour(chargerContenu, rendu)).toBe(2);
   });
 
+  it('grise « Rattacher aux phases » quand une autre incohérence ferme le phasage', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          // Un renommage ferme toutes les actions, le phasage compris.
+          { ...incoherence(['generation_document', 'analyse_phasage']), id: 1 },
+          {
+            ...incoherence(
+              ['generation_document'],
+              rattacher({ type: 'livrable', rang: 0 }),
+            ),
+            id: 2,
+            nature_libelle: 'Rattachement aux phases incomplet',
+          },
+        ],
+      }),
+    );
+
+    const rendu = await rendreEtude();
+
+    const bouton = rendu.findByTestId(Button, 'reparer-contenu');
+    expect(bouton.props.disabled).toBe(true);
+    rendu.find(
+      Text,
+      avecTexte(
+        'Disponible une fois corrigées les incohérences qui suspendent les modifications.',
+      ),
+    );
+  });
+
   it('ne propose pas de rattacher aux phases sans droit d’écriture', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({
@@ -1008,6 +1154,113 @@ describe('carte d’étude', () => {
 
     await rendu.waitFor(() => rendu.find(Accordion, { title: 'Phases (1)' }));
     expect(rendu.maybeFind(Alert)).toBeNull();
+  });
+
+  it('ajoute une phase depuis l’onglet Contenu, au prix par défaut, avec son origine', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: {
+        ...CORRECTIONS,
+        phases: [{ ...CORRECTIONS.phases[0]!, prix_jeh: 400 }],
+        prix_jeh_defaut: 350,
+      },
+    });
+    vi.mocked(corrigerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+      incoherences_creees: [],
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-contenu'));
+    rendu.findByTestId(Button, 'corriger-contenu').trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.find(Button, avecTexte('Ajouter une phase')),
+    );
+    rendu.find(Button, avecTexte('Ajouter une phase')).trigger('onClick');
+
+    // La phase ajoutée attend son titre, ses JEH et ses semaines : on n'envoie que la première,
+    // pour lire ce que l'éditeur envoie d'une phase en place.
+    expect(rendu.findAll(Accordion).map((b) => b.props.title)[1]).toContain(
+      'Phase 2 (ajoutée)',
+    );
+  });
+
+  it('envoie depuis l’éditeur complet le prix et l’origine de chaque phase', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: {
+        ...CORRECTIONS,
+        phases: [{ ...CORRECTIONS.phases[0]!, prix_jeh: 400 }],
+        prix_jeh_defaut: 350,
+      },
+    });
+    vi.mocked(corrigerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+      incoherences_creees: [],
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-contenu'));
+    rendu.findByTestId(Button, 'corriger-contenu').trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.find(LoadingButton, avecTexte('Enregistrer la correction')),
+    );
+    rendu
+      .find(LoadingButton, avecTexte('Enregistrer la correction'))
+      .trigger('onClick');
+
+    await vi.waitFor(() => expect(corrigerContenu).toHaveBeenCalled());
+    expect(vi.mocked(corrigerContenu).mock.calls[0]?.[1].phases).toEqual([
+      expect.objectContaining({ origine: 1, prix_jeh: 400 }),
+    ]);
+  });
+
+  it('corrige la synthèse depuis l’onglet Contenu, sans toucher aux listes', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: {
+        ...CONTENU,
+        synthese: {
+          description: 'Site',
+          objectifs: null,
+          limites: 'Hors hébergement',
+        },
+      },
+      corrections: CORRECTIONS,
+    });
+    vi.mocked(corrigerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+      incoherences_creees: [],
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'contenu');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-synthese'));
+    rendu.findByTestId(Button, 'corriger-synthese').trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.find(TextArea, { name: 'synthese-objectifs' }),
+    );
+    rendu
+      .find(TextArea, { name: 'synthese-objectifs' })
+      .trigger('onInput', 'Gagner en visibilité' as never);
+    rendu.find(LoadingButton, avecTexte('Enregistrer')).trigger('onClick');
+
+    await vi.waitFor(() => expect(corrigerContenu).toHaveBeenCalled());
+    expect(vi.mocked(corrigerContenu).mock.calls[0]?.[1]).toEqual({
+      synthese: {
+        description: 'Site',
+        objectifs: 'Gagner en visibilité',
+        limites: 'Hors hébergement',
+      },
+    });
+    await rendu.waitFor(() => rendu.find(Accordion, { title: 'Phases (1)' }));
   });
 
   it('ne propose pas de corriger le contenu sans droit d’écriture', async () => {
@@ -1406,6 +1659,120 @@ describe('réglages en place', () => {
     );
     expect(appelsPour(chargerContexte, rendu)).toBe(1);
   });
+
+  it('règle le type de client et l’acompte depuis l’onglet Trésorerie', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(lireFrais).mockResolvedValue(FRAIS);
+    vi.mocked(fixerTypeClient).mockResolvedValue({
+      ...ACOMPTE_CLIENT,
+      type_client: {
+        sorte: 'type_client',
+        type_client: 'entreprise',
+        enregistre: true,
+      },
+    });
+    vi.mocked(fixerAcompte).mockResolvedValue({
+      ...ACOMPTE_CLIENT,
+      acompte: { ...ACOMPTE_CLIENT.acompte, actif: false, enregistre: true },
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+    await rendu.waitFor(() => rendu.find(Select, { name: 'type-client' }));
+    expect(rendu.find(Select, { name: 'type-client' }).props.value).toBe(
+      'particulier',
+    );
+
+    rendu
+      .find(Select, { name: 'type-client' })
+      .trigger('onChange', 'entreprise' as never);
+    await vi.waitFor(() =>
+      expect(fixerTypeClient).toHaveBeenCalledWith(
+        transactionDe(rendu),
+        'entreprise',
+      ),
+    );
+    await rendu.waitFor(() =>
+      expect(rendu.find(Select, { name: 'type-client' }).props.value).toBe(
+        'entreprise',
+      ),
+    );
+    // L'écriture a resynchronisé l'étude : le contexte est relu.
+    await vi.waitFor(() => expect(appelsPour(chargerContexte, rendu)).toBe(2));
+
+    rendu
+      .find(Toggle, { name: 'acompte-actif' })
+      .trigger('onChange', false as never);
+    await rendu.waitFor(() =>
+      expect(
+        rendu.find(LoadingButton, avecTexte('Enregistrer')).props.disabled,
+      ).toBe(false),
+    );
+    rendu.find(LoadingButton, avecTexte('Enregistrer')).trigger('onClick');
+    await vi.waitFor(() =>
+      expect(fixerAcompte).toHaveBeenCalledWith(transactionDe(rendu), {
+        actif: false,
+        pourcentage: 30,
+      }),
+    );
+    await rendu.waitFor(() => rendu.find(StatusTag, avecTexte('Enregistré')));
+  });
+});
+
+it('rattache depuis l’onglet Documents le PVFR d’un livrable retiré du phasage', async () => {
+  const pvfr = documentCarte({
+    id: 9,
+    type_code: 'PVFR',
+    type_code_affiche: 'PVFR',
+  });
+  const livrables = [
+    { id: 'L-1', numero: 1, nom: 'Maquettes', documents: [] },
+    {
+      id: 'L-2',
+      numero: 2,
+      nom: 'Site',
+      documents: [documentCarte({ id: 8, type_code: 'PVFR' })],
+    },
+    { id: 'L-X', numero: null, nom: null, documents: [pvfr] },
+  ];
+  // Une incohérence qui ferme les écritures ne ferme pas le rattachement (sans MET-10).
+  vi.mocked(chargerContexte).mockResolvedValue(
+    contexteCarte({ livrables, incoherences: [incoherence([ACTION_APERCU])] }),
+  );
+  vi.mocked(rattacherLivrable).mockResolvedValue(
+    contexteCarte({
+      livrables: [
+        { ...livrables[0], documents: [pvfr] },
+        livrables[1],
+      ] as ContexteCarte['livrables'],
+    }),
+  );
+
+  const rendu = await rendreEtude();
+  await rendu.waitFor(() => rendu.find(Select, { name: 'rattacher-L-X' }));
+  const choix = rendu.find(Select, { name: 'rattacher-L-X' });
+  // L2 a déjà son PVFR : seul L1 est proposé.
+  expect(choix.props.options).toEqual([
+    { label: 'L1 · Maquettes', value: 'L-1' },
+  ]);
+  choix.trigger('onChange', 'L-1' as never);
+  await rendu.waitFor(() =>
+    expect(
+      rendu.findByTestId(LoadingButton, 'rattacher-L-X').props.disabled,
+    ).toBe(false),
+  );
+  rendu.findByTestId(LoadingButton, 'rattacher-L-X').trigger('onClick');
+
+  await vi.waitFor(() =>
+    expect(rattacherLivrable).toHaveBeenCalledWith(
+      transactionDe(rendu),
+      [9],
+      'L-1',
+    ),
+  );
+  await rendu.waitFor(() =>
+    expect(rendu.maybeFind(Select, { name: 'rattacher-L-X' })).toBeNull(),
+  );
 });
 
 it('affiche la validité de chaque intervenant, rien si HubSpot n’a pas répondu', async () => {

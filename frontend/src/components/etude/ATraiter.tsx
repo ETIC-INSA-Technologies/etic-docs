@@ -1,6 +1,7 @@
 import { Button, ButtonLink, SectionCard } from "@etic-insa/ui";
 import { ArrowRightIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { useNomContact } from "../../hooks/useEtudes";
 import { adresseOnglet } from "../../lib/etudes";
 import { analyseAttendUneDecision } from "../../lib/phasage";
 import type {
@@ -59,6 +60,8 @@ export function ATraiter({
   analyse,
   onReussite,
   onReparer,
+  onSynchroniser,
+  synchronisationEnCours,
 }: {
   etude: Etude;
   incoherences: readonly Incoherence[];
@@ -69,10 +72,15 @@ export function ATraiter({
    *  « Corriger la répartition des JEH ») ; `null` quand le contenu ne se corrige pas : pas de
    *  bouton. */
   onReparer: ((reparation: ReparationContenu) => void) | null;
+  /** Le « Synchroniser » de l'en-tête, proposé aussi sur la ligne d'une incohérence que seule
+   *  une synchronisation lève (`resynchronisable`). */
+  onSynchroniser: () => void;
+  synchronisationEnCours: boolean;
   /** Message du serveur quand les montants n'ont pas pu être comparés, sinon `null`. */
   verificationMontants: string | null;
   analyse: AnalysePhasage | null | undefined;
 }) {
+  const nomContact = useNomContact();
   const [choisie, setChoisie] = useState<CorrectionPlacee | null>(null);
   const [ouverte, setOuverte] = useState(false);
   const analyseAttend = analyse != null && analyseAttendUneDecision(analyse.etat);
@@ -105,7 +113,8 @@ export function ATraiter({
   /** Les boutons d'une ligne : la correction du contenu et la correction placée, ou rien. */
   const actionsLigne = (incoherence: Incoherence, placee: CorrectionPlacee | undefined) => {
     const reparation = onReparer === null ? null : incoherence.reparation_contenu;
-    if (!placee && !reparation) return null;
+    const synchroniser = incoherence.resynchronisable;
+    if (!placee && !reparation && !synchroniser) return null;
     return (
       <div className="flex flex-wrap gap-2">
         {reparation && onReparer && (
@@ -114,6 +123,16 @@ export function ATraiter({
           </Button>
         )}
         {placee && bouton(placee)}
+        {synchroniser && (
+          <Button
+            variant="outline"
+            size="sm"
+            enCours={synchronisationEnCours}
+            onClick={onSynchroniser}
+          >
+            Synchroniser
+          </Button>
+        )}
       </div>
     );
   };
@@ -144,6 +163,11 @@ export function ATraiter({
                 )}
               >
                 <EcartIncoherence incoherence={incoherence} />
+                {incoherence.contacts_a_associer.length > 0 && (
+                  <p className="text-sm font-medium">
+                    À associer&nbsp;: {incoherence.contacts_a_associer.map(nomContact).join(", ")}
+                  </p>
+                )}
               </Ligne>
             ))}
             {orphelines.length > 0 && (

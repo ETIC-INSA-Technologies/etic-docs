@@ -166,8 +166,8 @@ def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> Non
         "« Nombre de JEH » de la transaction depuis la carte (« Écrire dans HubSpot ») et "
         "associez à la transaction les "
         "contacts cités dans les phases, avec le libellé « Intervenant.e », puis "
-        "resynchronisez (« Rafraîchir la synchro » sur la carte, « Resynchroniser depuis "
-        "HubSpot » dans l'admin). S'ils n'interviennent pas, enregistrez la répartition des JEH, "
+        "resynchronisez (« Rafraîchir la synchro » sur la carte, « Synchroniser » dans "
+        "l'admin). S'ils n'interviennent pas, enregistrez la répartition des JEH, "
         "qui ne cite que les intervenants de la transaction : « Corriger la répartition des "
         "JEH » sur la carte ou dans l'admin, « Corriger » dans la fenêtre de génération."
     )
@@ -212,10 +212,32 @@ def test_un_episode_sans_controles_ne_renvoie_pas_a_la_repartition() -> None:
     """Rien ne dit où est l'écart : la consigne reste générale plutôt que fausse."""
     assert rediger("phasage_incoherent", {}).message == (
         "Corrigez la transaction dans HubSpot, puis resynchronisez (« Rafraîchir la synchro » "
-        "sur la carte, « Resynchroniser depuis HubSpot » dans l'admin), ou corrigez les phases "
+        "sur la carte, « Synchroniser » dans l'admin), ou corrigez les phases "
         "depuis l'onglet « Contenu » de la carte."
     )
     assert correction_contenu("phasage_incoherent", {}) is None
+
+
+@pytest.mark.parametrize(
+    ("nature", "controles", "attendu"),
+    [
+        ("json_divergent", [], True),
+        ("montant_incoherent", [], False),
+        ("phasage_incoherent", ["intervenant_non_associe"], True),
+        ("phasage_incoherent", ["total_jeh", "repartition_jeh_phase"], False),
+        ("phasage_incoherent", [], True),
+        ("phasage_incoherent", ["repartition_jeh_phase"], False),
+        ("phasage_incoherent", ["livrable_sans_phase"], False),
+        ("numero_divergent", [], False),
+    ],
+)
+def test_seule_une_incoherence_que_hubspot_leve_propose_la_synchronisation(
+    nature: str, controles: list[str], attendu: bool
+) -> None:
+    """Le bouton suit la consigne : proposé quand elle demande de synchroniser. Une répartition
+    ou un rattachement ne se règlent pas dans HubSpot, un total ou un montant se réécrivent
+    depuis la carte (« Écrire dans HubSpot ») ; l'identité se revérifie à l'ouverture."""
+    assert rediger(nature, {"controles": controles}).resynchronisable is attendu
 
 
 def test_un_json_divergent_nomme_les_boutons_de_la_resynchronisation() -> None:
@@ -223,7 +245,7 @@ def test_un_json_divergent_nomme_les_boutons_de_la_resynchronisation() -> None:
     nomme le bouton tel qu'il s'affiche."""
     assert rediger("json_divergent", {"champs": []}).message == (
         "Si HubSpot est juste, reprenez ses valeurs : « Rafraîchir la synchro » sur la carte, "
-        "« Resynchroniser depuis HubSpot » dans l'admin. Sinon, corrigez la transaction dans "
+        "« Synchroniser » dans l'admin. Sinon, corrigez la transaction dans "
         "HubSpot, puis faites de même."
     )
     assert correction_contenu("json_divergent", {"champs": []}) is None

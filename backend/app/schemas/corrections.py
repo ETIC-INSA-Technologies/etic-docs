@@ -177,6 +177,13 @@ class DemandeElementsClientOut(BaseModel):
     phases: list[OptionPhaseOut] = Field(default_factory=list)
 
 
+class PhaseContenuACorrigerOut(PhaseACorrigerOut):
+    """Une phase du contenu en vigueur, avec son prix du JEH : l'onglet « Contenu » le corrige
+    (la fenêtre de génération, non)."""
+
+    prix_jeh: float | None = None
+
+
 class CorrectionsContenuOut(BaseModel):
     """Corriger le contenu en vigueur depuis l'onglet « Contenu » de la carte (GEN-17) : les
     trois listes, pré-remplies du JSON d'étude, et les intervenants entre qui répartir les JEH
@@ -184,10 +191,13 @@ class CorrectionsContenuOut(BaseModel):
 
     model_config = SORTIE_COMPLETE
 
-    phases: list[PhaseACorrigerOut] = Field(default_factory=list)
+    phases: list[PhaseContenuACorrigerOut] = Field(default_factory=list)
     livrables: list[LivrableACorrigerOut] = Field(default_factory=list)
     elements_client: list[ElementClientACorrigerOut] = Field(default_factory=list)
     intervenants: list[str] = Field(default_factory=list)
+    #: Prix du JEH par défaut des Paramètres (ADM-04) : celui d'une phase ajoutée, ou dont le
+    #: prix est vidé ; l'éditeur le montre dans un champ vide.
+    prix_jeh_defaut: float | None
 
 
 # --- Ce que l'éditeur renvoie -----------------------------------------------------------
@@ -195,12 +205,13 @@ class CorrectionsContenuOut(BaseModel):
 
 class PhaseCorrigeeIn(BaseModel):
     """Une phase corrigée, **à sa place** dans la liste (GEN-17) — ou, sur l'aperçu d'une
-    analyse, à sa nouvelle place (PHA-06)."""
+    analyse et dans l'éditeur complet du Contenu, à sa nouvelle place (PHA-06)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    #: Numéro de la phase en place que cette entrée corrige. Sur l'aperçu d'une analyse, dès
-    #: qu'une phase le porte, la liste envoyée remplace celle du résultat : une phase sans
+    #: Numéro de la phase en place que cette entrée corrige. Sur l'aperçu d'une analyse, ou
+    #: dans le Contenu avec les livrables et les éléments client, dès qu'une phase le porte,
+    #: la liste envoyée remplace celle en place : une phase sans
     #: origine y est ajoutée, une phase en place qu'aucune ne désigne est retirée, et les
     #: phases sont renumérotées dans leur ordre — numéros que les livrables et les éléments
     #: client envoyés avec elles désignent déjà. La fenêtre de génération l'ignore : elle
@@ -215,9 +226,9 @@ class PhaseCorrigeeIn(BaseModel):
     #: à compléter (PHA-10). La fenêtre de génération le refuse. 0 JEH est admis : une phase
     #: gratuite, que l'éditeur propose de marquer offerte (GEN-16).
     nb_jeh: int | None = Field(ge=0)
-    #: Prix du JEH de la phase, en euros, au centime — sur l'aperçu d'une analyse seulement
-    #: (PHA-04). `null` : le prix par défaut des paramètres ; omis : le prix en place. La
-    #: fenêtre de génération l'ignore.
+    #: Prix du JEH de la phase, en euros, au centime — sur l'aperçu d'une analyse et dans
+    #: l'éditeur complet du Contenu (PHA-04). `null` : le prix par défaut des paramètres ;
+    #: omis : le prix en place. La fenêtre de génération l'ignore.
     prix_jeh: PrixJeh | None = None
     semaine_debut: int | None = Field(default=None, ge=1)
     semaine_fin: int | None = Field(default=None, ge=1)
@@ -296,17 +307,24 @@ class CorrectionsIn(BaseModel):
 
 
 class SyntheseCorrigeeIn(Synthese):
-    """La synthèse corrigée dans l'aperçu d'une analyse (PHA-10) — le bloc `synthese` du JSON
-    d'étude —, remplacée en entier : un champ vide ou omis l'efface, et reste un manque
-    facultatif."""
+    """La synthèse corrigée — le bloc `synthese` du JSON d'étude —, dans l'aperçu d'une analyse
+    (PHA-10) ou l'onglet « Contenu » (GEN-17) : remplacée en entier, un champ vide ou omis
+    l'efface, et reste un manque facultatif."""
 
 
-class CorrectionAnalyseIn(CorrectionsIn):
-    """Ce que l'éditeur de l'aperçu d'une analyse renvoie : les listes de la fenêtre de
-    génération, et la synthèse, que seule l'analyse corrige (PHA-10) — omise, elle n'est pas
-    touchée. Sur une analyse de convention cadre, qui n'a ni phase ni liste, `convention_cadre`
-    seule, qui porte sa synthèse (§5.6). L'une sur l'analyse de l'autre est refusée
-    (`analyse_phasage.corriger`)."""
+class CorrectionsContenuIn(CorrectionsIn):
+    """Ce que la correction du contenu d'une étude renvoie (GEN-17, onglet « Contenu » de la
+    carte et de l'admin) : les listes de la fenêtre de génération, et la synthèse — omise, elle
+    n'est pas touchée ; envoyée, elle remplace le bloc en entier, comme dans l'aperçu d'une
+    analyse. La corriger ici ne demande pas de relancer l'analyse."""
 
     synthese: SyntheseCorrigeeIn | None = None
+
+
+class CorrectionAnalyseIn(CorrectionsContenuIn):
+    """Ce que l'éditeur de l'aperçu d'une analyse renvoie : les listes et la synthèse de la
+    correction du contenu — omise, la synthèse n'est pas touchée. Sur une analyse de convention
+    cadre, qui n'a ni phase ni liste, `convention_cadre` seule, qui porte sa synthèse (§5.6).
+    L'une sur l'analyse de l'autre est refusée (`analyse_phasage.corriger`)."""
+
     convention_cadre: ConventionCadreCorrigeeIn | None = None

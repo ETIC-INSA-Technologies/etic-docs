@@ -872,6 +872,12 @@ class HubSpotClient:
             )
         return contacts
 
+    async def a_une_entreprise(self, deal_id: str) -> bool:
+        """Vrai si une entreprise est associée à la transaction (INT-01), sans lire ses
+        propriétés. Aucun appel si la transaction a déjà été lue par cette instance ; sinon
+        celui des associations."""
+        return bool(await self._associations(deal_id, "companies"))
+
     async def entreprise_associee(
         self, deal_id: str, *, proprietes: tuple[str, ...] = PROPRIETES_ENTREPRISE
     ) -> EntrepriseAssociee | None:

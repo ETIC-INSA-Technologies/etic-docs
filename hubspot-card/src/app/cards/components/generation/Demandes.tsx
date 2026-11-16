@@ -279,9 +279,10 @@ function DemandeLivrable({
 
 /**
  * GEN-14 — le client est-il un particulier ou une entreprise ? Pré-rempli par le serveur ; choisir
- * l'autre l'enregistre aussitôt, et l'aperçu recalculé remplace le précédent.
+ * l'autre l'enregistre aussitôt, et l'aperçu recalculé remplace le précédent. Partagé avec
+ * l'onglet Trésorerie, où l'état relu remplace le précédent.
  */
-function DemandeTypeClient({
+export function DemandeTypeClient({
   demande,
   onChoisir,
   occupe,
@@ -402,9 +403,9 @@ function acompteValide(valeur: number): boolean {
  * GEN-18 — l'acompte d'une PC, CE ou BC : activé ou non, et son pourcentage, de 1 % à 99 %, au
  * centième, réglé par pas de 1 (le SDK n'a pas de curseur : un `StepperInput`). « Enregistrer » l'écrit et remplace l'aperçu par celui
  * que le serveur recalcule ; les montants affichés sont toujours ceux du serveur, jamais recalculés
- * ici.
+ * ici. Partagé avec l'onglet Trésorerie.
  */
-function DemandeAcompte({
+export function DemandeAcompte({
   demande,
   onEnregistrer,
   enregistrement,

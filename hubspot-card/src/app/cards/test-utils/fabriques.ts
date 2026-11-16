@@ -131,6 +131,7 @@ export function valeurEtude(
   return {
     hubspotDealId: '123',
     portalId: 8632125,
+    synchroOuverte: true,
     ecritureOuverte: true,
     generationOuverte: true,
     phasageOuvert: true,
@@ -143,6 +144,7 @@ export function valeurEtude(
     erreurExport: null,
     agirSignature: () => Promise.resolve(null),
     supprimerDocument: () => Promise.resolve(null),
+    rattacherLivrable: () => Promise.resolve(null),
     lienAdmin: null,
     ...surcharges,
   };

@@ -6,9 +6,11 @@
  * ETIC Docs) puis le message : ce qui n'a qu'un côté (le nom de la transaction, une phase mal
  * répartie), et quoi corriger ; tout est rédigé par le serveur. Quand HubSpot
  * est déjà juste, le serveur propose aussi une **correction** — faire suivre l'étude (identifiant,
- * type de contrat) ou la rattacher à cette transaction — dont il rédige le libellé : la carte se
- * contente d'afficher le bouton. Sinon, l'incohérence disparaît au rechargement qui suit la
- * correction de la transaction.
+ * type de contrat) ou la rattacher à cette transaction, écrire les montants dans HubSpot — dont il
+ * rédige le libellé et dit quelles incohérences elle lève : la carte place le bouton dans
+ * l'alerte de la première, sous toutes à défaut. Une incohérence portée par le JSON
+ * (`resynchronisable`) ne se lève qu'à la synchronisation qui suit une correction dans HubSpot :
+ * son alerte porte « Rafraîchir la synchro ».
  *
  * Titre (la nature), écart et message sont servis rédigés : la carte n'a aucune table de libellés.
  * Le bloc porte aussi l'échec de la dernière correction, affiché sous le bouton qui l'a
@@ -41,6 +43,7 @@ import type {
   ReparationContenu,
   VerificationMontants,
 } from '../api/types.ts';
+import { nomIntervenant } from '../format.ts';
 import { AlerteErreur } from './erreurs.tsx';
 
 /** Ouvre la correction du contenu sur ce qu'elle répare. */
@@ -61,6 +64,11 @@ interface ProprietesBandeauIncoherences {
   onCorriger: () => void;
   /** Ouvre la correction du contenu ; `null` : elle n'est pas offerte ici. */
   onReparer: OuvrirReparation | null;
+  /** La correction du contenu est fermée par une autre incohérence : son bouton reste, grisé. */
+  reparationBloquee: boolean;
+  /** « Rafraîchir la synchro » ; `null` : pas offerte (compte `read`, transaction sans étude). */
+  onResynchroniser: (() => void) | null;
+  resynchronisationEnCours: boolean;
 }
 
 export function BandeauIncoherences({
@@ -71,14 +79,41 @@ export function BandeauIncoherences({
   erreurCorrection,
   onCorriger,
   onReparer,
+  reparationBloquee,
+  onResynchroniser,
+  resynchronisationEnCours,
 }: ProprietesBandeauIncoherences) {
   if (incoherences.length === 0 && !erreurCorrection && !verificationMontants) {
     return null;
   }
+  // La correction du serveur va dans l'alerte de la première incohérence qu'elle lève ; aucune
+  // affichée, sous toutes.
+  const levees = new Set(correction?.incoherences_levees ?? []);
+  const porteuse = incoherences.find((incoherence) =>
+    levees.has(incoherence.id),
+  )?.id;
+  const boutonCorrection = correction ? (
+    <LoadingButton
+      variant="primary"
+      size="sm"
+      loading={correctionEnCours}
+      onClick={onCorriger}
+    >
+      {correction.libelle}
+    </LoadingButton>
+  ) : null;
   return (
     <Flex direction="column" gap="extra-small">
       {incoherences.map((incoherence) => {
-        const reparation = incoherence.reparation_contenu;
+        const reparation =
+          onReparer || reparationBloquee
+            ? incoherence.reparation_contenu
+            : null;
+        const corrigee = incoherence.id === porteuse ? boutonCorrection : null;
+        const resynchroniser =
+          onResynchroniser && incoherence.resynchronisable
+            ? onResynchroniser
+            : null;
         return (
           <Alert
             key={incoherence.id}
@@ -90,19 +125,49 @@ export function BandeauIncoherences({
             <Flex direction="column" gap="extra-small">
               <TableauEcart lignes={incoherence.comparaison} />
               <Text>{incoherence.message}</Text>
-              {onReparer && reparation ? (
-                <Flex direction="row">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    testId="reparer-contenu"
-                    onClick={() => {
-                      onReparer(reparation);
-                    }}
-                  >
-                    {reparation.libelle}
-                  </Button>
+              {incoherence.contacts_a_associer.length > 0 ? (
+                <Text format={{ fontWeight: 'demibold' }}>
+                  {`À associer : ${incoherence.contacts_a_associer
+                    .map(({ nom, hubspot_contact_id }) =>
+                      nomIntervenant(nom, hubspot_contact_id),
+                    )
+                    .join(', ')}`}
+                </Text>
+              ) : null}
+              {reparation || corrigee || resynchroniser ? (
+                <Flex direction="row" gap="small" wrap="wrap">
+                  {reparation ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      testId="reparer-contenu"
+                      disabled={onReparer === null}
+                      onClick={() => {
+                        onReparer?.(reparation);
+                      }}
+                    >
+                      {reparation.libelle}
+                    </Button>
+                  ) : null}
+                  {corrigee}
+                  {resynchroniser ? (
+                    <LoadingButton
+                      variant="secondary"
+                      size="sm"
+                      testId="resynchroniser-incoherence"
+                      loading={resynchronisationEnCours}
+                      onClick={resynchroniser}
+                    >
+                      Rafraîchir la synchro
+                    </LoadingButton>
+                  ) : null}
                 </Flex>
+              ) : null}
+              {reparation && onReparer === null ? (
+                <Text variant="microcopy">
+                  Disponible une fois corrigées les incohérences qui suspendent
+                  les modifications.
+                </Text>
               ) : null}
             </Flex>
           </Alert>
@@ -113,16 +178,7 @@ export function BandeauIncoherences({
           {verificationMontants.message}
         </Alert>
       ) : null}
-      {correction ? (
-        <LoadingButton
-          variant="primary"
-          size="sm"
-          loading={correctionEnCours}
-          onClick={onCorriger}
-        >
-          {correction.libelle}
-        </LoadingButton>
-      ) : null}
+      {porteuse === undefined ? boutonCorrection : null}
       {erreurCorrection ? <AlerteErreur erreur={erreurCorrection} /> : null}
     </Flex>
   );

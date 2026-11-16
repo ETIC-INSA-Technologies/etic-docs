@@ -15,6 +15,7 @@ fixées ici :
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -554,6 +555,52 @@ def test_gen17_une_phase_a_0_jeh_est_admise(marque):
     )
 
     assert corrige["phases"][0]["nb_jeh"] == 0
+
+
+def _modulables(phases: list[dict[str, Any]], en_place: dict[str, Any] = _EN_PLACE):
+    """L'éditeur complet du Contenu : les trois listes, les phases modulables."""
+    return etudes_json.payload_avec_correction(
+        SimpleNamespace(payload=en_place),  # type: ignore[arg-type]
+        phases=phases,
+        livrables=[],
+        elements_client=[],
+        phases_modulables=True,
+        prix_jeh_defaut=350.0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("prix_en_place", "envoye", "attendu"),
+    [
+        (410.0, {"prix_jeh": None}, 350.0),  # prix vidé : le prix par défaut
+        (410.0, {}, 410.0),  # omis : le prix en place
+        (None, {"prix_jeh": None}, None),  # inconnu, renvoyé vide : reste inconnu
+        (None, {"prix_jeh": 500.0}, 500.0),
+    ],
+)
+def test_gen17_le_contenu_corrige_le_prix_d_une_phase_en_place(prix_en_place, envoye, attendu):
+    en_place = {**_EN_PLACE, "phases": [{**_EN_PLACE["phases"][0], "prix_jeh": prix_en_place}]}
+
+    corrige = _modulables([_phase_corrigee(3, []) | {"origine": 1} | envoye], en_place)
+
+    assert corrige["phases"][0]["prix_jeh"] == attendu
+
+
+def test_gen17_le_contenu_refuse_de_retirer_toutes_les_phases():
+    with pytest.raises(AppError) as refus:
+        _modulables([])
+
+    assert refus.value.details["errors"][0]["msg"] == phasage_resultat.MESSAGE_AUCUNE_PHASE
+
+
+def test_gen17_le_contenu_refuse_une_phase_ajoutee_sans_semaines():
+    """Une phase ajoutée n'a pas de dates en place : sans semaines, elle n'est pas située."""
+    with pytest.raises(AppError) as refus:
+        _modulables([_phase_corrigee(3, []) | {"origine": 1}, _phase_corrigee(2, [])])
+
+    assert refus.value.details["errors"][0]["msg"] == (
+        phasage_resultat.MESSAGE_PHASE_NON_SITUEE.format(numero=2)
+    )
 
 
 def test_pha10_une_phase_a_0_jeh_n_est_pas_un_manque():

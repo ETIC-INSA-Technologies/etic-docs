@@ -29,7 +29,12 @@ from app.schemas.corrections import (
     ObjectifCc,
 )
 from app.schemas.document import DocumentGestionOut, StatutDocument, TypeAvenantOut
-from app.schemas.etude import DocumentCarteIn, IdentifiantTransaction, IncoherencePrevue
+from app.schemas.etude import (
+    DocumentCarteIn,
+    IdentifiantTransaction,
+    IncoherencePrevue,
+    TransactionHubSpotIn,
+)
 from app.schemas.etude_json.v7 import PourcentageAcompte, TypeClient
 from app.schemas.extraction_convention_cadre import NOMBRE_MAX_OBJECTIFS
 from app.schemas.type_document import CibleDocument, FamilleDocument
@@ -422,38 +427,62 @@ _DESCRIPTION_POURCENTAGE_ACOMPTE = (
 )
 
 
-class AcompteGenerationIn(GenerationIn):
+class ChoixAcompteIn(BaseModel):
+    """Le choix d'acompte (GEN-18), commun à la fenêtre de génération et à l'onglet
+    Trésorerie de la carte."""
+
+    actif: bool
+    pourcentage: PourcentageAcompte = Field(description=_DESCRIPTION_POURCENTAGE_ACOMPTE)
+
+
+class ChoixTypeClientIn(BaseModel):
+    """Le choix du type de client (GEN-14), commun à la fenêtre de génération et à l'onglet
+    Trésorerie de la carte."""
+
+    type_client: TypeClient
+
+
+class AcompteGenerationIn(GenerationIn, ChoixAcompteIn):
     """Fenêtre d'acompte enregistrée depuis l'admin (GEN-18) : la cible de l'aperçu, et le choix.
 
     La cible (type, désignations, document d'origine) est celle de l'aperçu que la route rend
     recalculé ; le type doit être de ceux qui demandent l'acompte (PC, CE, BC).
     """
 
-    actif: bool
-    pourcentage: PourcentageAcompte = Field(description=_DESCRIPTION_POURCENTAGE_ACOMPTE)
 
-
-class AcompteGenerationCarteIn(ApercuGenerationCarteIn):
+class AcompteGenerationCarteIn(ApercuGenerationCarteIn, ChoixAcompteIn):
     """Fenêtre d'acompte enregistrée depuis la carte (GEN-18)."""
 
-    actif: bool
-    pourcentage: PourcentageAcompte = Field(description=_DESCRIPTION_POURCENTAGE_ACOMPTE)
 
-
-class TypeClientGenerationIn(GenerationIn):
+class TypeClientGenerationIn(GenerationIn, ChoixTypeClientIn):
     """Type de client enregistré depuis l'admin (GEN-14) : la cible de l'aperçu, et le choix.
 
     La cible est celle de l'aperçu que la route rend recalculé ; le choix vaut pour l'étude,
     quel que soit le type de document.
     """
 
-    type_client: TypeClient
 
-
-class TypeClientGenerationCarteIn(ApercuGenerationCarteIn):
+class TypeClientGenerationCarteIn(ApercuGenerationCarteIn, ChoixTypeClientIn):
     """Type de client enregistré depuis la carte (GEN-14)."""
 
-    type_client: TypeClient
+
+class AcompteCarteIn(TransactionHubSpotIn, ChoixAcompteIn):
+    """Acompte enregistré depuis l'onglet Trésorerie de la carte (GEN-18) : il vaut pour
+    l'étude, sans type de document."""
+
+
+class TypeClientCarteIn(TransactionHubSpotIn, ChoixTypeClientIn):
+    """Type de client enregistré depuis l'onglet Trésorerie de la carte (GEN-14)."""
+
+
+class AcompteClientCarteOut(BaseModel):
+    """L'acompte et le type de client de l'étude, tels que les fenêtres de la génération les
+    proposent (GEN-18, GEN-14) : l'onglet Trésorerie de la carte les affiche et les règle."""
+
+    model_config = SORTIE_COMPLETE
+
+    acompte: DemandeAcompteOut
+    type_client: DemandeTypeClientOut
 
 
 #: Les objectifs d'une convention cadre (`ObjectifCc`, partagé avec la correction de l'aperçu de

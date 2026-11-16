@@ -2268,7 +2268,7 @@ async def corriger(
             hubspot=hubspot,
             request=request,
         )
-    phases = None if corrections.phases is None else _phases_envoyees(corrections.phases)
+    phases = None if corrections.phases is None else phases_envoyees(corrections.phases)
     livrables = (
         None
         if corrections.livrables is None
@@ -2285,7 +2285,7 @@ async def corriger(
     extraction = resultat_valide(ligne)
     if extraction is None:  # pragma: no cover - une analyse prête a un résultat lisible
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
-    modulables = _phases_modulables(corrections.phases)
+    modulables = phases_modulables(corrections.phases)
     incomplete = ligne.etat == ETAT_ANALYSE_INCOMPLETE
     corrigee = phasage_resultat.extraction_corrigee(
         extraction,
@@ -2349,7 +2349,7 @@ MESSAGE_ORIGINES_PARTIELLES: Final[str] = (
 )
 
 
-def _phases_envoyees(phases: Sequence[PhaseCorrigeeIn]) -> list[dict[str, Any]]:
+def phases_envoyees(phases: Sequence[PhaseCorrigeeIn]) -> list[dict[str, Any]]:
     """Les phases corrigées, avec `prix_jeh` seulement là où le client l'a écrit (PHA-04) : nul,
     c'est le prix par défaut ; omis — un client qui ne corrige pas le prix —, la phase garde
     celui du résultat (`phasage_resultat.extraction_corrigee`)."""
@@ -2363,7 +2363,7 @@ def _phases_envoyees(phases: Sequence[PhaseCorrigeeIn]) -> list[dict[str, Any]]:
     ]
 
 
-def _phases_modulables(phases: Sequence[PhaseCorrigeeIn] | None) -> bool:
+def phases_modulables(phases: Sequence[PhaseCorrigeeIn] | None) -> bool:
     """Vrai si les phases envoyées s'ajoutent et se retirent (2026-10-27) : le client a écrit
     `origine` sur chacune — **même nulle** : une liste de phases toutes ajoutées n'a aucune
     origine à faire valoir —, ou n'en envoie aucune, ce qu'une correction à leur place ne fait

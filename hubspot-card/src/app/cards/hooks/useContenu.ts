@@ -22,7 +22,7 @@ import {
   ErreurApi,
   normaliserErreur,
   refusRepartitionASaisir,
-  type CorrectionsEnvoyees,
+  type CorrectionsContenuEnvoyees,
 } from '../api/client.ts';
 import type {
   ContenuEtude,
@@ -40,7 +40,7 @@ export interface EtatContenu {
   erreur: ErreurApi | null;
   relire: () => void;
   /** Enregistre une correction ; vrai si elle l'est — l'éditeur se referme alors. */
-  corriger: (corps: CorrectionsEnvoyees) => Promise<boolean>;
+  corriger: (corps: CorrectionsContenuEnvoyees) => Promise<boolean>;
   /** Efface le refus de la dernière tentative, pas l'annonce d'une correction enregistrée. */
   oublierRefus: () => void;
   enregistrement: boolean;
@@ -119,7 +119,7 @@ export function useContenu(
   }, []);
 
   const corriger = useCallback(
-    async (corps: CorrectionsEnvoyees): Promise<boolean> => {
+    async (corps: CorrectionsContenuEnvoyees): Promise<boolean> => {
       corrections.current += 1;
       setEnregistrement(true);
       setCorrection(null);

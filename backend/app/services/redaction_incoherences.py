@@ -76,7 +76,7 @@ _SUIVRE_OU_CORRIGER: Final[str] = (
 #: (`incoherences.NATURES_ETUDE_EXISTANTE`) : une correction faite dans HubSpot ne la lève qu'à
 #: la resynchronisation suivante.
 _RESYNCHRONISER: Final[str] = (
-    "« Rafraîchir la synchro » sur la carte, « Resynchroniser depuis HubSpot » dans l'admin"
+    "« Rafraîchir la synchro » sur la carte, « Synchroniser » dans l'admin"
 )
 _PUIS_RESYNCHRONISER: Final[str] = f"puis resynchronisez ({_RESYNCHRONISER})"
 #: L'autre issue d'un phasage qui ne concorde plus avec la transaction : le corriger lui-même.
@@ -105,6 +105,13 @@ class Redaction:
     #: La correction du contenu qui répare l'incohérence, dont le message nomme le bouton ;
     #: `None` : elle ne se répare pas là.
     correction: CorrectionContenu | None = None
+
+    @property
+    def resynchronisable(self) -> bool:
+        """La consigne demande de synchroniser (`_RESYNCHRONISER`) : la carte propose
+        « Rafraîchir la synchro » dans l'alerte. Lu dans le message même, le bouton ne peut
+        pas contredire le texte."""
+        return _RESYNCHRONISER in self.message
 
 
 def _ligne(libelle: str, etic_docs: object, hubspot: object) -> LigneComparaison:
@@ -280,7 +287,10 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
         f"Si HubSpot est juste, reprenez ses valeurs : {_RESYNCHRONISER}. Sinon, corrigez la "
         "transaction dans HubSpot, puis faites de même."
     )
-    return Redaction(comparaison, " ".join([*_sans_valeurs(sans_valeurs), consigne]))
+    return Redaction(
+        comparaison,
+        " ".join([*_sans_valeurs(sans_valeurs), consigne]),
+    )
 
 
 def phrase_repartition(phase: Mapping[str, Any]) -> str:
@@ -325,6 +335,16 @@ _PROPRIETE_DU_TOTAL: Final[Mapping[str, str]] = {
     CONTROLE_TOTAL_JEH: PROPRIETE_NB_JEH,
     CONTROLE_PRIX_TOTAL: PROPRIETE_PRIX_TOTAL,
 }
+
+
+def contacts_a_associer(nature: str, details: Mapping[str, Any]) -> list[str]:
+    """Identifiants des contacts qu'un phasage incohérent cite dans ses phases sans qu'ils
+    soient associés à la transaction : la carte les nomme, lus dans HubSpot à l'affichage
+    (MET-18), jamais stockés. Vide pour toute autre incohérence."""
+    if nature != INCOHERENCE_PHASAGE_INCOHERENT:
+        return []
+    cites = (_valeurs(details, CONTROLE_INTERVENANT_NON_ASSOCIE) or {}).get("etic_docs")
+    return [str(contact) for contact in cites] if isinstance(cites, list) else []
 
 
 def _combien(valeur: object) -> int:
@@ -471,8 +491,8 @@ def _reparation_contenu(
         # L'éditeur ne répartit qu'entre les intervenants de la transaction : la répartition
         # enregistrée là n'en cite plus d'autre. La reprendre couvre donc aussi ce cas.
         repartir = True
-        cites = (_valeurs(details, CONTROLE_INTERVENANT_NON_ASSOCIE) or {}).get("etic_docs")
-        sujet = "s'il n'intervient pas" if _combien(cites) == 1 else "s'ils n'interviennent pas"
+        un_seul = len(contacts_a_associer(INCOHERENCE_PHASAGE_INCOHERENT, details)) == 1
+        sujet = "s'il n'intervient pas" if un_seul else "s'ils n'interviennent pas"
         gestes.append(
             f"{sujet}, enregistrez la répartition des JEH, qui ne cite que les intervenants de "
             "la transaction"

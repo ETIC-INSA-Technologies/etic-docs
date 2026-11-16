@@ -1112,18 +1112,27 @@ SOURCES_SYNTHESE_CC: Final[frozenset[str]] = frozenset(
 )
 
 
-def _synthese(champ: str) -> Callable[[_Vue], Any]:
+def _synthese(champ: str, *, saisi_pour_cc: bool = True) -> Callable[[_Vue], Any]:
     """Un champ de la synthèse. Une convention cadre n'a pas de phasage (§5.6) : sa synthèse se
-    saisit dans la fenêtre de génération (GEN-20), et c'est là que renvoie sa donnée manquante."""
+    saisit dans la fenêtre de génération (GEN-20), et c'est là que renvoie sa donnée manquante
+    — pour les champs que cette fenêtre saisit (`saisi_pour_cc`)."""
     lire = _bloc("synthese", champ)
 
     def extraire(vue: _Vue) -> Any:
         valeur = lire(vue)
-        if valeur is None and vue.contexte.etude.type_contrat not in TYPES_AVEC_PHASAGE:
+        if (
+            valeur is None
+            and saisi_pour_cc
+            and vue.contexte.etude.type_contrat not in TYPES_AVEC_PHASAGE
+        ):
             return _Absence(
                 ORIGINE_DONNEE_SYNTHESE_CC,
                 libelles.ACTIONS_ORIGINE_DONNEE[ORIGINE_DONNEE_SYNTHESE_CC],
             )
+        if valeur is None and not vue.payload.phases:
+            # Pas encore de phasage : l'onglet « Contenu » ne corrige rien, une analyse seule
+            # remplit la synthèse.
+            return _Absence(ORIGINE_DONNEE_PHASAGE, libelles.ACTIONS_ORIGINE_DONNEE["phasage"])
         return valeur
 
     return extraire
@@ -1611,7 +1620,7 @@ CHAMPS: Final[dict[str, _Champ]] = {
         "Objectifs de l'étude", ORIGINE_DONNEE_PHASAGE, _synthese("objectifs")
     ),
     "synthese.limites": _Champ(
-        "Limites de l'étude", ORIGINE_DONNEE_PHASAGE, _bloc("synthese", "limites")
+        "Limites de l'étude", ORIGINE_DONNEE_PHASAGE, _synthese("limites", saisi_pour_cc=False)
     ),
     "totaux.prix_total": _montant_champ(
         "Prix total des phases", ORIGINE_DONNEE_PHASAGE, _total("prix_total")
@@ -3208,15 +3217,19 @@ def _se_corrige_sans_analyse(source: str) -> bool:
     return _racine(chemin) in _LISTES_CORRIGEABLES or source_livrable(chemin)
 
 
+#: Le bloc de la synthèse d'une PC, d'une CE ou d'un BC : il se corrige dans l'onglet
+#: « Contenu », pas dans la fenêtre de génération.
+_SYNTHESE: Final = "synthese"
+
+
 def _action(origine: str, source: str | None) -> str:
     """Où corriger une donnée manquante : la phrase de sa provenance, sauf pour ce qui se
-    corrige aussi sans nouvelle analyse (`_se_corrige_sans_analyse`)."""
-    if (
-        origine == ORIGINE_DONNEE_PHASAGE
-        and source is not None
-        and _se_corrige_sans_analyse(source)
-    ):
-        return libelles.ACTION_LISTE_CORRIGEABLE
+    corrige aussi sans nouvelle analyse (`_se_corrige_sans_analyse`, la synthèse)."""
+    if origine == ORIGINE_DONNEE_PHASAGE and source is not None:
+        if _se_corrige_sans_analyse(source):
+            return libelles.ACTION_LISTE_CORRIGEABLE
+        if _racine(source.strip()) == _SYNTHESE:
+            return libelles.ACTION_SYNTHESE_CORRIGEABLE
     return libelles.ACTIONS_ORIGINE_DONNEE[origine]
 
 

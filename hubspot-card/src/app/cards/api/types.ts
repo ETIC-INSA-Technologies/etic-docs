@@ -207,6 +207,22 @@ export interface Incoherence {
    * rattaches a aucune phase (GEN-16) : le bandeau propose son bouton. `null` sinon.
    */
   reparation_contenu: ReparationContenu | null;
+  /**
+   * Une correction faite dans HubSpot ne la leve qu'a la synchronisation suivante : le bandeau
+   * propose « Rafraichir la synchro » dans son alerte.
+   */
+  resynchronisable: boolean;
+  /**
+   * Contacts cites dans les phases sans etre associes a la transaction, nommes depuis HubSpot
+   * a l'affichage ; `nom` nul si la lecture n'a pas abouti. Vide sinon.
+   */
+  contacts_a_associer: ContactCite[];
+}
+
+/** Un contact HubSpot cite par une incoherence (`ContactCiteOut`), et son nom lu a l'affichage. */
+export interface ContactCite {
+  hubspot_contact_id: string;
+  nom: string | null;
 }
 
 /** Correction d'une incoherence dans l'onglet Contenu (`ReparationContenuOut`). */
@@ -258,6 +274,8 @@ export const ACTION_PHASAGE = 'analyse_phasage';
  */
 export interface CorrectionCarte {
   libelle: string;
+  /** Incoherences ouvertes qu'elle leve : le bouton va dans l'alerte de la premiere. */
+  incoherences_levees: number[];
 }
 
 /**
@@ -671,6 +689,24 @@ export type DemandeGeneration =
   | DemandeElementsClient
   | DemandeConfirmation;
 
+/**
+ * Une phase du contenu en vigueur, avec son prix du JEH (`PhaseContenuACorrigerOut`) : les champs
+ * de `PhaseACorriger`, recopies (le controle du contrat ne lit pas `extends`) — a tenir ensemble.
+ */
+export interface PhaseContenuACorriger {
+  numero: number;
+  titre: string;
+  description: string | null;
+  offerte: boolean;
+  optionnelle: boolean;
+  nb_jeh: number;
+  semaine_debut: number | null;
+  semaine_fin: number | null;
+  intervenants: JehIntervenant[];
+  /** `null` : pas connu (une ligne de transaction sans prix). */
+  prix_jeh: number | null;
+}
+
 /** Une phase pre-remplie dans l'editeur de correction (`PhaseACorrigerOut`, GEN-17). */
 export interface PhaseACorriger {
   /** Affiche, jamais corrige : la phase se corrige a sa place. */
@@ -834,6 +870,15 @@ export interface DemandeTypeClient {
   type_client: TypeClient;
   /** Vrai si ce choix est celui du JSON d'etude ; faux s'il n'est que deduit. */
   enregistre: boolean;
+}
+
+/**
+ * Acompte et type de client de l'etude (`AcompteClientCarteOut`, GEN-18, GEN-14), tels que les
+ * fenetres de la generation les proposent : l'onglet Tresorerie les affiche et les regle.
+ */
+export interface AcompteClient {
+  acompte: DemandeAcompte;
+  type_client: DemandeTypeClient;
 }
 
 /**
@@ -1476,11 +1521,14 @@ export interface ContenuEtude {
  * trois listes du JSON d'étude, dans les formes de la fenêtre de génération.
  */
 export interface CorrectionsContenu {
-  phases: PhaseACorriger[];
+  /** Avec leur prix du JEH, que l'onglet corrige (`PhaseContenuACorrigerOut`). */
+  phases: PhaseContenuACorriger[];
   livrables: LivrableACorriger[];
   elements_client: ElementClientACorriger[];
   /** Intervenants entre qui répartir les JEH ; un seul : il fait tout. */
   intervenants: string[];
+  /** Prix du JEH par defaut des Parametres : celui d'une phase ajoutee ou videe. */
+  prix_jeh_defaut: number | null;
 }
 
 /**

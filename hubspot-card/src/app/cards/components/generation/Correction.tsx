@@ -32,6 +32,7 @@ import type {
   ElementClientServi,
   LivrableServi,
   PhaseServie,
+  PrixJehCorrigeable,
 } from '../../corrections.ts';
 import { pluriel } from '../../format.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
@@ -156,6 +157,10 @@ interface ProprietesEditeurCorrectionJson {
   cible?: CibleEditeur | undefined;
   /** Numéros des phases que l'incohérence envoie reprendre, ouvertes « à corriger ». */
   phasesAReprendre?: readonly number[];
+  /** Les phases s'ajoutent, se retirent et prennent leur prix (onglet Contenu, éditeur
+   *  complet) ; sinon, elles se corrigent à leur place, sans prix. */
+  phasesModulables?: boolean;
+  prixJeh?: PrixJehCorrigeable | null;
 }
 
 /**

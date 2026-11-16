@@ -383,7 +383,8 @@ def test_gen04_une_liste_vide_est_une_donnee_manquante_pas_un_blanc() -> None:
 
 def test_gen04_une_liste_corrigeable_dit_qu_elle_se_corrige_sans_analyse() -> None:
     """Phases, livrables et éléments client se corrigent aussi dans la fenêtre de génération et
-    l'onglet « Contenu » ; la synthèse, une étude sans phase et le prix d'une phase, non."""
+    l'onglet « Contenu » ; la synthèse, dans l'onglet « Contenu » seul ; une étude sans phase
+    et le prix d'une phase, non."""
     phasage = libelles.ACTIONS_ORIGINE_DONNEE["phasage"]
     sans_listes = contexte(payload=_payload(phases=[], livrables=[]))
 
@@ -398,7 +399,16 @@ def test_gen04_une_liste_corrigeable_dit_qu_elle_se_corrige_sans_analyse() -> No
     synthese = manque(
         "synthese.limites", FORMAT_BALISE_TEXTE, contexte=contexte(payload=_payload(synthese={}))
     )
-    assert synthese.message == libelles.ACTIONS_ORIGINE_DONNEE["phasage"]
+    assert synthese.message == libelles.ACTION_SYNTHESE_CORRIGEABLE
+    assert "onglet « Contenu »" in synthese.message
+    assert "fenêtre de génération" not in synthese.message
+    # Sans phase, l'onglet « Contenu » ne corrige rien : seule une analyse remplit la synthèse.
+    sans_phase = manque(
+        "synthese.limites",
+        FORMAT_BALISE_TEXTE,
+        contexte=contexte(payload=_payload(synthese={}, phases=[])),
+    )
+    assert sans_phase.message == phasage
 
 
 # --------------------------------------------------------------------------------------

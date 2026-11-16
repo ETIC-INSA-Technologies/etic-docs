@@ -33,6 +33,7 @@ import { useCanalSlack } from '../hooks/useCanalSlack.ts';
 import { useContenu } from '../hooks/useContenu.ts';
 import { useDossierDrive } from '../hooks/useDossierDrive.ts';
 import type { EtatCarte } from '../hooks/useEcrituresCarte.ts';
+import { useAcompteClient } from '../hooks/useAcompteClient.ts';
 import { useFrais } from '../hooks/useFrais.ts';
 import type { EtatPhasageCarte } from '../hooks/usePhasage.ts';
 import type { ParcoursAnalyse } from '../phasage.ts';
@@ -112,9 +113,13 @@ interface ProprietesEtudeMilieu {
   onPhasageAffiche: () => void;
   /**
    * Bandeau des incohérences et sa correction, partagé avec l'état sans étude ; rendu avec ce
-   * qui ouvre la correction du contenu, ou `null` quand elle n'est pas offerte.
+   * qui ouvre la correction du contenu, ou `null` quand elle n'est pas offerte — grisée
+   * (`reparationBloquee`) quand une autre incohérence la ferme.
    */
-  bandeau: (onReparer: OuvrirReparation | null) => ReactNode;
+  bandeau: (
+    onReparer: OuvrirReparation | null,
+    reparationBloquee: boolean,
+  ) => ReactNode;
   hubspotDealId: string;
   portalId: number;
 }
@@ -134,6 +139,7 @@ export function EtudeMilieu({
     documentsEtude,
     documentsTresorerie,
     documentsTronques,
+    synchroOuverte,
     ecritureOuverte,
     generationOuverte,
     phasageOuvert,
@@ -146,11 +152,13 @@ export function EtudeMilieu({
     erreurExportPdf,
     lancerSignature,
     lancerSuppression,
+    lancerRattachement,
   } = carte;
 
   const [onglet, setOnglet] = useState<Onglet>('documents');
   const retribution = useRetribution(hubspotDealId);
   const frais = useFrais(hubspotDealId);
+  const acompteClient = useAcompteClient(hubspotDealId);
   const canalSlack = useCanalSlack(
     hubspotDealId,
     contexte.canal_slack_disponible && onglet === 'intervenants',
@@ -180,6 +188,19 @@ export function EtudeMilieu({
     enregistrable: frais.enregistrable,
     lu: frais.frais !== null,
   });
+  // Les saisies de l'acompte et du type de client vivent dans leurs composants : rien n'y est
+  // « enregistrable » au sens d'une lecture qui les écraserait. Ouverts comme les fenêtres de
+  // génération, qu'un phasage incohérent seul ne ferme pas (MET-10).
+  const lireAcompteClient = useLectureEnPlace(
+    versionSynchro,
+    generationOuverte,
+    {
+      ouvrir: acompteClient.ouvrir,
+      actionEnCours: acompteClient.actionEnCours,
+      enregistrable: false,
+      lu: acompteClient.lu !== null,
+    },
+  );
   const lireReglage = useCallback(
     (cible: Onglet, reessayer: boolean) => {
       if (cible === 'intervenants') {
@@ -187,9 +208,10 @@ export function EtudeMilieu({
       }
       if (cible === 'tresorerie') {
         lireFrais(reessayer);
+        lireAcompteClient(reessayer);
       }
     },
-    [lireTaux, lireFrais],
+    [lireTaux, lireFrais, lireAcompteClient],
   );
   // « Réessayer » sous l'échec d'une lecture.
   const relireTaux = useCallback(() => {
@@ -198,6 +220,9 @@ export function EtudeMilieu({
   const relireFrais = useCallback(() => {
     lireFrais(true);
   }, [lireFrais]);
+  const relireAcompteClient = useCallback(() => {
+    lireAcompteClient(true);
+  }, [lireAcompteClient]);
 
   // Afficher un onglet lit au passage ce qu'il règle en place (taux, frais) ; l'état du phasage
   // se lit au premier affichage du sien, dans le même rendu — sans « aucune analyse » fugace.
@@ -223,6 +248,7 @@ export function EtudeMilieu({
   const refusIncoherence =
     retribution.refusIncoherence ||
     frais.refusIncoherence ||
+    acompteClient.refusIncoherence ||
     canalSlack.refusIncoherence;
   useEffect(() => {
     if (refusIncoherence) {
@@ -261,6 +287,7 @@ export function EtudeMilieu({
     () => ({
       hubspotDealId,
       portalId,
+      synchroOuverte,
       ecritureOuverte,
       generationOuverte,
       phasageOuvert,
@@ -275,12 +302,14 @@ export function EtudeMilieu({
         : null,
       agirSignature: lancerSignature,
       supprimerDocument: lancerSuppression,
+      rattacherLivrable: lancerRattachement,
       // HUB-05 — servi aux seuls comptes `manage` (AUTH-08), `null` pour les autres.
       lienAdmin: contexte.lien_admin,
     }),
     [
       hubspotDealId,
       portalId,
+      synchroOuverte,
       ecritureOuverte,
       generationOuverte,
       phasageOuvert,
@@ -294,6 +323,7 @@ export function EtudeMilieu({
       ongletExport,
       lancerSignature,
       lancerSuppression,
+      lancerRattachement,
       contexte.lien_admin,
     ],
   );
@@ -321,6 +351,10 @@ export function EtudeMilieu({
     setReparation(null);
   }, []);
   const reparationOfferte = contexte.phasage_attendu && phasageOuvert;
+  // Un compte qui écrit, mais une autre incohérence ferme le phasage : le bouton reste, grisé,
+  // pour que la consigne qui le cite ne renvoie pas à rien.
+  const reparationBloquee =
+    contexte.phasage_attendu && carte.synchroOuverte && !phasageOuvert;
 
   return (
     <FournisseurEtude valeur={valeur}>
@@ -336,7 +370,7 @@ export function EtudeMilieu({
             onResynchroniser={carte.lancerResynchronisation}
           />
 
-          {bandeau(reparationOfferte ? reparer : null)}
+          {bandeau(reparationOfferte ? reparer : null, reparationBloquee)}
 
           {carte.erreurResynchronisation ? (
             <AlerteErreur erreur={carte.erreurResynchronisation} />
@@ -395,6 +429,8 @@ export function EtudeMilieu({
                 documents={documentsTresorerie}
                 frais={frais}
                 onRelire={relireFrais}
+                acompteClient={acompteClient}
+                onRelireAcompteClient={relireAcompteClient}
               />
             </Tab>
           </Tabs>

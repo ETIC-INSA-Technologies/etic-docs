@@ -61,14 +61,15 @@ from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude, EtudeJson, Incoherence, TypeDocument
 from app.schemas.corrections import (
+    CorrectionsContenuIn,
     CorrectionsContenuOut,
-    CorrectionsIn,
     ElementClientACorrigerOut,
     ElementClientCorrigeIn,
     LivrableACorrigerOut,
     LivrableCorrigeIn,
-    PhaseACorrigerOut,
+    PhaseContenuACorrigerOut,
     PhaseCorrigeeIn,
+    SyntheseCorrigeeIn,
 )
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.generation import CorrectionGenerationOut
@@ -79,6 +80,7 @@ from app.services import (
     etudes_json,
     incoherences,
     montants_hubspot,
+    parametres,
     synchronisation_action,
 )
 from app.services.generation import demandes
@@ -234,20 +236,27 @@ async def _ecrire(
     contexte_audit: dict[str, Any],
     principal: Principal,
     request: Any,
+    synthese: SyntheseCorrigeeIn | None = None,
+    phases_modulables: bool = False,
 ) -> etudes_json.Correction:
     """L'écriture d'une correction, MET-10 passée avec `hubspot` : JSON (`etudes_json.corriger`),
-    puis lignes et montants des phases corrigées dans HubSpot (`_porter_dans_hubspot`)."""
+    puis lignes et montants des phases corrigées dans HubSpot (`_porter_dans_hubspot`).
+    `phases_modulables` : les phases s'ajoutent, se retirent et prennent leur prix du JEH
+    (onglet « Contenu », `etudes_json.payload_avec_correction`)."""
     # La resynchronisation de MET-10, validée seule : un refus qui suit — de la correction ou
     # de HubSpot (`_porter_dans_hubspot`) — n'annule que la correction.
     await run_in_threadpool(db.commit)
     correction = await etudes_json.corriger(
         db,
         etude=await run_in_threadpool(etudes.obtenir, db, etude_id),
-        phases=None if phases is None else [phase.model_dump() for phase in phases],
+        # Le prix du JEH n'est envoyé que là où le client l'a écrit (`phases_envoyees`).
+        phases=None if phases is None else analyse_phasage.phases_envoyees(phases),
+        phases_modulables=phases_modulables,
         livrables=None if livrables is None else [livrable.model_dump() for livrable in livrables],
         elements_client=(
             None if elements_client is None else [elt.model_dump() for elt in elements_client]
         ),
+        synthese=None if synthese is None else synthese.model_dump(),
         principal=principal,
         hubspot=hubspot,
         contexte_audit=contexte_audit,
@@ -283,18 +292,21 @@ def _corrigeable_en_base(db: Session, etude: Etude) -> bool:
     return analyse_phasage.attend_un_phasage(etude) and _a_des_phases_en_base(db, etude)
 
 
-def corrections_contenu(etude: Etude, modele: EtudeJsonV7) -> CorrectionsContenuOut | None:
+def corrections_contenu(
+    db: Session, etude: Etude, modele: EtudeJsonV7
+) -> CorrectionsContenuOut | None:
     """Ce que « Corriger » de l'onglet « Contenu » pré-remplit : les trois listes du JSON et les
     intervenants à répartir ; `None` si rien n'est à corriger (`_contenu_corrigeable`)."""
     if not _contenu_corrigeable(etude, modele):
         return None
     return CorrectionsContenuOut(
-        phases=[PhaseACorrigerOut.model_validate(phase) for phase in modele.phases],
+        phases=[PhaseContenuACorrigerOut.model_validate(phase) for phase in modele.phases],
         livrables=[LivrableACorrigerOut.model_validate(liv) for liv in modele.livrables],
         elements_client=[
             ElementClientACorrigerOut.model_validate(elt) for elt in modele.elements_client
         ],
         intervenants=list(demandes.intervenants_a_repartir(modele)),
+        prix_jeh_defaut=parametres.prix_jeh_defaut(db),
     )
 
 
@@ -308,9 +320,9 @@ class ContenuACorriger:
     corrections: CorrectionsContenuOut | None
 
 
-def contenu_de(etude: Etude, modele: EtudeJsonV7) -> ContenuACorriger:
+def contenu_de(db: Session, etude: Etude, modele: EtudeJsonV7) -> ContenuACorriger:
     """`ContenuACorriger` d'un modèle déjà lu — celui qu'une correction vient d'écrire."""
-    return ContenuACorriger(modele=modele, corrections=corrections_contenu(etude, modele))
+    return ContenuACorriger(modele=modele, corrections=corrections_contenu(db, etude, modele))
 
 
 def contenu_en_vigueur(db: Session, etude: Etude) -> ContenuACorriger | None:
@@ -319,21 +331,21 @@ def contenu_en_vigueur(db: Session, etude: Etude) -> ContenuACorriger | None:
     ligne = etudes_json.chercher(db, etude.id)
     if ligne is None:
         return None
-    return contenu_de(etude, etudes_json.modele_valide(ligne))
+    return contenu_de(db, etude, etudes_json.modele_valide(ligne))
 
 
 async def enregistrer_contenu(
     db: Session,
     *,
     etude: Etude,
-    corrections: CorrectionsIn,
+    corrections: CorrectionsContenuIn,
     confirmation: bool,
     principal: Principal,
     request: Any = None,
 ) -> etudes_json.Correction:
     """La correction de l'onglet « Contenu » (GEN-17) : celle de la fenêtre de génération, sans
-    document à générer — les trois listes se corrigent, sur une étude qui a des phases. Rend la
-    correction écrite, dont le modèle est celui que HubSpot porte désormais.
+    document à générer — les trois listes et la synthèse se corrigent, sur une étude qui a des
+    phases. Rend la correction écrite, dont le modèle est celui que HubSpot porte désormais.
 
     Refus, avant l'écriture, dans cet ordre : `422` sur `confirmation` ; `422
     liste_non_corrigee` sans liste envoyée, ou pour une étude sans phase à corriger
@@ -343,7 +355,9 @@ async def enregistrer_contenu(
     `json_schema_invalid`) et de HubSpot (`502`, rien d'enregistré).
     """
     _exiger_confirmation(confirmation)
-    _exiger_une_liste(corrections.phases, corrections.livrables, corrections.elements_client)
+    _exiger_une_liste(
+        corrections.phases, corrections.livrables, corrections.elements_client, corrections.synthese
+    )
     # Sur le JSON en base, avant HubSpot : les phases ne viennent pas de la resynchronisation.
     if not await run_in_threadpool(_corrigeable_en_base, db, etude):
         raise champ_refuse("phases", MESSAGE_SANS_PHASE, type_=TYPE_LISTE_NON_CORRIGEE)
@@ -363,6 +377,14 @@ async def enregistrer_contenu(
         phases=corrections.phases,
         livrables=corrections.livrables,
         elements_client=corrections.elements_client,
+        synthese=corrections.synthese,
+        # Ajouter, retirer, renuméroter : seulement avec les trois listes, que les numéros
+        # nouveaux engagent ; une liste visée seule (bouton du bandeau) corrige en place.
+        phases_modulables=(
+            corrections.livrables is not None
+            and corrections.elements_client is not None
+            and analyse_phasage.phases_modulables(corrections.phases)
+        ),
         contexte_audit={"origine": "contenu"},
         principal=principal,
         request=request,

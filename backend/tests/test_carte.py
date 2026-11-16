@@ -25,7 +25,7 @@ from app.integrations import drive
 from app.integrations.drive import SOUS_DOSSIER_ETUDES, DriveClient
 from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspondance
 from app.models import AnalysePhasage, Document, EtudeJson
-from app.services import noms_intervenants
+from app.services import incoherences, noms_intervenants
 from tests import VARIABLES
 from tests.aides import corps_carte, erreur, evenements_audit, requetes_sql
 from tests.conftest import (
@@ -778,6 +778,65 @@ def test_hub03_les_intervenants_sont_nommes_depuis_hubspot(
     db.expire_all()
     assert "Martin" not in json.dumps(db.get(EtudeJson, etude.id).payload)
     assert not [r for r in caplog.records if "Martin" in r.getMessage() + str(r.__dict__)]
+
+
+def test_les_contacts_a_associer_sont_nommes_avec_les_intervenants(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+    db: Session,
+) -> None:
+    """Un phasage incohérent qui cite un contact non associé le nomme dans le bandeau : lu dans
+    la même lecture que les intervenants (MET-18), jamais stocké."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(proprietes={"amount": ""})
+    lecture_noms = contacts_hubspot(
+        (
+            ("C-7", ("Intervenant.e",), {"firstname": "Léa", "lastname": "Martin"}),
+            ("C-9", (), {"firstname": "Marc", "lastname": "Roux"}),
+        )
+    )
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {"personnes": {"intervenants": [{"hubspot_contact_id": "C-7"}]}},
+    )
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=("phasage_incoherent",),
+        constats=[
+            incoherences.Constat(
+                nature="phasage_incoherent",
+                etude_id=etude.id,
+                details={
+                    "controles": ["intervenant_non_associe"],
+                    "valeurs": {"intervenant_non_associe": {"etic_docs": ["C-9"]}},
+                },
+            )
+        ],
+    )
+    db.commit()
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    (incoherence,) = [
+        i for i in reponse.json()["incoherences"] if i["nature_libelle"] == "Phasage incohérent"
+    ]
+    assert incoherence["contacts_a_associer"] == [{"hubspot_contact_id": "C-9", "nom": "Marc Roux"}]
+    assert lecture_noms is not None
+    corps = json.loads(lecture_noms.calls.last.request.content)
+    assert sorted(entree["id"] for entree in corps["inputs"]) == ["C-7", "C-9"]
 
 
 def test_hub03_la_validite_de_chaque_intervenant_suit_son_type_de_contact(

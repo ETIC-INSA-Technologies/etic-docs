@@ -74,6 +74,12 @@ export function CorrectionContenu({
           repartitionStricte={false}
           cible={cible}
           phasesAReprendre={phasesAReprendre}
+          // L'éditeur complet ajoute, retire les phases et corrige leur prix ; une liste
+          // visée seule se corrige en place.
+          phasesModulables={cible === undefined}
+          prixJeh={
+            cible === undefined ? { defaut: corrections.prix_jeh_defaut, phases: [] } : null
+          }
           avertissement="Enregistrer modifie le JSON d'étude."
           libelleEnregistrer="Enregistrer la correction"
           occupe={correction.isPending}

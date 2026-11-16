@@ -297,17 +297,26 @@ def demande_acompte(
     """
     if not type_document.demande_acompte:
         return ()
-    choix = modele.acompte
+    return (acompte_propose(modele, pourcentage_defaut=pourcentage_defaut),)
+
+
+def acompte_propose(modele: EtudeJsonV7 | None, *, pourcentage_defaut: float) -> DemandeAcompte:
+    """L'acompte que la fenêtre propose (GEN-18) : le choix enregistré, sinon actif au
+    pourcentage par défaut. Partagé avec l'onglet Trésorerie de la carte (`acompte_client`) ;
+    sans JSON d'étude, rien d'enregistré ni de montant connu."""
+    choix = None if modele is None else modele.acompte
     if choix is None:
         actif, pourcentage = True, pourcentage_defaut
     else:
         actif, pourcentage = choix.actif, choix.pourcentage
-    return (
-        DemandeAcompte(
-            actif=actif,
-            pourcentage=pourcentage,
-            enregistre=choix is not None,
-            montants=acompte.montants(modele, actif=actif, pourcentage=pourcentage),
+    return DemandeAcompte(
+        actif=actif,
+        pourcentage=pourcentage,
+        enregistre=choix is not None,
+        montants=(
+            None
+            if modele is None
+            else acompte.montants(modele, actif=actif, pourcentage=pourcentage)
         ),
     )
 
@@ -339,8 +348,18 @@ def demande_type_client(
     Affiche le type que la génération retient (`services/type_client.retenu`)."""
     if not type_client_demande(rendus, balises):
         return ()
-    retenu = type_client.retenu(modele, entreprise_associee=entreprise_associee)
-    return (DemandeTypeClient(type_client=retenu, enregistre=modele.type_client is not None),)
+    return (type_client_propose(modele, entreprise_associee=entreprise_associee),)
+
+
+def type_client_propose(
+    modele: EtudeJsonV7 | None, *, entreprise_associee: bool
+) -> DemandeTypeClient:
+    """Le type de client que la fenêtre affiche (GEN-14) : celui que la génération retient
+    (`services/type_client.retenu`). Partagé avec l'onglet Trésorerie de la carte."""
+    return DemandeTypeClient(
+        type_client=type_client.retenu(modele, entreprise_associee=entreprise_associee),
+        enregistre=modele is not None and modele.type_client is not None,
+    )
 
 
 def synthese_cc_demandee(

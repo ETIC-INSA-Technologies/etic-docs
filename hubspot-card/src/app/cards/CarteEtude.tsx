@@ -101,7 +101,10 @@ export function CarteEtude({
   // §5.1.1, MET-15 — incohérences ouvertes et correction proposée, au-dessus de tout : la
   // correction est offerte même écritures suspendues, c'est elle qui les débloque. La
   // correction du contenu s'ouvre dans l'onglet Contenu : seule une étude en offre une.
-  const bandeau = (onReparer: OuvrirReparation | null) => (
+  const bandeau = (
+    onReparer: OuvrirReparation | null,
+    reparationBloquee = false,
+  ) => (
     <BandeauIncoherences
       incoherences={carte.incoherences}
       verificationMontants={carte.contexte?.verification_montants ?? null}
@@ -110,6 +113,13 @@ export function CarteEtude({
       erreurCorrection={carte.erreurCorrection}
       onCorriger={carte.lancerCorrection}
       onReparer={onReparer}
+      reparationBloquee={reparationBloquee}
+      onResynchroniser={
+        carte.synchroOuverte && carte.contexte?.etude
+          ? carte.lancerResynchronisation
+          : null
+      }
+      resynchronisationEnCours={carte.resynchronisationEnCours}
     />
   );
 

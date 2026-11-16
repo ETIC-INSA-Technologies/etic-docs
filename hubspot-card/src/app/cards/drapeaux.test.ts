@@ -20,6 +20,8 @@ function avecIncoherence(actions_fermees: ActionMet10[]) {
         message: '',
         actions_fermees,
         reparation_contenu: null,
+        resynchronisable: false,
+        contacts_a_associer: [],
       },
     ],
   });

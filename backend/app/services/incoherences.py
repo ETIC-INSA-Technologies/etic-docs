@@ -252,6 +252,10 @@ def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[Incoher
                 message=texte.message,
                 details=dict(ligne.details or {}),
                 reparation_contenu=reparation_contenu(texte),
+                resynchronisable=texte.resynchronisable,
+                contacts_a_associer=redaction_incoherences.contacts_a_associer(
+                    ligne.nature, ligne.details or {}
+                ),
                 detectee_at=ligne.detectee_at,
                 verifiee_at=ligne.verifiee_at,
                 levee_at=ligne.levee_at,

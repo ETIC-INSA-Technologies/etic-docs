@@ -312,6 +312,8 @@ function FicheEtude({
         corrections={aCorriger ? (corrections.data ?? []) : []}
         onReussite={annoncer}
         onReparer={contenu.data?.corrections ? reparer : null}
+        onSynchroniser={synchroniser}
+        synchronisationEnCours={resync.isPending}
         verificationMontants={json.data?.verification_montants?.message ?? null}
         analyse={analyse}
       />

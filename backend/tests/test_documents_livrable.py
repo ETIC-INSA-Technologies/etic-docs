@@ -534,6 +534,77 @@ def test_met20_rattache_par_l_admin_le_signalement_se_leve(
     )
 
 
+def test_met20_rattache_depuis_la_carte_en_write_le_signalement_se_leve(
+    requete_carte, liaison_carte, entetes_write, pvfr_orphelin, db: Session
+):
+    """La carte rattache avec `eticdocs.write` (l'admin demande `manage`) et rend le contexte :
+    le PVFR a rejoint L1, la ligne de l'orphelin a disparu. Cité deux fois, il n'est rattaché
+    et journalisé qu'une fois."""
+    pv, premier, _ = pvfr_orphelin
+
+    reponse = requete_carte(
+        "/api/v1/carte/documents/livrable",
+        corps={
+            "hubspot_deal_id": DEAL,
+            "document_ids": [pv["id"], pv["id"]],
+            "livrable_id": premier,
+        },
+        entetes_droits=entetes_write,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    (ligne,) = reponse.json()["livrables"]
+    assert (ligne["id"], [document["id"] for document in ligne["documents"]]) == (
+        premier,
+        [pv["id"]],
+    )
+    assert _orphelins(db) == []
+    assert len(evenements_audit(db, action=audit.ACTION_DOCUMENT_LIVRABLE)) == 1
+
+
+def test_met20_la_carte_refuse_le_rattachement_en_read(
+    requete_carte, liaison_carte, entetes_read, pvfr_orphelin
+):
+    pv, premier, _ = pvfr_orphelin
+
+    reponse = requete_carte(
+        "/api/v1/carte/documents/livrable",
+        corps={"hubspot_deal_id": DEAL, "document_ids": [pv["id"]], "livrable_id": premier},
+        entetes_droits=entetes_read,
+    )
+
+    assert reponse.status_code == 403, reponse.text
+
+
+def test_met20_la_carte_rattache_tout_ou_rien(
+    requete_carte,
+    liaison_carte,
+    entetes_write,
+    etude,
+    type_ce,
+    pvfr_orphelin,
+    make_document,
+    db: Session,
+):
+    """Le PVFR passe, la CE (autre cible) est refusée : aucun des deux n'est rattaché."""
+    pv, premier, _ = pvfr_orphelin
+    convention = make_document(etude=etude, type_document=type_ce)
+
+    reponse = requete_carte(
+        "/api/v1/carte/documents/livrable",
+        corps={
+            "hubspot_deal_id": DEAL,
+            "document_ids": [pv["id"], convention.id],
+            "livrable_id": premier,
+        },
+        entetes_droits=entetes_write,
+    )
+
+    assert _refus(reponse) == "livrable_non_attendu"
+    assert _orphelins(db) == [{"document_id": pv["id"], "nom_fichier": pv["nom_fichier"]}]
+    assert evenements_audit(db, action=audit.ACTION_DOCUMENT_LIVRABLE) == []
+
+
 def test_met20_le_rattachement_refuse_un_livrable_absent_ou_un_autre_type(
     client, entetes_manage, etude, type_ce, pvfr_orphelin, make_document
 ):

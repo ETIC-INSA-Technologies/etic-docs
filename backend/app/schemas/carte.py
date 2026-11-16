@@ -31,9 +31,22 @@ from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.corrections import CorrectionAnalyseIn, CorrectionsContenuOut, CorrectionsIn
-from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
-from app.schemas.etude import IncoherencePrevue, TransactionHubSpotIn, VerificationMontantsOut
+from app.schemas.corrections import (
+    CorrectionAnalyseIn,
+    CorrectionsContenuIn,
+    CorrectionsContenuOut,
+)
+from app.schemas.document import (
+    AvenantsOut,
+    DocumentLivrableIn,
+    OrigineDocument,
+    StatutDocument,
+)
+from app.schemas.etude import (
+    IncoherencePrevue,
+    TransactionHubSpotIn,
+    VerificationMontantsOut,
+)
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.etude_json.v7 import TypeClient
 from app.schemas.frais import MontantsHubSpotOut
@@ -203,6 +216,13 @@ class CarteDocumentsOut(BaseModel):
     tronque: bool
 
 
+class ContactCiteOut(BaseModel):
+    """Un contact HubSpot cité par une incohérence, et son nom lu à l'affichage."""
+
+    hubspot_contact_id: str
+    nom: str | None = None
+
+
 class IncoherenceCarteOut(BaseModel):
     """Incohérence ouverte entre l'étude et sa transaction (§5.1.1), telle que le bandeau de la
     carte l'affiche : un titre (la nature), l'écart côte à côte et la conduite à tenir."""
@@ -219,6 +239,12 @@ class IncoherenceCarteOut(BaseModel):
     #: Phasage incohérent qui se répare dans l'onglet Contenu — répartition des JEH, éléments
     #: rattachés à aucune phase (GEN-16) : le bandeau propose son bouton. `null` sinon.
     reparation_contenu: ReparationContenuOut | None
+    #: Une correction faite dans HubSpot ne la lève qu'à la synchronisation suivante : le bandeau
+    #: propose « Rafraîchir la synchro » dans son alerte.
+    resynchronisable: bool
+    #: Contacts cités dans les phases sans être associés à la transaction, nommés depuis HubSpot
+    #: à l'affichage (MET-18) — `nom` nul si la lecture n'a pas abouti. Vide sinon.
+    contacts_a_associer: list[ContactCiteOut]
 
 
 class CorrectionOut(BaseModel):
@@ -230,6 +256,9 @@ class CorrectionOut(BaseModel):
     """
 
     libelle: str
+    #: Identifiants des incohérences ouvertes qu'elle lève : le bandeau place son bouton dans
+    #: l'alerte de la première, sous toutes à défaut.
+    incoherences_levees: list[int]
 
 
 class CarteContexteOut(BaseModel):
@@ -439,6 +468,13 @@ class ResumeCarteOut(BaseModel):
     lien_phasage: str | None = None
 
 
+class RattachementCarteIn(TransactionHubSpotIn, DocumentLivrableIn):
+    """Rattachement de documents de livrable à un autre livrable de leur étude, depuis la
+    carte (MET-20) : ceux d'un livrable retiré du phasage, en une fois, et le livrable visé."""
+
+    document_ids: list[Annotated[int, Field(ge=1)]] = Field(min_length=1, max_length=50)
+
+
 class ContexteCarteIn(TransactionHubSpotIn):
     """Corps de « compléter » depuis la carte (PHA-05, HUB-07).
 
@@ -622,9 +658,10 @@ class ContenuEtudeCarteOut(BaseModel):
     corrections: CorrectionsContenuOut | None = None
 
 
-class CorrectionContenuCarteIn(TransactionHubSpotIn, CorrectionsIn):
+class CorrectionContenuCarteIn(TransactionHubSpotIn, CorrectionsContenuIn):
     """Corps de « Corriger » dans l'onglet « Contenu » (GEN-17) : la transaction, les listes
-    corrigées — formes de la fenêtre de génération — et la confirmation de l'avertissement."""
+    corrigées — formes de la fenêtre de génération —, la synthèse, et la confirmation de
+    l'avertissement."""
 
     confirmation: bool = False
 

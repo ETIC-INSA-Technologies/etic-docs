@@ -31,6 +31,7 @@ import {
   RAISON_ETUDE_INCOHERENTE,
   RAISON_NUMERO_INTERVENANT_CONCURRENT,
   TYPE_CONFIRMATION_REQUISE,
+  type AcompteClient,
   type ActionSignature,
   type AnalysePhasage,
   type ApercuGeneration,
@@ -532,11 +533,11 @@ export function chargerContenu(
  * « Corriger » de l'onglet Contenu (GEN-17) : la correction de la fenêtre de génération, sans
  * document à générer. Écrit le JSON d'étude — et, pour les phases, lignes et montants dans
  * HubSpot —, puis rend le contenu relu et les incohérences créées. Une liste absente n'est pas
- * touchée. Écriture : `eticdocs.write`.
+ * touchée, la synthèse non plus. Écriture : `eticdocs.write`.
  */
 export function corrigerContenu(
   hubspotDealId: string,
-  corrections: CorrectionsEnvoyees,
+  corrections: CorrectionsContenuEnvoyees,
 ): Promise<CorrectionContenuCarte> {
   return appeler<CorrectionContenuCarte>('/contenu/correction', {
     methode: 'POST',
@@ -546,6 +547,7 @@ export function corrigerContenu(
       phases: corrections.phases,
       livrables: corrections.livrables,
       elements_client: corrections.elements_client,
+      synthese: corrections.synthese,
       confirmation: true,
     },
   });
@@ -845,8 +847,14 @@ export interface CorrectionsEnvoyees {
   elements_client?: ElementClientCorrige[];
 }
 
-/** Synthèse corrigée dans l'aperçu d'une analyse (`SyntheseCorrigeeIn`, PHA-10) : remplacée en
- * entier, un champ `null` l'efface. */
+/** Ce que l'onglet Contenu renvoie (`CorrectionsContenuIn`) : les listes de l'éditeur, ou la
+ * synthèse. */
+export interface CorrectionsContenuEnvoyees extends CorrectionsEnvoyees {
+  synthese?: SyntheseCorrigee;
+}
+
+/** Synthèse corrigée dans l'aperçu d'une analyse ou l'onglet Contenu (`SyntheseCorrigeeIn`) :
+ * remplacée en entier, un champ `null` l'efface. */
 export interface SyntheseCorrigee {
   description: string | null;
   objectifs: string | null;
@@ -1018,6 +1026,45 @@ export function lireFrais(hubspotDealId: string): Promise<FraisEtude> {
 }
 
 /**
+ * Acompte et type de client de l'etude (GEN-18, GEN-14), tels que les fenetres de la generation
+ * les proposeraient : l'onglet Tresorerie les affiche et les regle, sans type de document.
+ */
+export function lireAcompteClient(
+  hubspotDealId: string,
+): Promise<AcompteClient> {
+  return appeler<AcompteClient>('/acompte-client/lecture', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/** Enregistre l'acompte de l'etude (GEN-18) depuis l'onglet Tresorerie ; rend l'etat relu. */
+export function fixerAcompte(
+  hubspotDealId: string,
+  choix: ChoixAcompte,
+): Promise<AcompteClient> {
+  return appeler<AcompteClient>('/acompte', {
+    methode: 'POST',
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      actif: choix.actif,
+      pourcentage: choix.pourcentage,
+    },
+  });
+}
+
+/** Enregistre le type de client de l'etude (GEN-14) depuis l'onglet Tresorerie ; rend l'etat relu. */
+export function fixerTypeClient(
+  hubspotDealId: string,
+  typeClient: TypeClient,
+): Promise<AcompteClient> {
+  return appeler<AcompteClient>('/type-client', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId, type_client: typeClient },
+  });
+}
+
+/**
  * Lien du canal Slack des intervenants que designe la transaction (HUB-14), lu sans appel a Slack.
  * A n'appeler que si `canal_slack_disponible` : sinon `409`.
  */
@@ -1092,6 +1139,26 @@ export function supprimerDocument(
   return appeler<ContexteCarte>('/documents/suppression', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId, document_id: documentId },
+  });
+}
+
+/**
+ * Rattache les documents d'un livrable orphelin a un autre livrable de leur etude (MET-20), tout
+ * ou rien. La reponse est le contexte complet. Refus `409` si ce livrable a deja un document du
+ * meme type ; `422` pour un livrable absent.
+ */
+export function rattacherLivrable(
+  hubspotDealId: string,
+  documentIds: readonly number[],
+  livrableId: string,
+): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/documents/livrable', {
+    methode: 'POST',
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      document_ids: documentIds,
+      livrable_id: livrableId,
+    },
   });
 }
 

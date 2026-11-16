@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.core import natures
 from app.integrations.base import IntegrationError
 from app.integrations.drive import MIME_DOCUMENT
-from app.services import audit, etudes_json, incoherences, montants_hubspot
+from app.services import audit, etudes_json, incoherences, montants_hubspot, parametres
 from tests import HOTE_HUBSPOT
 from tests.aides import (
     erreur,
@@ -1504,7 +1504,9 @@ def test_gen17_le_contenu_sert_les_listes_a_corriger_pre_remplies(
     identifiant (MET-20, à renvoyer tel quel), intervenants entre qui répartir les JEH."""
     corrections = _lire_contenu(requete_carte, entetes_read)["corrections"]
 
-    assert corrections["phases"] == [PHASE_SERVIE]
+    # Avec son prix du JEH, que l'onglet corrige, et le prix par défaut d'une phase ajoutée.
+    assert corrections["phases"] == [{**PHASE_SERVIE, "prix_jeh": 410.0}]
+    assert corrections["prix_jeh_defaut"] is not None
     assert [(liv["nom"], liv["phase"]) for liv in corrections["livrables"]] == [
         ("Maquettes", 1),
         ("Site", 1),
@@ -1566,6 +1568,37 @@ def test_gen16_ca_un_livrable_sans_phase_se_rattache_depuis_l_onglet_contenu(
     assert entree.details["listes"] == ["livrables"]
 
 
+def test_gen17_la_synthese_se_corrige_depuis_l_onglet_contenu(
+    requete_carte, liaison_carte, entetes_write, etude, db: Session, respx_router
+):
+    """La synthèse d'une PC, d'une CE ou d'un BC se corrige sans relancer l'analyse : elle
+    remplace le bloc en entier — un champ vidé l'efface —, seule, sans toucher aux listes ni
+    écrire dans HubSpot."""
+    avant = _lire_contenu(requete_carte, entetes_write)
+    ecritures_avant = [
+        appel for appel in respx_router.calls if appel.request.method in ("PATCH", "POST")
+    ]
+
+    reponse = _corriger_contenu(
+        requete_carte,
+        entetes_write,
+        synthese={"description": "Refonte du site.", "objectifs": "Gagner en visibilité."},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    synthese = reponse.json()["contenu"]["synthese"]
+    assert (synthese["description"], synthese["objectifs"], synthese["limites"]) == (
+        "Refonte du site.",
+        "Gagner en visibilité.",
+        None,
+    )
+    assert reponse.json()["contenu"]["livrables"] == avant["contenu"]["livrables"]
+    (entree,) = evenements_audit(db, action=audit.ACTION_JSON_CORRECTION)
+    assert entree.details["listes"] == ["synthese"]
+    ecritures = [appel for appel in respx_router.calls if appel.request.method == "PATCH"]
+    assert len(ecritures) == len([a for a in ecritures_avant if a.request.method == "PATCH"])
+
+
 def test_gen17_une_phase_corrigee_depuis_le_contenu_part_dans_hubspot(
     requete_carte, liaison_carte, entetes_write, client, entetes_manage, etude, lignes_hubspot
 ):
@@ -1582,6 +1615,96 @@ def test_gen17_une_phase_corrigee_depuis_le_contenu_part_dans_hubspot(
     (ligne,) = [ligne for ligne in lignes_hubspot[DEAL].values() if ligne["numero_de_phase"] == "1"]
     assert ligne["quantity"] == "5"
     assert _lire(client, entetes_manage, etude.id)["transaction"]["nombre_de_jeh"] == 5
+
+
+def test_gen17_le_contenu_ajoute_une_phase_et_corrige_un_prix_sans_analyse(
+    requete_carte, liaison_carte, entetes_write, etude, lignes_hubspot, db: Session
+):
+    """L'éditeur complet de l'onglet « Contenu » ajoute une phase — prix par défaut des
+    Paramètres, ligne créée dans HubSpot — et corrige le prix du JEH d'une phase en place."""
+    corrections = _lire_contenu(requete_carte, entetes_write)["corrections"]
+    ajoutee = {
+        **_phase_corrigee(PHASE_SERVIE, titre="Recette", nb_jeh=4, semaine_debut=7, semaine_fin=8),
+        "origine": None,
+        "intervenants": [],
+    }
+
+    reponse = _corriger_contenu(
+        requete_carte,
+        entetes_write,
+        phases=[{**_phase_corrigee(PHASE_SERVIE), "origine": 1, "prix_jeh": 500}, ajoutee],
+        livrables=corrections["livrables"],
+        elements_client=[],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    phases = reponse.json()["contenu"]["phases"]
+    assert [(p["numero"], p["titre"], p["prix_jeh"]) for p in phases] == [
+        (1, "Réalisation", 500.0),
+        (2, "Recette", parametres.prix_jeh_defaut(db)),
+    ]
+    numeros = sorted(ligne["numero_de_phase"] for ligne in lignes_hubspot[DEAL].values())
+    assert "2" in numeros
+
+
+def test_gen17_le_contenu_retire_une_phase_et_renumerote_les_rattachements(
+    requete_carte, liaison_carte, entetes_write, etude, lignes_hubspot
+):
+    """Retirer la première phase renumérote la suivante ; les livrables envoyés désignent les
+    numéros nouveaux, et la ligne de la phase retirée quitte la transaction."""
+    corrections = _lire_contenu(requete_carte, entetes_write)["corrections"]
+    ajoutee = {
+        **_phase_corrigee(PHASE_SERVIE, titre="Recette", nb_jeh=4, semaine_debut=7, semaine_fin=8),
+        "origine": None,
+        "intervenants": [],
+    }
+    assert (
+        _corriger_contenu(
+            requete_carte,
+            entetes_write,
+            phases=[{**_phase_corrigee(PHASE_SERVIE), "origine": 1}, ajoutee],
+            livrables=corrections["livrables"],
+            elements_client=[],
+        ).status_code
+        == 200
+    )
+    recette = {
+        **_phase_corrigee(PHASE_SERVIE, titre="Recette", nb_jeh=4, semaine_debut=7, semaine_fin=8),
+        "origine": 2,
+    }
+
+    reponse = _corriger_contenu(
+        requete_carte,
+        entetes_write,
+        phases=[recette],
+        livrables=[{**livrable, "phase": 1} for livrable in corrections["livrables"]],
+        elements_client=[],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    contenu = reponse.json()["contenu"]
+    assert [(p["numero"], p["titre"]) for p in contenu["phases"]] == [(1, "Recette")]
+    assert {livrable["phase"] for livrable in contenu["livrables"]} == {1}
+    phases_en_ligne = [
+        ligne
+        for ligne in lignes_hubspot[DEAL].values()
+        if ligne.get("numero_de_phase") not in (None, "0")
+    ]
+    assert [ligne["name"] for ligne in phases_en_ligne] == ["Recette"]
+
+
+def test_gen17_une_liste_visee_seule_corrige_les_phases_en_place(
+    requete_carte, liaison_carte, entetes_write, etude
+):
+    """Le bouton du bandeau n'envoie que les phases, chacune avec son origine : elles se
+    corrigent en place, sans exiger les livrables."""
+    reponse = _corriger_contenu(
+        requete_carte,
+        entetes_write,
+        phases=[{**_phase_corrigee(PHASE_SERVIE, nb_jeh=30), "origine": 1}],
+    )
+
+    assert reponse.status_code == 200, reponse.text
 
 
 def test_gen17_le_contenu_sans_confirmation_ni_liste_n_ecrit_rien(
@@ -1624,7 +1747,7 @@ def test_adm06_la_fiche_sert_le_contenu_a_corriger_pre_rempli(client, entetes_ma
 
     assert reponse.status_code == 200, reponse.text
     corrections = reponse.json()["corrections"]
-    assert corrections["phases"] == [PHASE_SERVIE]
+    assert corrections["phases"] == [{**PHASE_SERVIE, "prix_jeh": 410.0}]
     assert [(liv["nom"], liv["phase"]) for liv in corrections["livrables"]] == [
         ("Maquettes", 1),
         ("Site", 1),

@@ -326,6 +326,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/acompte": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre l'acompte de l'étude (GEN-18)
+         * @description L'acompte de l'onglet Trésorerie : le même bloc `acompte` que la fenêtre de génération
+         *     d'une PC, CE ou BC, sans type de document. Refus : `422` sur `pourcentage`, `502` / `409`
+         *     de MET-10, qui tolère un phasage incohérent seul.
+         */
+        post: operations["acompte_fixation_api_v1_carte_acompte_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/acompte-client/lecture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acompte et type de client de l'étude (GEN-18, GEN-14)
+         * @description L'acompte et le type de client que les fenêtres de la génération proposeraient, pour
+         *     l'onglet Trésorerie : lus dans le JSON en base, sans resynchronisation. Sans type de client
+         *     enregistré, l'entreprise associée à la transaction le déduit. Refus : `502` si HubSpot ne
+         *     répond pas à cette lecture.
+         */
+        post: operations["acompte_client_lecture_api_v1_carte_acompte_client_lecture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/canal-slack": {
         parameters: {
             query?: never;
@@ -487,6 +532,33 @@ export interface paths {
          *     Sans correction à proposer (étude déjà alignée, correction devenue impossible), `conflict`.
          */
         post: operations["corriger_api_v1_carte_corriger_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/documents/livrable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rattache des documents à un autre livrable (MET-20)
+         * @description Les documents de livrable désignent désormais ce livrable de leur étude, chacun
+         *     journalisé `document.livrable`, et rend le contexte : les documents d'un livrable
+         *     **orphelin** rejoignent leur livrable, et leur signalement se lève. Tout ou rien : un refus
+         *     n'en rattache aucun.
+         *
+         *     `eticdocs.write` requis, comme la suppression depuis la carte — l'admin
+         *     (`PATCH /documents/{id}/livrable`) demande `eticdocs.manage`. Refus : ceux de l'admin, et
+         *     `404` pour un document d'une autre étude.
+         */
+        post: operations["rattacher_livrable_api_v1_carte_documents_livrable_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1217,6 +1289,28 @@ export interface paths {
          *     listés sont ceux que la transaction associe à l'instant. Refus : `502` / `409` de MET-10.
          */
         post: operations["retribution_lecture_api_v1_carte_retribution_lecture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/type-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre le type de client de l'étude (GEN-14)
+         * @description Le type de client de l'onglet Trésorerie : le même champ que la fenêtre de génération,
+         *     sans type de document. Refus : `422` sur `type_client`, `502` / `409` de MET-10, qui
+         *     tolère un phasage incohérent seul.
+         */
+        post: operations["type_client_fixation_api_v1_carte_type_client_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2973,6 +3067,31 @@ export interface components {
             pourcentage: number;
         };
         /**
+         * AcompteCarteIn
+         * @description Acompte enregistré depuis l'onglet Trésorerie de la carte (GEN-18) : il vaut pour
+         *     l'étude, sans type de document.
+         */
+        AcompteCarteIn: {
+            /** Actif */
+            actif: boolean;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /**
+             * Pourcentage
+             * @description Part du montant total hors taxe de l'étude, frais compris (30 pour 30 %), de 1 à 99 inclus, au centième, que l'acompte soit actif ou non — la plage du bloc `acompte` du JSON d'étude et du pourcentage par défaut des Paramètres. Refus : `pourcentage_hors_plage`, `pourcentage_au_centieme`. Désactivé, le pourcentage est conservé pour être proposé de nouveau.
+             */
+            pourcentage: number;
+        };
+        /**
+         * AcompteClientCarteOut
+         * @description L'acompte et le type de client de l'étude, tels que les fenêtres de la génération les
+         *     proposent (GEN-18, GEN-14) : l'onglet Trésorerie de la carte les affiche et les règle.
+         */
+        AcompteClientCarteOut: {
+            acompte: components["schemas"]["DemandeAcompteOut"];
+            type_client: components["schemas"]["DemandeTypeClientOut"];
+        };
+        /**
          * AcompteGenerationCarteIn
          * @description Fenêtre d'acompte enregistrée depuis la carte (GEN-18).
          */
@@ -3743,6 +3862,16 @@ export interface components {
             message: string;
         };
         /**
+         * ContactCiteOut
+         * @description Un contact HubSpot cité par une incohérence, et son nom lu à l'affichage.
+         */
+        ContactCiteOut: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nom */
+            nom?: string | null;
+        };
+        /**
          * ContenuCarteOut
          * @description Blocs de provenance phasage d'un JSON d'étude, tels que la carte les affiche.
          *
@@ -3838,11 +3967,10 @@ export interface components {
         };
         /**
          * CorrectionAnalyseIn
-         * @description Ce que l'éditeur de l'aperçu d'une analyse renvoie : les listes de la fenêtre de
-         *     génération, et la synthèse, que seule l'analyse corrige (PHA-10) — omise, elle n'est pas
-         *     touchée. Sur une analyse de convention cadre, qui n'a ni phase ni liste, `convention_cadre`
-         *     seule, qui porte sa synthèse (§5.6). L'une sur l'analyse de l'autre est refusée
-         *     (`analyse_phasage.corriger`).
+         * @description Ce que l'éditeur de l'aperçu d'une analyse renvoie : les listes et la synthèse de la
+         *     correction du contenu — omise, la synthèse n'est pas touchée. Sur une analyse de convention
+         *     cadre, qui n'a ni phase ni liste, `convention_cadre` seule, qui porte sa synthèse (§5.6).
+         *     L'une sur l'analyse de l'autre est refusée (`analyse_phasage.corriger`).
          */
         CorrectionAnalyseIn: {
             convention_cadre?: components["schemas"]["ConventionCadreCorrigeeIn"] | null;
@@ -3857,7 +3985,8 @@ export interface components {
         /**
          * CorrectionContenuCarteIn
          * @description Corps de « Corriger » dans l'onglet « Contenu » (GEN-17) : la transaction, les listes
-         *     corrigées — formes de la fenêtre de génération — et la confirmation de l'avertissement.
+         *     corrigées — formes de la fenêtre de génération —, la synthèse, et la confirmation de
+         *     l'avertissement.
          */
         CorrectionContenuCarteIn: {
             /**
@@ -3873,6 +4002,7 @@ export interface components {
             livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
             /** Phases */
             phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+            synthese?: components["schemas"]["SyntheseCorrigeeIn"] | null;
         };
         /**
          * CorrectionContenuCarteOut
@@ -3887,7 +4017,7 @@ export interface components {
         /**
          * CorrectionContenuIn
          * @description Corps de « Corriger le contenu » (GEN-17) : les listes corrigées — formes de la fenêtre
-         *     de génération — et la confirmation de l'avertissement.
+         *     de génération —, la synthèse, et la confirmation de l'avertissement.
          */
         CorrectionContenuIn: {
             /**
@@ -3901,6 +4031,7 @@ export interface components {
             livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
             /** Phases */
             phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+            synthese?: components["schemas"]["SyntheseCorrigeeIn"] | null;
         };
         /**
          * CorrectionContenuOut
@@ -4018,6 +4149,8 @@ export interface components {
          *     l'applique, la carte n'a donc rien d'autre à connaître.
          */
         CorrectionOut: {
+            /** Incoherences Levees */
+            incoherences_levees: number[];
             /** Libelle */
             libelle: string;
         };
@@ -4053,7 +4186,9 @@ export interface components {
             /** Livrables */
             livrables: components["schemas"]["LivrableACorrigerOut"][];
             /** Phases */
-            phases: components["schemas"]["PhaseACorrigerOut"][];
+            phases: components["schemas"]["PhaseContenuACorrigerOut"][];
+            /** Prix Jeh Defaut */
+            prix_jeh_defaut: number | null;
         };
         /**
          * CorrespondanceHubSpotIn
@@ -5550,6 +5685,8 @@ export interface components {
             actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation" | "synthese_cc_generation" | "canal_slack")[];
             /** Comparaison */
             comparaison: components["schemas"]["LigneComparaison"][];
+            /** Contacts A Associer */
+            contacts_a_associer: components["schemas"]["ContactCiteOut"][];
             /** Id */
             id: number;
             /** Message */
@@ -5557,6 +5694,8 @@ export interface components {
             /** Nature Libelle */
             nature_libelle: string;
             reparation_contenu: components["schemas"]["ReparationContenuOut"] | null;
+            /** Resynchronisable */
+            resynchronisable: boolean;
         };
         /**
          * IncoherenceOut
@@ -5568,6 +5707,8 @@ export interface components {
         IncoherenceOut: {
             /** Comparaison */
             comparaison: components["schemas"]["LigneComparaison"][];
+            /** Contacts A Associer */
+            contacts_a_associer: string[];
             /** Details */
             details?: {
                 [key: string]: unknown;
@@ -5600,6 +5741,8 @@ export interface components {
              */
             readonly nature_libelle: string;
             reparation_contenu: components["schemas"]["ReparationContenuOut"] | null;
+            /** Resynchronisable */
+            resynchronisable: boolean;
             /**
              * Verifiee At
              * Format: date-time
@@ -6467,9 +6610,42 @@ export interface components {
             titre: string;
         };
         /**
+         * PhaseContenuACorrigerOut
+         * @description Une phase du contenu en vigueur, avec son prix du JEH : l'onglet « Contenu » le corrige
+         *     (la fenêtre de génération, non).
+         */
+        PhaseContenuACorrigerOut: {
+            /** Description */
+            description: string | null;
+            /** Intervenants */
+            intervenants: components["schemas"]["IntervenantPhaseOut"][];
+            /** Nb Jeh */
+            nb_jeh: number;
+            /** Numero */
+            numero: number;
+            /**
+             * Offerte
+             * @default false
+             */
+            offerte: boolean;
+            /**
+             * Optionnelle
+             * @default false
+             */
+            optionnelle: boolean;
+            /** Prix Jeh */
+            prix_jeh: number | null;
+            /** Semaine Debut */
+            semaine_debut: number | null;
+            /** Semaine Fin */
+            semaine_fin: number | null;
+            /** Titre */
+            titre: string;
+        };
+        /**
          * PhaseCorrigeeIn
          * @description Une phase corrigée, **à sa place** dans la liste (GEN-17) — ou, sur l'aperçu d'une
-         *     analyse, à sa nouvelle place (PHA-06).
+         *     analyse et dans l'éditeur complet du Contenu, à sa nouvelle place (PHA-06).
          */
         PhaseCorrigeeIn: {
             /** Description */
@@ -6666,6 +6842,19 @@ export interface components {
             hubspot: boolean;
             /** Libelle */
             libelle: string;
+        };
+        /**
+         * RattachementCarteIn
+         * @description Rattachement de documents de livrable à un autre livrable de leur étude, depuis la
+         *     carte (MET-20) : ceux d'un livrable retiré du phasage, en une fois, et le livrable visé.
+         */
+        RattachementCarteIn: {
+            /** Document Ids */
+            document_ids: number[];
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Livrable Id */
+            livrable_id: string;
         };
         /**
          * RegenerationOut
@@ -7123,9 +7312,9 @@ export interface components {
         };
         /**
          * SyntheseCorrigeeIn
-         * @description La synthèse corrigée dans l'aperçu d'une analyse (PHA-10) — le bloc `synthese` du JSON
-         *     d'étude —, remplacée en entier : un champ vide ou omis l'efface, et reste un manque
-         *     facultatif.
+         * @description La synthèse corrigée — le bloc `synthese` du JSON d'étude —, dans l'aperçu d'une analyse
+         *     (PHA-10) ou l'onglet « Contenu » (GEN-17) : remplacée en entier, un champ vide ou omis
+         *     l'efface, et reste un manque facultatif.
          */
         SyntheseCorrigeeIn: {
             /** Description */
@@ -7332,6 +7521,19 @@ export interface components {
             id: number;
             /** Libelle */
             libelle: string;
+        };
+        /**
+         * TypeClientCarteIn
+         * @description Type de client enregistré depuis l'onglet Trésorerie de la carte (GEN-14).
+         */
+        TypeClientCarteIn: {
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /**
+             * Type Client
+             * @enum {string}
+             */
+            type_client: "particulier" | "entreprise";
         };
         /**
          * TypeClientGenerationCarteIn
@@ -8708,6 +8910,180 @@ export interface operations {
             };
         };
     };
+    acompte_fixation_api_v1_carte_acompte_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcompteCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcompteClientCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    acompte_client_lecture_api_v1_carte_acompte_client_lecture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcompteClientCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     canal_slack_lecture_api_v1_carte_canal_slack_get: {
         parameters: {
             query: {
@@ -9152,6 +9528,93 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TransactionHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rattacher_livrable_api_v1_carte_documents_livrable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RattachementCarteIn"];
             };
         };
         responses: {
@@ -11682,6 +12145,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FenetreRetributionOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    type_client_fixation_api_v1_carte_type_client_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeClientCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcompteClientCarteOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

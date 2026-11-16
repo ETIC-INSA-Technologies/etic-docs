@@ -385,7 +385,7 @@ async def corriger_contenu(
         request=request,
     )
     return CorrectionContenuOut(
-        corrections=correction_generation.corrections_contenu(etude, correction.modele),
+        corrections=correction_generation.corrections_contenu(db, etude, correction.modele),
         incoherences_creees=[
             incoherences.annonce(constat) for constat in correction.constats_crees
         ],

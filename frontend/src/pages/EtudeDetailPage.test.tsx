@@ -875,6 +875,8 @@ describe("incohérences sur la page d'une étude", () => {
           message: "Corrigez le nom de la transaction dans HubSpot.",
           details: {},
           reparation_contenu: null,
+          resynchronisable: false,
+          contacts_a_associer: [],
           detectee_at: "2026-09-13T10:00:00Z",
           verifiee_at: "2026-09-13T10:00:00Z",
           levee_at: null,
@@ -1146,6 +1148,8 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
     message: "Le nom de la transaction donne 0422.",
     details: {},
     reparation_contenu: null,
+    resynchronisable: false,
+    contacts_a_associer: [],
     detectee_at: "2026-09-13T10:00:00Z",
     verifiee_at: "2026-09-13T10:00:00Z",
     levee_at: null,
@@ -1448,6 +1452,8 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
       message: "Rattachez-les à leurs phases.",
       details: {},
       reparation_contenu: { libelle: "Rattacher aux phases", elements, phases: [] },
+      resynchronisable: false,
+      contacts_a_associer: [] as string[],
       detectee_at: "2026-09-13T10:00:00Z",
       verifiee_at: "2026-09-13T10:00:00Z",
       levee_at: null,
@@ -1554,6 +1560,26 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
     expect(editeur.getByText("Phase 2")).toBeDefined();
     expect(editeur.getAllByText("Répartition des JEH à reprendre.")).toHaveLength(1);
     expect(editeur.queryByRole("heading", { name: "Livrables" })).toBeNull();
+  });
+
+  it("propose « Synchroniser » sur la ligne et nomme les contacts à associer", async () => {
+    simulerEtude({
+      contenu: CONTENU,
+      incoherences: [
+        {
+          ...aRattacher([]),
+          nature_libelle: "Phasage incohérent",
+          reparation_contenu: null,
+          resynchronisable: true,
+          contacts_a_associer: ["999"],
+        },
+      ],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    expect(await within(aTraiter).findByRole("button", { name: "Synchroniser" })).toBeDefined();
+    expect(within(aTraiter).getByText(/À associer/).textContent).toContain("999");
   });
 
   it("ne propose pas le bouton quand le contenu ne se corrige pas", async () => {

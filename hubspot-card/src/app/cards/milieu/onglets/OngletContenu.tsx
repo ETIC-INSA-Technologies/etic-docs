@@ -37,6 +37,7 @@ import {
 import type { CibleEditeur } from '../../components/corrections/EditeurCorrections.tsx';
 import { EditeurCorrectionJson } from '../../components/generation/Correction.tsx';
 import { AnnonceCorrection } from '../../components/generation/IncoherencesOuvertes.tsx';
+import { CorrectionSynthese } from '../../components/phasage/CorrectionSynthese.tsx';
 import { objectifsDe } from '../../components/ObjectifsCc.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import type { EtatContenu } from '../../hooks/useContenu.ts';
@@ -102,6 +103,8 @@ export function OngletContenu({
   const { nomsIntervenants, phasageOuvert } = useEtude();
   // `null` : l'éditeur est fermé.
   const [ouverture, setOuverture] = useState<Ouverture | null>(null);
+  // L'éditeur de la synthèse, ouvert à la place des blocs.
+  const [syntheseOuverte, setSyntheseOuverte] = useState(false);
   const lu = contenu.contenu;
   const corrections =
     phasageOuvert && !conventionCadre ? contenu.corrections : null;
@@ -114,6 +117,7 @@ export function OngletContenu({
     setCorrigeableAvant(corrigeable);
     if (!corrigeable) {
       setOuverture(null);
+      setSyntheseOuverte(false);
     }
   }
   // Chaque demande du bandeau — un nouvel objet — ouvre l'éditeur une fois, sur la correction
@@ -128,6 +132,8 @@ export function OngletContenu({
     corrections !== reparation.avant
   ) {
     setReparationServie(reparation);
+    // La demande du bandeau passe devant l'éditeur de la synthèse.
+    setSyntheseOuverte(false);
     setOuverture({
       intervenants: corrections.intervenants,
       cible: reparation.cible,
@@ -137,6 +143,36 @@ export function OngletContenu({
   const erreurCorrection = contenu.erreurCorrection ? (
     <AlerteErreur erreur={contenu.erreurCorrection} />
   ) : null;
+
+  // La synthèse se corrige à part : description, objectifs, limites, sans toucher aux listes.
+  if (corrections && syntheseOuverte && lu) {
+    const fermer = () => {
+      setSyntheseOuverte(false);
+      contenu.oublierRefus();
+    };
+    return (
+      <Flex direction="column" gap="extra-small">
+        {erreurCorrection}
+        <CorrectionSynthese
+          // Relue entre-temps (synchronisation, autre correction), la synthèse repart du
+          // contenu en vigueur : une saisie périmée ne remplacerait pas le bloc.
+          key={JSON.stringify(lu.synthese)}
+          synthese={lu.synthese}
+          avertissement="La correction est enregistrée sur l’étude."
+          enregistrement={contenu.enregistrement}
+          occupe={contenu.enregistrement}
+          onEnregistrer={(synthese) => {
+            void contenu.corriger({ synthese }).then((enregistree) => {
+              if (enregistree) {
+                fermer();
+              }
+            });
+          }}
+          onAnnuler={fermer}
+        />
+      </Flex>
+    );
+  }
 
   if (corrections && ouverture !== null) {
     // Une cible n'envoie que sa liste : les autres, que l'éditeur ne montre pas, ne sont ni
@@ -165,6 +201,14 @@ export function OngletContenu({
           occupe={contenu.enregistrement}
           cible={ouverture.cible}
           phasesAReprendre={ouverture.phasesAReprendre}
+          // L'éditeur complet ajoute, retire les phases et corrige leur prix ; une liste visée
+          // seule (bouton du bandeau) se corrige en place.
+          phasesModulables={cible === undefined}
+          prixJeh={
+            cible === undefined
+              ? { defaut: corrections.prix_jeh_defaut, phases: [] }
+              : null
+          }
           onFermer={() => {
             setOuverture(null);
             contenu.oublierRefus();
@@ -209,7 +253,7 @@ export function OngletContenu({
         <ContenuAPhases lu={lu} />
       )}
       {corrections ? (
-        <Flex direction="row">
+        <Flex direction="row" gap="small" wrap="wrap">
           <Button
             variant="secondary"
             size="sm"
@@ -224,6 +268,18 @@ export function OngletContenu({
           >
             Corriger les phases, les livrables et les éléments client
           </Button>
+          {lu ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              testId="corriger-synthese"
+              onClick={() => {
+                setSyntheseOuverte(true);
+              }}
+            >
+              Corriger la synthèse
+            </Button>
+          ) : null}
         </Flex>
       ) : null}
       <AnnonceCorrection incoherences={contenu.incoherencesCreees} />

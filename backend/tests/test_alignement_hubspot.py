@@ -99,7 +99,9 @@ def test_une_ce_devient_la_cc_que_porte_hubspot(
 
     contexte = carte("DEAL-4117")
     assert [i["nature_libelle"] for i in contexte["incoherences"]] == ["Type de contrat incohérent"]
-    assert contexte["correction"] == {"libelle": "Passer l'étude en Convention cadre"}
+    assert contexte["correction"]["libelle"] == "Passer l'étude en Convention cadre"
+    # La correction se place dans l'alerte de l'incohérence qu'elle lève.
+    assert contexte["correction"]["incoherences_levees"] == [contexte["incoherences"][0]["id"]]
 
     reponse = corriger("DEAL-4117")
 
@@ -402,7 +404,7 @@ def test_une_etude_orpheline_se_rattache_a_la_transaction_qui_la_revendique(
 
     contexte = carte("DEAL-B")
     assert contexte["etude"] is None
-    assert contexte["correction"] == {"libelle": "Rattacher l'étude 4117 à cette transaction"}
+    assert contexte["correction"]["libelle"] == "Rattacher l'étude 4117 à cette transaction"
     assert "rattachez-la" in contexte["incoherences"][0]["message"]
 
     reponse = corriger("DEAL-B")
@@ -500,7 +502,7 @@ def test_la_correction_n_est_proposee_qu_a_qui_peut_l_appliquer(
 
     assert [i["nature_libelle"] for i in lecteur["incoherences"]] == ["Type de contrat incohérent"]
     assert lecteur["correction"] is None
-    assert redacteur["correction"] == {"libelle": "Passer l'étude en Convention cadre"}
+    assert redacteur["correction"]["libelle"] == "Passer l'étude en Convention cadre"
 
 
 def test_corriger_une_transaction_sans_etude_ni_incoherence(corriger, db: Session):

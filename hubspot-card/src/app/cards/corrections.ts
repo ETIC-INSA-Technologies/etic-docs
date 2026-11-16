@@ -462,7 +462,7 @@ function texteOuNul(valeur: string): string | null {
 /** La phase telle que le serveur l'attend : la répartition saisie, chaque intervenant cité, 0 JEH
  *  compris — le serveur refuse une répartition qui en omet un —, quand plusieurs se partagent la
  *  phase ; vide sinon — le serveur donne alors tous les JEH à l'intervenant seul (PHA-05). Avec
- *  `avecPrix` (l'aperçu d'une analyse), le prix du JEH saisi, `null` pour le prix par défaut. */
+ *  `avecPrix` (l'aperçu d'une analyse, l'éditeur complet du Contenu), le prix du JEH saisi, `null` pour le prix par défaut. */
 export function phaseCorrigee(
   phase: PhaseSaisie,
   intervenants: readonly string[],

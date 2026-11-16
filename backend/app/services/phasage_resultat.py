@@ -863,7 +863,7 @@ def extraction_corrigee(
 
     `phases_modulables` (décision du 2026-10-27) : les phases envoyées portent leur `origine`,
     même nulle — l'appelant le lit sur ce que le client a écrit, pas sur la valeur ; elles
-    s'ajoutent et se retirent (`_phases_reconstruites`). Sinon, elles se corrigent à leur place,
+    s'ajoutent et se retirent (`phases_reconstruites`). Sinon, elles se corrigent à leur place,
     comme dans la fenêtre — ce que renvoie une carte d'avant cette décision. Les manques
     déclarés par le document suivent leur phase : renumérotés avec elle, retirés avec elle.
 
@@ -881,7 +881,7 @@ def extraction_corrigee(
         # numéros d'avant, et rattacherait ses éléments à une autre phase, ou à aucune.
         if livrables is None or elements_client is None:
             raise champ_refuse("phases", MESSAGE_LISTES_AVEC_PHASES, type_="value_error")
-        actuelles["phases"] = _phases_reconstruites(actuelles["phases"], phases)
+        actuelles["phases"] = phases_reconstruites(actuelles["phases"], phases)
         rangs = {phase.numero: rang for rang, phase in enumerate(extraction.phases)}
         origines = [
             None if phase.get("origine") is None else rangs[phase["origine"]] for phase in phases
@@ -942,7 +942,7 @@ def _manques_suivant_les_phases(
     return suivis
 
 
-def _phases_reconstruites(
+def phases_reconstruites(
     actuelles: Sequence[Mapping[str, Any]], phases: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     """Les phases en place, dans l'ordre et au nombre de la correction (PHA-06, 2026-10-27).

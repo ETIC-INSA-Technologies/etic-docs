@@ -1,7 +1,7 @@
 /**
  * La synthèse d'une analyse, corrigée dans son aperçu sans appel à l'IA (PHA-10) : description,
- * objectifs et limites, remplacés en entier — un champ vidé l'efface. La fenêtre de génération ne
- * la porte pas : c'est son seul éditeur dans la carte.
+ * objectifs et limites, remplacés en entier — un champ vidé l'efface. Sert aussi l'onglet
+ * Contenu, une fois l'analyse appliquée ; la fenêtre de génération ne la porte pas.
  */
 
 import {
@@ -23,13 +23,17 @@ const CHAMPS: readonly { cle: keyof SyntheseCorrigee; libelle: string }[] = [
 
 export function CorrectionSynthese({
   synthese,
+  avertissement = 'Rien n’est appliqué à l’étude avant la confirmation.',
   enregistrement,
   occupe,
   onEnregistrer,
   onAnnuler,
 }: {
-  /** La synthèse en place : celle du résultat, ou de l'aperçu d'une analyse prête. */
+  /** La synthèse en place : celle du résultat, de l'aperçu d'une analyse prête, ou du JSON
+   *  d'étude (onglet Contenu). */
   synthese: SyntheseCorrigee;
+  /** L'avertissement bref qui précède l'enregistrement. */
+  avertissement?: string;
   enregistrement: boolean;
   occupe: boolean;
   onEnregistrer: (synthese: SyntheseCorrigee) => void;
@@ -55,9 +59,7 @@ export function CorrectionSynthese({
           }}
         />
       ))}
-      <Text variant="microcopy">
-        Rien n’est appliqué à l’étude avant la confirmation.
-      </Text>
+      <Text variant="microcopy">{avertissement}</Text>
       <Flex direction="row" gap="small">
         <LoadingButton
           size="sm"

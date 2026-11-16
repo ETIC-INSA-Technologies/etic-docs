@@ -24,7 +24,7 @@ export type Onglet =
 
 export interface ValeurEtude extends Omit<
   DrapeauxEcriture,
-  'peutEcrire' | 'verificationEnCours' | 'synchroOuverte'
+  'peutEcrire' | 'verificationEnCours'
 > {
   /** Transaction affichée : la génération et l'export ne connaissent que HubSpot. */
   hubspotDealId: string;
@@ -68,6 +68,11 @@ export interface ValeurEtude extends Omit<
   supprimerDocument: (
     documentId: number,
     auSucces: () => void,
+  ) => Promise<ErreurApi | null>;
+  /** MET-20 — rattache les documents d'un orphelin à un livrable, tout ou rien ; `null` au succès. */
+  rattacherLivrable: (
+    documentIds: readonly number[],
+    livrableId: string,
   ) => Promise<ErreurApi | null>;
   /** HUB-05 — lien de l'étude dans l'admin, servi aux seuls comptes `manage` ; `null` sinon. */
   lienAdmin: string | null;

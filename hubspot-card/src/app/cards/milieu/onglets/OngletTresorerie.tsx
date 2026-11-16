@@ -11,6 +11,9 @@
  * L'enregistrement fait relire le contexte : le bandeau des incohérences suit. Une écriture :
  * rien n'en est rendu à qui ne peut pas écrire.
  *
+ * Puis l'acompte et le type de client de l'étude (GEN-18, GEN-14), les réglages des fenêtres de
+ * la génération : ils valent pour l'étude, pas pour un document.
+ *
  * Aucune génération de facture, et il n'y en aura pas : Pennylane les produit (§6.5, INT-07).
  */
 
@@ -38,6 +41,11 @@ import {
   type CleFrais,
   type EtatFrais,
 } from '../../hooks/useFrais.ts';
+import type { EtatAcompteClient } from '../../hooks/useAcompteClient.ts';
+import {
+  DemandeAcompte,
+  DemandeTypeClient,
+} from '../../components/generation/Demandes.tsx';
 import { AlerteExport } from '../Communs.tsx';
 import { TableauDocuments } from '../documents/TableauDocuments.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
@@ -230,17 +238,92 @@ function FraisEtude({
   );
 }
 
+/**
+ * L'acompte et le type de client de l'étude (GEN-18, GEN-14) : les réglages des fenêtres de la
+ * génération, sans document à générer. Chaque saisie repart de l'état relu après son
+ * enregistrement (`key`).
+ */
+function AcompteEtClient({
+  etat,
+  onRelire,
+}: {
+  etat: EtatAcompteClient;
+  onRelire: () => void;
+}) {
+  const { lu, actionEnCours } = etat;
+  const { rafraichirContexte } = useEtude();
+  const occupe = actionEnCours !== null;
+  // L'écriture a resynchronisé l'étude : le contexte relu remet le bandeau à jour.
+  const puisRelire = (enregistrement: Promise<boolean>) => {
+    void enregistrement.then((ecrit) => {
+      if (ecrit) rafraichirContexte();
+    });
+  };
+  return (
+    <Flex direction="column" gap="small">
+      <Heading>Acompte et client</Heading>
+      {actionEnCours === 'lecture' ? (
+        <LoadingSpinner
+          label="Lecture de l’acompte…"
+          size="extra-small"
+          showLabel
+        />
+      ) : null}
+      {lu ? (
+        <Flex direction="column" gap="small">
+          <DemandeTypeClient
+            demande={lu.type_client}
+            occupe={occupe}
+            onChoisir={(typeClient) => {
+              puisRelire(etat.enregistrerTypeClient(typeClient));
+            }}
+          />
+          <DemandeAcompte
+            // Le choix servi, sans ses montants : une relecture qui ne change que le total
+            // garde la saisie en cours.
+            key={`${lu.acompte.actif}|${lu.acompte.pourcentage}|${lu.acompte.enregistre}`}
+            demande={lu.acompte}
+            occupe={occupe}
+            enregistrement={actionEnCours === 'acompte'}
+            onEnregistrer={(actif, pourcentage) => {
+              puisRelire(etat.enregistrerAcompte(actif, pourcentage));
+            }}
+          />
+        </Flex>
+      ) : null}
+      {etat.erreur ? <AlerteErreur erreur={etat.erreur} /> : null}
+      {etat.erreur && lu === null ? (
+        <Flex direction="row">
+          <Button
+            variant="secondary"
+            size="sm"
+            testId="relire-acompte-client"
+            onClick={onRelire}
+          >
+            Réessayer
+          </Button>
+        </Flex>
+      ) : null}
+    </Flex>
+  );
+}
+
 export function OngletTresorerie({
   documents,
   frais,
   onRelire,
+  acompteClient,
+  onRelireAcompteClient,
 }: {
   documents: DocumentCarte[];
   frais: EtatFrais;
   /** Relance la lecture des frais après son échec. */
   onRelire: () => void;
+  acompteClient: EtatAcompteClient;
+  /** Relance la lecture de l'acompte et du type de client après son échec. */
+  onRelireAcompteClient: () => void;
 }) {
-  const { ecritureOuverte } = useEtude();
+  const { ecritureOuverte, generationOuverte } = useEtude();
   return (
     <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
       <AlerteExport onglet="tresorerie" />
@@ -250,6 +333,17 @@ export function OngletTresorerie({
       {ecritureOuverte ? (
         <>
           <FraisEtude frais={frais} onRelire={onRelire} />
+          <Divider distance="flush" />
+        </>
+      ) : null}
+      {/* Ouverts comme les fenêtres de génération : un phasage incohérent seul ne les ferme
+          pas (MET-10). */}
+      {generationOuverte ? (
+        <>
+          <AcompteEtClient
+            etat={acompteClient}
+            onRelire={onRelireAcompteClient}
+          />
           <Divider distance="flush" />
         </>
       ) : null}
