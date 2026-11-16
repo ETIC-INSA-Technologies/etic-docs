@@ -363,7 +363,7 @@ def peupler(base: Path) -> dict[str, int]:
         TypeDocument,
         TypeDocumentTemplate,
     )
-    from app.services import audit, coherence_json, generation, statuts_document
+    from app.services import audit, coherence_json, nommage, statuts_document
 
     with SessionLocal() as db:
         db.add_all(
@@ -428,14 +428,12 @@ def peupler(base: Path) -> dict[str, int]:
                 )
 
         for rang, (numero, code, statut, origine, contact, pdf) in enumerate(DOCUMENTS, 1):
-            # Un document généré porte le nom que lui donne la génération — sans extension, un
-            # Google Docs n'en a pas, ni donnée personnelle (`generation.nom_fichier_genere`) ;
-            # un document importé garde celui du fichier déposé.
-            if origine == "genere":
-                nom_fichier = generation.nom_fichier_genere(etudes[numero], types[code])
-            else:
-                suffixe = f"-{contact.lower()}" if contact else ""
-                nom_fichier = f"{numero} - {code}{suffixe}.pdf"
+            # Le nom standard (`nommage.nom_fichier_document`), sans donnée personnelle : sans
+            # extension pour un document généré — un Google Docs n'en a pas —, suivi de celle du
+            # fichier déposé pour un document importé.
+            nom_fichier = nommage.nom_fichier_document(etudes[numero], types[code])
+            if origine != "genere":
+                nom_fichier += ".pdf"
             document = Document(
                 etude_id=etudes[numero].id,
                 type_document_id=types[code].id,

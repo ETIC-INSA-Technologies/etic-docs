@@ -384,6 +384,7 @@ def test_un_avenant_importe_se_rattache_a_un_document_signe_de_l_etude(
     assert erreur(sans_parent)["details"]["errors"][0]["type"] == "document_parent_obligatoire"
     assert reponse.status_code == 201, reponse.text
     assert reponse.json()["document_parent_id"] == ce.id
+    assert reponse.json()["nom_fichier"].startswith("0421 - CE AV1 - "), "§15.29"
     details = evenements_audit(db, action=audit.ACTION_DOCUMENT_IMPORT)[-1].details
     assert details["document_parent_id"] == ce.id
 

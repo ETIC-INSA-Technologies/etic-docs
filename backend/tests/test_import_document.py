@@ -46,16 +46,17 @@ def etude_et_type(make_etude, type_reference):
 
 
 def _importer(
-    client, entetes, etude, type_document, *, nom="convention.pdf", statut="brouillon", **champs
+    client, entetes, etude, type_document, *, depose="convention.pdf", statut="brouillon", **champs
 ):
-    """Import complet. `statut=None` omet le champ : c'est le cas refusé (ADM-02)."""
+    """Import complet. `statut=None` omet le champ : c'est le cas refusé (ADM-02). `depose` :
+    le nom du fichier sur le poste ; `nom`, dans `champs`, le nom saisi."""
     donnees = {"etude_id": etude.id, "type_document_id": type_document.id, **champs}
     if statut is not None:
         donnees["statut"] = statut
     return client.post(
         RACINE,
         headers=entetes,
-        files={"fichier": (nom, CONTENU, "application/pdf")},
+        files={"fichier": (depose, CONTENU, "application/pdf")},
         data=donnees,
     )
 
@@ -86,7 +87,9 @@ def test_adm02_le_document_apparait_dans_l_explorateur(
 
     liste = client.get(RACINE, params={"etude": etude.id}, headers=entetes_manage).json()
 
-    assert [ligne["nom_fichier"] for ligne in liste["items"]] == ["convention.pdf"]
+    assert [ligne["nom_fichier"] for ligne in liste["items"]] == [
+        "0421 - CE - Convention d'étude.pdf"
+    ]
     assert liste["items"][0]["type_code"] == "CE"
     assert liste["items"][0]["etude_numero"] == "0421"
 
@@ -103,7 +106,9 @@ def test_adm02_le_document_apparait_dans_la_carte_de_la_transaction(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_manage
     ).json()["documents"]
 
-    assert [document["nom_fichier"] for document in carte["contractuels"]] == ["convention.pdf"]
+    assert [document["nom_fichier"] for document in carte["contractuels"]] == [
+        "0421 - CE - Convention d'étude.pdf"
+    ]
     assert carte["contractuels"][0]["lien_drive"]
 
 
@@ -120,13 +125,13 @@ def test_int07_une_facture_arrive_dans_la_section_tresorerie(
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    _importer(client, entetes_manage, etude, facture, nom="facture.pdf")
+    _importer(client, entetes_manage, etude, facture, depose="facture.pdf", nom="Facture 1")
 
     carte = requete_carte(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_manage
     ).json()["documents"]
 
-    assert [document["nom_fichier"] for document in carte["tresorerie"]] == ["facture.pdf"]
+    assert [document["nom_fichier"] for document in carte["tresorerie"]] == ["Facture 1.pdf"]
     assert carte["contractuels"] == []
 
 
@@ -296,14 +301,66 @@ def test_adm02_un_type_archive_est_refuse(
 def test_adm02_un_chemin_dans_le_nom_de_fichier_est_neutralise(
     client, entetes_manage, etude_et_type, drive_simule
 ):
-    """Le nom vient du poste de l'utilisateur : il ne décide pas de l'emplacement du dépôt."""
+    """Le nom vient du poste de l'utilisateur : il ne décide pas de l'emplacement du dépôt. Un
+    nom saisi non plus : ses barres obliques deviennent des tirets."""
     etude, type_document = etude_et_type
 
     corps = _importer(
-        client, entetes_manage, etude, type_document, nom="../../etc/convention.pdf"
+        client,
+        entetes_manage,
+        etude,
+        type_document,
+        depose="../../etc/convention.pdf",
+        nom="../etc/CE signée",
     ).json()
 
-    assert corps["nom_fichier"] == "convention.pdf"
+    assert corps["nom_fichier"] == "..-etc-CE signée.pdf"
+
+
+def test_adm02_le_fichier_importe_est_nomme_comme_un_document_genere(
+    client, entetes_manage, etude_et_type, drive_simule
+):
+    """Sans nom saisi, le nom d'un document généré du même type (§15.29), avec l'extension du
+    fichier déposé ; le nom du poste ne sert qu'au contrôle du format."""
+    etude, type_document = etude_et_type
+
+    corps = _importer(client, entetes_manage, etude, type_document, depose="scan 12.PDF").json()
+
+    assert corps["nom_fichier"] == "0421 - CE - Convention d'étude.PDF"
+    assert drive_simule.fichiers[-1]["name"] == "0421 - CE - Convention d'étude.PDF"
+
+
+@pytest.mark.parametrize(
+    ("saisi", "attendu"),
+    [
+        ("CE signée par le client", "CE signée par le client.pdf"),
+        ("CE signée.PDF", "CE signée.pdf"),
+        ("   ", "0421 - CE - Convention d'étude.pdf"),
+        (".pdf", "0421 - CE - Convention d'étude.pdf"),
+        ("rapport.", "rapport.pdf"),
+    ],
+)
+def test_adm02_le_nom_saisi_remplace_le_nom_standard(
+    client, entetes_manage, etude_et_type, drive_simule, saisi: str, attendu: str
+):
+    """Un nom saisi l'emporte ; il reçoit l'extension du fichier déposé s'il ne la porte pas.
+    Vide ou blanc, c'est le nom standard."""
+    etude, type_document = etude_et_type
+
+    corps = _importer(client, entetes_manage, etude, type_document, nom=saisi).json()
+
+    assert corps["nom_fichier"] == attendu
+
+
+def test_adm02_un_nom_saisi_trop_long_garde_son_extension(
+    client, entetes_manage, etude_et_type, drive_simule
+):
+    """Le nom est borné avant l'extension, qui n'est jamais coupée."""
+    etude, type_document = etude_et_type
+
+    corps = _importer(client, entetes_manage, etude, type_document, nom="x" * 255).json()
+
+    assert corps["nom_fichier"] == "x" * 251 + ".pdf"
 
 
 def test_auth02_un_read_ne_peut_pas_importer(
@@ -375,14 +432,14 @@ def test_int03_le_client_drive_est_partage_d_un_import_a_l_autre(
     assert _importer(client, entetes_manage, etude, type_document).status_code == 201
     recherches_apres_premier = len(drive_simule.parametres("list"))
 
-    reponse = _importer(client, entetes_manage, etude, type_document, nom="annexe.pdf")
+    reponse = _importer(client, entetes_manage, etude, type_document, nom="Annexe")
 
     assert reponse.status_code == 201, reponse.text
     assert len(drive_simule.parametres("list")) == recherches_apres_premier
     assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE"]
     assert [fichier["name"] for fichier in drive_simule.fichiers] == [
-        "convention.pdf",
-        "annexe.pdf",
+        "0421 - CE - Convention d'étude.pdf",
+        "Annexe.pdf",
     ]
 
 
@@ -578,6 +635,24 @@ def test_met16_un_rm_atterrit_dans_le_dossier_de_son_intervenant(
     assert reponse.status_code == 201, reponse.text
     assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE", "Intervenants", "Jeanne Martin"]
     assert reponse.json()["hubspot_contact_id"] == CONTACT_JEANNE
+
+
+def test_met16_un_rm_importe_porte_le_numero_de_son_intervenant(
+    client, entetes_manage, etude_avec_intervenant, drive_simule
+):
+    """§15.29 : le premier RM de l'intervenant lui donne le n° 1, que son nom porte comme celui
+    d'un RM généré ; un second RM de la même personne le reprend. Le nom ne dit rien de la
+    personne : c'est son dossier qui la désigne (MET-18)."""
+    etude, recapitulatif = etude_avec_intervenant
+
+    noms = [
+        _importer(
+            client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE
+        ).json()["nom_fichier"]
+        for _ in range(2)
+    ]
+
+    assert noms == ["0421 - RM1 - Récapitulatif de mission.pdf"] * 2
 
 
 def test_met16_le_rm_apparait_sous_son_intervenant_dans_l_explorateur(

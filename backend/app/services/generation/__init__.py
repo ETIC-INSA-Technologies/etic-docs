@@ -99,7 +99,6 @@ from app.services.generation.preparation import (
     Preparation,
     Regeneration,
     apercu,
-    nom_fichier_genere,
     preparer,
     types_generables,
 )
@@ -128,7 +127,6 @@ __all__ = [
     "enregistrer_type_client",
     "exporter_pdf",
     "generer",
-    "nom_fichier_genere",
     "nom_fichier_pdf",
     "preparer",
     "types_generables",

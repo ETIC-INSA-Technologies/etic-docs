@@ -150,6 +150,15 @@ async def importer_document(
             "(PVFR), refusé pour les autres.",
         ),
     ] = None,
+    nom: Annotated[
+        str | None,
+        Form(
+            max_length=255,
+            description="Nom du fichier dans le Drive, sans extension (celle du fichier déposé "
+            "est ajoutée). Absent ou vide : le nom d'un document généré du même type "
+            "(`3732 - RM2 - Récapitulatif de mission`).",
+        ),
+    ] = None,
 ) -> DocumentGestionOut:
     """Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
     `41171 - BC1` — et le référence (INT-04).
@@ -190,6 +199,7 @@ async def importer_document(
         hubspot_contact_id=hubspot_contact_id,
         document_parent_id=document_parent_id,
         livrable_id=livrable_id,
+        nom=nom,
         principal=principal,
         request=request,
     )

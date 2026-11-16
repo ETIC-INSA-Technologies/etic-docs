@@ -227,32 +227,6 @@ def types_generables(db: Session, type_contrat: str) -> list[TypeGenerableOut]:
     ]
 
 
-def nom_fichier_genere(
-    etude: Etude, type_document: TypeDocument, designation: Designation | None = None
-) -> str:
-    """Nom du fichier généré : `<identifiant> - <bloc> - <libellé du type>` (§15.29).
-
-    Le bloc est le code du type (`references.bloc_nom`). Un RM porte le numéro de son
-    intervenant (`3732 - RM2 - Récapitulatif de mission`). Un avenant porte le bloc de son
-    document d'origine, une espace, sa sorte et son **rang** parmi les avenants de sa nature
-    (§15.27) : `3732 - CE AV1 - Avenant à la convention d'étude`, `39851 - BC RE1 - Bon de
-    commande rectificatif`, `3732 - RM2 AV1 - …` ; une rupture n'a pas de rang (`3732 - CE RU -
-    …`). Un document de livrable porte le **numéro** du livrable qu'il désigne (MET-20) :
-    `3732 - PVFR L2 - Procès-verbal de fin de recette`. L'identifiant d'un BC reste `39851`.
-
-    Aucune donnée personnelle, **y compris pour un document intervenant** : c'est le dossier
-    `…/Intervenants/<Prénom Nom>` qui désigne la personne (INT-03), et lui seul. Un nom de
-    fichier, contrairement à un nom de dossier, se recopie dans `documents.nom_fichier` puis
-    dans l'entrée d'audit, conservés sans limite de durée (MET-18, NFR-05, `DATABASE.md` §10).
-
-    Pas d'extension : un Google Docs et un Google Slides n'en portent pas sur le Drive. Le PDF
-    exporté, lui, en porte une (`export_pdf.nom_fichier_pdf`).
-    """
-    if designation is None:
-        designation = Designation(code=type_document.code, nature=type_document.nature)
-    return f"{etude.numero} - {references.bloc_nom(designation)} - {type_document.libelle}"
-
-
 # --------------------------------------------------------------------------------------
 # Contrôles en base
 # --------------------------------------------------------------------------------------
@@ -563,22 +537,14 @@ def _suite_des_controles(
         document_parent_id=None if parent is None else parent.id,
         livrable_id=None if livrable is None else livrable.livrable.id,
     )
-    # Un brouillon remplacé garde son numéro d'intervenant (GEN-06) ; sinon, celui de la
-    # personne, ou le suivant pour son premier RM (§15.29).
-    numero_intervenant = (
-        existant.numero_intervenant
-        if existant is not None and existant.numero_intervenant is not None
-        else nommage.numero_intervenant(
-            db, etude_id=etude.id, type_document=type_document, hubspot_contact_id=intervenant
-        )
-    )
-    nomme = nommage.designation_document(
-        type_document,
-        code=type_document.code,
-        numero_intervenant=numero_intervenant,
-        numero_livrable=None if livrable is None else livrable.numero,
-        rang=None if parent is None else avenants.rang(parent, type_document.id, remplace=existant),
+    numero_intervenant, nomme = nommage.designation_a_produire(
+        db,
+        etude_id=etude.id,
+        type_document=type_document,
+        intervenant=intervenant,
         parent=parent,
+        numero_livrable=None if livrable is None else livrable.numero,
+        existant=existant,
     )
     # Les réglages de la génération, lus ensemble : contexte des balises et acompte proposé.
     reglages = parametres.valeurs(db, parametres.CLES_GENERATION)
@@ -1119,7 +1085,7 @@ async def _completer(
         template=sources.template,
         formes_template=sources.formes_template,
         rendus=sources.rendus,
-        nom_fichier=nom_fichier_genere(base.etude, base.type_document, base.nomme),
+        nom_fichier=nommage.nom_fichier_document(base.etude, base.type_document, base.nomme),
         nom_dossier=nom_dossier,
         regeneration=regeneration,
         parent=base.parent,
@@ -1227,7 +1193,7 @@ async def apercu(
         return Apercu(
             etude=base.etude,
             type_document=base.type_document,
-            nom_fichier=nom_fichier_genere(base.etude, base.type_document),
+            nom_fichier=nommage.nom_fichier_document(base.etude, base.type_document),
             demandes=base.designations,
             preparation=None,
             hubspot_contact_id=base.contact,

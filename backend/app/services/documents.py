@@ -71,7 +71,7 @@ from app.services.tri import motif_recherche, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
-_LONGUEUR_MAX_NOM_FICHIER: Final[int] = 255
+LONGUEUR_MAX_NOM_FICHIER: Final[int] = 255
 
 #: `details.raison` du rattachement à un livrable qui a déjà un document du même type (MET-20).
 RAISON_LIVRABLE_DEJA_DOCUMENTE: Final[str] = "livrable_deja_documente"
@@ -799,7 +799,7 @@ def nom_fichier_sur(nom: str | None) -> str:
     base = "".join(caractere for caractere in base if caractere.isprintable())
     if not base or base in {".", ".."}:
         raise invalid_request("Le fichier importé doit porter un nom.", nom_fichier=nom)
-    return base[:_LONGUEUR_MAX_NOM_FICHIER]
+    return base[:LONGUEUR_MAX_NOM_FICHIER]
 
 
 def type_mime_controle(nom_fichier: str, flux: BinaryIO) -> str:
@@ -843,11 +843,19 @@ async def importer(
     hubspot_contact_id: str | None = None,
     document_parent_id: int | None = None,
     livrable_id: str | None = None,
+    nom: str | None = None,
     drive: DriveClient | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> Document:
     """Importe un document non généré par ETIC Docs et le rattache à une étude (ADM-02).
+
+    **Nom du fichier** : celui que l'utilisateur a saisi (`nom`), sinon le nom d'un document
+    généré du même type (§15.29, `nommage.nom_fichier_document`) — `3732 - RM2 - Récapitulatif
+    de mission.pdf` —, suivi de l'extension du fichier déposé (`nommage.nom_fichier_importe`).
+    Le nom du fichier sur le poste ne sert qu'à en contrôler le format. Le numéro d'intervenant
+    d'un premier RM, décidé ici pour le nom, est recontrôlé au référencement comme à la
+    génération (`409 numero_intervenant_concurrent`, fichier déposé journalisé orphelin).
 
     `livrable_id` désigne le **livrable** d'un document de livrable (MET-20, le PVFR) :
     obligatoire pour un type qui a le livrable pour cible, refusé pour tout autre, et cherché
@@ -909,8 +917,8 @@ async def importer(
         _verifier_import, db, etude_id=etude_id, type_document_id=type_document_id, statut=statut
     )
     _verifier_signe_le(statut_effectif, signe_le)
-    nom = nom_fichier_sur(nom_fichier)
-    type_mime = type_mime_controle(nom, flux)
+    nom_depose = nom_fichier_sur(nom_fichier)
+    type_mime = type_mime_controle(nom_depose, flux)
 
     # Avant toute autre écriture : l'import est refusé ici quand HubSpot est injoignable ou
     # l'étude incohérente (MET-10), et l'incohérence alors constatée est validée hors de la
@@ -954,6 +962,19 @@ async def importer(
             livrable=livrable,
             verrou=False,
         )
+    _, designation = await run_in_threadpool(
+        nommage.designation_a_produire,
+        db,
+        etude_id=etude.id,
+        type_document=type_document,
+        intervenant=intervenant,
+        parent=parent,
+        numero_livrable=None if livrable is None else livrable.numero,
+    )
+    standard = nommage.nom_fichier_document(etude, type_document, designation)
+    nom = nommage.nom_fichier_importe(standard=standard, saisi=nom, depose=nom_depose)
+    # Seul le nom standard porte le numéro d'intervenant : sinon, le numéro du moment suffit.
+    numero_attendu = designation.numero_intervenant if nom.startswith(standard) else None
 
     # Client **du processus** : son cache de dossiers et son verrou évitent, dans un worker, que
     # deux imports simultanés créent deux dossiers homonymes (voir `DriveClient._dossier`). Il
@@ -988,6 +1009,7 @@ async def importer(
         hubspot_contact_id=intervenant,
         livrable=livrable,
         document_parent_id=None if parent is None else parent.id,
+        numero_intervenant=numero_attendu,
         principal=principal,
         request=request,
     )
@@ -1288,6 +1310,7 @@ def _referencer(
     hubspot_contact_id: str | None,
     livrable: ContexteLivrable | None,
     document_parent_id: int | None,
+    numero_intervenant: int | None,
     principal: Principal,
     request: Any,
 ) -> Document:
@@ -1334,7 +1357,7 @@ def _referencer(
         ):
             db.flush()
         # Le premier RM d'un intervenant, importé comme généré, lui donne son numéro (§15.29).
-        nommage.attribuer(db, document, type_document)
+        nommage.attribuer(db, document, type_document, attendu=numero_intervenant)
     except Exception:
         logger.error(
             "import interrompu après le dépôt Drive : fichier orphelin à traiter",

@@ -208,6 +208,7 @@ def test_met20_un_pvfr_importe_designe_son_livrable(
 
     assert reponse.status_code == 201, reponse.text
     assert reponse.json()["livrable"] == {"id": second, "numero": 2, "nom": "Site"}
+    assert reponse.json()["nom_fichier"].startswith("0421 - PVFR L2 - "), "§15.29"
     assert db.get(Document, reponse.json()["id"]).livrable_id == second
     (entree,) = evenements_audit(db, action=audit.ACTION_DOCUMENT_IMPORT)
     assert entree.details["livrable_id"] == second

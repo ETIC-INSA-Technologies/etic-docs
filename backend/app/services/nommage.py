@@ -1,5 +1,5 @@
-"""Nommage des documents en base — décision §15.29 (2026-10-20) : numéro d'intervenant et
-désignation d'un document déjà référencé.
+"""Nommage des documents en base — décision §15.29 : numéro d'intervenant, désignation d'un
+document déjà référencé, nom d'un document généré ou importé.
 
 Les règles de forme (références, noms de fichier) sont pures, dans `core/references.py` ; ce
 module y apporte ce que seule la base sait, et le nom d'un fichier déposé pour une analyse,
@@ -15,6 +15,7 @@ lisent sur leur RM.
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Final
 
 from sqlalchemy import func, select
@@ -25,6 +26,7 @@ from app.core.constants import SOURCE_ANALYSE_PHASAGE
 from app.core.errors import conflict
 from app.core.references import Designation, bloc_nom
 from app.models import Document, Etude, TypeDocument
+from app.services import avenants
 
 #: `details.raison` d'un numéro d'intervenant pris par une génération concurrente (`409`).
 RAISON_NUMERO_INTERVENANT_CONCURRENT: Final[str] = "numero_intervenant_concurrent"
@@ -82,10 +84,10 @@ def attribuer(
     """Pose le numéro d'intervenant d'un RM qui vient d'être référencé (`flush` fait), sous
     verrou de l'étude.
 
-    `attendu` : le numéro décidé à la préparation d'une génération, déjà imprimé dans le
-    document et son nom ; s'il n'est plus le bon (un autre RM l'a pris entre-temps), `409` — le
-    refus est levé après la copie, donc compensé (NFR-06). L'import n'en a pas : il prend le
-    numéro du moment.
+    `attendu` : le numéro décidé avant le dépôt — à la préparation d'une génération, déjà
+    imprimé dans le document et son nom, ou à l'import, porté par le nom ; s'il n'est plus le
+    bon (un autre RM l'a pris entre-temps), `409` — le refus est levé après la copie ou le
+    dépôt : la génération le compense (NFR-06), l'import journalise le fichier orphelin.
     """
     if (
         document.numero_intervenant is not None
@@ -102,8 +104,8 @@ def attribuer(
     )
     if attendu is not None and numero != attendu:
         raise conflict(
-            "Un autre récapitulatif de mission a reçu ce numéro d'intervenant pendant la "
-            "génération : relancez-la.",
+            "Un autre récapitulatif de mission a reçu ce numéro d'intervenant entre-temps : "
+            "recommencez.",
             raison=RAISON_NUMERO_INTERVENANT_CONCURRENT,
             etude_id=document.etude_id,
         )
@@ -131,9 +133,99 @@ def nom_fichier_depot(etude: Etude, source: str) -> str:
     """
     from app.services.documents import nom_fichier_sur
 
-    titre = (etude.titre or "").replace("/", "-").replace("\\", "-")[:200].strip()
+    titre = _sans_separateurs(etude.titre or "")[:200].strip()
     base = f"{etude.numero} - {_DESIGNATIONS_DEPOT[source]}" + (f" - {titre}" if titre else "")
     return nom_fichier_sur(base + ".pdf")
+
+
+def _sans_separateurs(texte: str) -> str:
+    """Un nom sans barre oblique ni contre-oblique, changées en tirets : `nom_fichier_sur` n'en
+    garderait que la fin, comme d'un chemin."""
+    return texte.replace("/", "-").replace("\\", "-").strip()
+
+
+def nom_fichier_document(
+    etude: Etude, type_document: TypeDocument, designation: Designation | None = None
+) -> str:
+    """Nom d'un document de l'étude dans le Drive : `<identifiant> - <bloc> - <libellé du
+    type>` (§15.29), qu'il soit généré ou importé (`nom_fichier_importe`).
+
+    Le bloc est le code du type (`references.bloc_nom`). Un RM porte le numéro de son
+    intervenant (`3732 - RM2 - Récapitulatif de mission`). Un avenant porte le bloc de son
+    document d'origine, une espace, sa sorte et son **rang** parmi les avenants de sa nature
+    (§15.27) : `3732 - CE AV1 - Avenant à la convention d'étude`, `39851 - BC RE1 - Bon de
+    commande rectificatif`, `3732 - RM2 AV1 - …` ; une rupture n'a pas de rang (`3732 - CE RU -
+    …`). Un document de livrable porte le **numéro** du livrable qu'il désigne (MET-20) :
+    `3732 - PVFR L2 - Procès-verbal de fin de recette`. L'identifiant d'un BC reste `39851`.
+
+    Aucune donnée personnelle, **y compris pour un document intervenant** : c'est le dossier
+    `…/Intervenants/<Prénom Nom>` qui désigne la personne (INT-03), et lui seul. Un nom de
+    fichier, contrairement à un nom de dossier, se recopie dans `documents.nom_fichier` puis
+    dans l'entrée d'audit, conservés sans limite de durée (MET-18, NFR-05, `DATABASE.md` §10).
+
+    Pas d'extension : un Google Docs et un Google Slides n'en portent pas sur le Drive. Le PDF
+    exporté, lui, en porte une (`export_pdf.nom_fichier_pdf`), le fichier importé la sienne.
+    """
+    if designation is None:
+        designation = Designation(code=type_document.code, nature=type_document.nature)
+    return f"{etude.numero} - {bloc_nom(designation)} - {type_document.libelle}"
+
+
+def nom_fichier_importe(*, standard: str, saisi: str | None, depose: str) -> str:
+    """Nom d'un fichier importé (ADM-02) : celui saisi à l'import, sinon le nom `standard`
+    (`nom_fichier_document`), suivi dans les deux cas de l'extension du fichier `depose` —
+    celle qui a fait contrôler son format — si le nom ne la porte pas déjà.
+
+    Une barre oblique y devient un tiret, pour que le nom ne soit pas lu comme un chemin. Le nom
+    est borné **avant** l'extension, qui n'est jamais coupée. Un nom saisi qui n'est que
+    l'extension (`.pdf`) laisse le nom standard.
+    """
+    from app.services.documents import LONGUEUR_MAX_NOM_FICHIER, nom_fichier_sur
+
+    extension = PurePosixPath(depose).suffix
+
+    def _base(nom: str) -> str:
+        base = _sans_separateurs(nom)
+        if extension and base.lower().endswith(extension.lower()):
+            base = base[: -len(extension)]
+        return base.rstrip(" .")
+
+    base = _base(saisi or "") or _base(standard)
+    return nom_fichier_sur(base[: LONGUEUR_MAX_NOM_FICHIER - len(extension)] + extension)
+
+
+def designation_a_produire(
+    db: Session,
+    *,
+    etude_id: int,
+    type_document: TypeDocument,
+    intervenant: str | None,
+    parent: Document | None,
+    numero_livrable: int | None,
+    existant: Document | None = None,
+) -> tuple[int | None, Designation]:
+    """Ce qui nommera un document à générer ou à importer (§15.29), seule construction partagée
+    par les deux : le numéro d'intervenant — celui de la personne, le suivant pour son premier
+    RM, celui du brouillon remplacé (`existant`, GEN-06) —, et la désignation, avec le rang de
+    l'avenant parmi ceux de son type et le numéro du livrable.
+
+    Le numéro est rendu à part : celui d'un avenant de RM ne figure pas dans sa désignation, qui
+    le lit sur son origine, mais la génération l'imprime (`{NUMINTER}`)."""
+    numero = (
+        existant.numero_intervenant
+        if existant is not None and existant.numero_intervenant is not None
+        else numero_intervenant(
+            db, etude_id=etude_id, type_document=type_document, hubspot_contact_id=intervenant
+        )
+    )
+    return numero, designation_document(
+        type_document,
+        code=type_document.code,
+        numero_intervenant=numero,
+        numero_livrable=numero_livrable,
+        rang=None if parent is None else avenants.rang(parent, type_document.id, remplace=existant),
+        parent=parent,
+    )
 
 
 def designation(document: Document) -> Designation:

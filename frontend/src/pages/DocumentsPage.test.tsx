@@ -515,6 +515,25 @@ describe("import : le statut est choisi, jamais deviné (décision §15.3)", () 
     // Seul un document signé porte une date de signature : le champ n'est ni montré ni envoyé.
     expect(modale.queryByRole("textbox", { name: /Date de signature/ })).toBeNull();
     expect(corps[0]?.has("signe_le")).toBe(false);
+    // Sans nom saisi, le serveur nomme le fichier : le champ n'est pas envoyé.
+    expect(corps[0]?.has("nom")).toBe(false);
+  });
+
+  it("propose le nom standard et envoie le nom saisi à la place", async () => {
+    const corps: FormData[] = [];
+    simulerImport(corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await remplirCommun(modale);
+    await choisirType(modale, /Convention d'étude/);
+    const champ = modale.getByRole("textbox", { name: /Nom du fichier/ });
+    expect(champ.getAttribute("placeholder")).toBe("0421 - CE - Convention d'étude");
+    fireEvent.change(champ, { target: { value: "  CE signée par le client  " } });
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("nom")).toBe("CE signée par le client");
   });
 });
 

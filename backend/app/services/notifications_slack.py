@@ -25,7 +25,7 @@ journalisé et le message perdu : pas de rejeu, pas de file d'attente (§15.50).
 configurée, rien n'est lu ni posté.
 
 **Données** : un message cite le nom du fichier (`<identifiant> - <bloc> - <libellé>`, sans
-donnée personnelle — `generation.preparation.nom_fichier_genere`), le motif de fin rédigé par
+donnée personnelle — `nommage.nom_fichier_document`), le motif de fin rédigé par
 `signature.suivi.motif_fin` (un rôle, jamais un nom), le lien Drive du PDF signé, une échéance ;
 une alerte, le service et le code d'erreur. Ni e-mail ni nom de personne (MET-18).
 """

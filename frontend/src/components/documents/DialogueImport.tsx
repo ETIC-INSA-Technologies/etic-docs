@@ -6,6 +6,7 @@ import {
   FileDropZone,
   FormDialog,
   FormField,
+  Input,
   SearchSelect,
   SelectField,
   SelectedFile,
@@ -162,12 +163,21 @@ export function DialogueImport({
   const [intervenant, setIntervenant] = useState<IntervenantConnu | null>(null);
   const [parentId, setParentId] = useState("");
   const [livrableId, setLivrableId] = useState("");
+  // Vide : le serveur nomme le fichier comme un document généré du même type.
+  const [nom, setNom] = useState("");
+  const nomSaisi = nom.trim();
 
   const typeChoisi = types.find((type) => String(type.id) === typeId);
   const avenant = estTypeAvenant(typeChoisi);
   const documentLivrable = estTypeLivrable(typeChoisi);
   // Un avenant reprend l'intervenant du document qu'il complète : il n'en désigne pas.
   const documentIntervenant = !avenant && estTypeIntervenant(typeChoisi);
+  // Le nom standard n'est montré que là où il ne dépend que de l'étude et du type : le numéro
+  // d'un RM ou le rang d'un avenant, le serveur seul les connaît.
+  const nomStandard =
+    etude && typeChoisi && !(avenant || documentLivrable || documentIntervenant)
+      ? `${etude.numero} - ${typeChoisi.code_affiche} - ${typeChoisi.libelle}`
+      : "Nom standard d'ETIC Docs";
 
   const intervenants = useIntervenants();
   const importation = useImporterDocument();
@@ -191,10 +201,12 @@ export function DialogueImport({
   const refusLivrable = refusChamp(importation.error, "livrable_id");
   const refusPersonne = refusIntervenant(importation.error, documentIntervenant);
   const refusSigneLe = refusChamp(importation.error, "signe_le");
+  const refusNom = refusChamp(importation.error, "nom");
   const estRefusTraduit = (erreur: unknown) =>
     refusDocumentParent(erreur) !== null ||
     refusChamp(erreur, "livrable_id") !== null ||
     refusChamp(erreur, "signe_le") !== null ||
+    refusChamp(erreur, "nom") !== null ||
     refusIntervenant(erreur, documentIntervenant) !== null;
 
   const modifie =
@@ -203,7 +215,8 @@ export function DialogueImport({
     typeId !== "" ||
     statut !== "" ||
     (signe && signeLe !== "") ||
-    intervenant !== null;
+    intervenant !== null ||
+    nomSaisi !== "";
 
   function verrou(): string | undefined {
     if (!fichier) return "Choisissez le fichier à importer.";
@@ -248,6 +261,7 @@ export function DialogueImport({
     }
     if (avenant) formulaire.append("document_parent_id", parentId);
     if (documentLivrable) formulaire.append("livrable_id", livrableId);
+    if (nomSaisi !== "") formulaire.append("nom", nomSaisi);
     let importe: Document;
     try {
       importe = await importation.mutateAsync(formulaire);
@@ -408,6 +422,20 @@ export function DialogueImport({
           />
         </FormField>
       )}
+
+      <FormField
+        libelle="Nom du fichier"
+        description="Vide : nommé comme un document généré. L'extension est ajoutée."
+        erreur={refusNom}
+      >
+        <Input
+          value={nom}
+          maxLength={255}
+          autoComplete="off"
+          placeholder={nomStandard}
+          onChange={(e) => setNom(e.target.value)}
+        />
+      </FormField>
 
       {refusPersonne && (
         <Alert variant="destructive">

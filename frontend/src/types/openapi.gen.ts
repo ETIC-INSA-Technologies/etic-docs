@@ -3503,6 +3503,11 @@ export interface components {
              */
             livrable_id?: string | null;
             /**
+             * Nom
+             * @description Nom du fichier dans le Drive, sans extension (celle du fichier déposé est ajoutée). Absent ou vide : le nom d'un document généré du même type (`3732 - RM2 - Récapitulatif de mission`).
+             */
+            nom?: string | null;
+            /**
              * Signe Le
              * @description Date de signature portée par le document (AAAA-MM-JJ). Obligatoire pour un document importé `signe`, refusée pour les autres ; pas après aujourd'hui.
              */
