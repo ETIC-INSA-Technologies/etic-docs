@@ -205,7 +205,7 @@ def test_gen09_chaque_champ_se_rend_dans_le_format_de_son_entree() -> None:
     assert texte_element("phases", 0, "nb_jeh", vue) == "4"
     assert texte_element("livrables", 0, "format", vue) == "Figma"
     assert texte_element("elements_client", 0, "nom", vue) == "Charte graphique"
-    assert texte_element("intervenants", 0, "nom_complet", vue) == "Camille Durand"
+    assert texte_element("intervenants", 0, "nom_complet", vue) == "Camille DURAND"
     assert texte_element("intervenants", 0, "nb_jeh", vue) == "10"
 
 

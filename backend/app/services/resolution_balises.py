@@ -156,6 +156,7 @@ from app.core.typographie import (
     enumeration,
     montant_document,
     montant_en_lettres,
+    nom_de_famille,
     nombre_francais,
     pourcentage_francais,
 )
@@ -743,6 +744,16 @@ def sans_vide(*morceaux: Any) -> str | None:
     return assemble or None
 
 
+def prenom_nom(prenom: Any, nom: Any) -> str | None:
+    """« Alexis BUSILLET » : le prénom tel quel, le nom de famille en majuscules."""
+    return sans_vide(prenom, nom_de_famille(nom))
+
+
+def _en_nom_de_famille(lecture: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """La même lecture, imprimée comme un nom de famille ; une absence passe telle quelle."""
+    return lambda source: nom_de_famille(lecture(source))
+
+
 # --- Contacts de la transaction, par rôle métier ---------------------------------------
 
 
@@ -798,7 +809,7 @@ def _nom_complet_contact(role: str) -> Callable[[_Vue], Any]:
         contact = _contact(vue, role)
         if isinstance(contact, _Absence):
             return contact
-        return sans_vide(contact.proprietes.get("firstname"), contact.proprietes.get("lastname"))
+        return prenom_nom(contact.proprietes.get("firstname"), contact.proprietes.get("lastname"))
 
     return extraire
 
@@ -808,7 +819,7 @@ def _champs_contact(role: str) -> dict[str, _Champ]:
     role_libelle = libelle(libelles.ROLES_METIER, role)
     formes = {
         "prenom": ("Prénom", _propriete_contact(role, "firstname")),
-        "nom": ("Nom", _propriete_contact(role, "lastname")),
+        "nom": ("Nom", _en_nom_de_famille(_propriete_contact(role, "lastname"))),
         "nom_complet": ("Prénom et nom", _nom_complet_contact(role)),
         "email": ("E-mail", _propriete_contact(role, "email")),
         "telephone": ("Téléphone", _propriete_contact(role, "phone")),
@@ -827,18 +838,23 @@ def _champs_contact(role: str) -> dict[str, _Champ]:
 # --- Officiers de l'annuaire -----------------------------------------------------------
 
 
+def _nom_complet_membre(membre: MembreEtic) -> str | None:
+    """Prénom et NOM dès que la fiche les a : le nom affiché, choisi librement dans ETIC
+    Members, ne sait pas où est le nom de famille ; il ne sert qu'à défaut."""
+    complet = prenom_nom(membre.prenom, membre.nom)
+    if membre.prenom and membre.nom:
+        return complet
+    return membre.nom_affiche or complet
+
+
 #: Les champs d'un membre de l'annuaire, officier ou contact ETIC : intitulé, lecture sur un
 #: `MembreEtic`, et l'article qui le nomme dans un message de manque (contacts ETIC).
 _CHAMPS_MEMBRE: Final[Mapping[str, tuple[str, Callable[[MembreEtic], str | None], str]]] = (
     MappingProxyType(
         {
             "prenom": ("Prénom", lambda m: m.prenom, "Le prénom"),
-            "nom": ("Nom", lambda m: m.nom, "Le nom"),
-            "nom_complet": (
-                "Prénom et nom",
-                lambda m: m.nom_affiche or sans_vide(m.prenom, m.nom),
-                "Le nom",
-            ),
+            "nom": ("Nom", lambda m: nom_de_famille(m.nom), "Le nom"),
+            "nom_complet": ("Prénom et nom", _nom_complet_membre, "Le nom"),
             "poste": ("Intitulé du poste", lambda m: m.poste, "Le poste"),
         }
     )
@@ -1631,12 +1647,12 @@ CHAMPS: Final[dict[str, _Champ]] = {
     "intervenant.nom": _Champ(
         "Intervenant - nom",
         ORIGINE_DONNEE_HUBSPOT,
-        _intervenant(lambda personne: personne.nom),
+        _intervenant(lambda personne: nom_de_famille(personne.nom)),
     ),
     "intervenant.nom_complet": _Champ(
         "Intervenant - prénom et nom",
         ORIGINE_DONNEE_HUBSPOT,
-        _intervenant(lambda personne: sans_vide(personne.prenom, personne.nom)),
+        _intervenant(lambda personne: prenom_nom(personne.prenom, personne.nom)),
     ),
     "intervenant.email": _Champ(
         "Intervenant - e-mail",
@@ -2060,7 +2076,7 @@ def _identite(propriete: str) -> Callable[[_IntervenantEtude], Any]:
 
 def _nom_complet_intervenant(personne: _IntervenantEtude) -> str | None:
     proprietes = personne.proprietes or {}
-    return sans_vide(proprietes.get("firstname"), proprietes.get("lastname"))
+    return prenom_nom(proprietes.get("firstname"), proprietes.get("lastname"))
 
 
 #: Un intervenant de l'étude sans JEH sur aucune phase : un contrat n'imprime pas « 0 JEH », la
@@ -2079,7 +2095,7 @@ def _champs_intervenant_etude() -> dict[str, _Champ]:
     (`intervenant.prenom`…), là où les deux se recouvrent."""
     identite = {
         "prenom": ("prénom", _identite("firstname")),
-        "nom": ("nom", _identite("lastname")),
+        "nom": ("nom", _en_nom_de_famille(_identite("lastname"))),
         "nom_complet": ("prénom et nom", _nom_complet_intervenant),
         "email": ("e-mail", _identite("email")),
         "telephone": ("téléphone", _identite("phone")),
@@ -2666,7 +2682,7 @@ COLLECTIONS["intervenants"].champs.update(
 
 # Accords en genre : plutôt qu'un mot accordé en dur, une balise qui suit la civilité. Le titre
 # d'un dirigeant (« Président », « Présidente »), et l'équipe de l'étude dans une phrase
-# (« M. Paul Roy et Mme Léa Martin »). Même genre, mêmes refus que les balises de civilité.
+# (« M. Paul ROY et Mme Léa MARTIN »). Même genre, mêmes refus que les balises de civilité.
 
 CHAMPS.update(
     {
@@ -2695,8 +2711,8 @@ _INTERVENANT_SANS_IDENTITE: Final[_Absence] = _Absence(
 
 
 def _intervenants_civilite_nom(vue: _Vue) -> Any:
-    """Les intervenants de l'étude en une phrase, chacun précédé de sa civilité : « M. Paul Roy
-    et Mme Léa Martin ». Un seul sans civilité ou sans nom refuse le tout, comme une liste."""
+    """Les intervenants de l'étude en une phrase, chacun précédé de sa civilité : « M. Paul ROY
+    et Mme Léa MARTIN ». Un seul sans civilité ou sans nom refuse le tout, comme une liste."""
     personnes = _intervenants_etude(vue)
     if isinstance(personnes, _Absence):
         return personnes

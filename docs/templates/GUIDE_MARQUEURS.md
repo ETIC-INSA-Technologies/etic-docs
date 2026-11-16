@@ -298,7 +298,12 @@ personne en a deux, dont la clé reprend le chemin de la source (comme toute bal
 Dans la ligne modèle d'un tableau des intervenants, `{{intervenant.civilite}}` et
 `{{intervenant.civilite_longue}}` donnent la civilité de chaque intervenant (§1.2).
 
-Exemple : `{{president.civilite}} {{president.nom_complet}}` → « Mme Noa Petit ».
+Exemple : `{{president.civilite}} {{president.nom_complet}}` → « Mme Noa PETIT ».
+
+**Noms de famille.** Le nom de famille d'une personne s'imprime en majuscules, accents compris :
+`<personne>.nom` → « BÉRARD », `<personne>.nom_complet` → « Élodie BÉRARD », quelle que soit
+la saisie dans HubSpot ou ETIC Members. Le prénom garde la sienne. Un membre d'ETIC dont la
+fiche n'a pas prénom et nom garde son nom affiché, tel quel.
 
 **D'où vient la civilité.** Pour un contact HubSpot (client, signataire, payeur, intervenant) :
 sa propriété « Civilité contact » (`M.` ou `Mme.`). Pour un membre d'ETIC (dirigeants, contacts
@@ -311,13 +316,13 @@ ou employez une balise qui suit la civilité.
 - Le titre d'un dirigeant : `{{president.titre}}` (« Président », « Présidente »),
   `{{secretaire_general.titre}}`, `{{tresorier.titre}}`. Posé après le nom, sans article ni
   possessif : `{{president.civilite}} {{president.nom_complet}}, {{president.titre}}` → « Mme
-  Noa Petit, Présidente » ; dans un bloc de signature, seul sur sa ligne.
+  Noa PETIT, Présidente » ; dans un bloc de signature, seul sur sa ligne.
 - Les intervenants de l'étude en une phrase, chacun avec sa civilité :
-  `{{intervenants_civilite_nom}}` → « M. Paul Roy et Mme Léa Martin ». Un intervenant sans
+  `{{intervenants_civilite_nom}}` → « M. Paul ROY et Mme Léa MARTIN ». Un intervenant sans
   civilité refuse la génération, comme les autres balises de civilité.
 - La fonction d'un contact HubSpot n'a pas de balise accordée : pas d'article devant, posez-la
   après le nom, `{{signataire.civilite_longue}} {{signataire.prenom}} {{signataire.nom}},
-  {{signataire.fonction}}` → « Madame Léa Martin, Cheffe d'entreprise », et dans un bloc de
+  {{signataire.fonction}}` → « Madame Léa MARTIN, Cheffe d'entreprise », et dans un bloc de
   signature, seule sur sa ligne. Elle s'imprime telle que HubSpot la tient, majuscule comprise.
 
 ### 1.6 Citer le contrat modifié

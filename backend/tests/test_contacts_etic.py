@@ -438,7 +438,7 @@ def test_gen19_les_balises_se_resolvent_depuis_le_membre(make_etude):
 
     assert resolution.complete
     assert list(resolution.valeurs.values()) == [
-        "Bérénice Temoinvald",
+        "Bérénice TEMOINVALD",
         "Cheffe de projet",
         "b@temoin.test",
         "06",
@@ -607,7 +607,7 @@ def test_gen19_une_ce_imprime_son_chef_de_projet_de_bout_en_bout(
 
     assert reponse.status_code == 201, reponse.text
     assert docs_slides_simule.texte(reponse.json()["drive_file_id"]) == (
-        "Suivie par Bérénice Temoinvald (Cheffe de projet), +33 6 98 76 54 32."
+        "Suivie par Bérénice TEMOINVALD (Cheffe de projet), +33 6 98 76 54 32."
     )
     # Seul le chef de projet est employé : le responsable suivi d'étude n'est pas lu.
     assert appels(respx_router, "GET", CHEMIN_OWNERS) == 1

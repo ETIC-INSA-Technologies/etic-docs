@@ -538,8 +538,38 @@ def test_gen04_un_role_tenu_par_plusieurs_contacts_est_refuse_jamais_arbitre() -
 def test_gen04_un_siege_vacant_de_l_annuaire_ne_remplit_rien() -> None:
     manquante = manque("tresorier.nom_complet", FORMAT_BALISE_TEXTE)
     assert manquante.origine == ORIGINE_DONNEE_ANNUAIRE
-    assert valeur("president.nom_complet", FORMAT_BALISE_TEXTE) == "Noa Petit"
+    assert valeur("president.nom_complet", FORMAT_BALISE_TEXTE) == "Noa PETIT"
     assert valeur("president.poste", FORMAT_BALISE_TEXTE) == "Présidente"
+
+
+def test_un_nom_de_famille_s_imprime_en_majuscules_accents_compris() -> None:
+    vue = contexte(contacts=_signataire(firstname="Élodie", lastname=" Bérard-de la Tour "))
+    assert valeur("signataire.nom", FORMAT_BALISE_TEXTE, contexte=vue) == "BÉRARD-DE LA TOUR"
+    assert valeur("signataire.prenom", FORMAT_BALISE_TEXTE, contexte=vue) == "Élodie"
+    assert valeur("signataire.nom_complet", FORMAT_BALISE_TEXTE, contexte=vue) == (
+        "Élodie BÉRARD-DE LA TOUR"
+    )
+    assert valeur("president.nom", FORMAT_BALISE_TEXTE) == "PETIT"
+    weiss = contexte(contacts=_signataire(lastname="Weiß"))
+    assert valeur("signataire.nom", FORMAT_BALISE_TEXTE, contexte=weiss) == "WEIß"
+    sien = intervenant()
+    assert valeur("intervenant.nom", FORMAT_BALISE_TEXTE, intervenant=sien) == "DURAND"
+    camille = ContactHubSpot(
+        hubspot_contact_id=INTERVENANT,
+        role_metier="intervenant",
+        proprietes={"firstname": "Camille", "lastname": "Durand"},
+    )
+    equipe = contexte(contacts=[camille])
+    assert valeur("intervenants[].nom", FORMAT_BALISE_LISTE, contexte=equipe) == "DURAND"
+
+
+def test_un_membre_sans_prenom_ni_nom_garde_son_nom_affiche() -> None:
+    membre = resolution_balises.MembreEtic(nom_affiche="Bérénice Temoinvald")
+    contacts = resolution_balises.ContactsEtic(
+        membres={resolution_balises.CONTACT_ETIC_CHEF_PROJET: membre}
+    )
+    source = "contacts.chef_projet.nom_complet"
+    assert valeur(source, FORMAT_BALISE_TEXTE, contacts_etic=contacts) == "Bérénice Temoinvald"
 
 
 def test_gen04_une_source_indisponible_dit_qu_elle_n_a_pas_repondu() -> None:
@@ -662,7 +692,7 @@ def test_gen07_le_contexte_intervenant_remplit_identite_phases_jeh_et_retributio
     sien = intervenant()
     assert valeur("intervenant.civilite", FORMAT_BALISE_TEXTE, intervenant=sien) == "Mme"
     assert valeur("intervenant.nom_complet", FORMAT_BALISE_TEXTE, intervenant=sien) == (
-        "Camille Durand"
+        "Camille DURAND"
     )
     assert valeur("intervenant.nb_jeh", FORMAT_BALISE_TEXTE, intervenant=sien) == "10"
     assert valeur("intervenant.taux_retribution", FORMAT_BALISE_TEXTE, intervenant=sien) == ("55 %")
@@ -1356,10 +1386,10 @@ def test_intervenants_en_une_phrase_chacun_avec_sa_civilite() -> None:
     paul = _intervenant_etude(INTERVENANT, "Paul", "Roy", "M.")
     lea = _intervenant_etude("C-INT-2", "Léa", "Martin", "Mme.")
     vue = contexte(payload=_payload(personnes=personnes), contacts=[paul, lea])
-    assert valeur(source, FORMAT_BALISE_TEXTE, contexte=vue) == "M. Paul Roy et Mme Léa Martin"
+    assert valeur(source, FORMAT_BALISE_TEXTE, contexte=vue) == "M. Paul ROY et Mme Léa MARTIN"
     seule = _intervenant_etude(INTERVENANT, "Léa", "Martin", "Mme.")
     assert valeur(source, FORMAT_BALISE_TEXTE, contexte=contexte(contacts=[seule])) == (
-        "Mme Léa Martin"
+        "Mme Léa MARTIN"
     )
     # Un seul sans civilité refuse le tout, en disant où la choisir.
     sans = lea.model_copy(update={"proprietes": {"firstname": "Léa", "lastname": "Martin"}})

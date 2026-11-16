@@ -686,7 +686,7 @@ def test_met16_un_rm_est_depose_dans_le_dossier_de_son_intervenant(
     assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE", "Intervenants", "Jeanne Martin"]
     assert (
         docs_slides_simule.texte(corps["drive_file_id"])
-        == "Mission de Jeanne Martin — rétribution 55\u00a0%."
+        == "Mission de Jeanne MARTIN — rétribution 55\u00a0%."
     )
 
 
@@ -841,10 +841,11 @@ def test_nfr05_aucune_donnee_personnelle_de_l_intervenant_n_entre_en_base(
         client, entetes_manage, etude, type_document, hubspot_contact_id=INTERVENANT
     ).json()
 
-    interdits = ("Jeanne", "Martin", *DONNEES_PERSONNELLES.values())
+    imprimes = ("Jeanne", "MARTIN", *DONNEES_PERSONNELLES.values())
+    interdits = (*imprimes, "Martin")
     texte = docs_slides_simule.texte(corps["drive_file_id"])
-    assert [mot for mot in interdits if mot not in texte] == [], "le document porte l'identité"
-    assert texte.startswith("Jeanne Martin Mme "), "la civilité suit « Civilité contact »"
+    assert [mot for mot in imprimes if mot not in texte] == [], "le document porte l'identité"
+    assert texte.startswith("Jeanne MARTIN Mme "), "la civilité suit « Civilité contact »"
 
     document = db.get(Document, corps["id"])
     valeurs = [str(valeur) for valeur in document.__dict__.values()]

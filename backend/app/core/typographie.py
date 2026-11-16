@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
-from typing import Final
+from typing import Any, Final
 
 #: Séparateur des milliers : espace fine insécable (U+202F), comme l'usage typographique français.
 FINE_INSECABLE: Final[str] = " "
@@ -47,6 +47,16 @@ def entre_guillemets(texte: str) -> str:
 
     Les écrans de l'admin et de la carte, eux, gardent leurs propres conventions."""
     return f"{GUILLEMET}{texte}{GUILLEMET}"
+
+
+def nom_de_famille(nom: Any) -> Any:
+    """`Busillet` → `BUSILLET` : un nom de famille s'imprime en majuscules dans un document,
+    accents compris (« BÉRARD »). Lettre à lettre : une lettre sans majuscule d'une seule lettre
+    reste telle quelle (« WEIß », pas « WEISS » : l'orthographe du nom ne change pas). Un
+    non-texte ou un texte vide passe tel quel : son absence reste une absence."""
+    if isinstance(nom, str) and (net := nom.strip()):
+        return "".join(c.upper() if len(c.upper()) == 1 else c for c in net)
+    return nom
 
 
 def enumeration(termes: Sequence[str]) -> str:
