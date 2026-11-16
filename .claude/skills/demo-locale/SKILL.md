@@ -1,6 +1,7 @@
 ---
 name: demo-locale
 description: Lancer l'admin ETIC Docs en local avec des données de démo fictives (SQLite, faux ETIC Members, sans PostgreSQL ni vrai SSO) pour voir un écran avec des données, faire une capture Playwright ou vérifier visuellement un changement d'UI du frontend. À utiliser dès qu'il faut « voir » l'admin, pas pour les tests automatisés.
+model: sonnet
 ---
 
 # Démo locale de l'admin

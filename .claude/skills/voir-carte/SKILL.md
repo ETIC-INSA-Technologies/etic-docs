@@ -1,6 +1,7 @@
 ---
 name: voir-carte
 description: Vérifier dans une vraie fiche HubSpot (compte de test 52197696, navigateur headless) une fonctionnalité de la carte ETIC Docs une fois terminée — rendu, parcours cliqué, console. Contrôle final, après verifier.sh vert, avant la relecture et la question de fusion, puis recontrôle ciblé de chaque défaut corrigé ; pas pour développer la fonctionnalité (vitest couvre la logique). À utiliser quand une tâche a modifié l'interface de la carte ou le contrat qu'elle appelle, ou quand Lino demande de « voir la carte ».
+model: sonnet
 ---
 
 # Voir la carte dans HubSpot

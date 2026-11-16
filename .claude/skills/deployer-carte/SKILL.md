@@ -2,6 +2,7 @@
 name: deployer-carte
 description: Déployer la carte HubSpot d'ETIC Docs — `prod` (défaut) sur le portail de production 8632125, `dev` sur le compte de test développeur. Garde-fous (en prod : checkout principal sur main, arbre commité, contrat backend déjà poussé), contrôles, `hs project upload`, numéro de build. À utiliser quand Lino demande de « déployer », « uploader » ou « mettre en prod » la carte, ou après fusion dans main d'une branche qui modifie `hubspot-card/` ; `dev` quand il demande de la mettre sur le compte de test. « Mettre à jour la carte » seul est d'abord une demande de code, pas de déploiement.
 argument-hint: "[prod|dev]"
+model: sonnet
 ---
 
 # Déployer la carte HubSpot

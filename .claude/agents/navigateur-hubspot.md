@@ -22,6 +22,7 @@ mcpServers:
           --user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
           --viewport-size 1600x1000 --grant-permissions local-network-access
 disallowedTools: Edit, Write, NotebookEdit, Agent
+model: sonnet
 ---
 
 Tu pilotes un navigateur headless déjà connecté à HubSpot, sur le **compte de test développeur

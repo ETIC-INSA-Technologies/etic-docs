@@ -66,7 +66,7 @@ pour voir la sortie. Ne pas lancer de suite complète à la main.
 
 En itération, seulement le(s) fichier(s) concerné(s) :
 - Backend, depuis `backend/` : `.venv/bin/python -m pytest tests/test_auth_admin.py`. Sans `-q`
-  (déjà dans `addopts`) et sans `| tail` (il masque le code de retour et le nom du test fautif).
+  (déjà dans `addopts`).
   L'interpréteur est toujours `backend/.venv/bin/python` (ruff : `backend/.venv/bin/ruff`).
 - Admin, depuis `frontend/` : `npx vitest run src/pages/X.test.tsx`.
 - Carte, depuis `hubspot-card/src/app/cards/` : `npx vitest run CarteEtude.test.tsx` (et tout
@@ -84,9 +84,8 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
 
 - **Toute tâche qui modifie du code se fait dans un worktree créé depuis `main`** : `EnterWorktree`
   (outil différé : `ToolSearch`), puis `scripts/preparer-worktree.sh` (relie venv et `node_modules`
-  au checkout principal — ne jamais y lancer `pip install` ni `npm install`, qui écriraient dans
-  ceux de `main` ; un `package-lock.json` modifié reçoit du script des `node_modules` propres au
-  worktree). Ne pas créer un worktree depuis une branche non fusionnée (seuls les
+  au checkout principal ; un `package-lock.json` modifié reçoit du script des `node_modules`
+  propres au worktree). Ne pas créer un worktree depuis une branche non fusionnée (seuls les
   sous-agents partent de la branche de leur session). Lecture, diagnostic, audit sans
   correction : sur `main`, rien à commiter.
 - **Un worktree part du dernier commit** : il ne voit pas les modifications non commitées de `main`.
@@ -110,7 +109,7 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   `scripts/verifier.sh` une fois, puis `git commit` : titre ≤ 72 caractères qui dit la tâche,
   corps qui résume ses commits (`git log --oneline main..<branche>`). Enfin `git worktree remove
   <chemin>` et `git branch -D <branche>` (`-D` : après un squash, git ne voit pas la branche comme
-  fusionnée). **Jamais de push** : un push sur `main` part en production, c'est Lino qui pousse.
+  fusionnée). **Pas de push** : un push sur `main` part en production, c'est Lino qui pousse.
 - **Sous-agents** qui modifient du code : `subagent_type: "methode:implementeur"` (son worktree
   part du HEAD de la session) ; un audit en lecture seule : `subagent_type: "methode:auditeur"`
   (plugin `methode`, dépôt `ETIC-INSA-Technologies/claude-outils`, déclaré dans
@@ -132,15 +131,25 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   (après `verifier.sh` vert, avant la relecture), tous les contrôles dans un même passage, puis un
   recontrôle ciblé par défaut corrigé — pas pour développer la fonctionnalité. La carte dans une
   vraie fiche du compte de test : skill `/voir-carte` (agent `navigateur-hubspot`).
-- **Modèle d'un sous-agent, à la mesure de sa tâche** (paramètre `model` de l'outil Agent, même
-  critère que la relecture) : tâche bornée et mécanique **sans changement de contrat** — UI,
-  textes, styles, documentation, tests seuls, petit diff — → `model: "sonnet"` ; route, schéma
-  exposé ou contrat d'API, migration, action destructrice ou irréversible, intégration externe,
-  auth et droits, ou tâche qui demande du jugement → pas de `model`, l'agent garde celui de la
-  session. Dans le doute, le modèle de la session. Le rapport de la session dit le modèle retenu
-  pour chaque agent.
-- **Sur `main`, arbre partagé** : jamais de `git stash`, `reset`, `checkout -- .`, `add -A` ni
-  `verifier.sh --corriger` (il refuse) ; ne lister que ses propres fichiers.
+- **Modèle d'un sous-agent** : `implementeur`, `auditeur`, `navigateur` et `navigateur-hubspot`
+  sont sur Sonnet par défaut, comme les skills `/deployer-carte`, `/demo-locale` et `/voir-carte`.
+  Leur passer `model: "opus"` quand la tâche demande du jugement, même critère que la relecture
+  (route, schéma exposé ou contrat d'API, migration, action destructrice, intégration externe,
+  auth et droits). `Explore` et `general-purpose` prennent sinon le modèle de la session : leur
+  passer `model: "sonnet"` pour une recherche ou une tâche mécanique. Le rapport de la session dit
+  le modèle retenu pour chaque agent.
+- **Garde-fous** (hooks du plugin `methode`) : sur le checkout principal, arbre partagé, ils
+  refusent toute modification d'un fichier suivi hors d'une fusion en cours (Edit/Write,
+  cp/mv/rm, stash, reset --hard, restauration de l'arbre, clean, changement de branche, merge
+  hors squash, pull, rebase, commit hors squash) ; partout, `git add -A`, `commit -a`, une
+  installation en worktree, l'écriture d'un fichier du dépôt par le shell et un test tronqué par
+  `| tail` ; ils demandent l'accord pour tout push et tout `gh pr merge`. Les écritures du MCP
+  HubSpot de production demandent aussi l'accord (`.claude/settings.json`). Lire leur motif, ne
+  pas les contourner.
+- **Session isolée dans un worktree** : le harnais refuse les commandes trop complexes pour être
+  vérifiées (variables, boucles, `$(…)`, heredoc, arithmétique) et les commandes git qui visent un
+  autre dossier (claude-outils, etic-packages : avant `EnterWorktree` ou après `ExitWorktree`).
+  Une commande simple par appel ; un fichier temporaire s'écrit avec Write dans le scratchpad.
 
 ## Conduite
 
@@ -151,8 +160,8 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   depuis un terminal, les rouvre, un onglet chacune.
 - **Ne pas élargir la demande** : ne jamais assouplir une validation, retirer une explication ou un
   garde-fou existant sans l'avoir proposé à Lino.
-- **Modifier le code avec Edit/Write**, pas par heredoc ou script Python : le suivi des fichiers et
-  `/rewind` ne voient que les premiers.
+- **Modifier le code avec Edit/Write**, pas par script Python : le suivi des fichiers et `/rewind`
+  ne voient que les premiers (redirections, `tee` et `sed -i` sont refusés par hook).
 - **Une commande à faire lancer par Lino** dit où (poste, VPS, conteneur, interface Dokploy ou
   HubSpot), ce qu'elle fait et le résultat attendu ; un document cité l'est par son chemin et sa
   section.

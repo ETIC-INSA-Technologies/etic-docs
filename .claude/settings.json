@@ -10,6 +10,23 @@
       "Bash(git worktree remove:*)",
       "Bash(git branch -D:*)",
       "Bash(hs project upload:*)"
+    ],
+    "ask": [
+      "mcp__claude_ai_HubSpot__manage_crm_objects",
+      "mcp__claude_ai_HubSpot__manage_custom_properties",
+      "mcp__claude_ai_HubSpot__manage_custom_pipelines",
+      "mcp__claude_ai_HubSpot__manage_campaign_objects",
+      "mcp__claude_ai_HubSpot__manage_marketing_email",
+      "mcp__claude_ai_HubSpot__manage_landing_page",
+      "mcp__claude_ai_HubSpot__manage_website_page",
+      "mcp__claude_ai_HubSpot__manage_blog_post",
+      "mcp__claude_ai_HubSpot__manage_social_posts",
+      "mcp__claude_ai_HubSpot__manage_segment",
+      "mcp__claude_ai_HubSpot__manage_saved_reports",
+      "mcp__claude_ai_HubSpot__manage_onboarding",
+      "mcp__claude_ai_HubSpot__manage_aeo_prompts",
+      "mcp__claude_ai_HubSpot__manage_aeo_recommendations",
+      "mcp__claude_ai_HubSpot__import-claude-design-from-url"
     ]
   },
   "extraKnownMarketplaces": {

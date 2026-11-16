@@ -1104,7 +1104,7 @@ carte ».
 Chaque job a un `timeout-minutes` ; dans un job à plusieurs contrôles, chacun tourne dès que
 l'installation a réussi. Sur `main`, un groupe de concurrence par commit : aucun run n'en annule un
 autre. Aucune règle GitHub n'impose le verdict, et aucune n'est prévue : il ne conditionne pas
-encore le déploiement (`EXPLOITATION.md` §4, action 12).
+le déploiement, par choix (`EXPLOITATION.md` §4, action 12).
 
 ## 12. Déploiement
 
