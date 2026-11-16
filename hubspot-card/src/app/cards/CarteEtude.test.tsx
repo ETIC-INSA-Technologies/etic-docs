@@ -884,6 +884,10 @@ describe('carte d’étude', () => {
     expect(vi.mocked(corrigerContenu).mock.calls[0]?.[1].livrables).toEqual([
       expect.objectContaining({ id: 'L-1', nom: 'Site', phase: 1 }),
     ]);
+    // Inchangée, la synthèse ne part pas.
+    expect(vi.mocked(corrigerContenu).mock.calls[0]?.[1]).not.toHaveProperty(
+      'synthese',
+    );
     rendu.find(Accordion, { title: 'Phases (1)' });
     await vi.waitFor(() =>
       expect(appelsPour(chargerContexte, rendu)).toBe(lecturesContexte + 1),
@@ -1192,7 +1196,7 @@ describe('carte d’étude', () => {
     ]);
   });
 
-  it('corrige la synthèse depuis l’onglet Contenu, sans toucher aux listes', async () => {
+  it('corrige la synthèse avec les listes, par le seul « Corriger » de l’onglet Contenu', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
     vi.mocked(chargerContenu).mockResolvedValue({
       contenu: {
@@ -1213,24 +1217,32 @@ describe('carte d’étude', () => {
 
     const rendu = await rendreEtude();
     choisirOnglet(rendu, 'contenu');
-    await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-synthese'));
-    rendu.findByTestId(Button, 'corriger-synthese').trigger('onClick');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'corriger-contenu'));
+    expect(
+      rendu.maybeFind(Button, avecTexte('Corriger la synthèse')),
+    ).toBeNull();
+    rendu.findByTestId(Button, 'corriger-contenu').trigger('onClick');
     await rendu.waitFor(() =>
       rendu.find(TextArea, { name: 'synthese-objectifs' }),
     );
     rendu
       .find(TextArea, { name: 'synthese-objectifs' })
       .trigger('onInput', 'Gagner en visibilité' as never);
-    rendu.find(LoadingButton, avecTexte('Enregistrer')).trigger('onClick');
+    rendu
+      .find(LoadingButton, avecTexte('Enregistrer la correction'))
+      .trigger('onClick');
 
     await vi.waitFor(() => expect(corrigerContenu).toHaveBeenCalled());
-    expect(vi.mocked(corrigerContenu).mock.calls[0]?.[1]).toEqual({
-      synthese: {
-        description: 'Site',
-        objectifs: 'Gagner en visibilité',
-        limites: 'Hors hébergement',
-      },
+    const corps = vi.mocked(corrigerContenu).mock.calls[0]?.[1];
+    expect(corps?.synthese).toEqual({
+      description: 'Site',
+      objectifs: 'Gagner en visibilité',
+      limites: 'Hors hébergement',
     });
+    // Un seul enregistrement : les listes partent avec la synthèse.
+    expect(corps?.livrables).toEqual([
+      expect.objectContaining({ id: 'L-1', nom: 'Site', phase: 1 }),
+    ]);
     await rendu.waitFor(() => rendu.find(Accordion, { title: 'Phases (1)' }));
   });
 

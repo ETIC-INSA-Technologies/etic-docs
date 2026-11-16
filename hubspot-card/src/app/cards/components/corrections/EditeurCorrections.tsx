@@ -16,6 +16,9 @@
  * - **Éléments à fournir par le client** : mêmes champs texte, et les phases où chacun est
  *   nécessaire (un menu à choix multiple, au moins une, GEN-16) ; mêmes boutons que les livrables.
  *
+ * - **Synthèse** (onglet Contenu, `synthese`) : description, objectifs et limites, après les
+ *   listes, enregistrés avec elles.
+ *
  * Chaque phase, livrable ou élément est un bloc encadré et replié (2026-10-27) : son titre en
  * résume la saisie (nom, phase, JEH…) et signale « à corriger » ; un clic l'ouvre sur ses champs.
  * Un bloc à corriger dès l'ouverture de l'éditeur, ou ajouté, s'ouvre de lui-même.
@@ -70,8 +73,16 @@ import {
   type PrixJehCorrigeable,
   type StatutPhase,
 } from '../../corrections.ts';
-import type { CorrectionsEnvoyees } from '../../api/client.ts';
+import type {
+  CorrectionsContenuEnvoyees,
+  SyntheseCorrigee,
+} from '../../api/client.ts';
 import { formaterMontant, nomIntervenant } from '../../format.ts';
+import {
+  ChampsSynthese,
+  saisieSynthese,
+  syntheseSaisie,
+} from '../phasage/CorrectionSynthese.tsx';
 import { ESPACE_ENTRE_SECTIONS } from '../Section.tsx';
 
 interface ProprietesEditeur {
@@ -92,12 +103,15 @@ interface ProprietesEditeur {
   /** Le prix du JEH se corrige (l'aperçu d'une analyse, PHA-04) : prix par défaut et phases qui
    *  le reçoivent. Absent : pas de champ de prix. */
   prixJeh?: PrixJehCorrigeable | null;
+  /** La synthèse se corrige avec les listes (onglet Contenu, éditeur complet) ; envoyée
+   *  seulement si elle a changé. Absente : pas de champ de synthèse. */
+  synthese?: SyntheseCorrigee | null;
   /** L'avertissement bref qui précède l'écriture. */
   avertissement: string;
   libelleEnregistrer: string;
   enregistrement: boolean;
   occupe: boolean;
-  onEnregistrer: (corps: CorrectionsEnvoyees) => void;
+  onEnregistrer: (corps: CorrectionsContenuEnvoyees) => void;
   onAnnuler: () => void;
   /** Un seul élément à compléter (PHA-10) : son type et son rang, à partir de 0 ; `rang` nul :
    *  la liste entière de ce type. Les autres éléments partent inchangés. */
@@ -123,6 +137,7 @@ export function EditeurCorrections({
   repartitionStricte,
   phasesModulables = false,
   prixJeh = null,
+  synthese = null,
   avertissement,
   libelleEnregistrer,
   enregistrement,
@@ -132,6 +147,11 @@ export function EditeurCorrections({
   cible,
   phasesAReprendre = [],
 }: ProprietesEditeur) {
+  const [saisieSyntheseDepart] = useState(() =>
+    synthese === null ? null : saisieSynthese(synthese),
+  );
+  const [saisieDeSynthese, setSaisieDeSynthese] =
+    useState(saisieSyntheseDepart);
   // Vrai pour la liste qui se montre : toutes sans cible, celle visée avec.
   const ciblee = (type: CibleEditeur['type']) =>
     cible === undefined || cible.type === type;
@@ -401,6 +421,19 @@ export function EditeurCorrections({
         </Flex>
       ) : null}
 
+      {saisieDeSynthese !== null ? (
+        <Flex direction="column" gap="small">
+          <Text format={{ fontWeight: 'demibold' }}>Synthèse</Text>
+          <ChampsSynthese
+            saisie={saisieDeSynthese}
+            occupe={occupe}
+            onModifier={(maj) => {
+              setSaisieDeSynthese((avant) => avant && maj(avant));
+            }}
+          />
+        </Flex>
+      ) : null}
+
       <Divider distance="flush" />
       <Flex direction="column" gap="small">
         <Text variant="microcopy">{avertissement}</Text>
@@ -411,14 +444,23 @@ export function EditeurCorrections({
             disabled={occupe || invalide}
             loading={enregistrement}
             onClick={() => {
+              const listes = corrections(
+                saisiePhases,
+                saisieLivrables,
+                intervenants,
+                saisieElements,
+                prixJeh !== null,
+              );
+              // Inchangée, la synthèse ne part pas : elle ne remplace pas une version plus
+              // récente lue ailleurs.
+              const avant =
+                saisieSyntheseDepart && syntheseSaisie(saisieSyntheseDepart);
+              const apres =
+                saisieDeSynthese && syntheseSaisie(saisieDeSynthese);
               onEnregistrer(
-                corrections(
-                  saisiePhases,
-                  saisieLivrables,
-                  intervenants,
-                  saisieElements,
-                  prixJeh !== null,
-                ),
+                apres && JSON.stringify(apres) !== JSON.stringify(avant)
+                  ? { ...listes, synthese: apres }
+                  : listes,
               );
             }}
           >

@@ -7,8 +7,9 @@
  * JEH sont dans leur onglet, les PVFR des livrables dans l'onglet Documents. Une convention
  * cadre, qui n'a pas de phases (§5.6), n'y montre que sa synthèse, sans correction.
  *
- * « Corriger » ouvre, à la place des blocs, l'éditeur de la fenêtre de génération, pré-rempli
- * du JSON (`corrections`, servi tant que l'étude a des phases) : une étude au phasage appliqué
+ * Un seul « Corriger » ouvre, à la place des blocs, l'éditeur de la fenêtre de génération,
+ * pré-rempli du JSON (`corrections`, servi tant que l'étude a des phases), suivi de la synthèse :
+ * tout s'enregistre en une fois. Une étude au phasage appliqué
  * se corrige sans relancer d'analyse ni générer de document. Mêmes règles que la fenêtre —
  * phases à leur place, enregistrer puis bloquer —, et mêmes droits que le phasage
  * (`phasageOuvert`) : un phasage incohérent laisse la correction ouverte, c'est elle qui le
@@ -16,7 +17,7 @@
  *
  * Le bouton d'une incohérence qui se répare ici — répartition des JEH, rattachement aux phases
  * (GEN-16) — mène à cet onglet (`reparation`) : l'éditeur s'ouvre, dès la correction lue, sur
- * les seuls éléments en cause.
+ * les seuls éléments en cause, sans la synthèse.
  */
 
 import { Button, Flex, LoadingSpinner } from '@hubspot/ui-extensions';
@@ -37,7 +38,6 @@ import {
 import type { CibleEditeur } from '../../components/corrections/EditeurCorrections.tsx';
 import { EditeurCorrectionJson } from '../../components/generation/Correction.tsx';
 import { AnnonceCorrection } from '../../components/generation/IncoherencesOuvertes.tsx';
-import { CorrectionSynthese } from '../../components/phasage/CorrectionSynthese.tsx';
 import { objectifsDe } from '../../components/ObjectifsCc.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import type { EtatContenu } from '../../hooks/useContenu.ts';
@@ -103,8 +103,6 @@ export function OngletContenu({
   const { nomsIntervenants, phasageOuvert } = useEtude();
   // `null` : l'éditeur est fermé.
   const [ouverture, setOuverture] = useState<Ouverture | null>(null);
-  // L'éditeur de la synthèse, ouvert à la place des blocs.
-  const [syntheseOuverte, setSyntheseOuverte] = useState(false);
   const lu = contenu.contenu;
   const corrections =
     phasageOuvert && !conventionCadre ? contenu.corrections : null;
@@ -117,7 +115,6 @@ export function OngletContenu({
     setCorrigeableAvant(corrigeable);
     if (!corrigeable) {
       setOuverture(null);
-      setSyntheseOuverte(false);
     }
   }
   // Chaque demande du bandeau — un nouvel objet — ouvre l'éditeur une fois, sur la correction
@@ -132,8 +129,6 @@ export function OngletContenu({
     corrections !== reparation.avant
   ) {
     setReparationServie(reparation);
-    // La demande du bandeau passe devant l'éditeur de la synthèse.
-    setSyntheseOuverte(false);
     setOuverture({
       intervenants: corrections.intervenants,
       cible: reparation.cible,
@@ -143,36 +138,6 @@ export function OngletContenu({
   const erreurCorrection = contenu.erreurCorrection ? (
     <AlerteErreur erreur={contenu.erreurCorrection} />
   ) : null;
-
-  // La synthèse se corrige à part : description, objectifs, limites, sans toucher aux listes.
-  if (corrections && syntheseOuverte && lu) {
-    const fermer = () => {
-      setSyntheseOuverte(false);
-      contenu.oublierRefus();
-    };
-    return (
-      <Flex direction="column" gap="extra-small">
-        {erreurCorrection}
-        <CorrectionSynthese
-          // Relue entre-temps (synchronisation, autre correction), la synthèse repart du
-          // contenu en vigueur : une saisie périmée ne remplacerait pas le bloc.
-          key={JSON.stringify(lu.synthese)}
-          synthese={lu.synthese}
-          avertissement="La correction est enregistrée sur l’étude."
-          enregistrement={contenu.enregistrement}
-          occupe={contenu.enregistrement}
-          onEnregistrer={(synthese) => {
-            void contenu.corriger({ synthese }).then((enregistree) => {
-              if (enregistree) {
-                fermer();
-              }
-            });
-          }}
-          onAnnuler={fermer}
-        />
-      </Flex>
-    );
-  }
 
   if (corrections && ouverture !== null) {
     // Une cible n'envoie que sa liste : les autres, que l'éditeur ne montre pas, ne sont ni
@@ -209,6 +174,8 @@ export function OngletContenu({
               ? { defaut: corrections.prix_jeh_defaut, phases: [] }
               : null
           }
+          // La synthèse suit les listes dans l'éditeur complet, pas dans une liste visée.
+          synthese={cible === undefined && lu ? lu.synthese : null}
           onFermer={() => {
             setOuverture(null);
             contenu.oublierRefus();
@@ -266,20 +233,8 @@ export function OngletContenu({
               });
             }}
           >
-            Corriger les phases, les livrables et les éléments client
+            Corriger
           </Button>
-          {lu ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              testId="corriger-synthese"
-              onClick={() => {
-                setSyntheseOuverte(true);
-              }}
-            >
-              Corriger la synthèse
-            </Button>
-          ) : null}
         </Flex>
       ) : null}
       <AnnonceCorrection incoherences={contenu.incoherencesCreees} />

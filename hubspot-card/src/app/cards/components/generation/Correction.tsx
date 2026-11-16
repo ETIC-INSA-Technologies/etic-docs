@@ -21,7 +21,10 @@
 import { Button, Flex, Text } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
-import type { CorrectionsEnvoyees } from '../../api/client.ts';
+import type {
+  CorrectionsContenuEnvoyees,
+  SyntheseCorrigee,
+} from '../../api/client.ts';
 import type {
   DemandeElementsClient,
   DemandeLivrables,
@@ -151,8 +154,9 @@ interface ProprietesEditeurCorrectionJson {
   enregistrement: boolean;
   occupe: boolean;
   onFermer: () => void;
-  /** Enregistre ; vrai si la correction l'est — l'éditeur se referme alors. */
-  onCorriger: (corps: CorrectionsEnvoyees) => Promise<boolean>;
+  /** Enregistre ; vrai si la correction l'est — l'éditeur se referme alors. La synthèse n'y
+   *  figure que si elle a été servie (`synthese`). */
+  onCorriger: (corps: CorrectionsContenuEnvoyees) => Promise<boolean>;
   /** Ce que l'éditeur montre seul (le bouton d'une incohérence) ; absent : tout. */
   cible?: CibleEditeur | undefined;
   /** Numéros des phases que l'incohérence envoie reprendre, ouvertes « à corriger ». */
@@ -161,6 +165,8 @@ interface ProprietesEditeurCorrectionJson {
    *  complet) ; sinon, elles se corrigent à leur place, sans prix. */
   phasesModulables?: boolean;
   prixJeh?: PrixJehCorrigeable | null;
+  /** La synthèse corrigée avec les listes (onglet Contenu, éditeur complet). */
+  synthese?: SyntheseCorrigee | null;
 }
 
 /**
