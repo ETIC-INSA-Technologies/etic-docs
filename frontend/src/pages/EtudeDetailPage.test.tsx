@@ -291,7 +291,7 @@ describe("contenu d'une étude", () => {
 
     const montant = await screen.findByText("Montant de la transaction");
     expect(montant.parentElement?.textContent).toMatch(/13\s790/);
-    expect(screen.getByText("Prix total des phases").parentElement?.textContent).toMatch(/0,00/);
+    expect(screen.getByText("Prix total des phases").parentElement?.textContent).toMatch(/phases0\s€$/);
     expect(screen.getByText("Montant total sans frais").parentElement?.textContent).toMatch(/12\s300/);
   });
 
@@ -320,10 +320,10 @@ describe("contenu d'une étude", () => {
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
     const frais = await screen.findByText("Frais de gestion facturés");
-    expect(frais.parentElement?.textContent).toMatch(/200,00\s*€/);
+    expect(frais.parentElement?.textContent).toMatch(/facturés200\s€$/);
     expect(
       screen.getByText("Éco-participation facturée").parentElement?.textContent,
-    ).toMatch(/5,00\s*€/);
+    ).toMatch(/facturée5\s€$/);
     // La carte « Taux » n'a plus d'objet : plus rien ne les présente en pourcentage.
     expect(screen.queryByText("Taux")).toBeNull();
     expect(screen.queryByText("Frais de gestion")).toBeNull();

@@ -546,7 +546,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
     });
     // L'aperçu rendu par l'enregistrement remplace l'affiché, sans seconde vérification.
     expect(await screen.findByText("Enregistré")).toBeDefined();
-    expect(screen.getByText(/Acompte : 5\s200,00\s€ HT/)).toBeDefined();
+    expect(screen.getByText(/Acompte : 5\s200\s€ HT/)).toBeDefined();
     await waitFor(() =>
       expect(
         inactif(screen.getByRole("button", { name: "Générer le document" })),
@@ -573,7 +573,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
 
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]).toMatchObject({ actif: false, pourcentage: 30 });
-    expect(await screen.findByText(/Solde : 13\s000,00\s€ HT/)).toBeDefined();
+    expect(await screen.findByText(/Solde : 13\s000\s€ HT/)).toBeDefined();
     expect(screen.queryByText(/Acompte :/)).toBeNull();
   });
 
