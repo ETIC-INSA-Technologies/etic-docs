@@ -7,7 +7,6 @@ import {
   Heading,
   Link,
   LoadingButton,
-  LoadingSpinner,
   Modal,
   NumberInput,
   Select,
@@ -51,7 +50,6 @@ import {
 import {
   ACTION_APERCU,
   ACTION_PHASAGE,
-  CODE_ACCOUNT_LINK_REQUIRED,
   CODE_CONFLICT,
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
   CODE_FORBIDDEN,
@@ -415,35 +413,8 @@ const onglet = (rendu: RenduCarte, tabId: string) => rendu.find(Tab, { tabId });
  * intervalle.
  */
 describe('aiguillage d’états de la carte d’étude (NFR-06)', () => {
-  it('affiche un indicateur tant que le contexte n’est pas arrivé', async () => {
-    vi.mocked(chargerContexte).mockReturnValue(new Promise(() => undefined));
-
-    const rendu = rendre();
-
-    rendu.find(LoadingSpinner);
-    await vi.waitFor(() =>
-      expect(chargerContexte).toHaveBeenCalledWith(transactionDe(rendu)),
-    );
-  });
-
-  it('propose le liage quand aucun compte n’est associé (AUTH-05)', async () => {
-    vi.mocked(chargerContexte).mockRejectedValue(
-      erreurApi(CODE_ACCOUNT_LINK_REQUIRED, {
-        statut: 401,
-        details: { url_liage: 'https://members.example/liage?jeton=x' },
-      }),
-    );
-
-    const rendu = rendre();
-    await rendu.waitFor(() => rendu.find(Link));
-
-    expect(rendu.find(Link).props.href).toMatchObject({
-      url: 'https://members.example/liage?jeton=x',
-    });
-    rendu.find(Button, avecTexte('J’ai lié mon compte')).trigger('onClick');
-    await vi.waitFor(() => expect(appelsPour(chargerContexte, rendu)).toBe(2));
-  });
-
+  // Indicateur d'attente et liage : communs aux deux cartes, éprouvés par
+  // `components/AiguillageCarte.test.tsx` ; ici, ce qui est propre à la carte d'étude.
   it('bloque sur une erreur sans rien afficher d’autre', async () => {
     vi.mocked(chargerContexte).mockRejectedValue(
       erreurApi(CODE_FORBIDDEN, { statut: 403 }),

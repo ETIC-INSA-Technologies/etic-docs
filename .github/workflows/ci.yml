@@ -24,8 +24,9 @@
 # Une étape d'audit par arbre, chacune jouée quoi qu'il arrive aux autres : un avis publié sur
 # l'un rougit sa seule étape, qui dit d'emblée quel lockfile corriger — dans un seul job, qui
 # coûte une minute facturée au lieu de trois. Les audits (job 3) et les images (job 6) tournent
-# aussi un matin sur deux sur `main` (`schedule`) : un avis publié entre deux commits, sur un
-# paquet ou sur une image de base, se voit sous deux jours, pas au prochain push.
+# aussi chaque matin sur `main` (`schedule`) : un avis publié entre deux commits, sur un
+# paquet ou sur une image de base, se voit le lendemain, pas au prochain push. En local,
+# `verifier.sh` ne reconstruit les images que si un fichier qui les fait change.
 #
 # Aucune règle GitHub (contrôles obligatoires) n'impose ce verdict, et aucune n'est prévue :
 # Dokploy déploie chaque push sur `main`, rouge ou vert. Lier le déploiement au verdict de la
@@ -42,9 +43,8 @@ on:
   push:
     branches: ["**"]
   schedule:
-    # Un jour sur deux (les jours impairs : le 31 puis le 1, deux passages de suite), 06:23 à
-    # Paris l'été, 05:23 l'hiver.
-    - cron: "23 4 */2 * *"
+    # Chaque jour, 06:23 à Paris l'été, 05:23 l'hiver.
+    - cron: "23 4 * * *"
   workflow_dispatch:
 
 # Hors `main`, un push qui en remplace un autre annule le run précédent. Sur `main`, un groupe
@@ -392,7 +392,7 @@ jobs:
   # (ARCHITECTURE.md §12). Ce job répond à une question que personne d'autre ne
   # pose : « est-ce que ça construit, et est-ce que ça démarre ? ».
   #
-  # Joué aussi un matin sur deux : le runner n'a aucune image en cache, il construit donc sur les
+  # Joué aussi chaque matin : le runner n'a aucune image en cache, il construit donc sur les
   # images de base du jour (celles qu'un redéploiement prendrait) et le scan Trivy les juge
   # contre la base de failles du jour.
   images:

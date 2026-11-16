@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.aides import RACINE_APP, source
+from tests.aides import RACINE_APP, source, sources_front
 
 pytestmark = pytest.mark.croise
 
@@ -97,8 +97,8 @@ def _fichiers_lus() -> list[Path]:
     for dossier in DOSSIERS_LUS:
         fichiers += [
             chemin
-            for chemin in sorted((RACINE / dossier).rglob("*"))
-            if chemin.suffix in SUFFIXES_LUS and "node_modules" not in chemin.parts
+            for chemin in sources_front(RACINE / dossier, "*")
+            if chemin.suffix in SUFFIXES_LUS
         ]
     return fichiers
 

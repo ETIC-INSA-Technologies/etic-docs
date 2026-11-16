@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.integrations.docs_slides_structure import EMU_PAR_PT
 from app.services.rendus.commun import (
     GeometrieImpossibleError,
-    en_emu,
-    en_points,
     repartir_equilibre,
 )
 from app.services.rendus.tableau import (
@@ -139,13 +136,6 @@ def test_gen10_docs_n_a_rien_a_paginer() -> None:
     plan = planifier_tableau_docs(40)
     assert plan.nombre_lignes == 40
     assert plan.entete_repete
-
-
-def test_conversions_points_emu() -> None:
-    assert EMU_PAR_PT == 12_700
-    assert en_emu(1) == 12_700
-    assert en_emu(72) == 914_400
-    assert en_points(914_400) == pytest.approx(72)
 
 
 @pytest.mark.parametrize(

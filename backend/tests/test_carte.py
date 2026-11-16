@@ -1168,10 +1168,26 @@ def test_auth06_carte_sans_droit_write_refusee_sur_une_ecriture(
     assert list(evenements_audit(db)) == []
 
 
+@pytest.mark.parametrize(
+    "chemin",
+    [
+        CHEMIN_CARTE_CONTEXTE,
+        CHEMIN_CARTE_RESUME,
+        CHEMIN_CARTE_CONTENU,
+        CHEMIN_CARTE_DOSSIER_DRIVE,
+    ],
+    ids=["contexte", "resume", "contenu", "dossier-drive"],
+)
 def test_auth06_carte_sans_droit_du_tout_ne_lit_rien(
-    requete_carte, droits_carte, make_liaison, make_etude
+    requete_carte,
+    droits_carte,
+    make_liaison,
+    make_etude,
+    drive_simule: FauxServiceDrive,
+    chemin: str,
 ) -> None:
-    """AUTH-06 : sans aucun droit, la carte ne **lit** pas non plus — 403, jamais un repli.
+    """AUTH-06 : sans aucun droit, la carte ne **lit** pas non plus — 403, jamais un repli,
+    avant toute lecture de l'étude, de ses documents ou du Drive.
 
     Un membre lié n'est pas pour autant autorisé sur ETIC Docs : `/authz/permissions` peut
     répondre `200` avec une liste vide (« tout membre actif peut se connecter, l'identité ne
@@ -1181,24 +1197,14 @@ def test_auth06_carte_sans_droit_du_tout_ne_lit_rien(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     make_etude(hubspot_deal_id="DEAL-0421")
 
-    reponse = requete_carte(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id="DEAL-0421")
+    with requetes_sql() as requetes:
+        reponse = requete_carte(chemin, hubspot_deal_id="DEAL-0421")
 
     assert reponse.status_code == 403, reponse.text
     assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
-
-
-def test_auth06_carte_sans_droit_du_tout_refusee(
-    requete_carte, droits_carte, make_liaison, make_etude
-) -> None:
-    """AUTH-06 : sans droits résolus, la carte n'écrit pas — 403, jamais un repli."""
-    droits_carte("M-1", permissions=())
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    etude = make_etude(hubspot_deal_id="DEAL-0421")
-
-    reponse = requete_carte(CHEMIN_CARTE_RESYNC, corps={"hubspot_deal_id": etude.hubspot_deal_id})
-
-    assert reponse.status_code == 403
-    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_WRITE
+    assert not [requete for requete in requetes if "FROM etudes" in requete]
+    assert not [requete for requete in requetes if "FROM documents" in requete]
+    assert drive_simule.appels == []
 
 
 # HUB-06 côté écriture (« pas d'étude » n'est pas « pas le droit ») : couvert par
@@ -1383,23 +1389,6 @@ def test_resume_transaction_sans_etude_etat_vide(
     assert respx_router.calls.call_count == 0
 
 
-def test_resume_sans_droit_du_tout_ne_lit_rien(
-    requete_carte, droits_carte, make_liaison, make_etude
-) -> None:
-    """AUTH-06 : sans `eticdocs.read`, 403 avant toute lecture de l'étude ou de ses documents."""
-    droits_carte("M-1", permissions=())
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    make_etude(hubspot_deal_id="DEAL-0421")
-
-    with requetes_sql() as requetes:
-        reponse = requete_carte(CHEMIN_CARTE_RESUME, hubspot_deal_id="DEAL-0421")
-
-    assert reponse.status_code == 403, reponse.text
-    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
-    assert not [requete for requete in requetes if "FROM etudes" in requete]
-    assert not [requete for requete in requetes if "FROM documents" in requete]
-
-
 # --- Contenu en vigueur de l'étude (onglet Contenu) -----------------------------------------
 
 
@@ -1489,22 +1478,6 @@ def test_contenu_transaction_sans_etude_404(requete_carte, entetes_read, make_li
     assert erreur(reponse)["code"] == "not_found"
 
 
-def test_contenu_sans_droit_du_tout_ne_lit_rien(
-    requete_carte, droits_carte, make_liaison, make_etude
-) -> None:
-    """AUTH-06 : sans `eticdocs.read`, 403 avant toute lecture de l'étude."""
-    droits_carte("M-1", permissions=())
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    make_etude(hubspot_deal_id="DEAL-0421")
-
-    with requetes_sql() as requetes:
-        reponse = requete_carte(CHEMIN_CARTE_CONTENU, hubspot_deal_id="DEAL-0421")
-
-    assert reponse.status_code == 403, reponse.text
-    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
-    assert not [requete for requete in requetes if "FROM etudes" in requete]
-
-
 # --- Dossier Drive de l'étude (INT-03) ----------------------------------------------------
 
 
@@ -1584,21 +1557,6 @@ def test_dossier_drive_transaction_sans_etude_404(
     )
 
     assert reponse.status_code == 404, reponse.text
-    assert drive_simule.appels == []
-
-
-def test_dossier_drive_sans_droit_du_tout_n_interroge_pas_le_drive(
-    requete_carte, droits_carte, make_liaison, make_etude, drive_simule: FauxServiceDrive
-) -> None:
-    """AUTH-06 : sans `eticdocs.read`, 403 avant toute lecture de la base ou du Drive."""
-    droits_carte("M-1", permissions=())
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    make_etude(hubspot_deal_id="DEAL-0421")
-
-    reponse = requete_carte(CHEMIN_CARTE_DOSSIER_DRIVE, hubspot_deal_id="DEAL-0421")
-
-    assert reponse.status_code == 403, reponse.text
-    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
     assert drive_simule.appels == []
 
 

@@ -170,30 +170,28 @@ def test_met04_le_referentiel_dit_pour_quels_contrats_un_type_se_genere(
     assert corps["PVF"]["generable"] is False
 
 
-@pytest.mark.parametrize(
-    ("code", "contrat"),
-    [
-        ("CE", "CE"),
-        ("CEAV", "CE"),
-        ("CERU", "CE"),
-        ("CC", "CC"),
-        ("CCAV", "CC"),
-        ("BC", "BC"),
-        ("BCAV", "BC"),
-        ("BCRE", "BC"),
-        ("BCRU", "BC"),
-    ],
-)
 def test_une_ce_une_cc_un_bc_et_leurs_avenants_ne_se_generent_que_sous_leur_contrat(
-    client, entetes_manage, type_reference, code, contrat
+    client, entetes_manage, type_reference
 ):
     """La nature fixe le contrat : un template pour tous les contrats ne fait pas proposer une
     CC sur une étude CE."""
-    type_reference(code, template_drive_file_id="T")
+    attendus = {
+        "CE": ["CE"],
+        "CEAV": ["CE"],
+        "CERU": ["CE"],
+        "CC": ["CC"],
+        "CCAV": ["CC"],
+        "BC": ["BC"],
+        "BCAV": ["BC"],
+        "BCRE": ["BC"],
+        "BCRU": ["BC"],
+    }
+    for code in attendus:
+        type_reference(code, template_drive_file_id="T")
 
     corps = {ligne["code"]: ligne for ligne in client.get(RACINE, headers=entetes_manage).json()}
 
-    assert corps[code]["contrats_generables"] == [contrat]
+    assert {code: corps[code]["contrats_generables"] for code in attendus} == attendus
 
 
 def test_un_template_reserve_a_un_contrat_exclu_ne_rend_pas_le_type_generable(
@@ -283,14 +281,6 @@ def test_adm03_un_avenant_au_lien_refuse_n_est_pas_cree(
     assert reponse.status_code == 422, reponse.text
     assert db.query(TypeDocument).filter_by(code="NT").one_or_none() is None
     assert list(evenements_audit(db, action="type.modification")) == []
-
-
-def test_adm03_le_code_est_normalise_avant_enregistrement(client, entetes_manage):
-    """« ce » et « CE » désigneraient deux types que l'unicité laisserait passer."""
-    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code=" fa "))
-
-    assert reponse.status_code == 201, reponse.text
-    assert reponse.json()["code"] == "FA"
 
 
 def test_adm03_un_code_deja_pris_repond_409(client, entetes_manage, make_type_document):
@@ -1657,6 +1647,7 @@ def test_adm03_le_code_d_un_type_libre_a_2_a_6_lettres_ou_chiffres(
 def test_adm03_un_code_libre_valide_est_mis_en_majuscules(
     client, entetes_manage, code: str, enregistre: str
 ):
+    """« cr » et « CR » désigneraient deux types que l'unicité laisserait passer."""
     reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code=code))
 
     assert reponse.status_code == 201, reponse.text

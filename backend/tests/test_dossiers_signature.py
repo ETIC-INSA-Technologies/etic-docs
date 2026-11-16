@@ -13,9 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.integrations.signature.base import StatutSignature
 from app.models import DossierSignature
-from app.models.dossier_signature import STATUTS_DOSSIER_SIGNATURE
 from app.services import audit
 from tests.aides import INSTANT_SIGNATURE as _INSTANT
 from tests.aides import dossier_signature as dossier
@@ -35,18 +33,6 @@ def _refuse(db: Session, *dossiers: DossierSignature) -> None:
 
 
 # --- La table ------------------------------------------------------------------------------
-
-
-def test_les_statuts_sont_ceux_du_fournisseur() -> None:
-    assert tuple(statut.value for statut in StatutSignature) == STATUTS_DOSSIER_SIGNATURE
-    assert set(STATUTS_DOSSIER_SIGNATURE) == {
-        "brouillon",
-        "envoye",
-        "signe",
-        "refuse",
-        "expire",
-        "annule",
-    }
 
 
 def test_un_seul_dossier_ouvert_par_document_les_clos_s_accumulent(

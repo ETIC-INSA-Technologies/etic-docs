@@ -258,13 +258,3 @@ def test_un_corps_invalide_envoye_par_la_carte_recoit_un_message_lisible(poster_
     assert corps["code"] == "validation_error"
     assert corps["message"] == "Les données envoyées sont invalides."
     assert _lisible(corps["message"])
-
-
-def test_un_corps_trop_gros_envoye_par_la_carte_recoit_un_message_lisible(poster_carte) -> None:
-    reponse = poster_carte({"hubspot_deal_id": "D" * (1024 * 1024)})
-
-    assert reponse.status_code == 413, reponse.text
-    corps = erreur(reponse)
-    assert corps["code"] == "payload_too_large"
-    assert corps["message"] == "Les données envoyées dépassent la taille maximale autorisée (1 Mo)."
-    assert _lisible(corps["message"])

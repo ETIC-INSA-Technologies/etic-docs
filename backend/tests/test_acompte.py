@@ -707,12 +707,6 @@ def test_gen18_une_designation_que_le_type_n_attend_pas_est_refusee_avant_l_ecri
     assert len(evenements_audit(db, action=audit.ACTION_ACOMPTE_CONFIRMATION)) == 1
 
 
-def test_gen18_un_read_n_enregistre_rien(client, entetes_read, etude, type_ce):
-    reponse = _enregistrer(client, entetes_read, etude, type_ce, actif=True, pourcentage=30)
-
-    assert reponse.status_code == 403, reponse.text
-
-
 def test_gen18_la_carte_enregistre_et_recoit_l_apercu_recalcule(
     requete_carte, liaison_carte, entetes_write, etude, type_ce
 ):

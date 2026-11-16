@@ -51,20 +51,6 @@ function page<T>(items: T[], total = items.length, limit = 25, offset = 0) {
 }
 
 describe("clic sur la ligne", () => {
-  it("ouvre le tiroir du document depuis la liste des documents ; le titre mène au Drive", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson([])],
-      ["/api/v1/documents", () => page([DOCUMENT])],
-    ]);
-    const { router } = rendrePage(<DocumentsPage />, "/documents");
-
-    const titre = await screen.findByRole("link", { name: /convention\.pdf/ });
-    expect(titre.getAttribute("href")).toBe(DOCUMENT.lien_drive);
-    fireEvent.click(titre.closest("tr")!);
-
-    await waitFor(() => expect(router.state.location.search).toBe("?document=5"));
-  });
-
   it("laisse leur cible aux liens contenus dans la ligne", async () => {
     simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson([])],

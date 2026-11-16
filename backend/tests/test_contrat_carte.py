@@ -421,12 +421,14 @@ def openapi(application: FastAPI) -> dict[str, Any]:
     return application.openapi()
 
 
-@pytest.fixture
+#: Portée module : `types.ts` et `client.ts` ne sont lus et analysés qu'une fois ; aucun test ne
+#: modifie ce qu'ils en tirent.
+@pytest.fixture(scope="module")
 def types_carte() -> TypesCarte:
     return lire_types()
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def appels() -> list[AppelCarte]:
     return lire_appels()
 

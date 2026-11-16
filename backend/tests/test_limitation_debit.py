@@ -5,7 +5,8 @@ anonymes, et leur réponse « normale » est donc celle d'une requête non authe
 SSO, 401). Exception : le global de la carte, décompté après la signature, s'éprouve avec des
 requêtes signées.
 
-Les plafonds sont ceux de `REGLES_DEBIT`, jamais une règle factice, mais les compteurs sont
+Les plafonds sont ceux de `REGLES_DEBIT` (une copie réduite seulement là où un test enchaîne
+plusieurs clients sur une même règle, ou pour la route d'essai `/test`), mais les compteurs sont
 remplis par `_verifier` — la seule décision du middleware — plutôt que par des dizaines de
 requêtes HTTP : seules les dernières, celles qui franchissent le plafond, passent par l'API.
 Elles vérifient ce que `_verifier` seul ne couvre pas : la lecture de l'IP dans
@@ -14,6 +15,7 @@ Elles vérifient ce que `_verifier` seul ne couvre pas : la lecture de l'IP dans
 
 from __future__ import annotations
 
+import dataclasses
 import secrets
 import time
 
@@ -231,13 +233,19 @@ CHEMIN_RETOUR = "/api/v1/signature/retour"
 
 
 def test_rappel_une_rafale_de_jetons_au_hasard_n_empeche_pas_un_vrai_rappel(
-    application, db, make_document
+    application, db, make_document, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Des jetons au hasard, depuis assez d'IP pour dépasser le global, n'en consomment rien :
     le rappel d'un jeton connu, depuis l'IP du prestataire, est servi `OK`. Chaque IP, elle,
-    bute sur le plafond serré des jetons inconnus."""
-    _, regle = regle_du_chemin(f"{CHEMIN_RETOUR}/x")
-    assert regle.par_ip_echec is not None
+    bute sur le plafond serré des jetons inconnus.
+
+    La règle réelle garde son mode (global après vérification, plafond des échecs) ; ses
+    plafonds sont réduits, pour éprouver la même mécanique en quelques requêtes."""
+    cle, reelle = regle_du_chemin(f"{CHEMIN_RETOUR}/x")
+    assert reelle.global_apres_verification
+    assert reelle.par_ip_echec is not None
+    regle = dataclasses.replace(reelle, par_ip=3, par_chemin=6, par_ip_echec=1)
+    monkeypatch.setitem(REGLES_DEBIT, cle, regle)
     jeton = secrets.token_urlsafe(32)
     db.add(dossier_signature(make_document(), jeton_retour_empreinte=suivi.empreinte(jeton)))
     db.commit()

@@ -36,13 +36,14 @@ def _ecart_secondes(horodatage: datetime) -> float:
 def test_nfr04_changement_de_statut_produit_une_entree_exacte(
     client, entetes_manage, make_document, db: Session
 ) -> None:
-    """NFR-04 : horodatage, acteur, action, cible — une entrée, et une seule."""
+    """NFR-04 : horodatage, acteur, action, cible — une entrée, et une seule. NFR-08 : elle
+    porte le `correlation_id` de la requête, pour un suivi de bout en bout."""
     document = make_document()
 
     reponse = client.patch(
         f"/api/v1/documents/{document.id}/statut",
         json={"statut": "envoye"},
-        headers=entetes_manage,
+        headers={**entetes_manage, "X-Request-ID": "corr-audit-1"},
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -58,6 +59,7 @@ def test_nfr04_changement_de_statut_produit_une_entree_exacte(
     assert entree.cible_id == str(document.id)
     assert entree.details["statut_avant"] == "brouillon"
     assert entree.details["statut_apres"] == "envoye"
+    assert entree.correlation_id == "corr-audit-1"
 
 
 def test_nfr04_edition_du_json_produit_une_entree_exacte(
@@ -117,19 +119,6 @@ def test_nfr04_modification_de_parametre_journalise_avant_et_apres(
     assert entrees[1].details == {"creation": False, "valeur_avant": 0.05, "valeur_apres": 0.07}
     assert entrees[1].cible_type == "parametre"
     assert entrees[1].cible_id == "essai.reglage"
-
-
-def test_nfr08_correlation_id_capture(client, entetes_manage, make_document, db: Session) -> None:
-    """NFR-08 : l'entrée d'audit porte le `correlation_id` de la requête — suivi de bout en bout."""
-    document = make_document()
-
-    client.patch(
-        f"/api/v1/documents/{document.id}/statut",
-        json={"statut": "envoye"},
-        headers={**entetes_manage, "X-Request-ID": "corr-audit-1"},
-    )
-
-    assert evenements_audit(db)[0].correlation_id == "corr-audit-1"
 
 
 # --- Les six actions sensibles de §11.2, depuis leurs endpoints réels -------------------------

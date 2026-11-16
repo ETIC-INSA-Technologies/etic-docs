@@ -16,6 +16,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from alembic.migration import MigrationContext
@@ -36,6 +37,29 @@ _CLE_ECO = parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT
 _CLE_ACOMPTE = parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT
 _CLE_RECETTE = parametres.CLE_DUREE_RECETTE_FINALE_SEMAINES
 _CLE_RECETTE_INTERMEDIAIRE = parametres.CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES
+
+
+def _ecrire(client, entetes: dict[str, str], cle: str, valeur: Any):
+    """`PUT` d'une valeur sérialisée telle quelle : `NaN` et l'infini passent, que le
+    `json=` du client refuserait."""
+    return client.put(
+        f"/api/v1/parametres/{cle}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes, "Content-Type": "application/json"},
+    )
+
+
+def _refus(cle: str, valeur: Any) -> AppError:
+    """Le refus que la route oppose à `valeur`, éprouvé sur le validateur seul.
+
+    Chaque clé garde un cas HTTP (câblage : `422` sur `valeur`, rien d'écrit) ; les listes de
+    valeurs refusées passent ici, sans requête ni session.
+    """
+    with pytest.raises(AppError) as capture:
+        parametres._valider_valeur(cle, valeur)
+    assert capture.value.http_status == 422
+    assert capture.value.details["errors"][0]["loc"] == ["body", "valeur"]
+    return capture.value
 
 
 def test_adm04_valeur_relue_depuis_la_base(client, entetes_manage) -> None:
@@ -83,13 +107,20 @@ def test_adm04_valeur_json_libre(client, entetes_manage, valeur) -> None:
     assert reponse.json()["valeur"] == valeur
 
 
-@pytest.mark.parametrize("cle", ["Essai.Cle", "essai cle", "1essai", "essai..cle", "essai-cle"])
-def test_adm04_cle_mal_formee_refusee(client, entetes_manage, cle: str) -> None:
+def test_adm04_cle_mal_formee_refusee(client, entetes_manage) -> None:
     """ADM-04 : les clés restent utilisables comme identifiants côté front et lisibles en audit."""
-    reponse = client.put(f"/api/v1/parametres/{cle}", json={"valeur": 1}, headers=entetes_manage)
+    reponse = client.put("/api/v1/parametres/Essai.Cle", json={"valeur": 1}, headers=entetes_manage)
 
     assert reponse.status_code == 400, reponse.text
     assert erreur(reponse)["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize("cle", ["essai cle", "1essai", "essai..cle", "essai-cle"])
+def test_adm04_les_formes_de_cle_refusees(cle: str) -> None:
+    with pytest.raises(AppError) as capture:
+        parametres._valider_cle(cle)
+
+    assert (capture.value.http_status, capture.value.code) == (400, "invalid_request")
 
 
 def test_adm04_consultation_reservee_a_un_manage(client, entetes_manage, entetes_read) -> None:
@@ -245,28 +276,34 @@ def test_adm04_chaque_defaut_du_registre_est_admis_et_applique_par_son_accesseur
 # --- Paramètres aux valeurs admises connues -------------------------------------------------
 
 
-@pytest.mark.parametrize("valeur", [0, -1, "24", True, None, float("inf")])
-def test_adm04_un_seuil_de_fraicheur_non_positif_ou_non_numerique_est_refuse(
-    client, entetes_manage, valeur
-) -> None:
+_CLE_FRAICHEUR = "seuil.fraicheur_heures"
+
+
+def test_adm04_un_seuil_de_fraicheur_nul_est_refuse(client, entetes_manage, db: Session) -> None:
     """MET-08 : un seuil nul ou négatif rendrait tout JSON « périmé », un texte serait ignoré."""
-    reponse = client.put(
-        "/api/v1/parametres/seuil.fraicheur_heures",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, _CLE_FRAICHEUR, 0)
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    assert parametres.chercher(db, _CLE_FRAICHEUR) is None
 
 
-@pytest.mark.parametrize("valeur", [1, 48, 0.5])
-def test_adm04_un_seuil_de_fraicheur_positif_est_accepte(client, entetes_manage, valeur) -> None:
+@pytest.mark.parametrize("valeur", [-1, "24", True, None, float("inf")])
+def test_adm04_un_seuil_de_fraicheur_non_positif_ou_non_numerique_est_refuse(valeur) -> None:
+    _refus(_CLE_FRAICHEUR, valeur)
+
+
+def test_adm04_un_seuil_de_fraicheur_positif_est_accepte(client, entetes_manage) -> None:
     reponse = client.put(
-        "/api/v1/parametres/seuil.fraicheur_heures", json={"valeur": valeur}, headers=entetes_manage
+        f"/api/v1/parametres/{_CLE_FRAICHEUR}", json={"valeur": 48}, headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text
+
+
+@pytest.mark.parametrize("valeur", [1, 0.5])
+def test_adm04_les_seuils_de_fraicheur_positifs_sont_admis(valeur) -> None:
+    parametres._valider_valeur(_CLE_FRAICHEUR, valeur)
 
 
 # --- Pourcentages de frais par défaut (ADM-04, §5.4.4) ---------------------------------------
@@ -288,22 +325,14 @@ _POURCENTAGES_REFUSES = {
 
 
 # Les deux clés partagent leurs valeurs admises (`services/parametres.py::_pourcentage`) :
-# toutes les valeurs sur l'une, et une sur l'autre pour le câblage.
-@pytest.mark.parametrize(
-    ("cle", "valeur"),
-    [pytest.param(_CLE_FRAIS, v, id=f"frais-{nom}") for nom, v in _POURCENTAGES_REFUSES.items()]
-    + [pytest.param(_CLE_ECO, 100, id="eco-cent")],
-)
+# le câblage HTTP sur chacune, toutes les valeurs refusées sur le validateur.
+@pytest.mark.parametrize("cle", [_CLE_FRAIS, _CLE_ECO], ids=["frais", "eco"])
 def test_adm04_un_pourcentage_hors_bornes_est_refuse(
-    client, entetes_manage, db: Session, cle: str, valeur
+    client, entetes_manage, db: Session, cle: str
 ) -> None:
     """ADM-04 : des frais négatifs allégeraient le devis, et 100 % ne laisserait rien aux
     phases — le montant n'aurait pas de solution."""
-    reponse = client.put(
-        f"/api/v1/parametres/{cle}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, cle, 100)
 
     assert reponse.status_code == 422, reponse.text
     corps = erreur(reponse)
@@ -312,6 +341,11 @@ def test_adm04_un_pourcentage_hors_bornes_est_refuse(
     assert corps["details"]["minimum"] == 0
     assert parametres.chercher(db, cle) is None
     assert list(evenements_audit(db)) == []
+
+
+@pytest.mark.parametrize("valeur", _POURCENTAGES_REFUSES.values(), ids=_POURCENTAGES_REFUSES)
+def test_adm04_les_pourcentages_refuses(valeur) -> None:
+    assert _refus(_CLE_FRAIS, valeur).details["minimum"] == 0
 
 
 def test_adm04_le_refus_d_un_pourcentage_parle_de_pourcentage(client, entetes_manage) -> None:
@@ -325,15 +359,19 @@ def test_adm04_le_refus_d_un_pourcentage_parle_de_pourcentage(client, entetes_ma
     assert "euros" not in message
 
 
-@pytest.mark.parametrize("valeur", [0, 3, 16, 99.5])
-def test_adm04_un_pourcentage_admis_est_accepte(client, entetes_manage, valeur) -> None:
+def test_adm04_un_pourcentage_admis_est_accepte(client, entetes_manage) -> None:
     """Zéro est un réglage licite — pas de frais par défaut."""
     reponse = client.put(
-        f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": valeur}, headers=entetes_manage
+        f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 0}, headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["valeur"] == valeur
+    assert reponse.json()["valeur"] == 0
+
+
+@pytest.mark.parametrize("valeur", [3, 16, 99.5])
+def test_adm04_les_pourcentages_admis(valeur) -> None:
+    parametres._valider_valeur(_CLE_FRAIS, valeur)
 
 
 def test_adm04_les_pourcentages_par_defaut_replient_sur_15_et_3(
@@ -381,21 +419,13 @@ def test_adm04_acompte_et_recettes_replient_sur_30_1_et_2(client, entetes_manage
     assert parametres.duree_recette_intermediaire_semaines(db) == 2
 
 
-@pytest.mark.parametrize(
-    "valeur",
-    [0, 0.5, 0.99, 99.5, 100, 30.123, 30.001, "30", True, None, float("nan"), float("inf")],
-)
 def test_gen18_un_acompte_par_defaut_hors_plage_est_refuse(
-    client, entetes_manage, db: Session, valeur
+    client, entetes_manage, db: Session
 ) -> None:
     """GEN-18 : l'acompte par défaut est toujours proposé **actif**, dans la plage unique de 1 %
     à 99 % au centième (décision du 2026-10-21) — hors d'elle, la fenêtre d'acompte refuserait
     ce qu'elle propose. Zéro n'est plus « aucun acompte ». Rien n'est écrit."""
-    reponse = client.put(
-        f"/api/v1/parametres/{_CLE_ACOMPTE}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, _CLE_ACOMPTE, 0)
 
     assert reponse.status_code == 422, reponse.text
     corps = erreur(reponse)
@@ -405,18 +435,32 @@ def test_gen18_un_acompte_par_defaut_hors_plage_est_refuse(
     assert list(evenements_audit(db)) == []
 
 
-@pytest.mark.parametrize("valeur", [1, 30, 30.25, 99])
+@pytest.mark.parametrize(
+    "valeur",
+    [0.5, 0.99, 99.5, 100, 30.123, 30.001, "30", True, None, float("nan"), float("inf")],
+)
+def test_gen18_les_acomptes_par_defaut_hors_plage(valeur) -> None:
+    refus = _refus(_CLE_ACOMPTE, valeur)
+
+    assert (refus.details["minimum"], refus.details["maximum"]) == (1, 99)
+
+
 def test_gen18_un_acompte_par_defaut_dans_la_plage_est_accepte(
-    client, entetes_manage, db: Session, valeur
+    client, entetes_manage, db: Session
 ) -> None:
     """De 1 % à 99 % inclus, au centième : relu tel quel."""
     reponse = client.put(
-        f"/api/v1/parametres/{_CLE_ACOMPTE}", json={"valeur": valeur}, headers=entetes_manage
+        f"/api/v1/parametres/{_CLE_ACOMPTE}", json={"valeur": 30.25}, headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text
     db.expire_all()
-    assert parametres.pourcentage_acompte_defaut(db) == valeur
+    assert parametres.pourcentage_acompte_defaut(db) == 30.25
+
+
+@pytest.mark.parametrize("valeur", [1, 30, 99])
+def test_gen18_les_acomptes_par_defaut_dans_la_plage(valeur) -> None:
+    parametres._valider_valeur(_CLE_ACOMPTE, valeur)
 
 
 @pytest.mark.parametrize("valeur", [0, 0.5, 99.5])
@@ -449,25 +493,25 @@ def test_adm04_les_reglages_de_la_generation_se_lisent_en_une_requete(db: Sessio
     assert (acompte, finale, intermediaire) == (40.0, 2, 1)
 
 
-@pytest.mark.parametrize(
-    "valeur",
-    [0, -1, 1.5, 53, "2", True, None],
-    ids=["zero", "negatif", "decimal", "au_dela", "texte", "bool", "null"],
-)
 def test_adm04_une_duree_de_recette_hors_bornes_est_refusee(
-    client, entetes_manage, db: Session, valeur
+    client, entetes_manage, db: Session
 ) -> None:
     """GEN-13 : une recette se compte en semaines entières, d'une semaine à un an."""
-    reponse = client.put(
-        f"/api/v1/parametres/{_CLE_RECETTE}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, _CLE_RECETTE, 0)
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
     assert "semaines" in erreur(reponse)["message"]
     assert parametres.chercher(db, _CLE_RECETTE) is None
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    [-1, 1.5, 53, "2", True, None],
+    ids=["negatif", "decimal", "au_dela", "texte", "bool", "null"],
+)
+def test_adm04_les_durees_de_recette_refusees(valeur) -> None:
+    assert "semaines" in _refus(_CLE_RECETTE, valeur).message
 
 
 def test_adm04_une_duree_de_recette_ecrite_hors_api_est_ignoree(db: Session) -> None:
@@ -594,25 +638,25 @@ def test_adm04_le_delai_de_validite_replie_sur_30_jours(client, entetes_manage, 
     assert parametres.delai_validite_proposition_jours(db) == 45
 
 
-@pytest.mark.parametrize(
-    "valeur",
-    [0, -1, 1.5, 366, "30", True, None],
-    ids=["zero", "negatif", "decimal", "au_dela", "texte", "bool", "null"],
-)
 def test_adm04_un_delai_de_validite_hors_bornes_est_refuse(
-    client, entetes_manage, db: Session, valeur
+    client, entetes_manage, db: Session
 ) -> None:
     """Un délai de validité se compte en jours entiers, d'un jour à un an."""
-    reponse = client.put(
-        f"/api/v1/parametres/{_CLE_VALIDITE}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, _CLE_VALIDITE, 0)
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
     assert "jours" in erreur(reponse)["message"]
     assert parametres.chercher(db, _CLE_VALIDITE) is None
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    [-1, 1.5, 366, "30", True, None],
+    ids=["negatif", "decimal", "au_dela", "texte", "bool", "null"],
+)
+def test_adm04_les_delais_de_validite_refuses(valeur) -> None:
+    assert "jours" in _refus(_CLE_VALIDITE, valeur).message
 
 
 def test_adm04_un_delai_de_validite_ecrit_hors_api_est_ignore(db: Session) -> None:
@@ -653,13 +697,9 @@ def test_int12_jours_de_signature_par_defaut_regles_et_bornes(
 ) -> None:
     assert lire(db) == defaut
     for valeur in refuses:
-        reponse = client.put(
-            f"/api/v1/parametres/{cle}",
-            content=json.dumps({"valeur": valeur}),
-            headers={**entetes_manage, "Content-Type": "application/json"},
-        )
-        assert reponse.status_code == 422, (valeur, reponse.text)
-        assert "jours" in erreur(reponse)["message"]
+        assert "jours" in _refus(cle, valeur).message, valeur
+    reponse = _ecrire(client, entetes_manage, cle, refuses[0])
+    assert reponse.status_code == 422, reponse.text
 
     reponse = client.put(
         f"/api/v1/parametres/{cle}", json={"valeur": regle}, headers=entetes_manage
@@ -673,25 +713,23 @@ def test_int12_jours_de_signature_par_defaut_regles_et_bornes(
     ("valeur", "admise", "lue"),
     [
         ("C0123ABCD", True, "C0123ABCD"),
-        ("G01ABCDEF", True, "G01ABCDEF"),
         ("", True, None),
         ("#alertes", False, None),
-        ("c0123abcd", False, None),
-        ("D0123ABCD", False, None),
-        (12, False, None),
     ],
 )
 def test_int13_canal_des_alertes(client, entetes_manage, db: Session, valeur, admise, lue) -> None:
-    cle = parametres.CLE_SLACK_CANAL_ALERTES
-    reponse = client.put(
-        f"/api/v1/parametres/{cle}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, parametres.CLE_SLACK_CANAL_ALERTES, valeur)
 
     assert reponse.status_code == (200 if admise else 422), reponse.text
     db.expire_all()
     assert parametres.canal_alertes_slack(db) == lue
+
+
+def test_int13_formes_du_canal_des_alertes() -> None:
+    cle = parametres.CLE_SLACK_CANAL_ALERTES
+    parametres._valider_valeur(cle, "G01ABCDEF")
+    for valeur in ("c0123abcd", "D0123ABCD", 12):
+        _refus(cle, valeur)
 
 
 def test_int13_un_canal_ecrit_hors_api_est_ignore(db: Session) -> None:
@@ -721,21 +759,12 @@ def test_adm04_le_prix_du_jeh_par_defaut_replie_sur_450_et_se_regle(
     assert parametres.prix_jeh_defaut(db) == 412
 
 
-@pytest.mark.parametrize(
-    "valeur",
-    [0, -450, 412.5, 0.01, 5001, "450", True, None, float("nan")],
-    ids=["zero", "negatif", "centimes", "un_centime", "au_dela", "texte", "bool", "null", "nan"],
-)
 def test_adm04_un_prix_du_jeh_par_defaut_hors_bornes_est_refuse(
-    client, entetes_manage, db: Session, valeur
+    client, entetes_manage, db: Session
 ) -> None:
     """Un prix nul ferait des phases gratuites sans le dire ; au-delà de 5000 €, c'est une
     faute de frappe ; le prix par défaut est un nombre entier d'euros."""
-    reponse = client.put(
-        f"/api/v1/parametres/{_CLE_PRIX_JEH}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, _CLE_PRIX_JEH, 0)
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
@@ -743,13 +772,19 @@ def test_adm04_un_prix_du_jeh_par_defaut_hors_bornes_est_refuse(
     assert parametres.chercher(db, _CLE_PRIX_JEH) is None
 
 
-@pytest.mark.parametrize("valeur", [1, 412, 5000])
-def test_adm04_un_prix_du_jeh_par_defaut_admis_est_accepte(client, entetes_manage, valeur):
-    reponse = client.put(
-        f"/api/v1/parametres/{_CLE_PRIX_JEH}", json={"valeur": valeur}, headers=entetes_manage
-    )
+@pytest.mark.parametrize(
+    "valeur",
+    [-450, 412.5, 0.01, 5001, "450", True, None, float("nan")],
+    ids=["negatif", "centimes", "un_centime", "au_dela", "texte", "bool", "null", "nan"],
+)
+def test_adm04_les_prix_du_jeh_par_defaut_refuses(valeur) -> None:
+    assert "prix du JEH" in _refus(_CLE_PRIX_JEH, valeur).message
 
-    assert reponse.status_code == 200, reponse.text
+
+@pytest.mark.parametrize("valeur", [1, 5000])
+def test_adm04_les_prix_du_jeh_par_defaut_admis(valeur) -> None:
+    """412 passe par la route dans `test_adm04_le_prix_du_jeh_par_defaut_replie_sur_450…`."""
+    parametres._valider_valeur(_CLE_PRIX_JEH, valeur)
 
 
 def test_adm04_un_prix_du_jeh_ecrit_hors_api_est_ignore(db: Session) -> None:
@@ -858,33 +893,25 @@ def test_nfr02_un_secret_court_ne_devoile_aucun_caractere() -> None:
     assert apercu("x" * 28) == "xxx...xxxx"
 
 
-@pytest.mark.parametrize(
-    "valeur",
-    [
-        "",
-        "   ",
-        "sk-court",
-        1,
-        None,
-        {"secret": True, "apercu": _APERCU},
-        _APERCU,
-    ],
-    ids=["vide", "blancs", "trop_courte", "entier", "null", "apercu_renvoye", "apercu_saisi"],
-)
-def test_nfr02_une_cle_api_inexploitable_est_refusee(
-    client, entetes_manage, db: Session, valeur
-) -> None:
+def test_nfr02_une_cle_api_inexploitable_est_refusee(client, entetes_manage, db: Session) -> None:
     """Le champ étant en écriture seule, l'écran renvoie l'aperçu là où il afficherait une
     valeur : l'accepter effacerait la clé enregistrée par sa propre représentation."""
-    reponse = client.put(
-        f"/api/v1/parametres/{parametres.CLE_IA_CLE_API}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
+    reponse = _ecrire(
+        client, entetes_manage, parametres.CLE_IA_CLE_API, {"secret": True, "apercu": _APERCU}
     )
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
     assert parametres.chercher(db, parametres.CLE_IA_CLE_API) is None
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    ["", "   ", "sk-court", 1, None, _APERCU],
+    ids=["vide", "blancs", "trop_courte", "entier", "null", "apercu_saisi"],
+)
+def test_nfr02_les_cles_api_inexploitables(valeur) -> None:
+    _refus(parametres.CLE_IA_CLE_API, valeur)
 
 
 def test_nfr02_un_refus_ne_cite_jamais_la_cle_soumise(client, entetes_manage) -> None:
@@ -973,19 +1000,17 @@ def test_adm04_le_modele_ia_a_un_defaut_et_se_regle(client, entetes_manage, db: 
     assert parametres.modele_ia(db) == "claude-opus-4-5-20251101"
 
 
-@pytest.mark.parametrize(
-    "valeur", ["", " ", "le plus récent", "claude opus 5", 5, None, ["claude-opus-5"]]
-)
-def test_adm04_un_modele_ia_inexploitable_est_refuse(client, entetes_manage, valeur) -> None:
+def test_adm04_un_modele_ia_inexploitable_est_refuse(client, entetes_manage) -> None:
     """Un modèle est un identifiant, pas une phrase : refusé à la saisie, là où on le corrige."""
-    reponse = client.put(
-        f"/api/v1/parametres/{parametres.CLE_IA_MODELE}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, parametres.CLE_IA_MODELE, "le plus récent")
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+
+
+@pytest.mark.parametrize("valeur", ["", " ", "claude opus 5", 5, None, ["claude-opus-5"]])
+def test_adm04_les_modeles_ia_inexploitables(valeur) -> None:
+    _refus(parametres.CLE_IA_MODELE, valeur)
 
 
 def test_adm04_un_modele_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) -> None:
@@ -1011,17 +1036,17 @@ def test_adm04_l_effort_ia_a_un_defaut_et_se_regle(client, entetes_manage, db: S
     assert parametres.effort_ia(db) == "high"
 
 
-@pytest.mark.parametrize("valeur", ["", "faible", "LOW", " low", "max", 1, None, ["low"]])
-def test_adm04_un_effort_ia_hors_liste_est_refuse(client, entetes_manage, valeur) -> None:
+def test_adm04_un_effort_ia_hors_liste_est_refuse(client, entetes_manage) -> None:
     """Seuls les niveaux du fournisseur passent : une faute de frappe partirait en `400`."""
-    reponse = client.put(
-        f"/api/v1/parametres/{parametres.CLE_IA_EFFORT}",
-        content=json.dumps({"valeur": valeur}),
-        headers={**entetes_manage, "Content-Type": "application/json"},
-    )
+    reponse = _ecrire(client, entetes_manage, parametres.CLE_IA_EFFORT, "faible")
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+
+
+@pytest.mark.parametrize("valeur", ["", "LOW", " low", "max", 1, None, ["low"]])
+def test_adm04_les_efforts_ia_hors_liste(valeur) -> None:
+    _refus(parametres.CLE_IA_EFFORT, valeur)
 
 
 def test_adm04_un_effort_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) -> None:
@@ -1059,10 +1084,24 @@ def test_sig02_l_adresse_de_signature_du_president_se_regle(
     assert parametres.adresse_signature_president(db) == attendu
 
 
+def test_sig02_une_adresse_de_signature_inexploitable_est_refusee(
+    client, entetes_manage, db: Session
+) -> None:
+    """Cochée sans adresse valide, chaque envoi échouerait chez le prestataire."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_ADRESSE_PRESIDENT}",
+        json={"valeur": {"active": True, "email": None}},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    assert parametres.chercher(db, _CLE_ADRESSE_PRESIDENT) is None
+
+
 @pytest.mark.parametrize(
     "valeur",
     [
-        {"active": True, "email": None},
         {"active": True, "email": ""},
         {"active": True, "email": "signature"},
         {"active": True, "email": " signature@etic.test"},
@@ -1077,18 +1116,8 @@ def test_sig02_l_adresse_de_signature_du_president_se_regle(
         True,
     ],
 )
-def test_sig02_une_adresse_de_signature_inexploitable_est_refusee(
-    client, entetes_manage, valeur
-) -> None:
-    """Cochée sans adresse valide, chaque envoi échouerait chez le prestataire."""
-    reponse = client.put(
-        f"/api/v1/parametres/{_CLE_ADRESSE_PRESIDENT}",
-        json={"valeur": valeur},
-        headers=entetes_manage,
-    )
-
-    assert reponse.status_code == 422, reponse.text
-    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+def test_sig02_les_adresses_de_signature_inexploitables(valeur) -> None:
+    _refus(_CLE_ADRESSE_PRESIDENT, valeur)
 
 
 def test_sig02_une_adresse_de_signature_ecrite_hors_api_est_ignoree(db: Session) -> None:

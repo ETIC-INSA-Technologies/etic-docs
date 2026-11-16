@@ -25,10 +25,9 @@ from app.models import EtudeJson
 from app.services import audit, type_client
 from app.services.resolution_balises import SOURCE_TYPE_CLIENT
 from tests.aides import erreur, evenements_audit, rattacher_balise
+from tests.aides_generation import RACINE_DRIVE, SIMULATION
 from tests.faux_docs_slides_structure import document, paragraphe, tableau_docs
-from tests.test_generation import RACINE_DRIVE
 
-SIMULATION = "/api/v1/generation/simulation"
 GENERATION = "/api/v1/generation"
 ENREGISTREMENT = "/api/v1/generation/type-client"
 CHEMIN_CARTE_TYPE_CLIENT = "/api/v1/carte/generation/type-client"

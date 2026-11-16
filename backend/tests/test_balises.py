@@ -547,34 +547,3 @@ def test_adm03_supprimer_une_balise_inconnue_repond_404(client, entetes_manage, 
 
     assert reponse.status_code == 404, reponse.text
     assert evenements_audit(db) == []
-
-
-# --- Droits (AUTH-08) -------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("methode", "chemin", "options"),
-    [
-        ("GET", RACINE, {}),
-        ("GET", f"{RACINE}/sources", {}),
-        ("GET", f"{RACINE}/proprietes-hubspot/entreprise", {}),
-        ("POST", RACINE, {"json": _corps()}),
-        ("PUT", f"{RACINE}/{{id}}", {"json": _corps(cle="autre")}),
-        ("DELETE", f"{RACINE}/{{id}}", {}),
-    ],
-    ids=["liste", "sources", "proprietes", "creation", "modification", "suppression"],
-)
-def test_auth08_le_referentiel_des_balises_est_reserve_a_un_gestionnaire(
-    client, entetes_write, respx_router, db: Session, methode, chemin, options
-):
-    balise = Balise(cle="numero", titre="Numéro", source="etude.numero", format="texte")
-    db.add(balise)
-    db.commit()
-
-    reponse = client.request(methode, chemin.format(id=balise.id), headers=entetes_write, **options)
-
-    assert reponse.status_code == 403, reponse.text
-    assert evenements_audit(db) == []
-    assert _hubspot_lu(respx_router) == 0
-    db.expire_all()
-    assert db.get(Balise, balise.id).cle == "numero"

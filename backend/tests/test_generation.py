@@ -28,15 +28,25 @@ from sqlalchemy.orm import Session
 
 from app.models import Document
 from app.services import audit, types_document
-from tests import VARIABLES
 from tests.aides import (
     appels,
     dossier_signature,
-    erreur,
     evenements_audit,
     lectures_associations_contacts,
     lectures_transaction,
     rattacher_balise,
+)
+from tests.aides_generation import (
+    CONTACTS,
+    DONNEES_PERSONNELLES,
+    INTERVENANT,
+    RACINE_DRIVE,
+    SIGNATAIRE,
+    _a_la_corbeille,
+    _erreur,
+    _generer,
+    _simuler,
+    _sources,  # noqa: F401 - sources de la génération (autouse)
 )
 from tests.conftest import (
     CHEMIN_BATCH_CONTACTS,
@@ -50,8 +60,6 @@ from tests.faux_drive import (
     requete_en_panne,
 )
 
-RACINE = "/api/v1/generation"
-SIMULATION = f"{RACINE}/simulation"
 DOCUMENTS = "/api/v1/documents"
 
 CHEMIN_CARTE_GENERATION = "/api/v1/carte/generation"
@@ -59,80 +67,10 @@ CHEMIN_CARTE_SIMULATION = "/api/v1/carte/generation/simulation"
 CHEMIN_CARTE_RETRIBUTION = "/api/v1/carte/retribution"
 CHEMIN_CARTE_PDF = "/api/v1/carte/documents/pdf"
 
-#: Racine de l'arborescence Drive dans la suite : le Drive partagé lui-même, faute de
-#: `GOOGLE_DRIVE_ROOT_FOLDER_ID` (voir `DriveClient.__init__`).
-RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
-
-#: L'intervenant et le signataire de l'étude de test. Les libellés sont ceux que HubSpot sert :
-#: « Signataire » est le signataire des documents légaux, « Client.e » serait le client
-#: (MET-03, §5.2) — la traduction est exercée, pas court-circuitée.
-INTERVENANT = "C-INTERVENANT"
-SIGNATAIRE = "C-SIGNATAIRE"
-
-#: Données personnelles de l'intervenant, sous les **noms internes** que GEN-07 lit
-#: (`contexte_etude.PROPRIETES_CONTACT_GENERATION`) : MET-18 ne se vérifie que sur des valeurs
-#: qui ont réellement traversé le contexte.
-DONNEES_PERSONNELLES: dict[str, str] = {
-    "adresse": "12 rue des Études",
-    "code_postal": "69100",
-    "date_of_birth": "2004-03-07",
-    "nationalite": "française",
-    "n__de_securite_social": "2040369123456",
-}
-
-CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
-    (
-        INTERVENANT,
-        ("Intervenant.e",),
-        {
-            "firstname": "Jeanne",
-            "lastname": "Martin",
-            "email": "jeanne.martin@etic.test",
-            "civilite_contact": "Mme.",
-            **DONNEES_PERSONNELLES,
-        },
-    ),
-    (
-        SIGNATAIRE,
-        ("Signataire",),
-        {"firstname": "Paul", "lastname": "Durand", "civilite_contact": "M."},
-    ),
-)
-
-
-@pytest.fixture(autouse=True)
-def _sources(
-    transaction_hubspot,
-    contacts_hubspot,
-    entreprise_hubspot,
-    officiers_annuaire,
-    docs_slides_simule,
-) -> None:
-    """Sources externes d'une génération : MET-10 la refuse si HubSpot ne répond pas.
-
-    L'intervenant et le signataire sont associés à la transaction : la resynchronisation les
-    porte dans le bloc Personnes du JSON, ce dont MET-16 a besoin pour accepter un RM.
-
-    `docs_slides_simule` est autouse ici parce que **toute** génération lit le texte de son
-    template (GEN-04) : sans lui, chaque test partirait chercher les vraies API Google. Il tire
-    `drive_simule` avec lui, que les tests continuent de demander explicitement quand ils
-    l'inspectent.
-    """
-    transaction_hubspot(proprietes={"date_de_signature": "2026-09-01"})
-    contacts_hubspot(CONTACTS)
-    entreprise_hubspot("E-1", proprietes={"name": "Cliente SA"})
-    officiers_annuaire()
-
 
 @pytest.fixture
 def etude(make_etude):
     return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-def _erreur(reponse, statut: int) -> dict[str, Any]:
-    """Enveloppe d'erreur d'une réponse **et** son code HTTP, en un seul appel lisible."""
-    assert reponse.status_code == statut, reponse.text
-    return erreur(reponse)
 
 
 def _statut(reponse, statut: int) -> bool:
@@ -213,16 +151,6 @@ def type_arm(db: Session, type_reference, drive_simule, type_rm):
     return _type_avenant(db, type_reference, drive_simule, "RMAV")
 
 
-def _generer(client, entetes, etude, type_document, **champs):
-    corps = {"etude_id": etude.id, "type_document_id": type_document.id, **champs}
-    return client.post(RACINE, headers=entetes, json=corps)
-
-
-def _simuler(client, entetes, etude, type_document, **champs):
-    corps = {"etude_id": etude.id, "type_document_id": type_document.id, **champs}
-    return client.post(SIMULATION, headers=entetes, json=corps)
-
-
 @pytest.fixture
 def fixer_retribution(requete_carte, liaison_carte, entetes_write, etude):
     """Fixe un taux par l'onglet « Intervenants » de la carte — sa seule voie (GEN-08) —, pour
@@ -242,13 +170,6 @@ def fixer_retribution(requete_carte, liaison_carte, entetes_write, etude):
         return reponse
 
     return _fixer
-
-
-def _a_la_corbeille(drive_simule, file_id: str) -> bool:
-    """Le fichier est-il à la corbeille du Drive ? (`create` n'y pose pas la clé)."""
-    fichier = drive_simule._fichier(file_id)
-    assert fichier is not None, f"fichier absent du Drive simulé : {file_id}"
-    return bool(fichier.get("trashed"))
 
 
 # --- GEN-03 — le chemin complet ---------------------------------------------------------
@@ -560,15 +481,6 @@ def test_gen03_une_balise_declaree_et_absente_du_template_se_journalise_par_cle(
     assert reponse.status_code == 201, reponse.text
     journal = [r for r in caplog.records if r.getMessage().startswith("balises déclarées")]
     assert [r.balises for r in journal] == [["contrat"]]
-
-
-def test_gen03_un_read_et_un_write_ne_generent_rien_depuis_l_admin(
-    client, entetes_read, entetes_write, etude, type_ce, drive_simule
-):
-    """ADM-06 : la génération depuis l'admin est réservée à `eticdocs.manage` (AUTH-08)."""
-    for entetes in (entetes_read, entetes_write):
-        assert _statut(_generer(client, entetes, etude, type_ce), 403)
-    assert drive_simule.parametres("copy") == []
 
 
 def test_met10_hubspot_indisponible_refuse_la_generation_sans_rien_copier(

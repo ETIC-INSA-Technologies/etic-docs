@@ -139,12 +139,6 @@ def test_chaque_valeur_de_liste_de_choix_est_rattachee_a_sa_propriete(
     assert set(rattachees.values()) <= cles
 
 
-def test_la_correspondance_est_reservee_a_manage(client, entetes_read) -> None:
-    assert client.get(CHEMIN, headers=entetes_read).status_code == 403
-    reponse = client.put(CHEMIN, json={"valeurs": {}}, headers=entetes_read)
-    assert reponse.status_code == 403
-
-
 # --- Écriture et vérification ---------------------------------------------------------------
 
 
@@ -503,10 +497,6 @@ def test_la_verification_sans_acces_avertit_sans_parler_d_enregistrement(
     assert not any("enregistré" in avertissement for avertissement in avertissements)
 
 
-def test_la_verification_est_reservee_a_manage(client, entetes_read) -> None:
-    assert client.post(CHEMIN_VERIFICATION, headers=entetes_read).status_code == 403
-
-
 # --- Options des listes de choix ------------------------------------------------------------
 
 CHEMIN_OPTIONS = f"{CHEMIN}/options"
@@ -616,10 +606,6 @@ def test_les_options_avec_hubspot_injoignable_repondent_502(
     _proprietes(respx_router, "contacts")
 
     assert client.get(CHEMIN_OPTIONS, headers=entetes_manage).status_code == 502
-
-
-def test_les_options_sont_reservees_a_manage(client, entetes_read) -> None:
-    assert client.get(CHEMIN_OPTIONS, headers=entetes_read).status_code == 403
 
 
 # --- Routes génériques ----------------------------------------------------------------------

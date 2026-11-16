@@ -342,14 +342,17 @@ etapes_projet() {
        bash .github/scripts/python-image.sh' \
       -- backend/Dockerfile backend/.python-version .github/scripts/version-uv.sh \
       .github/scripts/python-image.sh
-    # Ce que lisent les deux contextes Docker (tests exclus par .dockerignore) et le script.
+    # Seulement ce qui fait l'image (Dockerfile, dépendances, entrées, scan), pas le code qu'elle
+    # embarque : pytest, le build de l'admin et les migrations le jouent déjà. Le job 6 de la CI
+    # reconstruit à chaque push et chaque matin sur les images de base du jour.
     etape --lourd --si 'docker info' 'Docker indisponible' \
       images "images : build et démarrage" '✔|✘' 'scripts/tester-images.sh' \
       -- backend/Dockerfile backend/.dockerignore backend/pyproject.toml backend/uv.lock \
-      backend/.python-version backend/app backend/alembic backend/alembic.ini backend/seeds \
-      backend/scripts backend/docker-entrypoint.py frontend .github/scripts/migrations_postgres.py \
-      .github/scripts/python-image.sh .github/scripts/scanner-images.sh .github/trivy \
-      scripts/tester-images.sh @venv
+      backend/.python-version backend/docker-entrypoint.py frontend/Dockerfile \
+      frontend/.dockerignore frontend/nginx.conf frontend/docker-entrypoint.sh \
+      frontend/package.json frontend/package-lock.json .github/scripts/migrations_postgres.py \
+      .github/scripts/python-image.sh \
+      .github/scripts/scanner-images.sh .github/trivy scripts/tester-images.sh
   fi
 }
 # └─ fin du bloc PROJET ─────────────────────────────────────────────────────────────────

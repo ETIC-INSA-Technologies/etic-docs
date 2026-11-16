@@ -331,9 +331,3 @@ def test_intervenants_agreges_par_la_base_une_etude_comptee_une_fois(
 
     assert compte == {"101": 2}
     assert len(requetes) == 1
-
-
-def test_intervenants_connus_reserves_a_manage(client, entetes_write) -> None:
-    reponse = client.get("/api/v1/etudes/intervenants", headers=entetes_write)
-
-    assert reponse.status_code == 403

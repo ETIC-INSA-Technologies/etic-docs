@@ -333,12 +333,6 @@ def test_le_client_ne_fournit_ni_nom_ni_numero(client, entetes_manage):
         assert reponse.status_code == 422, champ
 
 
-def test_un_read_ne_cree_pas_d_etude(client, entetes_read, db: Session):
-    """AUTH-02 : la création est une écriture — `manage` seulement, avant tout appel HubSpot."""
-    assert _creer(client, entetes_read, "DEAL-1").status_code == 403
-    assert _etudes(db) == []
-
-
 # --- Depuis la carte (HUB-06) ------------------------------------------------------------
 
 

@@ -88,7 +88,8 @@ def test_nfr02_configuration_de_la_suite_valide(client: TestClient) -> None:
 
 
 def test_un_corps_json_au_dela_de_1_mo_est_refuse(client: TestClient, entetes_manage) -> None:
-    """Hors import de documents, le plafond est de 1 Mo : aucune route JSON n'accepte 25 Mo."""
+    """Hors import de documents, le plafond est de 1 Mo : aucune route JSON n'accepte 25 Mo. Le
+    refus vient d'un middleware global (admin et carte) et se lit sans jargon."""
     reponse = client.put(
         "/api/v1/parametres/documents.essai",
         content=b'{"valeur": "' + b"a" * (1024 * 1024) + b'"}',
@@ -96,8 +97,10 @@ def test_un_corps_json_au_dela_de_1_mo_est_refuse(client: TestClient, entetes_ma
     )
 
     assert reponse.status_code == 413
-    assert erreur(reponse)["code"] == "payload_too_large"
-    assert erreur(reponse)["details"]["taille_max_octets"] == 1024 * 1024
+    corps = erreur(reponse)
+    assert corps["code"] == "payload_too_large"
+    assert corps["details"]["taille_max_octets"] == 1024 * 1024
+    assert corps["message"] == "Les données envoyées dépassent la taille maximale autorisée (1 Mo)."
 
 
 def test_l_import_de_documents_garde_son_plafond_de_25_mo(

@@ -271,13 +271,16 @@ def _intervenant(type_de_contact: str | None) -> tuple[tuple[str, tuple[str, ...
     return signataire, (identifiant, libelles, proprietes)
 
 
-@pytest.mark.parametrize("code", ["RM", "RMAV", "RMRU"])
+#: La règle tient au code (tout document de mission) ; le message, au seul type de contact. Les
+#: trois types sur `RM`, puis les deux autres codes sur un seul type.
 @pytest.mark.parametrize(
-    ("type_de_contact", "lu"),
+    ("code", "type_de_contact", "lu"),
     [
-        ("intervenant invalide", " (type de contact : « intervenant invalide »)"),
-        ("intervenant alumni", " (type de contact : « intervenant alumni »)"),
-        (None, ""),
+        ("RM", "intervenant invalide", " (type de contact : « intervenant invalide »)"),
+        ("RM", "intervenant alumni", " (type de contact : « intervenant alumni »)"),
+        ("RM", None, ""),
+        ("RMAV", "intervenant invalide", " (type de contact : « intervenant invalide »)"),
+        ("RMRU", "intervenant invalide", " (type de contact : « intervenant invalide »)"),
     ],
 )
 def test_sig02_un_intervenant_non_valide_ne_signe_pas_de_document_de_mission(

@@ -92,12 +92,44 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("PUT", "/api/v1/types-document/{type}/balises", {"json": {"balises": []}}),
     ("PUT", "/api/v1/parametres/essai.reglage", {"json": {"valeur": 0.05}}),
     ("GET", "/api/v1/audit", {}),
+    ("GET", "/api/v1/etudes/intervenants", {}),
+    ("POST", "/api/v1/generation", {"json": {"etude_id": 1, "type_document_id": 1}}),
+    (
+        "POST",
+        "/api/v1/generation/acompte",
+        {"json": {"etude_id": 1, "type_document_id": 1, "actif": True, "pourcentage": 30}},
+    ),
+    (
+        "POST",
+        "/api/v1/generation/correction",
+        {"json": {"etude_id": 1, "type_document_id": 1, "confirmation": True}},
+    ),
+    ("GET", "/api/v1/phasage/{etude}", {}),
+    ("POST", "/api/v1/phasage/{etude}/reverifier", {}),
+    ("POST", "/api/v1/phasage/{etude}/repartir", {}),
+    ("POST", "/api/v1/phasage/{etude}/appliquer", {}),
+    ("POST", "/api/v1/phasage/{etude}/abandonner", {}),
+    ("GET", "/api/v1/balises", {}),
+    ("GET", "/api/v1/balises/sources", {}),
+    ("GET", "/api/v1/balises/proprietes-hubspot/entreprise", {}),
+    ("POST", "/api/v1/balises", {"json": {"cle": "essai", "titre": "Essai", "source": "x"}}),
+    ("PUT", "/api/v1/balises/{balise}", {"json": {"cle": "essai", "titre": "Essai"}}),
+    ("DELETE", "/api/v1/balises/{balise}", {}),
+    ("GET", "/api/v1/correspondance-hubspot", {}),
+    ("PUT", "/api/v1/correspondance-hubspot", {"json": {"valeurs": {}}}),
+    ("POST", "/api/v1/correspondance-hubspot/verification", {}),
+    ("GET", "/api/v1/correspondance-hubspot/options", {}),
 ]
 
 
 #: Identifiants qui ne désignent rien : un refus de droits précède toute recherche d'objet, et un
 #: 404 rendu avant lui serait vu comme tel (avec des objets réels, il serait masqué).
-IDENTIFIANTS_FICTIFS: dict[str, int] = {"etude": 987654, "document": 987654, "type": 987654}
+IDENTIFIANTS_FICTIFS: dict[str, int] = {
+    "etude": 987654,
+    "document": 987654,
+    "type": 987654,
+    "balise": 987654,
+}
 
 
 @pytest.fixture
@@ -474,13 +506,16 @@ def test_auth02_read_refuse_sur_import_multipart(client, contexte_routes, entete
 
 
 def test_auth08_manage_passe_sur_les_consultations(
-    client, contexte_routes, entetes_manage, drive_simule, db: Session
+    client, contexte_routes, entetes_manage, drive_simule, definitions_hubspot, db: Session
 ) -> None:
     """AUTH-08 : un `manage` passe la garde sur toutes les consultations, jusqu'au `200`.
 
-    L'étude reçoit un JSON (sans lui, `/json` rend 404) et le Drive est simulé (la liste des
-    templates le lit) : toute réponse autre que `200` vient alors de la garde ou d'une régression.
+    L'étude reçoit un JSON (sans lui, `/json` rend 404), le Drive est simulé (la liste des
+    templates le lit) et les propriétés du portail sont servies (balises, correspondance) :
+    toute réponse autre que `200` vient alors de la garde ou d'une régression.
     """
+    for objet in ("companies", "deals", "contacts"):
+        definitions_hubspot(objet)
     etude = db.get(Etude, contexte_routes["etude"])
     bloc_etude = {
         "numero": etude.numero,

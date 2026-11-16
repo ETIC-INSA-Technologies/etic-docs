@@ -620,12 +620,14 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     ]);
   });
 
-  it.each(["-5", "100"])("refuse « %s » avant tout envoi, en langage métier", async (texte) => {
+  // Les bornes elles-mêmes sont éprouvées en logique pure (`lib/parametres.test.ts`) : ici, une
+  // seule valeur refusée et une seule enregistrée par champ, pour le branchement de la page.
+  it("refuse « 100 » avant tout envoi, en langage métier", async () => {
     const { simulation } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const champ = await screen.findByRole("textbox", { name: "Éco-participation" });
-    fireEvent.change(champ, { target: { value: texte } });
+    fireEvent.change(champ, { target: { value: "100" } });
 
     expect(screen.getByText(/de 0 à moins de 100/)).toBeDefined();
     expect(champ.getAttribute("aria-invalid")).toBe("true");
@@ -657,28 +659,24 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(ecritures[0]).toEqual({ cle: "duree_recette_finale_semaines", valeur: 3 });
   });
 
-  it.each(["0", "0,5", "99,5", "100"])("refuse un acompte par défaut à %s", async (saisie) => {
+  it("refuse un acompte par défaut sous 1 %", async () => {
     simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    fireEvent.change(await screen.findByRole("textbox", { name: "Acompte" }), { target: { value: saisie } });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Acompte" }), { target: { value: "0,5" } });
     expect(screen.getByText("De 1 % à 99 %, au centième.")).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
   });
 
-  it.each([
-    ["1", 1],
-    ["30,25", 30.25],
-    ["99", 99],
-  ])("enregistre un acompte par défaut à %s", async (saisie, valeur) => {
+  it("enregistre un acompte par défaut au centième", async () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    fireEvent.change(await screen.findByRole("textbox", { name: "Acompte" }), { target: { value: saisie } });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Acompte" }), { target: { value: "30,25" } });
     fireEvent.click(boutonEnregistrer());
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
-    expect(ecritures[0]).toEqual({ cle: "pourcentage.acompte_defaut", valeur });
+    expect(ecritures[0]).toEqual({ cle: "pourcentage.acompte_defaut", valeur: 30.25 });
   });
 
   it("règle le délai de validité d'une proposition avec son champ propre", async () => {

@@ -37,9 +37,9 @@ from tests.aides import (
     rattacher_balise,
     requetes_sql,
 )
+from tests.aides_generation import RACINE_DRIVE
 from tests.conftest import CHEMIN_CARTE_CONTENU, CHEMIN_CARTE_CONTEXTE, CHEMIN_LIGNES
 from tests.faux_drive import MIME_PRESENTATION
-from tests.test_generation import RACINE_DRIVE
 from tests.test_generation_composee import _template_pvf
 
 CORRECTION = "/api/v1/generation/correction"
@@ -1298,12 +1298,6 @@ def test_gen16_une_phase_offerte_et_optionnelle_est_refusee_au_bord(
     )
 
     assert reponse.status_code == 422
-
-
-def test_gen17_un_read_ne_corrige_rien_depuis_l_admin(client, entetes_read, etude, type_pc):
-    reponse = _corriger(client, entetes_read, etude, type_pc, livrables=[])
-
-    assert reponse.status_code == 403
 
 
 # --- Carte ------------------------------------------------------------------------------------

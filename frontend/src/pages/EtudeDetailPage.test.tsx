@@ -1003,9 +1003,12 @@ describe("en-tête et suppression d'une étude", () => {
     );
   });
 
-  it("ne supprime rien sans confirmation, puis revient à la liste", async () => {
+  it("ne supprime rien sur « Annuler » ni sans confirmation, puis revient à la liste", async () => {
     const { appels } = simulerEtude();
     const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
+
+    fireEvent.click((await demanderSuppression()).getByRole("button", { name: "Annuler" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     const modale = await demanderSuppression();
     expect(appels.appels.some((a) => a.methode === "DELETE")).toBe(false);
@@ -1044,17 +1047,6 @@ describe("en-tête et suppression d'une étude", () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/etudes"));
     expect(screen.queryByText(/Quitter la fiche perdra/)).toBeNull();
-  });
-
-  it("annule sans rien envoyer", async () => {
-    const { appels } = simulerEtude();
-    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
-
-    const modale = await demanderSuppression();
-    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
-
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(appels.appels.some((a) => a.methode === "DELETE")).toBe(false);
   });
 
   it("redemande avec le nombre de documents, puis confirme", async () => {
@@ -1168,9 +1160,12 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
     return within(await screen.findByRole("alertdialog", { name: "Aligner sur HubSpot" }));
   }
 
-  it("dit l'effet de la correction et l'applique après confirmation", async () => {
+  it("dit l'effet de la correction, n'envoie rien sur « Annuler », l'applique après confirmation", async () => {
     const simulation = simulerEtude({ incoherences: [RENOMMEE], corrections: [PROPOSEE] });
     rendrePageEtude();
+
+    fireEvent.click((await demanderCorrection()).getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 
     const dialogue = await demanderCorrection();
     expect(dialogue.getByText("Renuméroter l'étude en 0422")).toBeDefined();
@@ -1180,17 +1175,6 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
 
     expect(await screen.findByText("Correction appliquée.")).toBeDefined();
     expect(simulation.correctionsAppliquees).toEqual([{ hubspot_deal_id: "DEAL-0421" }]);
-  });
-
-  it("n'envoie rien quand on annule", async () => {
-    const simulation = simulerEtude({ incoherences: [RENOMMEE], corrections: [PROPOSEE] });
-    rendrePageEtude();
-
-    const dialogue = await demanderCorrection();
-    fireEvent.click(dialogue.getByRole("button", { name: "Annuler" }));
-
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(simulation.correctionsAppliquees).toEqual([]);
   });
 
   it("affiche le refus dans la confirmation, sans son code", async () => {
@@ -1328,6 +1312,11 @@ describe("correction du contenu sans analyse (GEN-17 depuis l'admin)", () => {
     const simulation = simulerEtude({ contenu: CONTENU });
     rendrePageEtude();
 
+    // « Annuler » referme l'éditeur sans rien envoyer.
+    fireEvent.click((await ouvrirCorrection()).getByRole("button", { name: "Annuler" }));
+    expect(await screen.findByRole("button", { name: "Corriger" })).toBeDefined();
+    expect(simulation.contenusCorriges).toEqual([]);
+
     const editeur = await ouvrirCorrection();
     // À la place du tableau des phases et des livrables qu'elle corrige.
     expect(screen.queryByRole("button", { name: "Corriger" })).toBeNull();
@@ -1394,16 +1383,6 @@ describe("correction du contenu sans analyse (GEN-17 depuis l'admin)", () => {
     expect(await editeur.findByText("Le nombre de phases a changé.")).toBeDefined();
     expect(editeur.queryByText("unprocessable")).toBeNull();
     expect(screen.queryByText("Correction enregistrée.")).toBeNull();
-  });
-
-  it("n'envoie rien quand on annule", async () => {
-    const simulation = simulerEtude({ contenu: CONTENU });
-    rendrePageEtude();
-
-    const editeur = await ouvrirCorrection();
-    fireEvent.click(editeur.getByRole("button", { name: "Annuler" }));
-    expect(await screen.findByRole("button", { name: "Corriger" })).toBeDefined();
-    expect(simulation.contenusCorriges).toEqual([]);
   });
 
   it("ne propose pas « Corriger » à une étude sans phase", async () => {

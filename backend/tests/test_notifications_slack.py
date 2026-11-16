@@ -311,7 +311,7 @@ async def test_une_notification_interrompue_est_journalisee(
     monkeypatch.setattr(notifications_slack, "notifier", sans_fin)
     notifications_slack.signaler(7, StatutSignature.SIGNE)
     (tache,) = notifications_slack._en_cours
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)  # la tâche démarre et s'arrête à sa première attente, dans le `try`
 
     tache.cancel()
     with caplog.at_level(logging.WARNING), pytest.raises(asyncio.CancelledError):
@@ -411,7 +411,8 @@ def test_l_application_abonne_les_alertes_aux_refus_d_acces(monkeypatch) -> None
     monkeypatch.setattr(integrations_base, "_observateurs_acces_refuse", [])
 
     create_app()
-    create_app()
+    # Une seconde application abonnerait de nouveau : l'abonnement est idempotent.
+    notifications_slack.abonner()
 
     assert integrations_base._observateurs_acces_refuse == [
         notifications_slack.alerter_acces_refuse

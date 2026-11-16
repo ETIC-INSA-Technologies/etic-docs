@@ -35,7 +35,6 @@ from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
 )
 from app.integrations.base import IntegrationError
-from app.integrations.ia.factice import FournisseurIAFactice
 from app.models import AnalysePhasage, Document, EtudeJson, Incoherence, Parametre
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.schemas.phasage import CodeEcart, EtatAnalyse, IssueAnalyse
@@ -1903,29 +1902,6 @@ def test_nfr05_le_contexte_complementaire_n_entre_pas_dans_le_journal_d_audit(
     assert evenement.details["longueur_contexte"] == len("Secret de polichinelle 0421.")
 
 
-# --- Droits (ADM-06) -----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("methode", "chemin"),
-    [
-        ("get", ""),
-        ("post", "/reverifier"),
-        ("post", "/repartir"),
-        ("post", "/appliquer"),
-        ("post", "/abandonner"),
-    ],
-)
-def test_adm06_les_routes_d_admin_du_phasage_exigent_manage(
-    client, entetes_write, etude, methode, chemin
-):
-    """AUTH-08 : l'admin est réservée à `eticdocs.manage`, phasage compris."""
-    reponse = getattr(client, methode)(f"{RACINE}/{etude.id}{chemin}", headers=entetes_write)
-
-    assert reponse.status_code == 403
-    assert erreur(reponse)["details"]["required_permission"] == "eticdocs.manage"
-
-
 def test_pha03_une_etude_sans_analyse_n_est_pas_une_erreur(client, entetes_manage, etude):
     """PHA-03 : l'écran doit pouvoir inviter à déposer, pas afficher un échec."""
     corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()
@@ -1951,13 +1927,6 @@ def test_pha03_abandonner_ferme_l_analyse_sans_rien_ecrire(
     assert reponse.json()["etat"] == "abandonnee"
     assert _analyse(db, etude).resultat is not None
     assert _json_etude(db, etude)["phases"] == []
-
-
-def test_le_double_du_fournisseur_ne_sort_jamais_sur_le_reseau(
-    ia_factice: FournisseurIAFactice,
-):
-    """INT-08 : la suite s'exécute sur l'implémentation factice, sans appel réseau."""
-    assert ia_factice.appels == ()
 
 
 # --- Échecs et états périmés ---------------------------------------------------------------

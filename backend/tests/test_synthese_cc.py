@@ -23,7 +23,7 @@ from app.schemas.etude_json.v7 import Synthese
 from app.services import audit
 from app.services.generation import demandes
 from tests.aides import erreur, evenements_audit, rattacher_balise
-from tests.test_generation import RACINE_DRIVE
+from tests.aides_generation import RACINE_DRIVE
 
 SIMULATION = "/api/v1/generation/simulation"
 GENERATION = "/api/v1/generation"

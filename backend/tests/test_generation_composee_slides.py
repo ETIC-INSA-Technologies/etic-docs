@@ -21,16 +21,16 @@ from app.integrations.drive import MIME_PRESENTATION
 from app.models import Document
 from app.services.resolution_balises import Resolution
 from tests.aides import rattacher_balise
-from tests.faux_docs_slides_structure import diapositive, forme, groupe, presentation, tableau
-from tests.faux_drive import lecture_de_contenu, requete_en_panne
-from tests.faux_elements import FauxElements
-from tests.test_generation import (
+from tests.aides_generation import (
     RACINE_DRIVE,
     _a_la_corbeille,
     _erreur,
     _generer,
-    _sources,  # noqa: F401 - sources de la génération (autouse), reprises telles quelles
+    _sources,  # noqa: F401 - sources de la génération (autouse)
 )
+from tests.faux_docs_slides_structure import diapositive, forme, groupe, presentation, tableau
+from tests.faux_drive import lecture_de_contenu, requete_en_panne
+from tests.faux_elements import FauxElements
 from tests.test_generation_composee import _ecrire_json
 
 NOM_COPIE = "0421 - PC - Proposition commerciale"

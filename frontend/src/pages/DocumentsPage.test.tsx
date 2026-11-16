@@ -1036,6 +1036,11 @@ describe("changement de statut d'un document (DATA-03)", () => {
     ]);
     rendrePage(<DocumentsPage />, "/documents");
 
+    // « Annuler » ferme sans rien envoyer.
+    const annulee = await demander("document-2.pdf", "Marquer comme signé");
+    fireEvent.click(annulee.getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
     const modale = await demander("document-2.pdf", "Marquer comme signé");
     // Rien n'est envoyé avant la confirmation ; le passage à « Signé » est signalé.
     expect(modale.getByText(/signé par toutes les parties/)).toBeDefined();
@@ -1052,21 +1057,6 @@ describe("changement de statut d'un document (DATA-03)", () => {
     expect(succes.closest("[role=status]")).not.toBeNull();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
-  });
-
-  it("n'envoie rien quand on annule", async () => {
-    const appels: AppelEcriture[] = [];
-    simulerApi(MEMBRE_MANAGE, [
-      ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/documents", documentsAvecStatut(appels, () => reponseJson(doc(1)))],
-    ]);
-    rendrePage(<DocumentsPage />, "/documents");
-
-    const modale = await demander("document-1.pdf", "Marquer comme envoyé");
-    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
-
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(appels).toEqual([]);
   });
 
   it("affiche un 409 et propose de recharger la liste", async () => {

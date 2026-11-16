@@ -37,14 +37,14 @@ from app.integrations.drive import (
 )
 from app.models import Document
 from tests.aides import rattacher_balise
-from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive, erreur_http
-from tests.test_generation import (
+from tests.aides_generation import (
     RACINE_DRIVE,
     _a_la_corbeille,
     _erreur,
     _generer,
-    _sources,  # noqa: F401 - sources de la génération (autouse), reprises telles quelles
+    installer_sources,
 )
+from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive, erreur_http
 
 RACINE = "RACINE"
 
@@ -252,7 +252,7 @@ async def test_nfr07_un_lot_batch_update_n_est_jamais_rejoue(
     assert docs_slides_simule.texte(document) == "{{a}}"
 
 
-async def test_nfr07_une_lecture_reste_rejouee(drive_simule):
+async def test_nfr07_une_lecture_reste_rejouee(drive_simule, docs_slides_simule):
     """Une lecture ne modifie rien : elle garde ses `EXTERNAL_MAX_RETRIES` rejeux."""
     pc = drive_simule.ajouter_fichier("PC", parents=(RACINE,), mime_type=MIME_PRESENTATION)
     drive_simule.erreurs_transitoires = [erreur_http(503)]
@@ -382,11 +382,23 @@ async def test_nfr06_une_recherche_en_panne_ne_masque_pas_l_erreur_d_origine(
 
 
 def test_nfr06_une_regeneration_dont_la_copie_expire_garde_l_ancien_brouillon(
-    client, entetes_manage, etude, type_ce, drive_simule, sans_attente, db: Session
+    client,
+    entetes_manage,
+    etude,
+    type_ce,
+    drive_simule,
+    docs_slides_simule,
+    sans_attente,
+    transaction_hubspot,
+    contacts_hubspot,
+    entreprise_hubspot,
+    officiers_annuaire,
+    db: Session,
 ):
     """De bout en bout : la copie dépasse son délai, mais Google l'a faite. La génération
     répond `502`, la copie part à la corbeille, et le brouillon en place — même nom, même
     dossier — reste le document de l'étude."""
+    installer_sources(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire)
     premiere = _generer(client, entetes_manage, etude, type_ce)
     assert premiere.status_code == 201, premiere.text
     brouillon = premiere.json()["drive_file_id"]

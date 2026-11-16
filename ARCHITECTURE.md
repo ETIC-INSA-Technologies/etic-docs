@@ -1050,7 +1050,7 @@ seulement, il refuse un code de nature —, `type_reference` — un type de réf
 attribut —, `principal_manage`, `principal_write`, `principal_read`, `entetes_carte`) : un test
 lisible ne construit pas ses lignes à la main. La suite, sans seed (`create_all`), sème les types
 de référence par la fixture `types_reference`. `tests/aides.py` porte les aides partagées entre
-suites.
+suites, `tests/aides_generation.py` celles des suites de génération.
 
 Les appels externes sont mockés avec `respx` — **aucun test ne sort sur le réseau** ; le SDK
 Anthropic, hors de ce filet, est simulé au niveau de son client (§6). Les routes HubSpot simulées
@@ -1091,7 +1091,7 @@ carte ».
    contre ce fichier est celle du build du job 4 (`tsc -b`) ;
 3. **vulnérabilités**, une étape par arbre, chacune jouée même si une autre échoue — `npm audit
    --audit-level=high` du front et de la carte, `pip-audit --strict` de `backend/uv.lock` exporté
-   sans le paquet local (absent de PyPI) ; job joué aussi un matin sur deux sur `main`, avec le
+   sans le paquet local (absent de PyPI) ; job joué aussi chaque matin sur `main`, avec le
    job 6 — toute exception documentée en commentaire avec sa justification d'atteignabilité ;
    3 bis. **carte HubSpot** : `npm ci`, `lint`, `typecheck`, `format:check`, `vitest` ;
 4. **front admin** : `oxlint`, `vitest`, puis `npm run build` (`tsc -b` + `vite build`, la commande
@@ -1108,7 +1108,7 @@ carte ».
    démarrage des deux conteneurs — le backend contre un `postgres:18` provisionné comme au job 5
    (son entrypoint migre et seede, le lifespan contrôle la configuration) et sonde de `/health`, le
    frontend et sonde de `/healthz`. Seul job qui exerce les images : une montée d'image de base
-   échappe aux autres. Joué aussi un matin sur deux sur `main`, sur les images de base du jour.
+   échappe aux autres. Joué aussi chaque matin sur `main`, sur les images de base du jour.
 
 Chaque job a un `timeout-minutes` ; dans un job à plusieurs contrôles, chacun tourne dès que
 l'installation a réussi. Sur `main`, un groupe de concurrence par commit : aucun run n'en annule un

@@ -31,7 +31,6 @@ from app.integrations.base import IntegrationError
 from app.integrations.ia import claude
 from app.integrations.ia.base import (
     ECHEANCE_ANALYSE_SECONDES,
-    TAILLE_MAX_PDF_OCTETS,
     Consignes,
     DemandeAnalyse,
     DocumentAAnalyser,
@@ -793,10 +792,14 @@ def test_nfr10_la_cible_de_120_s_n_est_pas_un_seuil_de_coupure() -> None:
 
 
 async def test_un_document_trop_volumineux_est_refuse_avant_l_appel(
-    fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
+    fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Refusé ici plutôt que chez le fournisseur : pas d'aller-retour, message lisible."""
-    enorme = PDF_PHASAGE + b"0" * TAILLE_MAX_PDF_OCTETS
+    """Refusé ici plutôt que chez le fournisseur : pas d'aller-retour, message lisible.
+
+    Plafond réduit à la taille du PDF de référence : un octet de plus suffit à le dépasser,
+    sans allouer les 20 Mio du plafond réel."""
+    monkeypatch.setattr(claude, "TAILLE_MAX_PDF_OCTETS", len(PDF_PHASAGE))
+    enorme = PDF_PHASAGE + b"0"
 
     with pytest.raises(IntegrationError) as capture:
         await fournisseur.analyser(

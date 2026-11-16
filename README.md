@@ -168,7 +168,7 @@ GitHub (résolution des actions, cache, concurrence). Le détail est dans l'en-t
 
 La CI (`.github/workflows/ci.yml`) a sept jobs ; tout échec rend le run rouge, mais ne
 bloque pas le déploiement, par choix (`EXPLOITATION.md` §4, action 12). Les jobs 3 et 6 tournent aussi
-un matin sur deux sur `main` ; sur `main`, aucun run n'en annule un autre.
+chaque matin sur `main` ; sur `main`, aucun run n'en annule un autre.
 
 | Job | Vérifie |
 |---|---|

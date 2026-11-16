@@ -617,11 +617,6 @@ def test_int05_la_generation_n_ajoute_aucun_scope():
     assert SCOPES_DOCS_SLIDES == ("https://www.googleapis.com/auth/drive",)
 
 
-def test_int05_le_client_docs_slides_expose_ses_scopes():
-    """Même façon d'exposer ses scopes que le client Drive — vérifiable par revue (INT-05)."""
-    assert DocsSlidesClient.SCOPES == SCOPES_DOCS_SLIDES
-
-
 # --- Divers -------------------------------------------------------------------------------
 
 

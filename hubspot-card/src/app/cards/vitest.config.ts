@@ -11,8 +11,8 @@ export default defineConfig({
     // ne les touche pas, et un test hériterait des réponses du précédent.
     restoreMocks: true,
     mockReset: true,
-    // Même plafond que l'admin (`frontend/vite.config.ts`) : `verifier.sh` enchaîne les deux
-    // suites, et le défaut (un worker par thread logique) a déjà saturé la VM WSL.
-    maxWorkers: 4,
+    // Le défaut (un worker par thread logique) a déjà saturé la VM WSL. Deux suffisent à une
+    // suite de deux secondes, dominée par le démarrage de chaque worker.
+    maxWorkers: 2,
   },
 });

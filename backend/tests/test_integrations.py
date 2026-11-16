@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -206,11 +207,14 @@ async def test_nfr07_le_budget_borne_chaque_tentative(
     regler_rejeu(1)
     lenteur = 0.3
     delais: list[float] = []
+    # Horloge factice, propre au module : la lenteur s'y ajoute sans attente réelle.
+    horloge = [time.monotonic()]
+    monkeypatch.setattr(base, "time", SimpleNamespace(monotonic=lambda: horloge[0]))
 
     def _repondre(requete: httpx.Request) -> httpx.Response:
         delais.append(requete.extensions["timeout"]["read"])
         if len(delais) == 1:
-            time.sleep(lenteur)
+            horloge[0] += lenteur
             raise httpx.ReadTimeout("délai dépassé", request=requete)
         return httpx.Response(200, json={"ok": True})
 
