@@ -111,11 +111,12 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   <chemin>` et `git branch -D <branche>` (`-D` : après un squash, git ne voit pas la branche comme
   fusionnée). **Pas de push** : un push sur `main` part en production, c'est Lino qui pousse.
 - **Sous-agents** qui modifient du code : `subagent_type: "methode:implementeur"` (son worktree
-  part du HEAD de la session) ; un audit en lecture seule : `subagent_type: "methode:auditeur"`
-  (plugin `methode`, dépôt `ETIC-INSA-Technologies/claude-outils`, déclaré dans
-  `.claude/settings.json` ; ces agents génériques lisent ce fichier pour les commandes, cibles et
-  documents du projet). Un agent qui écrit une migration nomme la cible `migrations` : sans
-  Docker, `verifier.sh` sort alors en code 3 et le cycle PostgreSQL reste à jouer. La session
+  part du HEAD de la session ; plugin `methode`, dépôt `ETIC-INSA-Technologies/claude-outils`,
+  déclaré dans `.claude/settings.json` ; il lit ce fichier pour les commandes, cibles et documents
+  du projet) ; un audit sans correction : `general-purpose`, consigne de ne rien modifier et de
+  rendre des constats vérifiés (`fichier:ligne`, preuve, gravité). Un agent qui écrit une
+  migration nomme la cible `migrations` : sans Docker, `verifier.sh` sort alors en code 3 et le
+  cycle PostgreSQL reste à jouer. La session
   fusionne chaque branche d'agent dans la sienne dès son rapport, lance `verifier.sh`, puis
   supprime aussitôt le worktree et la branche de l'agent (une commande git simple par appel : le
   harnais refuse les boucles) ; les correctifs se font dans sa propre branche. Puis fin de tâche
@@ -131,8 +132,8 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   (après `verifier.sh` vert, avant la relecture), tous les contrôles dans un même passage, puis un
   recontrôle ciblé par défaut corrigé — pas pour développer la fonctionnalité. La carte dans une
   vraie fiche du compte de test : skill `/voir-carte` (agent `navigateur-hubspot`).
-- **Modèle d'un sous-agent** : `implementeur`, `auditeur`, `navigateur` et `navigateur-hubspot`
-  sont sur Sonnet par défaut, comme les skills `/deployer-carte`, `/demo-locale` et `/voir-carte`.
+- **Modèle d'un sous-agent** : `implementeur`, `navigateur` et `navigateur-hubspot` sont
+  sur Sonnet par défaut, comme les skills `/deployer-carte`, `/demo-locale` et `/voir-carte`.
   Leur passer `model: "opus"` quand la tâche demande du jugement, même critère que la relecture
   (route, schéma exposé ou contrat d'API, migration, action destructrice, intégration externe,
   auth et droits). `Explore` et `general-purpose` prennent sinon le modèle de la session : leur
