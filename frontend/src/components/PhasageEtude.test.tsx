@@ -183,7 +183,7 @@ const CHANGEMENTS = {
       modifies: [
         {
           libelle: "Phase 1 — Cadrage",
-          champs: [{ champ: "prix_jeh", libelle: "Prix du JEH", avant: "400,00 €", apres: "450,00 €" }],
+          champs: [{ champ: "prix_jeh", libelle: "Prix du JEH", avant: "400 €", apres: "450 €" }],
         },
       ],
       retires: [],
@@ -206,7 +206,7 @@ const CHANGEMENTS = {
       propriete: "montant_total_sans_frais",
       libelle: "Montant total sans frais",
       actuelle: null,
-      nouvelle: "2 250,00 €",
+      nouvelle: "2 250 €",
     },
     { propriete: "date_de_fin", libelle: "Date de fin", actuelle: "01/03/2027", nouvelle: "31/03/2027" },
     {
@@ -216,7 +216,7 @@ const CHANGEMENTS = {
       nouvelle: "3 mois",
     },
   ],
-  avertissement_montant: "Le document imprime 9 000 € ; le total calculé est de 2 250,00 €.",
+  avertissement_montant: "Le document imprime 9 000 € ; le total calculé est de 2 250 €.",
 } satisfies ChangementsPhasage;
 
 /** Deux intervenants sur la transaction : la phase 1 est pré-remplie, la phase 2 est à saisir.
@@ -768,7 +768,7 @@ describe("phasage d'une étude", () => {
     expect(screen.getByText("Ajout")).toBeTruthy();
     expect(screen.getByText("Modification")).toBeTruthy();
     expect(screen.getByText("Retrait")).toBeTruthy();
-    expect(screen.getByText("2 250,00 €")).toBeTruthy();
+    expect(screen.getByText("2 250 €")).toBeTruthy();
     expect(screen.getByText("Phases : 2 inchangés")).toBeTruthy();
 
     // Mis à jour dans HubSpot : une ligne par propriété, chacune marquée.
@@ -932,7 +932,7 @@ describe("phasage d'une étude", () => {
 
   it("dit le prix du JEH par défaut appliqué aux phases que le phasage ne chiffre pas", async () => {
     const message =
-      "Prix du JEH par défaut (450,00 €) appliqué à la phase 1, dont le phasage ne donne pas le prix.";
+      "Prix du JEH par défaut (450 €) appliqué à la phase 1, dont le phasage ne donne pas le prix.";
     simulerPhasage([
       etat({
         analyse: analyse({

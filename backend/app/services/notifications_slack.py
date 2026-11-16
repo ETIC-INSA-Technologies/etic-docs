@@ -48,6 +48,7 @@ from app.core.config import get_settings
 from app.core.constants import PROPRIETE_SLACK_CANAL_ETUDE
 from app.core.db import SessionLocal
 from app.core.horloge import date_a_paris, maintenant
+from app.core.typographie import date_courte
 from app.integrations import base as integrations_base
 from app.integrations import slack as integration_slack
 from app.integrations.base import IntegrationError
@@ -110,7 +111,7 @@ class Notification:
         if self.pdf_signe_drive_file_id and self.etape == StatutSignature.SIGNE:
             lignes.append(f"<{lien_fichier(self.pdf_signe_drive_file_id)}|PDF signé>")
         if self.expire_le is not None and self.etape == EXPIRATION_PROCHE:
-            echeance = date_a_paris(self.expire_le).strftime("%d/%m/%Y")
+            echeance = date_courte(date_a_paris(self.expire_le))
             lignes.append(
                 f"La demande expire le {echeance} sans toutes les signatures : relancez-la "
                 "depuis la carte."

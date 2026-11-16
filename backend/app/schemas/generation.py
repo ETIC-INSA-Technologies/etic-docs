@@ -14,7 +14,7 @@ intervenants (GEN-08) a son propre contrat, `schemas/retribution.py`.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -352,12 +352,21 @@ _DESCRIPTION_PARENT = (
 )
 
 
-class GenerationIn(BaseModel):
-    """Génération demandée depuis l'admin (ADM-06)."""
+class _EtudeAdminIn(BaseModel):
+    """L'étude d'une demande de l'admin, désignée par son identifiant."""
 
     model_config = ConfigDict(extra="forbid")
 
     etude_id: int = Field(ge=1)
+
+
+class _CibleIn(BaseModel):
+    """La cible d'une génération, de son aperçu et de ses fenêtres : le type, et ce qu'il
+    désigne. Déclarée une fois pour l'admin et la carte ; les routes la passent d'un bloc
+    (`cible`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
     type_document_id: int = Field(ge=1)
     #: Intervenant du document (MET-16) : obligatoire pour un type qui a l'intervenant pour
     #: cible, refusé pour tout autre. L'aperçu le **demande** quand il manque.
@@ -366,6 +375,16 @@ class GenerationIn(BaseModel):
     #: refusé pour tout autre. L'aperçu le **demande** quand il manque.
     livrable_id: str | None = Field(default=None, max_length=64)
     document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
+
+    @property
+    def cible(self) -> dict[str, Any]:
+        """Les champs de la cible, en arguments nommés des services de génération : tous ceux de
+        `_CibleIn`, sans liste à tenir à jour."""
+        return self.model_dump(include=set(_CibleIn.model_fields))
+
+
+class GenerationIn(_CibleIn, _EtudeAdminIn):
+    """Génération demandée depuis l'admin (ADM-06)."""
 
 
 class GenerationConfirmeeIn(GenerationIn):
@@ -400,16 +419,8 @@ class DocumentGenereOut(DocumentGestionOut):
     avertissements: list[AvertissementGenerationOut] = []
 
 
-class ApercuGenerationCarteIn(BaseModel):
+class ApercuGenerationCarteIn(_CibleIn, TransactionHubSpotIn):
     """Aperçu demandé depuis la carte : l'étude est désignée par sa transaction."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    hubspot_deal_id: IdentifiantTransaction
-    type_document_id: int = Field(ge=1)
-    hubspot_contact_id: str | None = Field(default=None, max_length=128)
-    livrable_id: str | None = Field(default=None, max_length=64)
-    document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
 
 
 class GenerationCarteIn(ApercuGenerationCarteIn):
@@ -490,19 +501,18 @@ class AcompteClientCarteOut(BaseModel):
 ObjectifsCc = Annotated[list[ObjectifCc], Field(min_length=1, max_length=NOMBRE_MAX_OBJECTIFS)]
 
 
-class SyntheseCcGenerationIn(GenerationIn):
+class _ChoixSyntheseCc(BaseModel):
+    description: DescriptionCc
+    objectifs: ObjectifsCc
+
+
+class SyntheseCcGenerationIn(_ChoixSyntheseCc, GenerationIn):
     """Synthèse d'une convention cadre enregistrée depuis l'admin (GEN-20) : la cible de
     l'aperçu, la description et les objectifs."""
 
-    description: DescriptionCc
-    objectifs: ObjectifsCc
 
-
-class SyntheseCcGenerationCarteIn(ApercuGenerationCarteIn):
+class SyntheseCcGenerationCarteIn(_ChoixSyntheseCc, ApercuGenerationCarteIn):
     """Synthèse d'une convention cadre enregistrée depuis la carte (GEN-20)."""
-
-    description: DescriptionCc
-    objectifs: ObjectifsCc
 
 
 class ExportPdfCarteIn(DocumentCarteIn):

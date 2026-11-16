@@ -48,6 +48,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.nombres import est_un_nombre
 from app.schemas.etude_json import DateISO
 
 # Longueur maximale d'un texte libre extrait : celle du JSON d'étude, qui devra l'accepter à
@@ -96,11 +97,7 @@ def _hors_bornes_en_none(valeur: Any) -> Any:
     """0 dit au fournisseur « pas de durée écrite » : comme toute valeur négative, ou au-delà de
     `DUREE_MAX_MOIS`, il se lit absent — HubSpot garde la sienne —, plutôt que de faire rejeter
     l'analyse. Un booléen n'est pas un nombre : il reste refusé."""
-    if (
-        isinstance(valeur, int | float)
-        and not isinstance(valeur, bool)
-        and not 0 < valeur <= DUREE_MAX_MOIS
-    ):
+    if est_un_nombre(valeur) and not 0 < valeur <= DUREE_MAX_MOIS:
         return None
     return valeur
 

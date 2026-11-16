@@ -1414,7 +1414,7 @@ describe("correction des phases et des livrables (GEN-17)", () => {
     const incoherence = {
       nature: "phasage_incoherent" as const,
       nature_libelle: "Phasage incohérent",
-      comparaison: [{ libelle: "Prix total", etic_docs: "2 050,00 €", hubspot: "12 300,00 €" }],
+      comparaison: [{ libelle: "Prix total", etic_docs: "2 050 €", hubspot: "12 300 €" }],
       message: motif,
       details: {},
     };

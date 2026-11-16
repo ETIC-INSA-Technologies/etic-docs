@@ -39,7 +39,7 @@ from app.core.constants import (
     ORIGINE_DONNEE_RETRIBUTION,
     PROVENANCES_BALISE,
 )
-from app.core.typographie import montant_francais
+from app.core.typographie import montant_document
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
 from app.schemas.contexte import (
     ContactHubSpot,
@@ -1013,9 +1013,9 @@ def test_gen02_un_montant_du_portail_arrive_en_chaine_et_s_imprime_en_euros() ->
         return _du_portail("hubspot.transaction.budget", FORMAT_BALISE_MONTANT, portail)
 
     # Même typographie que tout montant du document (espaces insécables).
-    assert montant("1800.5") == montant_francais(1800.5)
+    assert montant("1800.5") == montant_document(1800.5)
     assert montant("1800.5").replace(" ", " ").replace("\xa0", " ") == "1 800,50 €"
-    assert montant(" 42 ") == montant_francais(42)
+    assert montant(" 42 ") == montant_document(42)
 
 
 def test_gen18_le_format_montant_lettres_ecrit_un_montant_en_toutes_lettres() -> None:

@@ -29,7 +29,7 @@ from typing import Any, Final
 from pydantic import BaseModel
 
 from app.core import libelles
-from app.core.typographie import montant_francais, pourcentage_francais
+from app.core.typographie import date_courte, montant_ecran, pourcentage_francais
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.extraction_phasage import (
     AcompteExtrait,
@@ -89,10 +89,6 @@ class ProprieteHubSpot:
 # --- Rédaction des valeurs -----------------------------------------------------------------
 
 
-def _date(valeur: date) -> str:
-    return valeur.strftime("%d/%m/%Y")
-
-
 def _rediger(champ: str, valeur: Any) -> str | None:
     """Valeur d'un champ, telle que l'écran l'affiche ; `None` pour une valeur vide."""
     if valeur is None or valeur == "" or valeur == []:
@@ -100,13 +96,13 @@ def _rediger(champ: str, valeur: Any) -> str | None:
     if isinstance(valeur, bool):
         return "Oui" if valeur else "Non"
     if champ == "prix_jeh":
-        return montant_francais(valeur)
+        return montant_ecran(valeur)
     if champ == "pourcentage":
         return pourcentage_francais(valeur)
     if champ == "type_client":
         return type_client.libelle(valeur)
     if isinstance(valeur, date):
-        return _date(valeur)
+        return date_courte(valeur)
     if isinstance(valeur, list):
         return ", ".join(str(element) for element in valeur)
     return str(valeur)
@@ -377,5 +373,5 @@ def avertissement_montant_imprime(imprime: float | None, calcule: float | None) 
     if imprime is None or calcule is None or not montant_imprime_different(imprime, calcule):
         return None
     return AVERTISSEMENT_MONTANT_IMPRIME.format(
-        imprime=montant_francais(imprime), calcule=montant_francais(calcule)
+        imprime=montant_ecran(imprime), calcule=montant_ecran(calcule)
     )

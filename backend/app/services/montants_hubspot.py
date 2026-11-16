@@ -68,7 +68,8 @@ from app.core.constants import (
     PROPRIETE_PRIX_TOTAL,
 )
 from app.core.errors import AppError
-from app.core.typographie import duree_en_mois, montant_francais
+from app.core.nombres import ecrire_nombre
+from app.core.typographie import date_courte, duree_en_mois, montant_ecran
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.integrations.hubspot import HubSpotClient
 from app.models import EtudeJson, Incoherence
@@ -93,11 +94,6 @@ ProvenanceRegle = Literal["enregistree", "hubspot", "defaut"]
 #: D'où vient le montant total sans frais : le prix des phases facturées, ou, sans phases, la
 #: valeur saisie dans HubSpot.
 ProvenanceSansFrais = Literal["phasage", "hubspot"]
-
-
-def _texte(valeur: float) -> str:
-    """Valeur écrite dans HubSpot : un nombre au centime, ou un entier pour les JEH."""
-    return str(int(valeur)) if float(valeur).is_integer() else f"{valeur:.2f}"
 
 
 # --- Règles des frais -----------------------------------------------------------------------
@@ -324,7 +320,10 @@ def transaction_projetee(proprietes: Mapping[str, Any], cibles: MontantsCibles) 
     """La transaction telle que l'écriture des montants la laissera : `proprietes`, recouvertes
     des propriétés cibles. C'est contre elle que l'application d'un phasage se contrôle (PHA-04,
     MET-17) : le prix et les JEH qu'elle va écrire ne sont pas des écarts."""
-    return {**proprietes, **{nom: _texte(v) for nom, v in proprietes_cibles(cibles).items()}}
+    return {
+        **proprietes,
+        **{nom: ecrire_nombre(v) for nom, v in proprietes_cibles(cibles).items()},
+    }
 
 
 def reflet_transaction(modele: EtudeJsonV7) -> dict[str, float | str | None]:
@@ -362,11 +361,15 @@ class _Propriete:
     former: Callable[[Any], str]
 
 
-def _montant(libelle: str, former: Callable[[Any], str] = montant_francais) -> _Propriete:
+def _montant(libelle: str, former: Callable[[Any], str] = montant_ecran) -> _Propriete:
     """Un montant (ou un nombre : JEH, mois de garantie) : lu au centime, égal au centime,
-    écrit en nombre."""
+    écrit en nombre, dit comme à l'écran."""
     return _Propriete(
-        libelle, coherence_json.montant_hubspot, coherence_json.egal_au_centime, _texte, former
+        libelle,
+        coherence_json.montant_hubspot,
+        coherence_json.egal_au_centime,
+        ecrire_nombre,
+        former,
     )
 
 
@@ -377,7 +380,7 @@ def _date(libelle: str) -> _Propriete:
         coherence_json.date_hubspot,
         lambda lue, cible_: lue == cible_,
         str,
-        lambda valeur: date.fromisoformat(valeur).strftime("%d/%m/%Y"),
+        lambda valeur: date_courte(date.fromisoformat(valeur)),
     )
 
 
@@ -396,7 +399,7 @@ PROPRIETES_ECRITES: Final[Mapping[str, _Propriete]] = MappingProxyType(
             )
             for champ in coherence_json.FRAIS.values()
         },
-        PROPRIETE_MONTANT: _montant("Montant total"),
+        PROPRIETE_MONTANT: _montant(libelles.PROPRIETES_HUBSPOT[PROPRIETE_MONTANT]),
         **{
             propriete: _date(libelles.PROPRIETES_HUBSPOT[propriete])
             for propriete in coherence_json.PROPRIETES_DATES.values()
@@ -414,7 +417,7 @@ def libelle_propriete(nom: str) -> str:
 
 
 def rediger_valeur(nom: str, valeur: Any) -> str | None:
-    """La valeur d'une propriété écrite, en clair (« 12 000,00 € », « 31/03/2027 ») ; `None`
+    """La valeur d'une propriété écrite, en clair (« 12 000 € », « 31/03/2027 ») ; `None`
     pour une valeur vide."""
     return None if valeur is None else PROPRIETES_ECRITES[nom].former(valeur)
 
@@ -427,7 +430,7 @@ def _minuscule(libelle: str) -> str:
 
 
 def rediger(ecrites: Mapping[str, float | str]) -> str | None:
-    """Les propriétés écrites, en clair (« montant total sans frais 12 000,00 €, nombre de JEH
+    """Les propriétés écrites, en clair (« montant total sans frais 12 000 €, nombre de JEH
     30, … ») ; `None` s'il n'y en a aucune."""
     termes = [
         f"{_minuscule(propriete.libelle)} {propriete.former(ecrites[nom])}"

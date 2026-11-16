@@ -128,10 +128,7 @@ async def simuler_generation(
     apercu = await generation.apercu(
         db,
         etude_id=donnees.etude_id,
-        type_document_id=donnees.type_document_id,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
-        document_parent_id=donnees.document_parent_id,
+        **donnees.cible,
         principal=principal,
         request=request,
     )
@@ -158,12 +155,9 @@ async def enregistrer_acompte(
     apercu = await generation.enregistrer_acompte(
         db,
         etude_id=donnees.etude_id,
-        type_document_id=donnees.type_document_id,
+        **donnees.cible,
         actif=donnees.actif,
         pourcentage=donnees.pourcentage,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
-        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
@@ -188,11 +182,8 @@ async def enregistrer_type_client(
     apercu = await generation.enregistrer_type_client(
         db,
         etude_id=donnees.etude_id,
-        type_document_id=donnees.type_document_id,
+        **donnees.cible,
         type_client=donnees.type_client,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
-        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
@@ -217,12 +208,9 @@ async def enregistrer_synthese_cc(
     apercu = await generation.enregistrer_synthese_cc(
         db,
         etude_id=donnees.etude_id,
-        type_document_id=donnees.type_document_id,
+        **donnees.cible,
         description=donnees.description,
         objectifs=donnees.objectifs,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
-        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
@@ -274,11 +262,8 @@ async def generer_document(
     generee = await generation.generer(
         db,
         etude_id=donnees.etude_id,
-        type_document_id=donnees.type_document_id,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
+        **donnees.cible,
         confirmation=donnees.confirmation,
-        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )

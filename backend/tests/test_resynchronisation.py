@@ -760,9 +760,9 @@ def test_15_37_un_montant_qui_ne_vaut_pas_total_et_frais_ouvre_une_incoherence(
     assert ouverte.details["valeurs"]["montant_transaction"]["hubspot"] == 15000.0
     redaction = rediger(ouverte.nature, ouverte.details)
     assert [(ligne.etic_docs, ligne.hubspot) for ligne in redaction.comparaison] == [
-        ("13 790,00 €", "15 000,00 €")
+        ("13 790 €", "15 000 €")
     ]
-    assert "le montant total sans frais (12 300,00 €)" in redaction.message
+    assert "le montant total sans frais (12 300 €)" in redaction.message
     assert "« Écrire dans HubSpot »" in redaction.message
 
     transaction_hubspot(proprietes=MONTANTS_CONCORDANTS)

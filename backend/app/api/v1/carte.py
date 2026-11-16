@@ -53,6 +53,7 @@ from app.core.db import SessionDb
 from app.core.errors import conflict, forbidden, not_found
 from app.core.horloge import en_utc
 from app.core.natures import CIBLE_INTERVENANT, CIBLE_LIVRABLE
+from app.core.nombres import est_un_entier
 from app.integrations.drive import lien_fichier
 from app.models import Document, DossierSignature, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
@@ -225,9 +226,7 @@ def _jeh_par_intervenant(payload: Any) -> dict[str, int]:
         if isinstance(entree, dict)
         and isinstance(entree.get("hubspot_contact_id"), str)
         and entree["hubspot_contact_id"]
-        # `bool` est un `int` : `True` passerait pour un nombre de JEH.
-        and isinstance(entree.get("nb_jeh"), int)
-        and not isinstance(entree["nb_jeh"], bool)
+        and est_un_entier(entree.get("nb_jeh"))
     }
 
 
@@ -1214,10 +1213,7 @@ async def generation_simulation(
     apercu = await generation.apercu(
         db,
         etude_id=etude.id,
-        type_document_id=donnees.type_document_id,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
-        document_parent_id=donnees.document_parent_id,
+        **donnees.cible,
         principal=principal,
         request=request,
     )
@@ -1273,12 +1269,9 @@ async def generation_acompte(
     apercu = await generation.enregistrer_acompte(
         db,
         etude_id=etude.id,
-        type_document_id=donnees.type_document_id,
+        **donnees.cible,
         actif=donnees.actif,
         pourcentage=donnees.pourcentage,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
-        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
@@ -1301,11 +1294,8 @@ async def generation_type_client(
     apercu = await generation.enregistrer_type_client(
         db,
         etude_id=etude.id,
-        type_document_id=donnees.type_document_id,
+        **donnees.cible,
         type_client=donnees.type_client,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
-        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
@@ -1330,12 +1320,9 @@ async def generation_synthese_cc(
     apercu = await generation.enregistrer_synthese_cc(
         db,
         etude_id=etude.id,
-        type_document_id=donnees.type_document_id,
+        **donnees.cible,
         description=donnees.description,
         objectifs=donnees.objectifs,
-        hubspot_contact_id=donnees.hubspot_contact_id,
-        livrable_id=donnees.livrable_id,
-        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
@@ -1372,11 +1359,8 @@ async def generation_document(
         generee = await generation.generer(
             db,
             etude_id=etude.id,
-            type_document_id=donnees.type_document_id,
-            hubspot_contact_id=donnees.hubspot_contact_id,
-            livrable_id=donnees.livrable_id,
+            **donnees.cible,
             confirmation=donnees.confirmation,
-            document_parent_id=donnees.document_parent_id,
             principal=principal,
             request=request,
         )

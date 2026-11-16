@@ -258,7 +258,7 @@ describe("contenu d'une étude", () => {
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
-    const montant = await screen.findByText("Montant de la transaction");
+    const montant = await screen.findByText("Montant total");
     expect(montant.parentElement?.textContent).toMatch(/Concorde avec le prix total des phases/);
     expect(screen.queryByText("Prix total des phases")).toBeNull();
     expect(screen.queryByText("Nombre de phases")).toBeNull();
@@ -289,7 +289,7 @@ describe("contenu d'une étude", () => {
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
-    const montant = await screen.findByText("Montant de la transaction");
+    const montant = await screen.findByText("Montant total");
     expect(montant.parentElement?.textContent).toMatch(/13\s790/);
     expect(screen.getByText("Prix total des phases").parentElement?.textContent).toMatch(/phases0\s€$/);
     expect(screen.getByText("Montant total sans frais").parentElement?.textContent).toMatch(/12\s300/);
@@ -528,9 +528,9 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
               nature_libelle: "JSON corrigé à la main",
               comparaison: [
                 {
-                  libelle: "Montant de la transaction",
-                  etic_docs: "1 900,00 €",
-                  hubspot: "1 805,00 €",
+                  libelle: "Montant total",
+                  etic_docs: "1 900 €",
+                  hubspot: "1 805 €",
                 },
               ],
               message: "Resynchronisez l'étude pour reprendre HubSpot.",
@@ -546,9 +546,9 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     enregistrer();
 
     // Écart et consigne sont ceux du serveur, affichés tels quels, côte à côte.
-    expect(await screen.findByText("Montant de la transaction")).toBeDefined();
-    expect(screen.getByText("1 900,00 €")).toBeDefined();
-    expect(screen.getByText("1 805,00 €")).toBeDefined();
+    expect(await screen.findByText("Montant total")).toBeDefined();
+    expect(screen.getByText("1 900 €")).toBeDefined();
+    expect(screen.getByText("1 805 €")).toBeDefined();
     expect(screen.getByText("Resynchronisez l'étude pour reprendre HubSpot.")).toBeDefined();
     expect(screen.getByText("Cette modification créera 1 incohérence :")).toBeDefined();
 
@@ -1227,7 +1227,7 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
           hubspot_deal_id: "DEAL-0421",
           action: "aligner_montants",
           action_libelle: "Aligner les montants",
-          libelle: "Écrire dans HubSpot : montant total 1 000,00 €",
+          libelle: "Écrire dans HubSpot : montant total 1 000 €",
           incoherences_levees: [2],
         },
         {

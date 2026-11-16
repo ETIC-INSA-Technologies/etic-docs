@@ -28,7 +28,6 @@ quantité entière : une ligne illisible n'est jamais adoptée, et le contrôle 
 
 from __future__ import annotations
 
-import math
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -40,6 +39,7 @@ from app.core.constants import (
     CONTROLE_LIGNES_PHASES,
     CONTROLE_MONTANT_LIGNES,
 )
+from app.core.nombres import ecrire_nombre, est_un_nombre, lire_nombre
 from app.schemas.etude_json import EtudeJsonV7, arrondir_montant
 from app.schemas.etude_json.v7 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
 
@@ -79,20 +79,9 @@ _EPSILON: Final[float] = 1e-6
 # --- Reflet ---------------------------------------------------------------------------------
 
 
-def _nombre(valeur: Any) -> float | None:
-    """Un nombre de HubSpot (servi en chaîne) ; `None` s'il est vide ou illisible."""
-    if valeur is None or isinstance(valeur, bool):
-        return None
-    try:
-        nombre = float(valeur)
-    except (TypeError, ValueError):
-        return None
-    return nombre if math.isfinite(nombre) else None
-
-
 def _entier(valeur: Any) -> int | None:
     """Un entier de HubSpot (`"3"`, `"3.0"`) ; `None` s'il est vide, illisible ou fractionnaire."""
-    nombre = _nombre(valeur)
+    nombre = lire_nombre(valeur)
     if nombre is None or abs(nombre - round(nombre)) > _EPSILON:
         return None
     return round(nombre)
@@ -119,11 +108,11 @@ def _date(valeur: Any) -> datetime | None:
 _LECTURES: Final[dict[str, Callable[[Any], Any]]] = {
     "nom": _texte,
     "description": _texte,
-    "quantite": _nombre,
-    "prix": _nombre,
-    "remise": _nombre,
-    "cout": _nombre,
-    "montant": _nombre,
+    "quantite": lire_nombre,
+    "prix": lire_nombre,
+    "remise": lire_nombre,
+    "cout": lire_nombre,
+    "montant": lire_nombre,
     "numero_phase": _entier,
     "semaine_debut": _entier,
     "semaines": _entier,
@@ -203,7 +192,7 @@ def montant_ligne(ligne: Mapping[str, Any]) -> float:
     """Montant d'une ligne : celui que HubSpot calcule, à défaut quantité × prix, remise
     déduite."""
     montant = ligne.get("montant")
-    if isinstance(montant, (int, float)) and not isinstance(montant, bool):
+    if est_un_nombre(montant):
         return float(montant)
     quantite = ligne.get("quantite") or 0.0
     prix = ligne.get("prix") or 0.0
@@ -236,7 +225,7 @@ def valeurs_de_la_ligne(ligne: Mapping[str, Any]) -> dict[str, Any] | None:
         "description": description[:LONGUEUR_MAX_TEXTE] if description else None,
         "nb_jeh": nb_jeh,
         # Une ligne sans prix ne dit pas une phase gratuite : son prix n'est pas connu (GEN-16).
-        "prix_jeh": arrondir_montant(max(prix, 0.0)) if isinstance(prix, (int, float)) else None,
+        "prix_jeh": arrondir_montant(max(prix, 0.0)) if est_un_nombre(prix) else None,
         "offerte": (ligne.get("remise") or 0.0) >= REMISE_OFFERTE - _EPSILON,
         "semaine_debut": debut if planifiee else None,
         "semaine_fin": debut + duree - 1 if planifiee else None,  # type: ignore[operator]
@@ -550,8 +539,8 @@ def proprietes_hubspot(valeurs: Mapping[str, Any]) -> dict[str, str]:
             texte = ""
         elif isinstance(valeur, bool):
             texte = "true" if valeur else "false"
-        elif isinstance(valeur, float) and valeur.is_integer():
-            texte = str(int(valeur))
+        elif est_un_nombre(valeur):
+            texte = ecrire_nombre(valeur)
         else:
             texte = str(valeur)
         proprietes[PROPRIETES_REFLET[champ]] = texte
@@ -652,13 +641,13 @@ def controles_montant(payload: Mapping[str, Any], frais: Mapping[str, str]) -> d
         return {}
     echecs: dict[str, Any] = {}
     somme = arrondir_montant(sum(montant_ligne(ligne) for ligne in lignes))
-    montant = _nombre(transaction.get("montant"))
+    montant = lire_nombre(transaction.get("montant"))
     if montant is not None and abs(somme - montant) > _EPSILON:
         echecs[CONTROLE_MONTANT_LIGNES] = {"etic_docs": somme, "hubspot": montant}
     ecarts: dict[str, dict[str, float | None]] = {}
     for cle, champ in frais.items():
         des_lignes = [montant_ligne(ligne) for ligne in lignes if nature(ligne) == cle]
-        porte = _nombre(transaction.get(champ))
+        porte = lire_nombre(transaction.get(champ))
         if not des_lignes and porte is None:
             continue
         total = arrondir_montant(sum(des_lignes))

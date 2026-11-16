@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Final
 
 from app.core import libelles
@@ -55,7 +56,15 @@ from app.core.constants import (
     PROPRIETE_PRIX_TOTAL,
 )
 from app.core.errors import CODE_INVALID_CONTRACT_TYPE
-from app.core.typographie import INSECABLE, duree_en_mois, enumeration, montant_francais
+from app.core.nombres import est_un_nombre
+from app.core.typographie import (
+    INSECABLE,
+    date_courte,
+    duree_en_mois,
+    enumeration,
+    montant_ecran,
+    nombre_ecran,
+)
 from app.schemas.etude import VerificationMontantsOut
 from app.schemas.incoherence import LigneComparaison
 from app.services import roles_hubspot
@@ -126,41 +135,30 @@ def _ligne(libelle: str, etic_docs: object, hubspot: object) -> LigneComparaison
 
 
 def _nombre(valeur: object) -> str | None:
-    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
-        return None
-    if float(valeur).is_integer():
-        return f"{int(valeur):,}".replace(",", " ")
-    return f"{valeur:,.2f}".replace(",", " ").replace(".", ",")
+    """Un nombre d'écran (`core/typographie.nombre_ecran`) : `4`, `2,50`."""
+    return nombre_ecran(valeur) if est_un_nombre(valeur) else None
 
 
 def _mois(valeur: object) -> str | None:
     """Une durée de garantie, écrite comme l'aperçu de l'analyse qui l'écrit dans HubSpot
     (`core/typographie.duree_en_mois`)."""
-    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
-        return None
-    return duree_en_mois(valeur)
+    return duree_en_mois(valeur) if est_un_nombre(valeur) else None
 
 
 def _montant(valeur: object) -> str | None:
-    """Montant en euros lisible, dans la forme exacte des documents générés.
-
-    La forme vient de `core/typographie.py` : un prix comparé à HubSpot dans un écran
-    d'incohérence s'écrit comme dans la convention qui l'engage, à l'octet près. Le rendu
-    des nombres nus, lui, reste propre à ce module (`_nombre`) : un écran écrit `4` là où un
-    document écrit `4,00`.
-    """
-    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
-        return None
-    return montant_francais(valeur)
+    """Un montant d'écran (`core/typographie.montant_ecran`) : `1 800 €`, `1 234,50 €` — au
+    même centime que le document qu'il compare à HubSpot."""
+    return montant_ecran(valeur) if est_un_nombre(valeur) else None
 
 
 def _date(valeur: object) -> str | None:
     """`2026-09-01` → `01/09/2026` ; toute autre forme est rendue telle quelle."""
     if not isinstance(valeur, str) or not valeur:
         return None
-    annee, _, reste = valeur[:10].partition("-")
-    mois, _, jour = reste.partition("-")
-    return f"{jour}/{mois}/{annee}" if jour else valeur
+    try:
+        return date_courte(date.fromisoformat(valeur[:10]))
+    except ValueError:
+        return valeur
 
 
 def _contacts(valeur: object) -> str:
@@ -562,13 +560,12 @@ def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
             for champ, texte in _COMPOSANTES_MONTANT.items()
         ]
         constats.append(
-            f"Le montant de la transaction devrait valoir {termes[0]}, "
-            f"plus {enumeration(termes[1:])}."
+            f"Le montant total devrait valoir {termes[0]}, plus {enumeration(termes[1:])}."
         )
     lignes = _valeurs(details, CONTROLE_MONTANT_LIGNES)
     if lignes:
         constats.append(
-            f"Le montant de la transaction ({_montant(lignes.get('hubspot'))}) ne vaut pas la "
+            f"Le montant total ({_montant(lignes.get('hubspot'))}) ne vaut pas la "
             f"somme de ses lignes ({_montant(lignes.get('etic_docs'))})."
         )
     frais = (_valeurs(details, CONTROLE_FRAIS_LIGNES) or {}).get("frais")
@@ -582,9 +579,7 @@ def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
             )
         )
     if not constats:
-        constats.append(
-            "Le montant de la transaction ne vaut pas le montant total sans frais plus les frais."
-        )
+        constats.append("Le montant total ne vaut pas le montant total sans frais plus les frais.")
     return Redaction(comparaison, " ".join([*constats, _CONSIGNE_MONTANT]))
 
 
@@ -791,7 +786,7 @@ def rediger_prix_jeh_defaut(prix_jeh: float, phases: Sequence[int]) -> str:
     le prix, que l'aperçu corrige phase par phase."""
     numeros = enumeration([str(numero) for numero in phases])
     cible = f"aux phases {numeros}" if len(phases) > 1 else f"à la phase {numeros}"
-    prix = montant_francais(prix_jeh)
+    prix = montant_ecran(prix_jeh)
     return (
         f"Prix du JEH par défaut ({prix}) appliqué {cible}, dont le phasage ne donne pas le prix."
     )
@@ -799,10 +794,7 @@ def rediger_prix_jeh_defaut(prix_jeh: float, phases: Sequence[int]) -> str:
 
 def _difference(controle: str, etic_docs: object, hubspot: object) -> str | None:
     """`Le phasage compte 2 JEH de plus que la transaction`, ou `None` sans deux nombres."""
-    if not all(
-        isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
-        for valeur in (etic_docs, hubspot)
-    ):
+    if not (est_un_nombre(etic_docs) and est_un_nombre(hubspot)):
         return None
     ecart = float(etic_docs) - float(hubspot)  # type: ignore[arg-type]
     sens = "de plus" if ecart > 0 else "de moins"

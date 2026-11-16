@@ -26,7 +26,6 @@ ne se relit que par son accesseur (`cle_api_ia`), pour l'appel sortant qui en a 
 from __future__ import annotations
 
 import logging
-import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -47,6 +46,7 @@ from app.core.chiffrement import (
 from app.core.constants import PRIX_JEH_MAXIMUM
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, invalid_request, not_found
+from app.core.nombres import est_un_entier, est_un_nombre
 from app.integrations.ia.base import ModeleDisponible
 from app.models import Parametre
 from app.schemas.etude_json.v7 import (
@@ -203,12 +203,7 @@ def _valider_cle(cle: str) -> str:
 
 def seuil_heures_valide(valeur: Any) -> bool:
     """Nombre d'heures strictement positif et fini — `True` n'est pas un nombre ici."""
-    return (
-        isinstance(valeur, (int, float))
-        and not isinstance(valeur, bool)
-        and math.isfinite(valeur)
-        and valeur > 0
-    )
+    return est_un_nombre(valeur, fini=True) and valeur > 0
 
 
 def pourcentage_valide(valeur: Any) -> bool:
@@ -217,12 +212,7 @@ def pourcentage_valide(valeur: Any) -> bool:
     100 % est exclu : des frais égaux au montant total ne laisseraient rien aux phases, et
     le calcul du montant (`coherence_json.montants_frais`) n'aurait pas de solution.
     """
-    return (
-        isinstance(valeur, (int, float))
-        and not isinstance(valeur, bool)
-        and math.isfinite(valeur)
-        and 0 <= valeur < 100
-    )
+    return est_un_nombre(valeur, fini=True) and 0 <= valeur < 100
 
 
 def pourcentage_acompte_valide(valeur: Any) -> bool:
@@ -235,7 +225,7 @@ def _entier_jusqu_a(maximum: int) -> Callable[[Any], bool]:
     """Prédicat : un nombre entier de 1 à `maximum`. `True` n'en est pas un."""
 
     def admis(valeur: Any) -> bool:
-        return isinstance(valeur, int) and not isinstance(valeur, bool) and 1 <= valeur <= maximum
+        return est_un_entier(valeur) and 1 <= valeur <= maximum
 
     return admis
 

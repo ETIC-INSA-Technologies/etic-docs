@@ -3293,13 +3293,13 @@ export interface components {
             avertissement_phases_gratuites?: string | null;
             changements?: components["schemas"]["ChangementsOut"] | null;
             /** Elements Client */
-            elements_client: components["schemas"]["ElementClientCarteOut"][];
+            elements_client: components["schemas"]["ElementClientOut"][];
             /** Livrables */
-            livrables: components["schemas"]["LivrableCarteOut"][];
+            livrables: components["schemas"]["LivrableOut"][];
             montants_hubspot?: components["schemas"]["MontantsHubSpotOut"] | null;
             /** Phases */
             phases: components["schemas"]["PhaseCarteOut"][];
-            synthese: components["schemas"]["SyntheseCarteOut"];
+            synthese: components["schemas"]["SyntheseOut"];
             totaux: components["schemas"]["TotauxCarteOut"];
             /** Type Client */
             type_client?: ("particulier" | "entreprise") | null;
@@ -3780,7 +3780,7 @@ export interface components {
         /**
          * ChampModifieOut
          * @description Un champ d'un élément, avant et après l'application (PHA-09) — valeurs **rédigées**,
-         *     prêtes à afficher (« 420,00 € », « 31/03/2027 », « Oui ») ; `null` : vide.
+         *     prêtes à afficher (« 420 € », « 31/03/2027 », « Oui ») ; `null` : vide.
          */
         ChampModifieOut: {
             /** Apres */
@@ -3882,12 +3882,12 @@ export interface components {
          */
         ContenuCarteOut: {
             /** Elements Client */
-            elements_client: components["schemas"]["ElementClientCarteOut"][];
+            elements_client: components["schemas"]["ElementClientOut"][];
             /** Livrables */
-            livrables: components["schemas"]["LivrableCarteOut"][];
+            livrables: components["schemas"]["LivrableOut"][];
             /** Phases */
             phases: components["schemas"]["PhaseCarteOut"][];
-            synthese: components["schemas"]["SyntheseCarteOut"];
+            synthese: components["schemas"]["SyntheseOut"];
             totaux: components["schemas"]["TotauxCarteOut"];
         };
         /**
@@ -4914,24 +4914,6 @@ export interface components {
             utilisation: string | null;
         };
         /**
-         * ElementClientCarteOut
-         * @description Un élément à fournir par le client, avec les phases où il est nécessaire (GEN-16).
-         */
-        ElementClientCarteOut: {
-            /** Fonctionnalites */
-            fonctionnalites: string | null;
-            /** Format */
-            format: string | null;
-            /** Nom */
-            nom: string;
-            /** Phases */
-            phases: number[];
-            /** Ressources */
-            ressources: string | null;
-            /** Utilisation */
-            utilisation: string | null;
-        };
-        /**
          * ElementClientCorrigeIn
          * @description Un élément à fournir par le client corrigé, à sa nouvelle place dans la liste (GEN-17).
          *
@@ -4952,8 +4934,11 @@ export interface components {
             /** Utilisation */
             utilisation?: string | null;
         };
-        /** ElementClientResultatOut */
-        ElementClientResultatOut: {
+        /**
+         * ElementClientOut
+         * @description Un élément à fournir par le client, avec les phases où il est nécessaire (GEN-16).
+         */
+        ElementClientOut: {
             /** Fonctionnalites */
             fonctionnalites: string | null;
             /** Format */
@@ -5855,16 +5840,6 @@ export interface components {
             nb_jeh: number;
         };
         /**
-         * IntervenantPhaseCarteOut
-         * @description Un intervenant d'une phase et **ses** JEH sur cette phase — pas son total (MET-06).
-         */
-        IntervenantPhaseCarteOut: {
-            /** Hubspot Contact Id */
-            hubspot_contact_id: string;
-            /** Nb Jeh */
-            nb_jeh: number;
-        };
-        /**
          * IntervenantPhaseOut
          * @description Un intervenant d'une phase et **ses** JEH sur cette phase (PHA-05).
          */
@@ -6093,24 +6068,6 @@ export interface components {
             utilisation: string | null;
         };
         /**
-         * LivrableCarteOut
-         * @description Un livrable de l'aperçu, avec le numéro de la phase qui le produit (GEN-16).
-         */
-        LivrableCarteOut: {
-            /** Fonctionnalites */
-            fonctionnalites: string | null;
-            /** Format */
-            format: string | null;
-            /** Nom */
-            nom: string;
-            /** Phase */
-            phase: number | null;
-            /** Ressources */
-            ressources: string | null;
-            /** Utilisation */
-            utilisation: string | null;
-        };
-        /**
          * LivrableCorrigeIn
          * @description Un livrable corrigé, à sa nouvelle place dans la liste (GEN-17).
          */
@@ -6145,8 +6102,11 @@ export interface components {
             /** Numero */
             numero: number | null;
         };
-        /** LivrableResultatOut */
-        LivrableResultatOut: {
+        /**
+         * LivrableOut
+         * @description Un livrable, avec le numéro de la phase qui le produit (GEN-16).
+         */
+        LivrableOut: {
             /** Fonctionnalites */
             fonctionnalites: string | null;
             /** Format */
@@ -6589,7 +6549,7 @@ export interface components {
             /** Description */
             description: string | null;
             /** Intervenants */
-            intervenants: components["schemas"]["IntervenantPhaseCarteOut"][];
+            intervenants: components["schemas"]["IntervenantPhaseOut"][];
             /** Nb Jeh */
             nb_jeh: number;
             /** Numero */
@@ -6994,12 +6954,12 @@ export interface components {
          */
         ResultatAnalyseOut: {
             /** Elements Client */
-            elements_client: components["schemas"]["ElementClientResultatOut"][];
+            elements_client: components["schemas"]["ElementClientOut"][];
             /** Livrables */
-            livrables: components["schemas"]["LivrableResultatOut"][];
+            livrables: components["schemas"]["LivrableOut"][];
             /** Phases */
             phases: components["schemas"]["PhaseResultatOut"][];
-            synthese: components["schemas"]["SyntheseResultatOut"];
+            synthese: components["schemas"]["SyntheseOut"];
         };
         /**
          * ResumeCarteOut
@@ -7252,18 +7212,6 @@ export interface components {
             objectifs?: string | null;
         };
         /**
-         * SyntheseCarteOut
-         * @description Synthèse telle que la confirmation l'écrirait (§5.4.1) : trois textes, ou rien.
-         */
-        SyntheseCarteOut: {
-            /** Description */
-            description: string | null;
-            /** Limites */
-            limites: string | null;
-            /** Objectifs */
-            objectifs: string | null;
-        };
-        /**
          * SyntheseCcGenerationCarteIn
          * @description Synthèse d'une convention cadre enregistrée depuis la carte (GEN-20).
          */
@@ -7324,8 +7272,11 @@ export interface components {
             /** Objectifs */
             objectifs?: string | null;
         };
-        /** SyntheseResultatOut */
-        SyntheseResultatOut: {
+        /**
+         * SyntheseOut
+         * @description Synthèse de l'étude (§5.4.1) : trois textes, ou rien.
+         */
+        SyntheseOut: {
             /** Description */
             description: string | null;
             /** Limites */

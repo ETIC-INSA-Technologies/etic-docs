@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from app.core.typographie import INSECABLE, montant_francais
+from app.core.typographie import INSECABLE, montant_ecran
 from app.integrations.hubspot import ContactAssocie
 from app.services import montants_hubspot
 from app.services.coherence_json import controles_phasage_en_echec
@@ -28,7 +28,7 @@ from app.services.redaction_incoherences import (
 def test_le_prix_par_defaut_se_dit_avec_son_montant_et_ses_phases(phases, cible) -> None:
     """PHA-04 : l'avertissement nomme le prix appliqué et les phases qui l'ont reçu."""
     assert rediger_prix_jeh_defaut(450.0, phases) == (
-        f"Prix du JEH par défaut ({montant_francais(450)}) appliqué {cible}, dont le phasage ne "
+        f"Prix du JEH par défaut ({montant_ecran(450)}) appliqué {cible}, dont le phasage ne "
         "donne pas le prix."
     )
 
@@ -272,7 +272,7 @@ def test_un_episode_consigne_sans_valeurs_ne_les_invente_pas() -> None:
     redaction = rediger("json_divergent", {"champs": ["transaction.montant"]})
 
     assert redaction.comparaison == []
-    assert redaction.message.startswith("Diffère aussi de HubSpot : Montant de la transaction.")
+    assert redaction.message.startswith("Diffère aussi de HubSpot : Montant total.")
 
 
 # --- Répartition des JEH d'une phase (§5.6, 2026-10-04) -----------------------------------
@@ -475,15 +475,15 @@ def test_un_ecart_sans_deux_valeurs_se_dit_sans_tableau(
         (
             "prix_total",
             {"etic_docs": 4000, "hubspot": 4800.0},
-            (montant_francais(4000), montant_francais(4800)),
-            f"Les phases totalisent {montant_francais(800)} de moins que la transaction : "
+            (montant_ecran(4000), montant_ecran(4800)),
+            f"Les phases totalisent {montant_ecran(800)} de moins que la transaction : "
             "corrigez « Montant total sans frais » dans HubSpot puis revérifiez, ou complétez "
             "l'analyse si le document a été mal lu.",
         ),
         (
             "prix_total",
             {"etic_docs": 4000, "hubspot": None},
-            (montant_francais(4000), "Non renseigné"),
+            (montant_ecran(4000), "Non renseigné"),
             "Corrigez « Montant total sans frais » dans HubSpot puis revérifiez, ou complétez "
             "l'analyse si le document a été mal lu.",
         ),

@@ -73,6 +73,7 @@ from starlette.requests import Request
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import invalid_request
+from app.core.nombres import est_un_entier
 from app.models.jeton_liage import JetonLiage
 
 from . import jeton_usage_unique
@@ -224,7 +225,7 @@ def oublier(request: Request) -> int | None:
     """
     liage = request.session.pop(CLE_LIAGE, None)
     jeton_id = liage.get("jeton_id") if isinstance(liage, dict) else None
-    return jeton_id if isinstance(jeton_id, int) and not isinstance(jeton_id, bool) else None
+    return jeton_id if est_un_entier(jeton_id) else None
 
 
 def _en_attente(request: Request) -> dict[str, Any] | None:

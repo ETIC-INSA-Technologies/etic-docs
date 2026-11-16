@@ -35,6 +35,7 @@ from app.schemas.corrections import (
     CorrectionAnalyseIn,
     CorrectionsContenuIn,
     CorrectionsContenuOut,
+    IntervenantPhaseOut,
 )
 from app.schemas.document import (
     AvenantsOut,
@@ -42,6 +43,7 @@ from app.schemas.document import (
     OrigineDocument,
     StatutDocument,
 )
+from app.schemas.elements_etude import ElementClientOut, LivrableOut, SyntheseOut
 from app.schemas.etude import (
     IncoherencePrevue,
     TransactionHubSpotIn,
@@ -513,26 +515,8 @@ class LancementDocumentCarteIn(TransactionHubSpotIn, LancementDocumentIn):
 # Schémas dédiés plutôt que les blocs du JSON d'étude (`schemas/etude_json`) : ceux-là sont des
 # schémas d'**écriture** — `extra="forbid"`, contraintes de saisie, cohérence des dates — et
 # l'admin en dérive ses types. Les relire ici, champ par champ, fait de tout écart un échec de
-# validation visible plutôt qu'un `undefined` à l'écran.
-
-
-class SyntheseCarteOut(BaseModel):
-    """Synthèse telle que la confirmation l'écrirait (§5.4.1) : trois textes, ou rien."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    description: str | None
-    objectifs: str | None
-    limites: str | None
-
-
-class IntervenantPhaseCarteOut(BaseModel):
-    """Un intervenant d'une phase et **ses** JEH sur cette phase — pas son total (MET-06)."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    hubspot_contact_id: str
-    nb_jeh: int
+# validation visible plutôt qu'un `undefined` à l'écran. Synthèse, livrables et éléments client
+# sont ceux du résultat d'une analyse (`schemas/elements_etude.py`).
 
 
 class PhaseCarteOut(BaseModel):
@@ -553,42 +537,11 @@ class PhaseCarteOut(BaseModel):
     date_debut: date | None
     date_fin: date | None
     #: Répartition des JEH de la phase entre les intervenants de la transaction (PHA-04).
-    intervenants: list[IntervenantPhaseCarteOut]
+    intervenants: list[IntervenantPhaseOut]
     #: Offerte : comptée dans les JEH, pas dans le prix total ; optionnelle : hors de tout total
     #: (GEN-16).
     offerte: bool
     optionnelle: bool
-
-
-class ElementCarteOut(BaseModel):
-    """Un élément à fournir par le client — et les champs texte d'un livrable.
-
-    La carte affiche les deux listes sous deux titres, avec la même mise en forme. Le livrable
-    y ajoute sa phase de rattachement (`LivrableCarteOut`) ; son identifiant (MET-20) n'est
-    jamais servi.
-    """
-
-    model_config = ConfigDict(from_attributes=True)
-
-    nom: str
-    fonctionnalites: str | None
-    utilisation: str | None
-    ressources: str | None
-    format: str | None
-
-
-class LivrableCarteOut(ElementCarteOut):
-    """Un livrable de l'aperçu, avec le numéro de la phase qui le produit (GEN-16)."""
-
-    #: `null` : le livrable n'est rattaché à aucune phase — signalé après application.
-    phase: int | None
-
-
-class ElementClientCarteOut(ElementCarteOut):
-    """Un élément à fournir par le client, avec les phases où il est nécessaire (GEN-16)."""
-
-    #: Vide : l'élément n'est rattaché à aucune phase — signalé après application.
-    phases: list[int]
 
 
 class JehIntervenantCarteOut(BaseModel):
@@ -619,10 +572,10 @@ class ContenuCarteOut(BaseModel):
     personne ne regarde.
     """
 
-    synthese: SyntheseCarteOut
+    synthese: SyntheseOut
     phases: list[PhaseCarteOut]
-    livrables: list[LivrableCarteOut]
-    elements_client: list[ElementClientCarteOut]
+    livrables: list[LivrableOut]
+    elements_client: list[ElementClientOut]
     totaux: TotauxCarteOut
 
 
@@ -711,11 +664,11 @@ class EtatPhasageCarteOut(BaseModel):
 def contenu_carte_out(modele: EtudeJsonV7) -> ContenuCarteOut:
     """Contenu servi à la carte : les blocs de provenance phasage d'un payload."""
     return ContenuCarteOut(
-        synthese=SyntheseCarteOut.model_validate(modele.synthese),
+        synthese=SyntheseOut.model_validate(modele.synthese),
         phases=[PhaseCarteOut.model_validate(phase) for phase in modele.phases],
-        livrables=[LivrableCarteOut.model_validate(livrable) for livrable in modele.livrables],
+        livrables=[LivrableOut.model_validate(livrable) for livrable in modele.livrables],
         elements_client=[
-            ElementClientCarteOut.model_validate(element) for element in modele.elements_client
+            ElementClientOut.model_validate(element) for element in modele.elements_client
         ],
         totaux=TotauxCarteOut.model_validate(modele.totaux),
     )

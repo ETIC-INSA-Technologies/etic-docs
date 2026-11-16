@@ -631,7 +631,7 @@ def test_pha04_le_prix_du_jeh_absent_du_phasage_est_le_prix_par_defaut_signale(
     assert corps["prix_jeh_defaut"] == {
         "prix_jeh": 400.0,
         "phases": [1, 2],
-        "message": "Prix du JEH par défaut (400,00 €) appliqué aux phases 1 et 2, dont le "
+        "message": "Prix du JEH par défaut (400 €) appliqué aux phases 1 et 2, dont le "
         "phasage ne donne pas le prix.",
     }
 

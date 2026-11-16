@@ -237,7 +237,7 @@ export function ApercuEtude({
 }
 
 /**
- * Montant de la transaction (HubSpot) et prix total (calculé depuis les phases) : deux chiffres
+ * Montant total de la transaction (HubSpot, `amount`) et prix total (calculé depuis les phases) : deux chiffres
  * distincts (MET-06). Égaux, un seul s'affiche, avec leur concordance (R16) ; différents, les
  * deux côte à côte — un devis sans phases afficherait sinon 0 € seul, lu comme le montant de
  * l'étude. L'écart lui-même est signalé dans « À traiter ». Le nombre de phases et leur détail
@@ -254,7 +254,7 @@ function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
   return (
     <StatGrid largeurMin="11rem">
       <StatTile
-        libelle="Montant de la transaction"
+        libelle="Montant total"
         valeur={formaterMontant(montant)}
         indication={concordent ? "Concorde avec le prix total des phases" : undefined}
       />

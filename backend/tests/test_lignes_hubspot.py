@@ -587,9 +587,9 @@ def test_les_ecarts_de_lignes_se_disent_en_clair() -> None:
     )
     assert "Réécrivez les lignes de la transaction depuis la carte" in phasage.message
     texte = montant.message.replace(" ", " ").replace("\xa0", " ")
-    assert "Le montant de la transaction (1 312,00 €) ne vaut pas la somme de ses lignes" in texte
-    assert "Les frais de gestion de la transaction (0,00 €) ne valent pas leur ligne" in texte
-    assert "L'éco-participation de la transaction (13,00 €) ne vaut pas sa ligne (aucune)." in texte
+    assert "Le montant total (1 312 €) ne vaut pas la somme de ses lignes" in texte
+    assert "Les frais de gestion de la transaction (0 €) ne valent pas leur ligne" in texte
+    assert "L'éco-participation de la transaction (13 €) ne vaut pas sa ligne (aucune)." in texte
 
 
 # --- Parcours sur le HubSpot simulé -----------------------------------------------------------

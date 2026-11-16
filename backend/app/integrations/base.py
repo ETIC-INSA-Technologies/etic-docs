@@ -156,6 +156,24 @@ class IntegrationError(Exception):
         avant de conclure."""
         return self.status is None or self.status >= 500
 
+    @property
+    def contexte_journal(self) -> dict[str, str]:
+        """Le service et le code, seuls champs d'un échec qui partent dans un log (NFR-08)."""
+        return {"service": self.service, "code": self.code}
+
+
+#: Code d'une réponse reçue mais hors contrat : JSON attendu, champ absent, statut inconnu.
+CODE_REPONSE_INVALIDE: Final[str] = "invalid_response"
+
+
+def reponse_hors_contrat(
+    service: str, chemin: str, raison: str, status: int | None = None
+) -> IntegrationError:
+    """L'échec d'une réponse lisible mais hors contrat — message pour les journaux seulement."""
+    return IntegrationError(
+        service, CODE_REPONSE_INVALIDE, f"Réponse hors contrat sur {chemin} : {raison}.", status
+    )
+
 
 #: Statuts d'un refus d'accès d'ETIC Docs lui-même : jeton invalide (`401`), droit manquant
 #: (`403`). Ni l'un ni l'autre ne passe en réessayant ; un administrateur corrige un réglage.
@@ -565,12 +583,7 @@ async def _appel_unique(
     try:
         return reponse.json()
     except ValueError as exc:
-        raise IntegrationError(
-            service,
-            "invalid_response",
-            f"Réponse non-JSON sur {methode} {chemin}.",
-            status,
-        ) from exc
+        raise reponse_hors_contrat(service, f"{methode} {chemin}", "JSON attendu", status) from exc
 
 
 async def appeler_json(

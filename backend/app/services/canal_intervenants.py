@@ -176,7 +176,7 @@ async def _creer(slack: SlackClient, nom: str) -> tuple[CanalSlack, bool]:
         cree = erreur.code != "name_taken"
         logger.warning(
             "création du canal Slack non conclue : recherche par son nom",
-            extra={"service": erreur.service, "code": erreur.code},
+            extra=erreur.contexte_journal,
         )
         canal = await slack.chercher_canal_public(nom)
         if canal is None:
@@ -201,7 +201,7 @@ async def _enregistrer(hubspot: HubSpotClient, hubspot_deal_id: str, canal: Cana
     except IntegrationError as erreur:
         logger.error(
             "canal Slack créé, identifiant non écrit dans HubSpot",
-            extra={"service": erreur.service, "code": erreur.code},
+            extra=erreur.contexte_journal,
         )
         raise deja_journalisee(
             traduire_en_app_error(
@@ -258,7 +258,7 @@ async def _invitation(slack: SlackClient, canal_id: str, utilisateur: str) -> bo
             raise
         logger.warning(
             "invitation au canal Slack refusée",
-            extra={"service": erreur.service, "code": erreur.code},
+            extra=erreur.contexte_journal,
         )
         return None
 

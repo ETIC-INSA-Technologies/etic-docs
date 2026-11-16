@@ -1147,7 +1147,7 @@ export interface DocumentAnalysable {
   created_at: string;
 }
 
-/** Synthèse du résultat d'une analyse incomplète (`SyntheseResultatOut`). */
+/** Synthèse du résultat d'une analyse incomplète (`SyntheseOut`). */
 export interface SyntheseResultat {
   description: string | null;
   objectifs: string | null;
@@ -1170,7 +1170,7 @@ export interface PhaseResultat {
   optionnelle: boolean;
 }
 
-/** Livrable du résultat d'une analyse incomplète (`LivrableResultatOut`). */
+/** Livrable du résultat d'une analyse incomplète (`LivrableOut`). */
 export interface LivrableResultat {
   nom: string;
   fonctionnalites: string | null;
@@ -1180,7 +1180,7 @@ export interface LivrableResultat {
   phase: number | null;
 }
 
-/** Élément à fournir par le client du résultat (`ElementClientResultatOut`). */
+/** Élément à fournir par le client du résultat (`ElementClientOut`). */
 export interface ElementClientResultat {
   nom: string;
   fonctionnalites: string | null;
@@ -1313,7 +1313,7 @@ export interface RepartitionPhasage {
   phases: PhaseRepartition[];
 }
 
-/** Synthèse de l'étude telle que l'aperçu l'écrirait (`SyntheseCarteOut`, §5.4.1). */
+/** Synthèse de l'étude telle que l'aperçu l'écrirait (`SyntheseOut`, §5.4.1). */
 export interface SyntheseApercu {
   description: string | null;
   objectifs: string | null;
@@ -1321,7 +1321,7 @@ export interface SyntheseApercu {
 }
 
 /**
- * Répartition des JEH d'une phase (`IntervenantPhaseCarteOut`) : un contact, ses JEH sur cette
+ * Répartition des JEH d'une phase (`IntervenantPhaseOut`) : un contact, ses JEH sur cette
  * phase — pas son total, qui est dans `TotauxApercu`.
  */
 export interface IntervenantPhaseApercu {
@@ -1353,7 +1353,7 @@ export interface PhaseApercu {
 }
 
 /**
- * Un **élément à fournir par le client** (`ElementClientCarteOut`) : les champs texte d'un
+ * Un **élément à fournir par le client** (`ElementClientOut`) : les champs texte d'un
  * livrable, plus les phases où il est nécessaire (GEN-16 ; vide : aucune). La carte affiche les
  * deux listes sous deux titres distincts, avec la même mise en forme.
  */
@@ -1366,7 +1366,7 @@ export interface ElementClientApercu {
   phases: number[];
 }
 
-/** Un livrable (`LivrableCarteOut`) : un élément, plus la phase qui le produit (`null` : aucune). */
+/** Un livrable (`LivrableOut`) : un élément, plus la phase qui le produit (`null` : aucune). */
 export interface LivrableApercu {
   nom: string;
   fonctionnalites: string | null;

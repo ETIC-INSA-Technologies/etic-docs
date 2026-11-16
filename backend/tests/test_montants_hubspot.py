@@ -311,8 +311,8 @@ def test_le_libelle_dit_tout_ce_qui_part_dans_hubspot(db: Session) -> None:
     libelle = _libelle(db, ligne, phasage)
 
     assert _espaces(libelle) == (
-        "Écrire dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
-        "frais de gestion 2 625,00 €, éco-participation 525,00 €, montant total 17 500,00 € ; "
+        "Écrire dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
+        "frais de gestion 2 625 €, éco-participation 525 €, montant total 17 500 € ; "
         "lignes de la transaction : 5 créées"
     )
 
@@ -329,7 +329,7 @@ def test_le_libelle_ne_cite_pas_des_jeh_inchanges(db: Session) -> None:
     libelle = _libelle(db, ligne, montant)
 
     assert _espaces(libelle) == (
-        "Écrire dans HubSpot : montant total 13 790,00 € ; lignes de la transaction : 4 créées"
+        "Écrire dans HubSpot : montant total 13 790 € ; lignes de la transaction : 4 créées"
     )
 
 
@@ -346,7 +346,7 @@ def test_le_libelle_cite_les_jeh_qui_partiront_sans_ecart_consigne(db: Session) 
     libelle = _libelle(db, ligne, montant)
 
     assert _espaces(libelle) == (
-        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790,00 € ; "
+        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790 € ; "
         "lignes de la transaction : 4 créées"
     )
 
@@ -361,7 +361,7 @@ def test_un_json_sans_reflet_des_jeh_les_annonce(db: Session) -> None:
     libelle = _libelle(db, ligne, montant)
 
     assert _espaces(libelle) == (
-        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790,00 € ; "
+        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790 € ; "
         "lignes de la transaction : 4 créées"
     )
 
@@ -383,8 +383,8 @@ def test_l_apercu_du_phasage_annonce_ce_qui_change_dans_hubspot() -> None:
     message = montants_hubspot.message_montants(_annoncer(modele, EN_MONTANT))
 
     assert _espaces(message) == (
-        "Écrit aussi dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
-        "montant total 15 840,00 € ; lignes de la transaction : 5 créées."
+        "Écrit aussi dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
+        "montant total 15 840 € ; lignes de la transaction : 5 créées."
     )
 
 
@@ -396,8 +396,8 @@ def test_l_apercu_du_phasage_n_annonce_pas_des_jeh_inchanges() -> None:
     message = montants_hubspot.message_montants(_annoncer(modele, EN_MONTANT))
 
     assert _espaces(message) == (
-        "Écrit aussi dans HubSpot : montant total sans frais 12 600,00 €, "
-        "montant total 14 090,00 € ; lignes de la transaction : 4 créées."
+        "Écrit aussi dans HubSpot : montant total sans frais 12 600 €, "
+        "montant total 14 090 € ; lignes de la transaction : 4 créées."
     )
     ecrites = montants_hubspot.ecart(_ecriture(modele, EN_MONTANT), PROPRIETES_CONCORDANTES)
     assert set(ecrites) == {"montant_total_sans_frais", "amount"}
@@ -487,8 +487,8 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     etude, ecritures = etude_en_ecart
     assert _ouvertes(db) == {"phasage_incoherent"}
     libelle_attendu = (
-        "Écrire dans HubSpot : montant total sans frais 14 350,00 €, nombre de JEH 35, "
-        "montant total 15 840,00 € ; lignes de la transaction : 5 créées"
+        "Écrire dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
+        "montant total 15 840 € ; lignes de la transaction : 5 créées"
     )
     chemin_admin = f"/api/v1/etudes/{etude.id}"
     if surface == "carte":
@@ -557,7 +557,7 @@ def test_un_montant_faux_dans_hubspot_se_recalcule_depuis_la_carte(
     ).json()
     # Sans phase, pas de ligne à tenir (§15.41) : seul le montant part.
     assert _espaces(contexte["correction"]["libelle"]) == (
-        "Écrire dans HubSpot : montant total 13 790,00 €"
+        "Écrire dans HubSpot : montant total 13 790 €"
     )
 
     reponse = requete_carte(
@@ -914,8 +914,8 @@ _TOUS_MONTANTS = {
                 "montant_frais_gestion",
                 "montant_eco_participation",
             ],
-            "Vérification des montants impossible : montant de la transaction, montant total sans "
-            "frais, frais de gestion et éco-participation non renseignés dans HubSpot.",
+            "Vérification des montants impossible : montant total, montant total sans frais, "
+            "frais de gestion et éco-participation non renseignés dans HubSpot.",
         ),
         ({"etude": {"type_contrat": "CC"}, "transaction": {}}, [], None),
         (

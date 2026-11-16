@@ -30,7 +30,7 @@ from app.core.constants import (
     ORIGINE_DONNEE_PHASAGE,
     ORIGINE_DONNEE_RETRIBUTION,
 )
-from app.core.typographie import montant_francais
+from app.core.typographie import montant_document
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import SERVICE_ANNUAIRE
 from app.integrations.hubspot import PROPRIETE_CIVILITE_CONTACT
@@ -475,7 +475,7 @@ def test_tva_et_ttc_de_l_etude_sur_la_base_de_l_acompte() -> None:
         assert valeur(source, FORMAT_BALISE_MONTANT, contexte=avant_phasage) == chiffres
         assert valeur(source, FORMAT_BALISE_MONTANT_LETTRES, contexte=avant_phasage) == lettres
     # 4 000 € de phases, 200 € de frais de gestion, 5 € d'éco-participation.
-    assert valeur("etude.montant_ht", FORMAT_BALISE_MONTANT) == montant_francais(4205)
+    assert valeur("etude.montant_ht", FORMAT_BALISE_MONTANT) == montant_document(4205)
 
 
 def test_sans_total_connu_tva_et_ttc_sont_manquants() -> None:

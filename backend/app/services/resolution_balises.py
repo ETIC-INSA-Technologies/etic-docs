@@ -102,7 +102,6 @@ format par défaut. Voir la section « Balises d'élément », en fin de module,
 from __future__ import annotations
 
 import dataclasses
-import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -147,14 +146,16 @@ from app.core.constants import (
 )
 from app.core.horloge import date_a_paris
 from app.core.libelles import libelle
+from app.core.nombres import lire_nombre
 from app.core.taux import en_pourcent
 from app.core.typographie import (
     INSECABLE,
     au_centime,
+    date_longue,
     entre_guillemets,
     enumeration,
+    montant_document,
     montant_en_lettres,
-    montant_francais,
     nombre_francais,
     pourcentage_francais,
 )
@@ -349,22 +350,6 @@ _ANNUAIRE_INDISPONIBLE: Final[str] = (
 # Formats de rendu
 # --------------------------------------------------------------------------------------
 
-#: Mois en toutes lettres — un document contractuel écrit « 15 décembre 2026 ».
-_MOIS: Final[tuple[str, ...]] = (
-    "janvier",
-    "février",
-    "mars",
-    "avril",
-    "mai",
-    "juin",
-    "juillet",
-    "août",
-    "septembre",
-    "octobre",
-    "novembre",
-    "décembre",
-)
-
 #: Formats de date acceptés en entrée d'une propriété HubSpot **texte** (`date_of_birth` en
 #: est une sur ce portail) : l'ISO du JSON d'étude et la forme française saisie à la main.
 _FORMATS_DATE_LUS: Final[tuple[str, ...]] = ("%Y-%m-%d", "%d/%m/%Y")
@@ -433,32 +418,18 @@ def _rendre_texte(valeur: Any) -> str | None:
 
 
 def _rendre_montant(valeur: Any) -> str | None:
-    """Montant en euros lisible : `1 800,00 €`. Une valeur non numérique est manquante.
+    """Montant en euros d'un document : `1 800,00 €`, centimes toujours écrits
+    (`core/typographie.montant_document`). Une valeur non numérique est manquante.
 
-    La forme vient de `core/typographie.py`, partagée avec les écrans d'incohérence : le prix
-    d'une phase s'écrit pareil dans la convention qui l'engage et dans l'écran qui la compare
-    à HubSpot. Une propriété numérique du portail arrive en **chaîne** (`"1800.5"`) : elle est
-    lue comme un nombre, et toute autre chaîne reste manquante. Une `_Mention` s'imprime telle
-    quelle.
+    L'écran qui compare ce prix à HubSpot l'écrit au même centime (`montant_ecran`). Une
+    propriété numérique du portail arrive en **chaîne** (`"1800.5"`) : elle est lue comme un
+    nombre (`core/nombres.lire_nombre`), et toute autre chaîne reste manquante. Une `_Mention`
+    s'imprime telle quelle.
     """
     if isinstance(valeur, _Mention):
         return valeur.texte
-    nombre = _lire_montant(valeur)
-    return None if nombre is None else montant_francais(nombre)
-
-
-def _lire_montant(valeur: Any) -> float | None:
-    """Le nombre fini d'une valeur de montant (nombre ou chaîne du portail), sinon `None`."""
-    if isinstance(valeur, bool):  # pragma: no cover - aucun montant n'est booléen
-        return None
-    if isinstance(valeur, str):
-        try:
-            valeur = float(valeur.strip())
-        except ValueError:
-            return None
-    if isinstance(valeur, (int, float)) and math.isfinite(valeur):
-        return float(valeur)
-    return None
+    nombre = lire_nombre(valeur)
+    return None if nombre is None else montant_document(nombre)
 
 
 def _rendre_montant_lettres(valeur: Any) -> str | None:
@@ -470,7 +441,7 @@ def _rendre_montant_lettres(valeur: Any) -> str | None:
     """
     if isinstance(valeur, _Mention):
         return valeur.texte
-    nombre = _lire_montant(valeur)
+    nombre = lire_nombre(valeur)
     if nombre is None:
         return None
     try:
@@ -487,10 +458,7 @@ def _rendre_date(valeur: Any) -> str | None:
     une date illisible imprimée telle quelle dans une convention est un défaut contractuel.
     """
     jour = _convertir_en_date(valeur)
-    if jour is None:
-        return None
-    quantieme = "1er" if jour.day == 1 else str(jour.day)
-    return f"{quantieme} {_MOIS[jour.month - 1]} {jour.year}"
+    return None if jour is None else date_longue(jour)
 
 
 def _convertir_en_date(valeur: Any) -> date | None:
@@ -1583,30 +1551,34 @@ CHAMPS: Final[dict[str, _Champ]] = {
         lambda vue: libelle(libelles.TYPES_CONTRAT, vue.contexte.etude.type_contrat),
     ),
     "transaction.montant": _montant_champ(
-        "Montant de la transaction",
+        libelles.CHAMPS_JSON_ETUDE["transaction.montant"],
         ORIGINE_DONNEE_HUBSPOT,
         _montant_transaction("montant", _MONTANT_ABSENT),
     ),
     "transaction.montant_total_sans_frais": _montant_champ(
-        "Montant total sans frais",
+        libelles.CHAMPS_JSON_ETUDE["transaction.montant_total_sans_frais"],
         ORIGINE_DONNEE_HUBSPOT,
         _montant_transaction("montant_total_sans_frais", _MONTANT_ABSENT),
     ),
     "transaction.montant_frais_gestion": _montant_champ(
-        "Frais de gestion",
+        libelles.CHAMPS_JSON_ETUDE["transaction.montant_frais_gestion"],
         ORIGINE_DONNEE_HUBSPOT,
         _montant_transaction("montant_frais_gestion", _FRAIS_ABSENT),
     ),
     "transaction.montant_eco_participation": _montant_champ(
-        "Éco-participation",
+        libelles.CHAMPS_JSON_ETUDE["transaction.montant_eco_participation"],
         ORIGINE_DONNEE_HUBSPOT,
         _montant_transaction("montant_eco_participation", _FRAIS_ABSENT),
     ),
     "dates.signature": _date_champ(
-        "Date de signature", ORIGINE_DONNEE_HUBSPOT, _bloc("dates", "signature")
+        libelles.CHAMPS_JSON_ETUDE["dates.signature"],
+        ORIGINE_DONNEE_HUBSPOT,
+        _bloc("dates", "signature"),
     ),
     "dates.fin_etude": _date_champ(
-        "Date de fin d'étude", ORIGINE_DONNEE_HUBSPOT, _bloc("dates", "fin_etude")
+        libelles.CHAMPS_JSON_ETUDE["dates.fin_etude"],
+        ORIGINE_DONNEE_HUBSPOT,
+        _bloc("dates", "fin_etude"),
     ),
     "etude.duree_semaines": _Champ(
         "Durée de l'étude en semaines, recettes comprises",

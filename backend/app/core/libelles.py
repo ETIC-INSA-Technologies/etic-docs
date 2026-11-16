@@ -242,7 +242,7 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
         "json_divergent": "JSON d'étude corrigé, divergent de HubSpot",
         "phasage_incoherent": "Phasage incohérent",
         "livrables_a_rattacher": "Livrables à rattacher",
-        "montant_incoherent": "Montant de la transaction incohérent",
+        "montant_incoherent": "Montant total incohérent",
     }
 )
 
@@ -256,28 +256,13 @@ ACTIONS_CORRECTION: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: Champs du JSON d'étude dont HubSpot fait foi, tels qu'une comparaison d'incohérence les
-#: nomme en tête de ligne (`core/constants.py::CHAMPS_JSON_HUBSPOT`).
-CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "transaction.montant": "Montant de la transaction",
-        "transaction.montant_total_sans_frais": "Montant total sans frais",
-        "transaction.montant_frais_gestion": "Frais de gestion",
-        "transaction.montant_eco_participation": "Éco-participation",
-        "transaction.nombre_de_jeh": "Nombre de JEH",
-        "transaction.garantie_mois": "Durée de la garantie",
-        "dates.signature": "Date de signature",
-        "dates.fin_etude": "Date de fin d'étude",
-        "personnes.intervenants": "Intervenants",
-        "personnes.clients": "Clients",
-    }
-)
-
-#: Propriétés personnalisées du portail, sous le libellé que HubSpot affiche : la page
-#: Correspondance HubSpot les liste ainsi, et une consigne les cite ainsi (« corrigez « Nombre
-#: de JEH » dans HubSpot ») pour qu'on les retrouve sur la fiche de la transaction.
+#: Propriétés du portail, sous le libellé que HubSpot affiche : la page Correspondance HubSpot
+#: liste ainsi les personnalisées, et une consigne les cite ainsi (« corrigez « Nombre de JEH »
+#: dans HubSpot ») pour qu'on les retrouve sur la fiche de la transaction. `amount`, native,
+#: s'y nomme aussi : un seul nom pour le montant frais compris, partout.
 PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
     {
+        "amount": "Montant total",
         "type_de_contrat": "Type de contrat",
         "montant_total_sans_frais": "Montant total sans frais",
         "frais_de_gestion": "Frais de gestion",
@@ -300,6 +285,24 @@ PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
         "numero_de_phase": "Numéro de phase",
         "semaine_de_debut": "Semaine de début",
         "semaines": "Nombre de semaines",
+    }
+)
+
+#: Champs du JSON d'étude dont HubSpot fait foi, tels qu'une comparaison d'incohérence les
+#: nomme en tête de ligne (`core/constants.py::CHAMPS_JSON_HUBSPOT`) : sous le libellé de la
+#: propriété qu'ils recopient, quand elle en a un.
+CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "transaction.montant": PROPRIETES_HUBSPOT["amount"],
+        "transaction.montant_total_sans_frais": PROPRIETES_HUBSPOT["montant_total_sans_frais"],
+        "transaction.montant_frais_gestion": PROPRIETES_HUBSPOT["frais_de_gestion"],
+        "transaction.montant_eco_participation": PROPRIETES_HUBSPOT["eco_participation"],
+        "transaction.nombre_de_jeh": PROPRIETES_HUBSPOT["nombre_de_jeh"],
+        "transaction.garantie_mois": "Durée de la garantie",
+        "dates.signature": PROPRIETES_HUBSPOT["date_signature"],
+        "dates.fin_etude": PROPRIETES_HUBSPOT["date_de_fin"],
+        "personnes.intervenants": "Intervenants",
+        "personnes.clients": "Clients",
     }
 )
 

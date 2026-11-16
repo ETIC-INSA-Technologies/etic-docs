@@ -87,6 +87,7 @@ from app.integrations.base import (
     IntegrationError,
     appeler_json,
     client_http_partage,
+    reponse_hors_contrat,
 )
 
 #: Nom canonique de la propriété de transaction qui porte le type de contrat (§5.1.1).
@@ -1136,11 +1137,7 @@ class HubSpotClient:
             self._oublier_lignes(deal_id)
         identifiant = reponse.get("id") if isinstance(reponse, Mapping) else None
         if identifiant is None or not str(identifiant).strip():
-            raise IntegrationError(
-                SERVICE_HUBSPOT,
-                "invalid_response",
-                f"Ligne créée sans identifiant (POST {chemin}).",
-            )
+            raise reponse_hors_contrat(SERVICE_HUBSPOT, f"POST {chemin}", "ligne sans identifiant")
         return str(identifiant)
 
     def _oublier_lignes(self, deal_id: str) -> None:

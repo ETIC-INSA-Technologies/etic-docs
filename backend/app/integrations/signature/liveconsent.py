@@ -57,6 +57,7 @@ from app.integrations.base import (
     IntegrationError,
     appeler_json,
     client_http_partage,
+    reponse_hors_contrat,
     signaler_acces_refuse,
 )
 from app.integrations.signature.base import (
@@ -327,7 +328,7 @@ class FournisseurSignatureLiveConsent:
         except IntegrationError as exc:
             logger.warning(
                 "état LiveConsent non relu après une écriture réussie",
-                extra={"service": exc.service, "code": exc.code},
+                extra=exc.contexte_journal,
             )
             return DossierSignature(
                 fournisseur=NOM_FOURNISSEUR,
@@ -646,9 +647,7 @@ def _objet(reponse: Any, chemin: str) -> dict[str, Any]:
 
 
 def _reponse_invalide(chemin: str, raison: str) -> IntegrationError:
-    return IntegrationError(
-        SERVICE_SIGNATURE, "invalid_response", f"Réponse inattendue sur {chemin} : {raison}."
-    )
+    return reponse_hors_contrat(SERVICE_SIGNATURE, chemin, raison)
 
 
 def _demande_invalide(raison: str) -> IntegrationError:

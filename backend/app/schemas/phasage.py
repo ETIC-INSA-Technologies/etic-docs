@@ -30,6 +30,7 @@ from app.integrations.drive import lien_fichier
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
+from app.schemas.elements_etude import ElementClientOut, LivrableOut, SyntheseOut
 from app.schemas.etude_json import EtudeJsonV7, IntervenantPhase
 from app.schemas.etude_json.v7 import SourceAnalyse
 from app.schemas.extraction_phasage import CibleManque, ExtractionPhasage
@@ -135,7 +136,7 @@ BlocAnalyse = Literal[
 
 class ChampModifieOut(BaseModel):
     """Un champ d'un élément, avant et après l'application (PHA-09) — valeurs **rédigées**,
-    prêtes à afficher (« 420,00 € », « 31/03/2027 », « Oui ») ; `null` : vide."""
+    prêtes à afficher (« 420 € », « 31/03/2027 », « Oui ») ; `null` : vide."""
 
     champ: str
     libelle: str
@@ -232,34 +233,6 @@ class PhaseResultatOut(BaseModel):
     optionnelle: bool
 
 
-class ElementResultatOut(BaseModel):
-    """Champs texte d'un livrable ou d'un élément client du résultat (PHA-10)."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    nom: str
-    fonctionnalites: str | None
-    utilisation: str | None
-    ressources: str | None
-    format: str | None
-
-
-class LivrableResultatOut(ElementResultatOut):
-    phase: int | None
-
-
-class ElementClientResultatOut(ElementResultatOut):
-    phases: list[int]
-
-
-class SyntheseResultatOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    description: str | None
-    objectifs: str | None
-    limites: str | None
-
-
 class ResultatAnalyseOut(BaseModel):
     """Le résultat d'une analyse **incomplète** (PHA-10), que l'éditeur « À compléter »
     pré-remplit élément par élément : sans aperçu — le JSON ne se calcule pas encore —, il dit
@@ -267,10 +240,10 @@ class ResultatAnalyseOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    synthese: SyntheseResultatOut
+    synthese: SyntheseOut
     phases: list[PhaseResultatOut]
-    livrables: list[LivrableResultatOut]
-    elements_client: list[ElementClientResultatOut]
+    livrables: list[LivrableOut]
+    elements_client: list[ElementClientOut]
 
 
 class RepartitionIn(BaseModel):

@@ -601,7 +601,7 @@ async def _existence(
     except IntegrationError as erreur:
         logger.warning(
             "existence de la transaction non vérifiée : HubSpot en échec",
-            extra={"service": erreur.service, "code": erreur.code, "etude_id": etude.id},
+            extra={**erreur.contexte_journal, "etude_id": etude.id},
         )
         return False, None
     return True, constat_transaction_introuvable(etude, objet)

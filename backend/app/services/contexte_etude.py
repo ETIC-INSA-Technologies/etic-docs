@@ -49,7 +49,12 @@ from app.core.constants import (
     PROVENANCE_INTERVENANT,
 )
 from app.integrations.annuaire import CHAMPS_CONTACT_ETIC, AnnuaireClient, Officiers
-from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT, IntegrationError
+from app.integrations.base import (
+    SERVICE_ANNUAIRE,
+    SERVICE_HUBSPOT,
+    IntegrationError,
+    reponse_hors_contrat,
+)
 from app.integrations.hubspot import (
     PROPRIETE_CIVILITE_CONTACT,
     PROPRIETES_CONTACT_GENERATION,
@@ -136,10 +141,8 @@ def _officiers(brut: Officiers) -> OfficiersAnnuaire:
             tresorier=_officier(brut.treasurer),
         )
     except (ValidationError, ValueError) as exc:
-        raise IntegrationError(
-            SERVICE_ANNUAIRE,
-            "invalid_response",
-            "Réponse de GET /directory/officers hors contrat (DIRECTORY_API.md).",
+        raise reponse_hors_contrat(
+            SERVICE_ANNUAIRE, "GET /directory/officers", "DIRECTORY_API.md non respecté"
         ) from exc
 
 
@@ -240,7 +243,7 @@ async def agreger(
         sources_indisponibles.append(SERVICE_HUBSPOT)
         logger.warning(
             "contexte d'étude partiel : HubSpot indisponible",
-            extra={"service": erreur.service, "code": erreur.code, "etude_id": etude.id},
+            extra={**erreur.contexte_journal, "etude_id": etude.id},
         )
     else:
         proprietes = dict((objet.get("properties") or {}) if isinstance(objet, dict) else {})
@@ -261,7 +264,7 @@ async def agreger(
         sources_indisponibles.append(SERVICE_ANNUAIRE)
         logger.warning(
             "contexte d'étude partiel : annuaire ETIC Members indisponible",
-            extra={"service": erreur.service, "code": erreur.code, "etude_id": etude.id},
+            extra={**erreur.contexte_journal, "etude_id": etude.id},
         )
 
     etude_out, json_etude = await run_in_threadpool(_etude_et_json, etude, resynchronisation)
@@ -445,7 +448,7 @@ async def _lire_membre_etic(
         # Ni identifiant ni valeur au journal : seulement le service et le code (NFR-05).
         logger.warning(
             "contact ETIC non lu : annuaire ETIC Members en échec",
-            extra={"service": erreur.service, "code": erreur.code, "status": erreur.status},
+            extra={**erreur.contexte_journal, "status": erreur.status},
         )
         if erreur.acces_refuse:
             return resolution_balises.MOTIF_ANNUAIRE_REFUSE
@@ -538,7 +541,7 @@ async def lire_coordonnees_president(
     except IntegrationError as erreur:
         logger.warning(
             "coordonnées du président non lues : annuaire ETIC Members en échec",
-            extra={"service": erreur.service, "code": erreur.code, "status": erreur.status},
+            extra={**erreur.contexte_journal, "status": erreur.status},
         )
         if erreur.acces_refuse:
             return resolution_balises.MOTIF_ANNUAIRE_REFUSE

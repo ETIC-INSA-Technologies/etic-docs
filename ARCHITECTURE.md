@@ -421,6 +421,10 @@ Leurs **libellés** d'affichage (« Envoyé », « Transaction renommée »…) 
 l'afficher ; seules les options des listes déroulantes de l'admin en gardent une copie,
 confrontée mot pour mot au backend par `tests/test_libelles.py`.
 
+Les **valeurs** (montants, nombres, dates) s'écrivent toutes par `core/typographie.py`, une forme
+par usage : à l'écran, un montant rond perd ses centimes, comme dans l'admin ; un document généré
+les garde toujours. Un nombre reçu d'un payload ou de HubSpot se lit par `core/nombres.py`.
+
 ---
 
 ## 4. Modèle de données

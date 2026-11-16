@@ -514,7 +514,7 @@ def test_pha09_une_ce_retouchee_met_a_jour_l_etude_appliquee(
         (champ["champ"], champ["avant"], champ["apres"])
         for element in blocs["phases"]["modifies"]
         for champ in element["champs"]
-    ] == [("prix_jeh", "450,00 €", "420,00 €")] * 2
+    ] == [("prix_jeh", "450 €", "420 €")] * 2
     assert blocs["livrables"]["inchanges"] == 1
     assert not blocs["livrables"]["retires"]
     assert blocs["synthese"]["inchanges"] == 1
@@ -524,7 +524,7 @@ def test_pha09_une_ce_retouchee_met_a_jour_l_etude_appliquee(
         "pourcentage": "40 %",
     }
     proprietes = {p["propriete"]: p for p in apercu["changements"]["proprietes_hubspot"]}
-    assert proprietes["montant_total_sans_frais"]["nouvelle"] == "10 080,00 €"
+    assert proprietes["montant_total_sans_frais"]["nouvelle"] == "10 080 €"
     assert proprietes["nombre_de_jeh"]["actuelle"] == "20"
     assert proprietes["nombre_de_jeh"]["nouvelle"] == "24"
 
@@ -663,8 +663,8 @@ def test_pha09_un_total_imprime_different_est_annonce_et_s_applique(
     reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 
     avertissement = apercu["changements"]["avertissement_montant"]
-    assert "9 500,00 €" in avertissement
-    assert "9 000,00 €" in avertissement
+    assert "9 500 €" in avertissement
+    assert "9 000 €" in avertissement
     assert reponse.status_code == 200, reponse.text
 
 

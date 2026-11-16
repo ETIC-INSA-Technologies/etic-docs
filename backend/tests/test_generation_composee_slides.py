@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app.core.typographie import montant_francais
+from app.core.typographie import montant_document
 from app.integrations.docs_slides_structure import StructurePresentation, lire_presentation
 from app.integrations.drive import MIME_PRESENTATION
 from app.models import Document
@@ -310,11 +310,11 @@ def test_gen16_le_budget_imprime_offert_sur_la_phase_offerte(
         "Phase",
         "Prix",
         "Réalisation",
-        montant_francais(1600.0),
+        montant_document(1600.0),
         "Formation",
         "OFFERT",
         "Suivi",
-        montant_francais(300.0),
+        montant_document(300.0),
     ]
 
 

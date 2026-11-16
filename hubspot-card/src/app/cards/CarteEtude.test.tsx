@@ -604,11 +604,11 @@ describe('carte d’étude', () => {
           {
             ...incoherence(['generation_document']),
             id: 2,
-            nature_libelle: 'Montant de la transaction incohérent',
+            nature_libelle: 'Montant total incohérent',
           },
         ],
         correction: {
-          libelle: 'Écrire dans HubSpot : montant total 15 840,00 €',
+          libelle: 'Écrire dans HubSpot : montant total 15 840 €',
           incoherences_levees: [2],
         },
       }),
@@ -616,12 +616,12 @@ describe('carte d’étude', () => {
     const rendu = await rendreEtude();
 
     const alerte = rendu.find(Alert, {
-      title: 'Montant de la transaction incohérent',
+      title: 'Montant total incohérent',
     });
     expect(
       alerte.find(
         LoadingButton,
-        avecTexte('Écrire dans HubSpot : montant total 15 840,00 €'),
+        avecTexte('Écrire dans HubSpot : montant total 15 840 €'),
       ),
     ).toBeDefined();
     expect(

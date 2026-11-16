@@ -1,24 +1,28 @@
 """Typographie française des valeurs affichées ou imprimées — une seule écriture par forme.
 
-Deux services rendent des montants en euros : `services/resolution_balises.py`, qui remplit les
-balises d'un document contractuel (GEN-02), et `services/redaction_incoherences.py`, qui rédige
-les écrans de comparaison ETIC Docs / HubSpot. Le même montant doit s'y lire **exactement**
-pareil : une convention d'étude et l'écran qui la contredit ne peuvent pas écrire le prix de deux
-façons.
+Montants, nombres, pourcentages, durées et dates : chaque forme s'écrit ici une fois, et les
+services qui rédigent un document (`services/resolution_balises.py`, GEN-02) ou un écran
+(`services/redaction_incoherences.py`, `differences_analyse.py`, `montants_hubspot.py`) la
+lisent sans import croisé — `core` ne dépend d'aucun service.
 
-Le module vit dans `core` parce que `core` ne dépend d'aucun service : c'est le seul endroit d'où
-les deux services peuvent lire la même fonction sans import croisé.
+Un montant a deux écritures, et deux seulement :
+
+- **document** (`montant_document`) : tout ce qui part dans Google Docs ou Slides garde ses
+  centimes, même nuls (`1 800,00 €`) — valeur contractuelle ;
+- **écran** (`montant_ecran`) : un message, une comparaison, un libellé servi par l'API ;
+  un montant rond s'y écrit sans centimes (`1 800 €`), un autre les garde (`1 234,50 €`),
+  la règle de `formaterMontant` (`@etic-insa/ui`) qu'appliquent l'admin et la carte.
+
+Les deux arrondissent au même centime (`au_centime`) : un écran et le document qu'il compare ne
+disent jamais deux prix différents.
 
 Il fixe aussi le guillemet des textes générés (`entre_guillemets`) : droit, jamais français.
-
-**Ce qui n'est pas ici** : le rendu des nombres nus. Les deux services n'en attendent pas la même
-chose — un écran d'incohérence écrit `4` là où un document écrit `4,00` —, et les unifier
-changerait le texte de documents déjà générés.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from typing import Final
 
@@ -116,13 +120,59 @@ def duree_en_mois(valeur: float) -> str:
     return f"{decimal_court(float(valeur))} mois"
 
 
-def montant_francais(valeur: float) -> str:
-    """Montant en euros lisible : `1 800,00 €` — deux décimales, toujours.
+def nombre_ecran(valeur: float) -> str:
+    """`4` → `4`, `2.5` → `2,50`, `1234` → `1 234` : un nombre d'écran, au centime, sans
+    décimales s'il est rond une fois arrondi."""
+    arrondi = au_centime(valeur)
+    entier = arrondi.is_finite() and arrondi == arrondi.to_integral_value()
+    return nombre_francais(float(valeur), decimales=0 if entier else 2)
+
+
+def montant_document(valeur: float) -> str:
+    """Montant d'un document généré : `1 800,00 €` — deux décimales, toujours.
 
     Les centimes sont écrits même nuls (`4,00 €`) : un prix contractuel s'écrit au centime, et
-    un montant tronqué à l'euro dans une convention se lirait comme un arrondi consenti.
+    un montant tronqué à l'euro dans une convention se lirait comme un arrondi consenti. Un
+    écran prend `montant_ecran`.
     """
     return f"{nombre_francais(float(valeur), decimales=2)}{INSECABLE}{SYMBOLE_EURO}"
+
+
+def montant_ecran(valeur: float) -> str:
+    """Montant d'un écran (message, comparaison, libellé servi par l'API) : `1 800 €` s'il est
+    rond au centime, `1 234,50 €` sinon — la règle de `formaterMontant` (`@etic-insa/ui`).
+
+    Jamais dans un document généré : `montant_document` y garde les centimes.
+    """
+    return f"{nombre_ecran(valeur)}{INSECABLE}{SYMBOLE_EURO}"
+
+
+#: Mois en toutes lettres — un document contractuel écrit « 15 décembre 2026 ».
+_MOIS: Final[tuple[str, ...]] = (
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+)
+
+
+def date_courte(jour: date) -> str:
+    """`2026-09-01` → `01/09/2026` : la date d'un écran ou d'un message."""
+    return jour.strftime("%d/%m/%Y")
+
+
+def date_longue(jour: date) -> str:
+    """`2026-09-01` → `1er septembre 2026` : la date d'un document généré."""
+    quantieme = "1er" if jour.day == 1 else str(jour.day)
+    return f"{quantieme} {_MOIS[jour.month - 1]} {jour.year}"
 
 
 _UNITES: Final[tuple[str, ...]] = (

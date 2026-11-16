@@ -32,7 +32,6 @@ Le module est **pur** : aucun accès base, aucune écriture.
 from __future__ import annotations
 
 import logging
-import math
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -56,6 +55,7 @@ from app.core.constants import (
     PROPRIETE_NB_JEH,
     TYPE_CONTRAT_CC,
 )
+from app.core.nombres import est_un_nombre, lire_nombre
 from app.integrations.hubspot import ContactAssocie
 from app.models import Etude
 from app.schemas.etude_json import DateISO, arrondir_montant
@@ -122,14 +122,9 @@ TOLERANCE_PAR_JEH: Final[float] = 0.005
 _EPSILON: Final[float] = 1e-6
 
 
-def _est_un_nombre(valeur: Any) -> bool:
-    """Un nombre du payload — un booléen n'en est pas un."""
-    return isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
-
-
 def tolerance_prix_total(nb_jeh_total: Any) -> float:
     """Écart admis, en euros, entre le prix des phases et le total signé sans frais (§5.6)."""
-    if _est_un_nombre(nb_jeh_total) and nb_jeh_total > 0:
+    if est_un_nombre(nb_jeh_total) and nb_jeh_total > 0:
         return TOLERANCE_PAR_JEH * float(nb_jeh_total) + _EPSILON
     return _EPSILON
 
@@ -150,11 +145,8 @@ def _nombre_hubspot(proprietes: Mapping[str, Any], nom: str) -> float | None:
     brut = proprietes.get(nom)
     if brut is None or (isinstance(brut, str) and not brut.strip()):
         return None
-    try:
-        valeur: float | None = float(brut)
-    except (TypeError, ValueError):
-        valeur = None
-    if valeur is None or not math.isfinite(valeur):
+    valeur = lire_nombre(brut)
+    if valeur is None:
         logger.warning("propriété HubSpot numérique illisible", extra={"propriete": nom})
         return None
     return valeur
@@ -485,7 +477,7 @@ def controles_phasage_en_echec(
     prix_total = totaux.get("prix_total")
     if (
         total_signe is not None
-        and _est_un_nombre(prix_total)
+        and est_un_nombre(prix_total)
         and abs(float(prix_total) - total_signe) > tolerance_prix_total(nb_jeh_factures)
     ):
         echecs[CONTROLE_PRIX_TOTAL] = {"etic_docs": prix_total, "hubspot": total_signe}
@@ -515,7 +507,7 @@ def _repartitions_en_echec(phases: Sequence[Any]) -> dict[str, Any] | None:
             continue
         identifiants = [str(i.get("hubspot_contact_id")) for i in intervenants]
         doublons = sorted({ident for ident in identifiants if identifiants.count(ident) > 1})
-        repartis = sum(i["nb_jeh"] for i in intervenants if _est_un_nombre(i.get("nb_jeh")))
+        repartis = sum(i["nb_jeh"] for i in intervenants if est_un_nombre(i.get("nb_jeh")))
         nb_jeh = phase.get("nb_jeh")
         if repartis == nb_jeh and not doublons:
             continue
@@ -838,7 +830,7 @@ def _manquants(transaction: Mapping[str, Any], champs: Iterable[str]) -> list[st
     """Les champs d'un bloc `transaction` qui n'y sont pas des nombres : non renseignés dans
     HubSpot. La seule définition d'une valeur absente, pour les contrôles qui la sautent comme
     pour l'avertissement qui le dit."""
-    return [champ for champ in champs if not _est_un_nombre(transaction.get(champ))]
+    return [champ for champ in champs if not est_un_nombre(transaction.get(champ))]
 
 
 def valeurs_comparees(payload: Mapping[str, Any]) -> list[str]:

@@ -33,7 +33,7 @@ from app.core.constants import (
     ORIGINE_DONNEE_HUBSPOT,
 )
 from app.core.errors import AppError
-from app.core.typographie import INSECABLE, montant_francais
+from app.core.typographie import INSECABLE, montant_document
 from app.models import EtudeJson
 from app.schemas.etude_json import valider_payload
 from app.services import acompte, audit, resolution_balises
@@ -220,11 +220,11 @@ def test_gen18_les_balises_d_acompte_en_chiffres_et_en_lettres() -> None:
 
     assert resolution.manquantes == ()
     valeurs = resolution.valeurs
-    assert valeurs["a"] == montant_francais(3900)
+    assert valeurs["a"] == montant_document(3900)
     assert valeurs["a_lettres"] == "trois mille neuf cents euros"
-    assert valeurs["a_ttc"] == montant_francais(4680)
-    assert valeurs["s"] == montant_francais(9100)
-    assert valeurs["s_ttc"] == montant_francais(10920)
+    assert valeurs["a_ttc"] == montant_document(4680)
+    assert valeurs["s"] == montant_document(9100)
+    assert valeurs["s_ttc"] == montant_document(10920)
     assert valeurs["p"] == f"30{INSECABLE}%"
     # Modalités de paiement d'une PC (§15.25) : « 2 factures », « … HT - 70 % ».
     assert valeurs["sp"] == f"70{INSECABLE}%"
@@ -242,8 +242,8 @@ def test_gen18_acompte_desactive_le_solde_porte_le_total() -> None:
     )
 
     assert resolution.valeurs == {
-        "s": montant_francais(13000),
-        "a": montant_francais(0),
+        "s": montant_document(13000),
+        "a": montant_document(0),
         "p": f"0{INSECABLE}%",
         "sp": f"100{INSECABLE}%",
         "n": "1 facture",
@@ -477,13 +477,13 @@ def test_gen18_la_pc_demande_l_acompte_sans_date_de_signature(
     [
         (
             True,
-            f"2 factures : acompte {montant_francais(3900)} HT - 30{INSECABLE}%, "
-            f"solde {montant_francais(9100)} HT - 70{INSECABLE}%.",
+            f"2 factures : acompte {montant_document(3900)} HT - 30{INSECABLE}%, "
+            f"solde {montant_document(9100)} HT - 70{INSECABLE}%.",
         ),
         (
             False,
-            f"1 facture : acompte {montant_francais(0)} HT - 0{INSECABLE}%, "
-            f"solde {montant_francais(13000)} HT - 100{INSECABLE}%.",
+            f"1 facture : acompte {montant_document(0)} HT - 0{INSECABLE}%, "
+            f"solde {montant_document(13000)} HT - 100{INSECABLE}%.",
         ),
     ],
 )
@@ -595,8 +595,8 @@ def test_gen18_la_generation_imprime_les_montants(
 
     assert reponse.status_code == 201, reponse.text
     assert docs_slides_simule.texte(reponse.json()["drive_file_id"]) == (
-        f"Acompte {montant_francais(3900)} (trois mille neuf cents euros), "
-        f"solde {montant_francais(9100)}."
+        f"Acompte {montant_document(3900)} (trois mille neuf cents euros), "
+        f"solde {montant_document(9100)}."
     )
 
 

@@ -52,6 +52,7 @@ from app.integrations.base import (
     IntegrationError,
     appeler_json,
     client_http_partage,
+    reponse_hors_contrat,
     signaler_acces_refuse,
 )
 
@@ -394,12 +395,7 @@ class AnnuaireClient:
 
 
 def _hors_contrat(chemin: str, raison: str) -> IntegrationError:
-    """Réponse annuaire lisible mais hors contrat — message pour les journaux seulement."""
-    return IntegrationError(
-        SERVICE_ANNUAIRE,
-        "invalid_response",
-        f"Réponse hors contrat (annuaire {chemin}) : {raison}.",
-    )
+    return reponse_hors_contrat(SERVICE_ANNUAIRE, f"annuaire {chemin}", raison)
 
 
 _MESSAGES_ANNUAIRE: Final[dict[int, str]] = {
@@ -430,7 +426,7 @@ def _preciser(exc: IntegrationError, chemin: str) -> IntegrationError:
     message = f"{diagnostic} (annuaire {chemin})"
     logger.error(
         "annuaire.refus_de_configuration",
-        extra={"service": exc.service, "code": exc.code, "status": exc.status, "detail": message},
+        extra={**exc.contexte_journal, "status": exc.status, "detail": message},
     )
     precisee = IntegrationError(
         exc.service, exc.code, message, exc.status, exc.details, exc.message_amont

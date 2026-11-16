@@ -82,6 +82,7 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 from pydantic_core import PydanticCustomError
 
 from app.core.constants import PRIX_JEH_MAXIMUM
+from app.core.nombres import est_un_nombre
 from app.core.typographie import au_centime
 
 #: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
@@ -136,7 +137,7 @@ def _ignorer_valeur_fournie(valeur: Any) -> Any:
     rien dire. Seul un zéro de remplacement transite : le `model_validator(mode="after")`
     écrase la valeur juste après.
     """
-    return valeur if isinstance(valeur, (int, float)) and not isinstance(valeur, bool) else 0
+    return valeur if est_un_nombre(valeur) else 0
 
 
 #: Montant d'un champ **calculé** (MET-06) : volontairement SANS contrainte de borne, et

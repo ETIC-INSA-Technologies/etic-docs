@@ -231,17 +231,17 @@ def test_met17_un_montant_modifie_est_annonce_puis_liste_puis_leve(
     assert prevues[0]["details"]["champs"] == ["transaction.montant"]
     assert prevues[1]["comparaison"] == [
         {
-            "libelle": "Montant de la transaction",
-            "etic_docs": "13 790,00 €",
-            "hubspot": "9 000,00 €",
+            "libelle": "Montant total",
+            "etic_docs": "13 790 €",
+            "hubspot": "9 000 €",
         }
     ]
     # L'écart se montre valeur contre valeur, pas seulement par le nom du champ.
     assert prevues[0]["comparaison"] == [
         {
-            "libelle": "Montant de la transaction",
-            "etic_docs": "9\u202f000,00\u00a0€",
-            "hubspot": "13\u202f790,00\u00a0€",
+            "libelle": "Montant total",
+            "etic_docs": "9\u202f000\u00a0€",
+            "hubspot": "13\u202f790\u00a0€",
         }
     ]
     assert prevues[0]["message"]

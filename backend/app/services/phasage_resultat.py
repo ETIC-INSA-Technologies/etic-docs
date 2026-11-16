@@ -44,6 +44,7 @@ from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
 )
 from app.core.errors import champ_refuse
+from app.core.nombres import est_un_nombre
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.corrections import PhaseCorrigeeIn
 from app.schemas.etude_json import EtudeJsonV7, IntervenantPhase, repartition_juste
@@ -141,7 +142,7 @@ class Complement:
             if repartition is None:
                 return None
         return cls(
-            prix_jeh=float(prix) if isinstance(prix, (int, float)) else None,
+            prix_jeh=float(prix) if est_un_nombre(prix) else None,
             intervenants=tuple(str(contact_id) for contact_id in intervenants),
             repartition=repartition,
         )

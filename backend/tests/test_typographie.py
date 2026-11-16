@@ -2,17 +2,62 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
 
 from app.core.typographie import (
+    FINE_INSECABLE,
     INSECABLE,
     au_centime,
+    date_courte,
+    date_longue,
+    montant_document,
+    montant_ecran,
     montant_en_lettres,
+    nombre_ecran,
     nombre_francais,
     pourcentage_francais,
 )
+
+
+@pytest.mark.parametrize(
+    ("montant", "document", "ecran"),
+    [
+        (1800, "1 800,00", "1 800"),
+        (1234.5, "1 234,50", "1 234,50"),
+        (0, "0,00", "0"),
+        # Rond une fois arrondi au centime : l'écran n'écrit pas « 4,00 ».
+        (3.999, "4,00", "4"),
+        (0.125, "0,13", "0,13"),
+    ],
+)
+def test_un_montant_garde_ses_centimes_au_document_et_les_perd_rond_a_l_ecran(
+    montant: float, document: str, ecran: str
+) -> None:
+    """Document : centimes toujours (valeur contractuelle). Écran : la règle de
+    `formaterMontant` — sans centimes s'il est rond, les deux sinon."""
+    euro = f"{INSECABLE}€"
+    assert montant_document(montant) == document.replace(" ", FINE_INSECABLE) + euro
+    assert montant_ecran(montant) == ecran.replace(" ", FINE_INSECABLE) + euro
+
+
+@pytest.mark.parametrize(("nombre", "attendu"), [(4, "4"), (2.5, "2,50"), (0.125, "0,13")])
+def test_un_nombre_d_ecran_arrondit_comme_un_montant(nombre: float, attendu: str) -> None:
+    assert nombre_ecran(nombre) == attendu
+
+
+@pytest.mark.parametrize(
+    ("jour", "courte", "longue"),
+    [
+        (date(2026, 9, 1), "01/09/2026", "1er septembre 2026"),
+        (date(2026, 12, 15), "15/12/2026", "15 décembre 2026"),
+    ],
+)
+def test_une_date_courte_a_l_ecran_longue_au_document(jour: date, courte: str, longue: str) -> None:
+    assert date_courte(jour) == courte
+    assert date_longue(jour) == longue
 
 
 @pytest.mark.parametrize(

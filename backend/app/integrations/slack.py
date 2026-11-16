@@ -44,6 +44,7 @@ from app.integrations.base import (
     IntegrationError,
     appeler_json,
     client_http_partage,
+    reponse_hors_contrat,
     signaler_acces_refuse,
 )
 
@@ -105,7 +106,7 @@ class CanalSlack:
 
 def _canal(brut: Any) -> CanalSlack:
     if not isinstance(brut, dict) or not isinstance(brut.get("id"), str) or not brut["id"]:
-        raise IntegrationError(SERVICE_SLACK, "invalid_response", "Canal Slack hors contrat.")
+        raise reponse_hors_contrat(SERVICE_SLACK, "canal", "identifiant absent")
     return CanalSlack(
         id=brut["id"],
         nom=str(brut.get("name") or ""),
@@ -151,9 +152,7 @@ class SlackClient:
             **kw,
         )
         if not isinstance(reponse, dict):
-            raise IntegrationError(
-                SERVICE_SLACK, "invalid_response", f"Réponse hors contrat de {methode_api}."
-            )
+            raise reponse_hors_contrat(SERVICE_SLACK, methode_api, "objet JSON attendu")
         if reponse.get("ok") is True:
             return reponse
         code = str(reponse.get("error") or "unknown_error")

@@ -20,7 +20,7 @@ from app.core.constants import (
     ORIGINE_DONNEE_HUBSPOT,
     ORIGINE_DONNEE_PHASAGE,
 )
-from app.core.typographie import INSECABLE, montant_francais
+from app.core.typographie import INSECABLE, montant_document
 from app.integrations.base import SERVICE_HUBSPOT
 from app.schemas.contexte import ContactHubSpot, ContexteEtude
 from app.services import resolution_balises
@@ -200,7 +200,7 @@ def test_gen04_hubspot_indisponible_rend_l_equipe_illisible_pas_vide() -> None:
 def test_gen09_chaque_champ_se_rend_dans_le_format_de_son_entree() -> None:
     vue = _vue()
     assert texte_element("phases", 0, "titre", vue) == "Étude de l'existant"
-    assert texte_element("phases", 1, "prix_phase", vue) == montant_francais(2400.0)
+    assert texte_element("phases", 1, "prix_phase", vue) == montant_document(2400.0)
     assert texte_element("phases", 0, "date_debut", vue) == "2 septembre 2026"
     assert texte_element("phases", 0, "nb_jeh", vue) == "4"
     assert texte_element("livrables", 0, "format", vue) == "Figma"
@@ -443,7 +443,7 @@ def test_gen16_une_phase_offerte_s_imprime_offert_dans_tous_ses_formats() -> Non
     assert texte_element("phases", 1, "prix_phase", vue) == "OFFERT"
     assert resolution.fournisseur().texte("phases", 1, "prix_phase") == "OFFERT"
     # Seule la phase est offerte : son JEH garde son prix.
-    assert texte_element("phases", 1, "prix_jeh", vue) == montant_francais(400.0)
+    assert texte_element("phases", 1, "prix_jeh", vue) == montant_document(400.0)
 
 
 def test_gen16_une_phase_offerte_sans_prix_s_imprime_aussi_offert() -> None:
@@ -453,18 +453,18 @@ def test_gen16_une_phase_offerte_sans_prix_s_imprime_aussi_offert() -> None:
 
 def test_gen16_une_phase_optionnelle_garde_son_prix() -> None:
     vue = _vue(_phases_gen16())
-    assert texte_element("phases", 2, "prix_phase", vue) == montant_francais(300.0)
-    assert texte_element("phases", 0, "prix_phase", vue) == montant_francais(1600.0)
+    assert texte_element("phases", 2, "prix_phase", vue) == montant_document(300.0)
+    assert texte_element("phases", 0, "prix_phase", vue) == montant_document(1600.0)
 
 
 def test_15_26_une_phase_payante_porte_ses_jeh_en_estimation_et_au_budget() -> None:
     vue = _vue(_phases_gen16())
     assert texte_element("phases", 0, "estimation", vue) == f"4{INSECABLE}JEH"
     assert texte_element("phases", 0, "nb_jeh_budget", vue) == "4"
-    assert texte_element("phases", 0, "prix_jeh_budget", vue) == montant_francais(400.0)
+    assert texte_element("phases", 0, "prix_jeh_budget", vue) == montant_document(400.0)
     # Une phase optionnelle est proposée à son prix : elle garde ses JEH et son prix du JEH.
     assert texte_element("phases", 2, "estimation", vue) == f"1{INSECABLE}JEH"
-    assert texte_element("phases", 2, "prix_jeh_budget", vue) == montant_francais(300.0)
+    assert texte_element("phases", 2, "prix_jeh_budget", vue) == montant_document(300.0)
 
 
 def test_15_26_une_phase_offerte_porte_offert_et_des_cases_vides_sans_donnee_manquante() -> None:
@@ -490,7 +490,7 @@ def test_15_26_une_phase_offerte_porte_offert_et_des_cases_vides_sans_donnee_man
     assert fournisseur.texte("phases", 1, "prix_jeh_budget") == ""
     # Les valeurs brutes restent celles de la phase : un RM imprime ses JEH.
     assert fournisseur.texte("phases", 1, "nb_jeh") == "2"
-    assert fournisseur.texte("phases", 1, "prix_jeh") == montant_francais(400.0)
+    assert fournisseur.texte("phases", 1, "prix_jeh") == montant_document(400.0)
 
 
 def test_gen16_une_phase_a_0_jeh_s_imprime_offerte() -> None:

@@ -246,7 +246,7 @@ async def definitions_du_portail(
         except IntegrationError as erreur:
             logger.warning(
                 "propriété de balise non vérifiée : HubSpot n'a pas répondu",
-                extra={"service": erreur.service, "code": erreur.code, "objet": objet},
+                extra={**erreur.contexte_journal, "objet": objet},
             )
             return None
 
