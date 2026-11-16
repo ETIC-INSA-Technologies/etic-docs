@@ -487,7 +487,7 @@ requires-dist = [
     { name = "anthropic", specifier = ">=2.3,<3" },
     { name = "certifi", specifier = ">=2024.2" },
     { name = "cryptography", specifier = ">=45,<51" },
-    { name = "etic-insa-auth", extras = ["sqlalchemy"], specifier = "==0.4.1" },
+    { name = "etic-insa-auth", extras = ["sqlalchemy"], specifier = "==0.5.0" },
     { name = "fastapi", specifier = ">=0.141,<1.0" },
     { name = "google-api-python-client", specifier = ">=2.198,<3" },
     { name = "google-auth", specifier = ">=2.56,<3" },
@@ -512,7 +512,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "etic-insa-auth"
-version = "0.4.1"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -523,9 +523,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "tenacity" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ae/75/86481ab574a176f474541fed63da2c5c411a596b90ce1d4dc9f183b733cd/etic_insa_auth-0.4.1.tar.gz", hash = "sha256:96409cf754d09ccf5291613844ff01596ff614c9215359d48f24ec9c200ff514", size = 35501, upload-time = "2026-11-08T16:05:53.836Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/32/0b/8507f16fd06b18ca21c38d2de70a138fedd53a440efc130fbdc73ee183ee/etic_insa_auth-0.5.0.tar.gz", hash = "sha256:779bcaebe23ba7d638f21e7cd15d6cf2bf5b758eeb73d2008979bbc048d60d75", size = 36158, upload-time = "2026-11-16T14:45:15.786Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3e/f6/60251f988a4bc7de007d12bd2a6054654ea1c2b25e3e87437987417755ba/etic_insa_auth-0.4.1-py3-none-any.whl", hash = "sha256:47c1badc16e6a8ca2a378f5d44e9a09f136e7dcb8185532b12d7cee7886b60da", size = 41602, upload-time = "2026-11-08T16:05:52.551Z" },
+    { url = "https://files.pythonhosted.org/packages/28/54/39e19af99d849058e3a163c7684471315127b97f6dc4cc8698ebc59e0be8/etic_insa_auth-0.5.0-py3-none-any.whl", hash = "sha256:220da0cf14551298feb6c3aceadbcc605d2fa63a2f0a5cd00801dd80f054e771", size = 42263, upload-time = "2026-11-16T14:45:14.352Z" },
 ]
 
 [package.optional-dependencies]
