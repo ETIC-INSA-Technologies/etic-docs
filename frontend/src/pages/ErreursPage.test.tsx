@@ -94,6 +94,30 @@ describe("journal des erreurs", () => {
     expect(tiroir.getByText(/app\.core\.errors/)).toBeDefined();
   });
 
+  it("copie l'erreur entière en brut, comme un journal de conteneur", async () => {
+    simuler();
+    const copies: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (texte: string) => void copies.push(texte) },
+    });
+    rendrePage(<ErreursPage />, "/erreurs?erreur=7");
+
+    const tiroir = within(await screen.findByRole("dialog"));
+    fireEvent.click(await tiroir.findByRole("button", { name: "Copier l'erreur" }));
+
+    await waitFor(() => expect(copies).toHaveLength(1));
+    expect(copies[0]).toBe(
+      [
+        "2026-11-04T09:00:00Z WARNING app.services.notifications_slack " +
+          "notification Slack non envoyée",
+        "source=notifications_slack:240 domaine=slack service=slack code=channel_not_found " +
+          "correlation_id=corr-7 occurrences=3 premiere_occurrence=2026-11-03T08:00:00Z",
+        '{"dossier_id":12,"etape":"signe"}',
+      ].join("\n"),
+    );
+  });
+
   it("filtre par domaine et par état, dans l'URL et la requête", async () => {
     const simulation = simuler();
     const { router } = rendrePage(<ErreursPage />, "/erreurs");

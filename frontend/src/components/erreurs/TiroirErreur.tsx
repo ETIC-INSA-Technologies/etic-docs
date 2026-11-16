@@ -1,6 +1,7 @@
 import {
   Button,
   CodeBlock,
+  CopyButton,
   DetailItem,
   DetailList,
   DetailSheet,
@@ -23,6 +24,34 @@ const TONS_NIVEAU: Record<NiveauErreur, StatusTon> = {
   error: "destructive",
   critical: "destructive",
 };
+
+/**
+ * L'erreur en brut, comme une ligne de journal de conteneur : horodatage, niveau, logger,
+ * message, puis les champs en `clé=valeur`, le contexte en JSON et la trace telle quelle.
+ * Tout ce que le tiroir montre, détails techniques compris, déjà masqué par le serveur.
+ */
+function texteBrutErreur(erreur: ErreurJournal): string {
+  const champs = {
+    source: erreur.source,
+    domaine: erreur.domaine,
+    service: erreur.service,
+    code: erreur.code,
+    correlation_id: erreur.correlation_id,
+    occurrences: erreur.occurrences,
+    premiere_occurrence: erreur.premiere_occurrence,
+  };
+  const lignes = [
+    `${erreur.derniere_occurrence} ${erreur.niveau.toUpperCase()} ${erreur.logger} ` +
+      erreur.message,
+    Object.entries(champs)
+      .filter(([, valeur]) => valeur !== null && valeur !== undefined)
+      .map(([cle, valeur]) => `${cle}=${valeur}`)
+      .join(" "),
+  ];
+  if (erreur.details) lignes.push(JSON.stringify(erreur.details));
+  if (erreur.trace) lignes.push(erreur.trace);
+  return lignes.join("\n");
+}
 
 /** La gravité d'une erreur, en badge d'état. */
 export function BadgeNiveau({ erreur }: { erreur: ErreurJournal }) {
@@ -95,7 +124,8 @@ function Contenu({ erreur }: { erreur: ErreurJournal }) {
 
 /**
  * Détail d'une erreur du journal (`?erreur=`) : où, combien de fois, puis le contexte et la
- * trace de la dernière occurrence ; « Marquer traitée » au pied tant qu'elle est ouverte.
+ * trace de la dernière occurrence ; au pied, sa copie en brut et, tant qu'elle est
+ * ouverte, « Marquer traitée ».
  * `null` : l'erreur n'est pas dans la page affichée ; `undefined` : elle se charge encore.
  */
 export function TiroirErreur({
@@ -136,13 +166,18 @@ export function TiroirErreur({
             <ErrorBanner erreur={marquage.erreur} />
             <Contenu erreur={erreur} />
           </SheetBody>
-          {!erreur.traitee_le && (
-            <SheetFooter className="flex-row justify-end border-t">
+          <SheetFooter className="flex-row justify-between border-t">
+            <CopyButton
+              valeur={texteBrutErreur(erreur)}
+              libelle="Copier l'erreur"
+              size="icon"
+            />
+            {!erreur.traitee_le && (
               <Button enCours={marquage.enCours} onClick={() => onMarquer(erreur)}>
                 Marquer traitée
               </Button>
-            </SheetFooter>
-          )}
+            )}
+          </SheetFooter>
         </>
       )}
     </DetailSheet>
