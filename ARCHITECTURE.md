@@ -1068,7 +1068,8 @@ navigateur, avec les aides de test d'`@etic-insa/ui/test` (`src/test/setup.ts`) 
 
 **Parité des copies d'une formule** — la formule des frais, recopiée pour l'aperçu par l'admin et
 la carte, se rejoue sur un seul jeu de cas aux attendus du serveur, `backend/tests/parite_frais.json`
-(pytest, `frontend/src/lib/frais.test.ts`, `hooks/useFrais.test.ts` de la carte).
+(pytest, `frontend/src/lib/frais.test.ts`, `hooks/useFrais.test.ts` de la carte), arrondi au
+centime compris (`core/typographie.au_centime` et ses deux copies).
 
 **Carte HubSpot** — `vitest` et l'exécuteur du SDK : `hubspot-card/README.md` § « Tests de la
 carte ».

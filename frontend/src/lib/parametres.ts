@@ -182,11 +182,13 @@ export const EFFORTS_IA: readonly { valeur: string; libelle: string; court: stri
 /** Pourcentages et prix vont au centième. */
 const DECIMALES_POURCENTAGE = 2;
 
-/** Pourcentage ou prix à envoyer au serveur : arrondi au centième, pour qu'une
- *  décimale flottante parasite ne rallume pas « Enregistrer » sur une valeur
- *  enregistrée. */
+/** Pourcentage, prix ou montant arrondi au centième, demi vers le haut sur son
+ *  écriture à 9 décimales : la règle du serveur (`core/typographie.au_centime`,
+ *  `backend/tests/parite_frais.json`). */
 export function arrondiAuCentieme(nombre: number): number {
-  return Number(nombre.toFixed(DECIMALES_POURCENTAGE));
+  // Au-delà, un flottant n'a plus de centimes (et `toFixed` passe en notation exponentielle).
+  if (!Number.isFinite(nombre) || Math.abs(nombre) >= 1e15) return nombre;
+  return (Math.sign(nombre) * Math.round(Number(`${Math.abs(nombre).toFixed(9)}e2`))) / 100;
 }
 
 /** Pourcentage ou prix à afficher pour une valeur enregistrée : 15 → « 15 »,

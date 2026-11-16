@@ -82,15 +82,12 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 from pydantic_core import PydanticCustomError
 
 from app.core.constants import PRIX_JEH_MAXIMUM
+from app.core.typographie import au_centime
 
 #: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
 #: la reprend, le paquet ne connaissant qu'une version relisible.
 SCHEMA_VERSION: Final[int] = 7
 
-#: Arrondi monétaire des champs calculés. Les montants sont des `float` — suffisant pour des
-#: devis en euros à deux décimales, et directement représentable en JSON (JSONB n'a pas de
-#: type décimal exact). L'arrondi systématique évite les `1599.9999999999998` d'accumulation.
-DECIMALES_MONTANT: Final[int] = 2
 
 _MOTIF_DATE_ISO: Final[re.Pattern[str]] = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
 #: Identifiant d'étude, tous types de contrat confondus (§5.1.1) : `3732`, `4117`, `41171`.
@@ -164,8 +161,9 @@ def _ignorer_liste_fournie(_valeur: Any) -> list[Any]:
 
 
 def arrondir_montant(valeur: float) -> float:
-    """Arrondi monétaire commun à tous les champs calculés."""
-    return round(float(valeur), DECIMALES_MONTANT)
+    """Arrondi monétaire commun à tous les champs calculés (`core/typographie.au_centime`). Les
+    montants restent des `float`, que JSONB sait stocker."""
+    return float(au_centime(valeur))
 
 
 def dates_des_semaines(

@@ -20,6 +20,7 @@ import { useContenuCorrigeable } from "../../hooks/useActionsEtude";
 import { useNomContact } from "../../hooks/useEtudes";
 import { type CibleCorrection, cibleReparation } from "../../lib/corrections";
 import { libelleContactInconnu } from "../../lib/intervenants";
+import { arrondiAuCentieme } from "../../lib/parametres";
 import type {
   ReparationContenu,
   EtudeJson,
@@ -249,7 +250,7 @@ function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
   const concordent =
     typeof montant === "number" &&
     typeof prixTotal === "number" &&
-    Math.round(montant * 100) === Math.round(prixTotal * 100);
+    arrondiAuCentieme(montant) === arrondiAuCentieme(prixTotal);
   return (
     <StatGrid largeurMin="11rem">
       <StatTile

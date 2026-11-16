@@ -36,16 +36,10 @@ from dataclasses import dataclass
 from typing import Final
 
 from app.core.constants import TAUX_TVA_POURCENT
-from app.core.typographie import au_centime
 from app.schemas.etude_json import EtudeJsonV7, arrondir_montant
 
 #: Coefficient hors taxe → toutes taxes comprises.
 _COEFFICIENT_TTC: Final[float] = 1 + TAUX_TVA_POURCENT / 100
-
-
-def _au_centime(montant: float) -> float:
-    """Un montant arrondi au centime, demi vers le haut (`typographie.au_centime`)."""
-    return float(au_centime(montant))
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +98,7 @@ class MontantsEtude:
 
 def _total_ttc(total: float) -> float:
     """Le total TTC d'un total HT, arrondi au centime — le même pour l'étude et l'acompte."""
-    return _au_centime(total * _COEFFICIENT_TTC)
+    return arrondir_montant(total * _COEFFICIENT_TTC)
 
 
 def montants_etude(modele: EtudeJsonV7) -> MontantsEtude | None:
@@ -114,21 +108,21 @@ def montants_etude(modele: EtudeJsonV7) -> MontantsEtude | None:
     if total is None:
         return None
     ttc = _total_ttc(total)
-    return MontantsEtude(total_ht=total, tva=_au_centime(ttc - total), total_ttc=ttc)
+    return MontantsEtude(total_ht=total, tva=arrondir_montant(ttc - total), total_ttc=ttc)
 
 
 def calculer(total: float, *, actif: bool, pourcentage: float) -> MontantsAcompte:
     """Acompte et solde d'un total hors taxe — sans acompte, le solde porte le total. Arrondis
-    demi vers le haut (`_au_centime`) ; le solde est le reste."""
-    acompte_ht = _au_centime(total * pourcentage / 100) if actif else 0.0
+    demi vers le haut (`arrondir_montant`) ; le solde est le reste."""
+    acompte_ht = arrondir_montant(total * pourcentage / 100) if actif else 0.0
     total_ttc = _total_ttc(total)
-    acompte_ttc = _au_centime(acompte_ht * _COEFFICIENT_TTC)
+    acompte_ttc = arrondir_montant(acompte_ht * _COEFFICIENT_TTC)
     return MontantsAcompte(
         total_ht=total,
         acompte_ht=acompte_ht,
-        solde_ht=_au_centime(total - acompte_ht),
+        solde_ht=arrondir_montant(total - acompte_ht),
         acompte_ttc=acompte_ttc,
-        solde_ttc=_au_centime(total_ttc - acompte_ttc),
+        solde_ttc=arrondir_montant(total_ttc - acompte_ttc),
     )
 
 

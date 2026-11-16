@@ -65,6 +65,16 @@ describe("pourcentages de frais par défaut (ADM-04, §5.4.4)", () => {
     expect(arrondiAuCentieme(0.1 + 0.2)).toBe(0.3);
   });
 
+  it("arrondit le demi-centime vers le haut, comme le serveur", () => {
+    expect(arrondiAuCentieme(500.125)).toBe(500.13);
+    expect(arrondiAuCentieme(100.005)).toBe(100.01);
+    // 250,005 calculé vaut 250.00499999999997 en binaire.
+    expect(arrondiAuCentieme((1000.02 / 0.8) * 0.2)).toBe(250.01);
+    expect(arrondiAuCentieme(1.004)).toBe(1);
+    expect(arrondiAuCentieme(-0.125)).toBe(-0.13);
+    expect(arrondiAuCentieme(1e21)).toBe(1e21);
+  });
+
   it("affiche la valeur enregistrée à la française, vide si ce n'est pas un nombre", () => {
     expect(nombreAuCentieme(15)).toBe("15");
     expect(nombreAuCentieme(2.5)).toBe("2,5");

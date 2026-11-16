@@ -19,7 +19,7 @@ changerait le texte de documents déjà générés.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from typing import Final
 
 #: Séparateur des milliers : espace fine insécable (U+202F), comme l'usage typographique français.
@@ -52,14 +52,35 @@ def enumeration(termes: Sequence[str]) -> str:
     return f"{', '.join(termes[:-1])} et {termes[-1]}"
 
 
+def _ecriture_decimale(valeur: Decimal | float) -> Decimal:
+    """Le nombre tel qu'il s'écrit : un flottant ramené à 9 décimales, assez pour tout montant et
+    trop peu pour le bruit d'un calcul binaire (250,005 calculé vaut 250.00499999999997) ; un
+    `Decimal` tel quel."""
+    return valeur if isinstance(valeur, Decimal) else Decimal(f"{valeur:.9f}")
+
+
+#: Contexte des arrondis : assez de chiffres pour le plus grand flottant (environ 309 avant la
+#: virgule), là où les 28 par défaut lèveraient `InvalidOperation` dès 10²⁶ au centime.
+_CONTEXTE_ARRONDI: Final[Context] = Context(prec=400)
+
+
+def _arrondi(valeur: Decimal | float, pas: Decimal) -> Decimal:
+    """Demi vers le haut au `pas`, sur l'écriture décimale ; une valeur non finie reste telle."""
+    exacte = _ecriture_decimale(valeur)
+    if not exacte.is_finite():
+        return exacte
+    return exacte.quantize(pas, rounding=ROUND_HALF_UP, context=_CONTEXTE_ARRONDI)
+
+
 def nombre_francais(valeur: float, *, decimales: int) -> str:
     """`1800.0` → `1 800,00` : virgule décimale, milliers séparés d'une fine insécable.
 
     Arrondi au plus proche, la moitié vers le haut, sur l'écriture décimale du nombre — la règle
-    de `montant_en_lettres` : un même montant s'écrit au même centime en chiffres et en lettres
-    (`0.125` → `0,13`, et non `0,12` comme le ferait l'arrondi binaire de `float`).
+    d'`au_centime` et de `montant_en_lettres` : un même montant s'écrit au même centime en
+    chiffres, en lettres et dans le JSON (`0.125` → `0,13`, et non `0,12` comme le ferait
+    l'arrondi binaire de `float`).
     """
-    arrondi = Decimal(str(valeur)).quantize(Decimal(1).scaleb(-decimales), rounding=ROUND_HALF_UP)
+    arrondi = _arrondi(valeur, Decimal(1).scaleb(-decimales))
     brut = f"{arrondi:,.{decimales}f}"
     return brut.replace(",", FINE_INSECABLE).replace(".", ",")
 
@@ -69,12 +90,11 @@ _CENTIME: Final[Decimal] = Decimal("0.01")
 
 
 def au_centime(valeur: Decimal | float) -> Decimal:
-    """Un montant arrondi au centime, **demi vers le haut** : 1 234,125 € donne 1 234,13 €, comme
-    l'impression de tout montant (`nombre_francais`), et non l'arrondi au pair de `round`. Même
-    passage par l'écriture décimale (`Decimal(str(…))`) : le flottant `1234.125` n'est pas
-    exactement un demi-centime en binaire."""
-    decimal = valeur if isinstance(valeur, Decimal) else Decimal(str(valeur))
-    return decimal.quantize(_CENTIME, rounding=ROUND_HALF_UP)
+    """Un montant arrondi au centime, **demi vers le haut**, sur son écriture décimale : 1 234,125 €
+    donne 1 234,13 €, comme l'impression de tout montant (`nombre_francais`), et non l'arrondi au
+    pair de `round`. Recopié par l'admin (`arrondiAuCentieme`) et la carte (`arrondirCentime`) ;
+    `backend/tests/parite_frais.json` vérifie les trois."""
+    return _arrondi(valeur, _CENTIME)
 
 
 def decimal_court(valeur: float) -> str:
@@ -221,14 +241,14 @@ def montant_en_lettres(montant: Decimal | float | int) -> str:
         ValueError: montant négatif, non fini, ou supérieur ou égal à mille milliards.
     """
     try:
-        valeur = Decimal(str(montant)) if not isinstance(montant, Decimal) else montant
-    except InvalidOperation as exc:
+        valeur = _ecriture_decimale(montant)
+    except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValueError(f"Montant illisible : {montant!r}.") from exc
     if not valeur.is_finite():
         raise ValueError(f"Montant non fini : {montant!r}.")
     if valeur < 0:
         raise ValueError(f"Montant négatif : {montant!r}.")
-    centimes_totaux = int((valeur * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    centimes_totaux = int(au_centime(valeur) * 100)
     euros, centimes = divmod(centimes_totaux, 100)
     if euros >= _PLAFOND_LETTRES:
         raise ValueError(f"Montant trop grand pour être écrit en lettres : {montant!r}.")

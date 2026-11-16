@@ -60,14 +60,31 @@ function formaterNombre(valeur: number): string {
   }
 }
 
-/** Arrondi au centime, celui du serveur (`arrondir_montant`) : montants et pourcentages saisis. */
+/** Arrondi au centime, demi vers le haut sur l'écriture à 9 décimales : la règle du serveur
+ *  (`core/typographie.au_centime`, `backend/tests/parite_frais.json`) ; montants et
+ *  pourcentages saisis. */
 export function arrondirCentime(valeur: number): number {
-  return Math.round(valeur * 100) / 100;
+  // Au-delà, un flottant n'a plus de centimes (et `toFixed` passe en notation exponentielle).
+  if (!Number.isFinite(valeur) || Math.abs(valeur) >= 1e15) return valeur;
+  return (
+    (Math.sign(valeur) *
+      Math.round(Number(`${Math.abs(valeur).toFixed(9)}e2`))) /
+    100
+  );
 }
 
-/** Montant en euros — les prix du JSON d'étude sont tous en euros (§5.4.1). */
+/** Montant en euros — les prix du JSON d'étude sont tous en euros (§5.4.1) : « 1 234 € »
+ *  s'il est rond, « 1 234,50 € » sinon, comme `formaterMontant` de l'admin. */
 export function formaterMontant(valeur: number): string {
-  return `${formaterNombre(valeur)} €`;
+  try {
+    return `${new Intl.NumberFormat('fr-FR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+      trailingZeroDisplay: 'stripIfInteger',
+    }).format(arrondirCentime(valeur))} €`;
+  } catch {
+    return `${valeur} €`;
+  }
 }
 
 /** Pourcentage à la française : 15 → « 15 % », 2.5 → « 2,5 % ». */

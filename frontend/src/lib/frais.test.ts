@@ -11,8 +11,6 @@ interface CasParite {
   saisies: SaisiesFrais;
   montants: Record<CleFrais, number | null>;
   montant_total: number | null;
-  /** Copies qui s'écartent du serveur sur ce cas, en attendant qu'il soit tranché. */
-  ecarts_connus?: string[];
 }
 
 // Hors de `frontend/` : lu à l'exécution, pas à la compilation — l'image de l'admin se
@@ -24,8 +22,7 @@ const { default: jeu } = (await import(/* @vite-ignore */ chemin)) as {
 
 describe("apercuFrais : même résultat que le serveur", () => {
   for (const cas of jeu.cas) {
-    const tester = cas.ecarts_connus?.includes("admin") ? it.fails : it;
-    tester(cas.nom, () => {
+    it(cas.nom, () => {
       const apercu = apercuFrais(cas.prix_sans_frais, cas.saisies);
 
       expect(apercu.montants).toEqual(cas.montants);

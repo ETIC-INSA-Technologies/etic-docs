@@ -111,6 +111,10 @@ def test_gen18_montant_negatif_non_fini_ou_trop_grand_refuse(montant: float | De
         (1.004, Decimal("1.00")),
         (Decimal("2.345"), Decimal("2.35")),
         (0, Decimal("0.00")),
+        # Un demi-centime calculé, faussé par le binaire, s'arrondit comme celui qu'on écrit.
+        (1000.02 / 0.8 * 0.2, Decimal("250.01")),
+        (100.005, Decimal("100.01")),
+        (-0.125, Decimal("-0.13")),
     ],
 )
 def test_au_centime_arrondit_la_moitie_vers_le_haut(
@@ -118,6 +122,22 @@ def test_au_centime_arrondit_la_moitie_vers_le_haut(
 ) -> None:
     """Même arrondi que l'impression (`nombre_francais`), et non l'arrondi au pair de `round`."""
     assert au_centime(montant) == attendu
+
+
+def test_un_demi_centime_calcule_s_ecrit_comme_celui_qu_on_ecrit() -> None:
+    """Chiffres, lettres et JSON arrondissent le même montant au même centime."""
+    calcule = 1000.02 / 0.8 * 0.2  # 250.00499999999997
+    assert nombre_francais(calcule, decimales=2) == "250,01"
+    assert montant_en_lettres(calcule) == "deux cent cinquante euros et un centime"
+
+
+def test_un_tres_grand_montant_s_arrondit_sans_erreur_de_precision() -> None:
+    """Au-delà des 28 chiffres du contexte décimal par défaut : arrondi, et refus en lettres
+    par le seul `ValueError` documenté."""
+    assert au_centime(1e27) == Decimal(int(1e27))
+    assert au_centime(float("inf")) == Decimal("Infinity")
+    with pytest.raises(ValueError, match="trop grand"):
+        montant_en_lettres(1e27)
 
 
 @pytest.mark.parametrize(

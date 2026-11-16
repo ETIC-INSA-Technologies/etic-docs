@@ -1,5 +1,5 @@
 {
-  "description": "Parité de la formule des frais (§5.4.4, §15.39) : T = (montant sans frais + Σ frais fixes) / (1 − Σ p), un frais à p % valant p × T, arrondi au centime ; montant total = montant sans frais + Σ frais arrondis, arrondi au centime. Le serveur fait foi (coherence_json.montants_frais, montant_recompose) : les attendus sont les siens. Rejoué par backend/tests/test_frais.py, frontend/src/lib/frais.test.ts et hubspot-card/src/app/cards/hooks/useFrais.test.ts. `ecarts_connus` : copies qui s'écartent du serveur sur ce cas, à trancher — leur test y est attendu en échec (it.fails), et signale le jour où l'écart se referme. Arrondi : Python round() arrondit la valeur binaire exacte, une égalité exacte au pair (500,125 → 500,12) ; l'admin (toFixed) arrondit l'égalité vers le haut ; la carte (Math.round(x × 100) / 100) arrondit le produit, déjà arrondi en binaire (500,005 → 500,01).",
+  "description": "Parité de la formule des frais (§5.4.4, §15.39) : T = (montant sans frais + Σ frais fixes) / (1 − Σ p), un frais à p % valant p × T, arrondi au centime ; montant total = montant sans frais + Σ frais arrondis, arrondi au centime. Arrondi au centime, demi vers le haut, sur l'écriture décimale du nombre ramené à 9 décimales : 500,125 → 500,13, et 250,005 calculé (250.00499999999997 en binaire) → 250,01 (core/typographie.au_centime ; arrondiAuCentieme dans l'admin, arrondirCentime dans la carte). Le serveur fait foi (coherence_json.montants_frais, montant_recompose). Rejoué par backend/tests/test_frais.py, frontend/src/lib/frais.test.ts et hubspot-card/src/app/cards/hooks/useFrais.test.ts : les trois rendent exactement ces attendus.",
   "cas": [
     {
       "nom": "exemple du cahier : 15 % et 3 %",
@@ -168,9 +168,8 @@
         "frais_gestion": { "mode": "montant", "valeur": 100.005 },
         "eco_participation": { "mode": "montant", "valeur": 30.5 }
       },
-      "montants": { "frais_gestion": 100, "eco_participation": 30.5 },
-      "montant_total": 1130.5,
-      "ecarts_connus": ["carte"]
+      "montants": { "frais_gestion": 100.01, "eco_participation": 30.5 },
+      "montant_total": 1130.51
     },
     {
       "nom": "arrondi d'une égalité exacte (500,125 €)",
@@ -179,20 +178,28 @@
         "frais_gestion": { "mode": "pourcentage", "valeur": 25 },
         "eco_participation": { "mode": "pourcentage", "valeur": 25 }
       },
-      "montants": { "frais_gestion": 500.12, "eco_participation": 500.12 },
-      "montant_total": 2000.49,
-      "ecarts_connus": ["admin", "carte"]
+      "montants": { "frais_gestion": 500.13, "eco_participation": 500.13 },
+      "montant_total": 2000.51
     },
     {
-      "nom": "arrondi juste sous une égalité (500,005 €)",
+      "nom": "demi-centime calculé (500,005 €)",
       "prix_sans_frais": 1000.01,
       "saisies": {
         "frais_gestion": { "mode": "pourcentage", "valeur": 25 },
         "eco_participation": { "mode": "pourcentage", "valeur": 25 }
       },
-      "montants": { "frais_gestion": 500, "eco_participation": 500 },
-      "montant_total": 2000.01,
-      "ecarts_connus": ["carte"]
+      "montants": { "frais_gestion": 500.01, "eco_participation": 500.01 },
+      "montant_total": 2000.03
+    },
+    {
+      "nom": "demi-centime faussé par le binaire (250,005 €, calculé 250,00499…)",
+      "prix_sans_frais": 1000.02,
+      "saisies": {
+        "frais_gestion": { "mode": "pourcentage", "valeur": 20 },
+        "eco_participation": { "mode": "montant", "valeur": 0 }
+      },
+      "montants": { "frais_gestion": 250.01, "eco_participation": 0 },
+      "montant_total": 1250.03
     }
   ]
 }
