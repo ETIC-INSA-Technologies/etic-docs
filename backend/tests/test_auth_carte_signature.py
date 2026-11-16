@@ -607,6 +607,62 @@ def test_nfr09_une_action_rejouee_est_refusee_sans_effet(
     assert [entree.action for entree in evenements_audit(db)] == ["json.resynchronisation"]
 
 
+def _resynchroniser_deux_fois(client, entetes_carte, entetes_write, etude, entre=lambda: None):
+    """La même requête signée de resynchronisation présentée deux fois, comme la représente le
+    proxy HubSpot ; `entre` s'exécute entre les deux présentations."""
+    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1", portalId=PORTAIL_HUBSPOT)
+    corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
+    entetes = {
+        **entetes_carte(chemin, methode="POST", corps=corps),
+        **entetes_write,
+        "Content-Type": "application/json",
+    }
+    premiere = client.post(chemin, content=corps, headers=entetes)
+    entre()
+    return premiere, client.post(chemin, content=corps, headers=entetes)
+
+
+def test_nfr09_le_rejeu_hubspot_d_une_action_en_panne_rend_la_panne(
+    client, entetes_carte, entetes_write, transaction_hubspot, make_liaison, make_etude
+) -> None:
+    """NFR-09 : le proxy `hubspot.fetch()` retente une réponse 5xx avec la même requête signée.
+
+    Le rejeu reçoit la panne d'origine, à l'identique, et non un `401` « déjà prise en compte »
+    qui dirait à l'utilisateur qu'une action en échec a abouti. HubSpot n'est appelé qu'à la
+    première présentation : le rejeu ne déclenche toujours rien.
+    """
+    route = transaction_hubspot(statut_http=503)
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    appels: list[int] = []
+
+    premiere, seconde = _resynchroniser_deux_fois(
+        client, entetes_carte, entetes_write, etude, entre=lambda: appels.append(route.call_count)
+    )
+
+    assert premiere.status_code >= 500, premiere.text
+    assert seconde.status_code == premiere.status_code, seconde.text
+    assert erreur(seconde)["message"] == erreur(premiere)["message"]
+    assert erreur(seconde)["code"] == erreur(premiere)["code"]
+    assert route.call_count == appels[0]
+
+
+def test_nfr09_une_action_en_echec_metier_rejouee_reste_refusee(
+    client, entetes_carte, entetes_write, transaction_hubspot, make_liaison, make_etude
+) -> None:
+    """NFR-09 : seule une réponse 5xx est rendue au rejeu — HubSpot ne retente pas un 4xx, et
+    une requête 4xx représentée reste un rejeu refusé."""
+    transaction_hubspot(type_contrat=None)
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    premiere, seconde = _resynchroniser_deux_fois(client, entetes_carte, entetes_write, etude)
+
+    assert 400 <= premiere.status_code < 500, premiere.text
+    assert seconde.status_code == 401, seconde.text
+    assert erreur(seconde)["details"]["raison"] == RAISON_REJEU
+
+
 def test_nfr09_une_action_signee_de_nouveau_passe(
     requete_carte, sources_externes, entetes_write, make_liaison, make_etude
 ) -> None:

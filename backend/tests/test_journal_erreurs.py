@@ -23,7 +23,11 @@ from sqlalchemy.orm import Session
 from app.core import constants
 from app.core.config import get_settings
 from app.core.constants import DOMAINE_ERREUR_SYSTEME
-from app.core.errors import _journaliser_exception_non_geree, register_exception_handlers
+from app.core.errors import (
+    AppError,
+    _journaliser_exception_non_geree,
+    register_exception_handlers,
+)
 from app.integrations import base
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import (
@@ -34,7 +38,7 @@ from app.integrations.base import (
 )
 from app.models import Erreur
 from app.schemas import erreur as schemas_erreur
-from app.services import incoherences, journal_erreurs
+from app.services import incoherences, journal_erreurs, synchronisation_action
 from app.services.journal_erreurs import (
     JournalErreurs,
     domaine_du_logger,
@@ -45,6 +49,7 @@ from app.services.journal_erreurs import (
 )
 from tests import BASE_ETIC_MEMBERS, BASE_HUBSPOT, HOTE_ETIC_MEMBERS
 from tests.aides import RACINE_APP, modules_applicatifs, source
+from tests.phasage_exemples import MONTANTS_CONCORDANTS
 
 
 @pytest.fixture
@@ -143,6 +148,42 @@ def test_une_incoherence_detectee_n_y_entre_pas(
     )
     db.commit()
 
+    assert journal.vider() == 0
+
+
+@pytest.mark.parametrize(
+    ("dealname", "proprietes"),
+    [
+        # Incohérence ouverte qui survit à la resynchronisation : l'action est refusée.
+        (None, {**MONTANTS_CONCORDANTS, "amount": "15000"}),
+        # Transaction renommée : c'est la resynchronisation elle-même qui est refusée.
+        ("9999 - Autre étude", MONTANTS_CONCORDANTS),
+    ],
+)
+async def test_une_action_refusee_pour_incoherence_n_y_entre_pas(
+    journal: JournalErreurs,
+    db: Session,
+    make_etude,
+    principal_manage,
+    transaction_hubspot,
+    contacts_hubspot,
+    dealname,
+    proprietes,
+) -> None:
+    """Le refus renvoie à l'incohérence, qui se traite depuis sa page : pas d'incident en plus."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(dealname, proprietes=proprietes)
+    contacts_hubspot()
+
+    with pytest.raises(AppError):
+        await synchronisation_action.resynchroniser_avant(
+            db,
+            etude_id=etude.id,
+            action=synchronisation_action.ACTION_RETRIBUTION,
+            principal=principal_manage,
+        )
+
+    assert incoherences.ouvertes_pour_transaction(db, etude.hubspot_deal_id)
     assert journal.vider() == 0
 
 

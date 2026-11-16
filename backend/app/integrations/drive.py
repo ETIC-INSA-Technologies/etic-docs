@@ -50,6 +50,7 @@ import io
 import json
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -138,6 +139,32 @@ ATTENTES_RECHERCHE_COPIE_SECONDES: Final[tuple[float, ...]] = (0.0, 2.0, 5.0)
 #: retarderaient tout le reste. Borné, il borne aussi le nombre de services construits
 #: (un par thread et par délai, voir `ClientGoogle._service_du_thread`).
 TAILLE_EXECUTEUR_GOOGLE: Final[int] = 8
+
+#: Au-delà de cette inactivité, un thread rouvre ses connexions à Google au lieu de reprendre la
+#: connexion persistante : Google la coupe, et la reprendre donnait une écriture refusée
+#: (« Broken pipe », puis une nouvelle tentative) ou une requête sans réponse jusqu'au délai —
+#: assez pour épuiser le budget d'une lecture interactive (`chercher_dossier_etude`). Une
+#: connexion neuve ne coûte qu'une poignée de main TLS.
+INACTIVITE_MAX_CONNEXION_SECONDES: Final[float] = 60.0
+
+#: Horloge de l'inactivité : un test la remplace sans figer `time.monotonic` pour tout le
+#: processus.
+_horloge: Callable[[], float] = time.monotonic
+
+
+class _EtatThreadGoogle(threading.local):
+    """Ce qu'un client Google garde **par thread** : un `httplib2.Http` n'est pas sûr entre
+    threads. `__init__` s'exécute au premier accès depuis chaque thread."""
+
+    def __init__(self) -> None:
+        #: Services construits, par `(api, version, délai)`.
+        self.services: dict[tuple[str, str, float], Any] = {}
+        #: Leurs connexions, fermées après une inactivité.
+        self.transports: list[Any] = []
+        #: Identifiants du compte de service, partagés par les services du thread.
+        self.identifiants: Any = None
+        self.dernier_usage = _horloge()
+
 
 _executeur_google: Final[ThreadPoolExecutor] = ThreadPoolExecutor(
     max_workers=TAILLE_EXECUTEUR_GOOGLE, thread_name_prefix="google"
@@ -300,26 +327,29 @@ class ClientGoogle:
         self._delai_lot = settings.GOOGLE_TIMEOUT_LOT_SECONDS
         self._delai_export = settings.GOOGLE_TIMEOUT_EXPORT_SECONDS
         self._max_retries = max_retries_externe() if max_retries is None else int(max_retries)
-        self._local = threading.local()
+        self._local = _EtatThreadGoogle()
 
     def _service_du_thread(self, api: str, version: str, delai: float) -> Any:
         """Service `api`/`version` au délai `delai`, **propre au thread courant**, construit au
         premier usage. À n'appeler que depuis une fonction exécutée par `_appeler`."""
-        services: dict[tuple[str, str, float], Any] | None = getattr(self._local, "services", None)
-        if services is None:
-            services = {}
-            self._local.services = services
+        etat = self._local
+        maintenant = _horloge()
+        if maintenant - etat.dernier_usage > INACTIVITE_MAX_CONNEXION_SECONDES:
+            # Propres au thread : aucune requête concurrente sur ces transports.
+            for transport in etat.transports:
+                transport.close()
+        etat.dernier_usage = maintenant
         cle = (api, version, delai)
-        service = services.get(cle)
+        service = etat.services.get(cle)
         if service is None:
             service = self._construire_service(api, version, delai=delai)
-            services[cle] = service
+            etat.services[cle] = service
         return service
 
     def _identifiants_du_thread(self) -> Any:
         """Identifiants du compte de service, **un jeu par thread** : les services d'un même
         thread partagent leur jeton, que deux threads ne rafraîchissent jamais ensemble."""
-        identifiants = getattr(self._local, "identifiants", None)
+        identifiants = self._local.identifiants
         if identifiants is not None:
             return identifiants
         from google.oauth2 import service_account
@@ -350,8 +380,11 @@ class ClientGoogle:
         # Le timeout est posé sur le transport : `googleapiclient` n'en propose pas d'autre point
         # d'entrée, et un appel Google sans timeout violerait NFR-07 au même titre qu'un appel
         # HTTP.
+        connexions = httplib2.Http(timeout=delai)
+        # Fermées par `_service_du_thread` après une inactivité : la suivante se reconnecte.
+        self._local.transports.append(connexions)
         transport = google_auth_httplib2.AuthorizedHttp(
-            self._identifiants_du_thread(), http=httplib2.Http(timeout=delai)
+            self._identifiants_du_thread(), http=connexions
         )
         return build(api, version, http=transport, cache_discovery=False)
 

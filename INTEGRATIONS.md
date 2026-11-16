@@ -930,6 +930,11 @@ domaine, ce qui est sans commune mesure avec le besoin.
   **Aucune échéance ne borne la chaîne entière** : des lectures rejouées jusqu'au bout et des
   appels lourds tous bloqués dépassent les 90 s ; la carte abandonne alors, et le serveur
   termine (document créé, ou copie compensée) sans que l'utilisateur le voie — dette connue.
+- **Connexion inactive** : une connexion persistante reprise après une inactivité peut avoir été
+  coupée côté Google ou réseau, d'où un `Broken pipe` (rejoué) ou une requête sans réponse
+  jusqu'au délai, assez pour épuiser le budget de 8 s du lien du dossier. Un thread inactif depuis
+  plus d'une minute (`INACTIVITE_MAX_CONNEXION_SECONDES`) ferme donc ses connexions avant son
+  appel, et en rouvre une : une poignée de main TLS.
 - **Copie incertaine** : une copie dont l'appel échoue par délai dépassé, erreur réseau ou
   `5xx` a pu être faite par Google, sans que l'appelant en ait l'identifiant. Chaque copie porte
   une marque aléatoire, propriété privée de l'application (`appProperties.eticdocs_copie`) ; le

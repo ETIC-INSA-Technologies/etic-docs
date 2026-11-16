@@ -43,6 +43,7 @@ from starlette.testclient import TestClient
 
 from app.auth.deps import Principal, entetes_mock, get_principal, principal_mock
 from app.auth.hubspot_signature import EN_TETE_HORODATAGE, EN_TETE_SIGNATURE_V3
+from app.auth.reponses_carte import vider_reponses_retenues
 from app.core.config import check_startup_configuration, get_settings
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from app.core.db import SessionLocal, engine
@@ -97,6 +98,7 @@ def _purger_etats_globaux() -> None:
     for auth in AUTHENTIFICATIONS:
         auth.client.vider_caches()
     vider_cache_officiers()
+    vider_reponses_retenues()
     vider_cache_noms()
     vider_cache_definitions()
     vider_cache_proprietaires()

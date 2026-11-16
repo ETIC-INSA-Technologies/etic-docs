@@ -188,6 +188,38 @@ def test_nfr07_un_service_par_thread_et_par_delai(monkeypatch: pytest.MonkeyPatc
     assert construits == [("drive", 10.0), ("drive", 20.0), ("drive", 10.0)]
 
 
+def test_nfr07_un_thread_inactif_rouvre_ses_connexions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Google coupe une connexion persistante restée inactive : la reprendre donnait un
+    « Broken pipe » ou une requête sans réponse jusqu'au délai. Après une minute sans appel, le
+    thread ferme ses connexions — la suivante se reconnecte — et garde ses services."""
+
+    class Connexions:
+        fermetures = 0
+
+        def close(self) -> None:
+            self.fermetures += 1
+
+    connexions = Connexions()
+
+    def _construire(self: ClientGoogle, api: str, version: str, *, delai: float) -> object:
+        self._local.transports.append(connexions)
+        return object()
+
+    instant = [1000.0]
+    monkeypatch.setattr(ClientGoogle, "_construire_service", _construire)
+    monkeypatch.setattr(module_drive, "_horloge", lambda: instant[0])
+    client = _client_drive()
+
+    service = client._service_du_thread("drive", "v3", 10.0)
+    instant[0] += module_drive.INACTIVITE_MAX_CONNEXION_SECONDES
+    assert client._service_du_thread("drive", "v3", 10.0) is service
+    assert connexions.fermetures == 0
+
+    instant[0] += module_drive.INACTIVITE_MAX_CONNEXION_SECONDES + 1
+    assert client._service_du_thread("drive", "v3", 10.0) is service
+    assert connexions.fermetures == 1
+
+
 # --- Un délai par sorte d'appel -------------------------------------------------------------
 
 

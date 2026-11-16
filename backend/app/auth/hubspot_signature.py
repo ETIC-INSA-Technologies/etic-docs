@@ -33,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
+from app.auth import reponses_carte
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.empreinte import empreinte_sha256
@@ -300,6 +301,11 @@ def consigner_requete_non_rejouable(request: Request) -> None:
     consommée même si le handler échoue ensuite. La carte n'y perd rien — un nouveau clic est
     une nouvelle requête, signée à un nouvel horodatage — et c'est le sens à donner à une action
     non idempotente dont on ignore si elle a produit son effet.
+
+    **Sauf le rejeu de HubSpot après une panne** : le proxy de `hubspot.fetch()` représente la
+    même requête après une réponse 5xx. Elle reçoit alors, sans rien déclencher, la réponse
+    d'origine retenue par `auth/reponses_carte.py` — la panne, et non un « déjà pris en
+    compte » qui dirait le contraire.
     """
     signature = request.headers.get(EN_TETE_SIGNATURE_V3, "")
     horodatage = request.headers.get(EN_TETE_HORODATAGE, "")
@@ -311,8 +317,9 @@ def consigner_requete_non_rejouable(request: Request) -> None:
             "actions de la carte doit suivre la vérification de signature (NFR-09)."
         )
 
+    empreinte = empreinte_sha256(signature)
     ligne = EmpreinteRequeteCarte(
-        empreinte=empreinte_sha256(signature),
+        empreinte=empreinte,
         expire_at=_echeance(horodatage_en_ms(horodatage)),
     )
     try:
@@ -322,6 +329,14 @@ def consigner_requete_non_rejouable(request: Request) -> None:
     except IntegrityError:
         # Ni empreinte ni signature dans le journal : l'une désigne l'autre, et un journal se
         # lit. Le chemin suffit à diagnostiquer un rejeu.
+        retenue = reponses_carte.retenue(empreinte)
+        if retenue is not None:
+            # La panne d'origine est déjà au journal : ce rejeu-là n'est que le proxy HubSpot.
+            logger.info(
+                "action de carte rejouée par HubSpot après une panne : réponse d'origine rendue",
+                extra={"service": "hubspot", "chemin": request.url.path, "statut": retenue.statut},
+            )
+            raise reponses_carte.ReponseRejouee(retenue) from None
         logger.warning(
             "action de carte rejouée",
             extra={
@@ -334,6 +349,7 @@ def consigner_requete_non_rejouable(request: Request) -> None:
             "Cette action a déjà été prise en compte. Rechargez la carte.",
             raison="requete_deja_traitee",
         ) from None
+    setattr(request.state, reponses_carte.CLE_EMPREINTE_ACTION, empreinte)
 
 
 # --------------------------------------------------------------------------------------

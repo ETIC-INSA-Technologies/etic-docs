@@ -15,7 +15,7 @@
  *   • un succès referme le parcours et renvoie vers la carte, sans interroger
  *     l'état de l'analyse en boucle.
  */
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DepotPhasagePage } from "./DepotPhasagePage";
 import { NATURES_DEPOT } from "../lib/phasage";
@@ -32,6 +32,9 @@ function pdf(nom = "phasage.pdf") {
 }
 
 const CHEMIN_CONTEXTE = "/api/v1/phasage/depot/contexte";
+
+/** Titre de l'écran d'un dépôt fait. */
+const DEPOSE = "Document déposé, analyse lancée";
 
 /** Lecture du contexte de l'étude, sans consommer le lien. Avant la route du dépôt : la
  *  simulation retient la première route dont le fragment figure dans l'URL. */
@@ -111,6 +114,40 @@ describe("page de dépôt du phasage", () => {
       vi.useRealTimers();
     }
   });
+
+  it("rouverte avec le même lien après le dépôt, réaffiche le dépôt sans relire le contexte", async () => {
+    // HubSpot recrée sa fenêtre, jeton compris, quand on la ferme : relire le contexte d'un
+    // lien consommé ne ferait qu'essuyer un refus.
+    const appels = await deposerPuisFermer();
+    const avant = appels.length;
+
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    expect(screen.getByText(DEPOSE)).toBeTruthy();
+    expect(screen.getByText("phasage-technique.pdf")).toBeTruthy();
+    expect(appels.length).toBe(avant);
+  });
+
+  it("relit le contexte d'un autre lien, même après un dépôt", async () => {
+    const appels = await deposerPuisFermer();
+
+    const autre = `/phasage/depot#jeton=${"Z".repeat(43)}`;
+    rendrePageNue(<DepotPhasagePage />, autre, "/phasage/depot");
+
+    await screen.findByLabelText("Nature du document");
+    expect(appels.filter((appel) => appel.url.includes(CHEMIN_CONTEXTE))).toHaveLength(2);
+  });
+
+  /** Dépose avec `JETON`, puis ferme la page ; rend les appels faits au serveur simulé. */
+  async function deposerPuisFermer() {
+    const { appels } = simulerDepot(() => reponseJson(ANALYSE));
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+    await choisirFichier(pdf());
+    deposer();
+    await screen.findByText(DEPOSE);
+    cleanup();
+    return appels;
+  }
 
   async function deposerEtVerifier() {
     const { appels, corps } = simulerDepot(() => reponseJson(ANALYSE));

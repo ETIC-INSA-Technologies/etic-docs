@@ -69,14 +69,59 @@ export function DepotPhasagePage() {
     if (hash !== "") navigate({ pathname, search, hash: "" }, { replace: true });
   }, [hash, pathname, search, navigate]);
 
+  // Le dépôt fait : celui de cette page, ou celui retenu dans l'onglet pour ce lien.
+  const [depose, setDepose] = useState(() => (jeton === "" ? null : depotRetenu(jeton)));
+
   // L'écran du lien incomplet porte son propre `<main>` (`CenteredScreen`).
-  return jeton === "" ? (
-    <LienIncomplet />
-  ) : (
+  if (jeton === "") return <LienIncomplet />;
+  return (
     <main className="p-1">
-      <Formulaire jeton={jeton} />
+      {depose ? (
+        <Depose nomFichier={depose.fichier} etat={depose.etat} />
+      ) : (
+        <Formulaire
+          jeton={jeton}
+          onDepose={(fait) => {
+            retenirDepot(jeton, fait);
+            setDepose(fait);
+          }}
+        />
+      )}
     </main>
   );
+}
+
+/** Dépôt réussi, retenu pour son lien le temps de l'onglet.
+ *
+ *  HubSpot recrée sa fenêtre, à l'adresse d'origine et donc avec le jeton, quand on la ferme :
+ *  la page rouverte relirait le contexte d'un lien déjà consommé, et le serveur le refuserait.
+ *  Elle réaffiche plutôt le dépôt fait. Le jeton sert de clé : consommé, il ne vaut plus rien.
+ *  Un stockage indisponible (navigation privée, cookies tiers bloqués) n'empêche rien : la page
+ *  relit alors le contexte comme avant. */
+const PREFIXE_DEPOT_RETENU = "etic-docs:depot-phasage:";
+
+interface DepotRetenu {
+  fichier: string;
+  etat: string;
+}
+
+function depotRetenu(jeton: string): DepotRetenu | null {
+  try {
+    // Écrite par cette page seule (`retenirDepot`) : sa forme est connue.
+    const brut = sessionStorage.getItem(PREFIXE_DEPOT_RETENU + jeton);
+    return brut === null ? null : (JSON.parse(brut) as DepotRetenu);
+  } catch {
+    // Stockage indisponible ou valeur illisible : rien de retenu.
+    return null;
+  }
+}
+
+function retenirDepot(jeton: string, depot: DepotRetenu) {
+  try {
+    sessionStorage.setItem(PREFIXE_DEPOT_RETENU + jeton, JSON.stringify(depot));
+  } catch {
+    // Stockage indisponible : la page rouverte relira le contexte, et le refus le dira.
+  }
 }
 
 /** Jeton en tête du fragment : 43 caractères URL-safe, et rien de cet alphabet juste après.
@@ -116,7 +161,13 @@ function LienIncomplet() {
 
 /** Le contexte de l'étude est lu d'abord, sans consommer le lien : le champ en part. Pas de
  *  formulaire avant — un champ vide, envoyé, effacerait le contexte de l'étude. */
-function Formulaire({ jeton }: { jeton: string }) {
+function Formulaire({
+  jeton,
+  onDepose,
+}: {
+  jeton: string;
+  onDepose: (depot: DepotRetenu) => void;
+}) {
   const lecture = useContexteDepot(jeton);
   // Lien refusé (401) ou droits retirés (403) : réessayer n'y changerait rien, il faut un
   // autre lien. Le reste — réseau, service indisponible — se réessaie.
@@ -126,7 +177,12 @@ function Formulaire({ jeton }: { jeton: string }) {
   return (
     <QueryBoundary requete={lecture} squelette={<SkeletonCard lignes={4} />}>
       {(donnees) => (
-        <FormulaireDepot jeton={jeton} contexte={donnees.contexte} natures={donnees.natures} />
+        <FormulaireDepot
+          jeton={jeton}
+          contexte={donnees.contexte}
+          natures={donnees.natures}
+          onDepose={onDepose}
+        />
       )}
     </QueryBoundary>
   );
@@ -136,18 +192,18 @@ function FormulaireDepot({
   jeton,
   contexte,
   natures,
+  onDepose,
 }: {
   jeton: string;
   contexte: string | null;
   natures: readonly NatureSource[];
+  onDepose: (depot: DepotRetenu) => void;
 }) {
   const depot = useDeposerAvecJeton();
   // Son refus est prononcé AVANT l'envoi : le lien n'a pas été présenté, il sert encore.
   const pdf = useFichierPhasage(contexte ?? "");
   // Une étude qui n'admet pas de phasage est une CC : son analyse ne lit qu'elle (§5.6).
   const parcours = parcoursAnalyse(natures.includes("phasage"));
-
-  if (depot.isSuccess) return <Depose nomFichier={depot.data.fichier} etat={depot.data.etat_libelle} />;
 
   async function envoyer() {
     const fichier = await pdf.controler();
@@ -158,7 +214,9 @@ function FormulaireDepot({
     pdf.joindreNature(formulaire);
     // Dans la même requête que le fichier : le lien est consommé dès qu'il est présenté.
     pdf.joindreContexte(formulaire);
-    depot.mutate(formulaire);
+    depot.mutate(formulaire, {
+      onSuccess: (analyse) => onDepose({ fichier: analyse.fichier, etat: analyse.etat_libelle }),
+    });
   }
 
   // Un lien consommé par un refus ne sert plus : un nouvel essai serait refusé à coup sûr.

@@ -16,12 +16,13 @@ from typing import Final
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1 import api_v1
+from app.auth.reponses_carte import ReponseRejouee, RetenueReponsesCarteMiddleware
 from app.auth.sso import construire_auth
 from app.core.chronometrage import ChronometrageCarteMiddleware
 from app.core.config import check_startup_configuration, get_settings
@@ -307,6 +308,12 @@ def create_app() -> FastAPI:
         """Global de la carte depasse apres signature : meme 429 que le middleware."""
         return reponse_debit_depasse(exc.chemin, exc.attente)
 
+    @app.exception_handler(ReponseRejouee)
+    async def _handler_reponse_rejouee(_: Request, exc: ReponseRejouee) -> Response:
+        """Rejeu par HubSpot d'une action de la carte en échec : la réponse d'origine."""
+        retenue = exc.reponse
+        return Response(retenue.corps, retenue.statut, media_type=retenue.type_contenu)
+
     @app.exception_handler(IntegrationError)
     async def _handler_integration(_: Request, exc: IntegrationError) -> JSONResponse:
         """Filet NFR-06 : une defaillance de tiers sort en `502`, jamais en `500`.
@@ -345,6 +352,9 @@ def create_app() -> FastAPI:
     # garantit qu'une reponse 500 remonte a travers CORS, correlation et en-tetes de securite
     # (voir sa docstring). Il ne modifie pas l'ordre relatif impose par §7.
     app.add_middleware(FiletExceptionsMiddleware)
+    # Autour du filet, pour voir aussi son 500 : la réponse en échec d'une action de la carte,
+    # rendue telle quelle quand HubSpot rejoue la requête (`auth/reponses_carte.py`).
+    app.add_middleware(RetenueReponsesCarteMiddleware)
     app.add_middleware(LimiteTailleCorpsMiddleware)
     # Limiteur de debit (`core/limitation_debit.py`) : juste a l'interieur de la correlation, pour
     # que le 429 porte son `X-Request-ID` et traverse CORS comme le 413 ci-dessus.

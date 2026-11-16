@@ -857,7 +857,8 @@ lisent dans le refus (`donneesManquantesDuRefus`).
 
 **Rejeu et double clic.** Les actions non idempotentes (génération, phasage, rétribution,
 signature) sont protégées contre le rejeu (NFR-09) : une requête signée rejouée est refusée en
-401. Deux clics, eux, feraient deux requêtes signées distinctes, toutes deux acceptées. Le bouton
+401 — sauf la nouvelle tentative du proxy après une réponse 5xx, qui reçoit la même panne
+(`ARCHITECTURE.md` §5.2) : la carte affiche la cause, pas un « déjà pris en compte ». Deux clics, eux, feraient deux requêtes signées distinctes, toutes deux acceptées. Le bouton
 désactivé pendant l'action (`actionEnCours`) ne suffit pas pour la génération, qui crée un
 document : `disabled` parvient à l'hôte HubSpot de façon asynchrone. `useGeneration.generer`
 pose donc un verrou synchrone (`generationEnVol`), et un second clic arrivé avant la réponse

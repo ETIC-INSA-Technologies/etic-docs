@@ -620,6 +620,14 @@ sans `write` et le lien « Ouvrir l'admin » sans `manage` (HUB-05). Chaque liag
 > tolérances (`RETENTION_EMPREINTE_SECONDES`) : la signature est vérifiée avant la garde,
 > l'empreinte consignée après — avec une seule tolérance, une requête rejouée en bord de fenêtre
 > trouvait l'empreinte d'origine déjà purgée. Purge à l'écriture suivante, sans tâche planifiée.
+> **Exception : le rejeu du proxy HubSpot après une panne.** `hubspot.fetch()` représente la même
+> requête signée après une réponse 5xx ; refusée en `401` « déjà prise en compte », elle ferait
+> lire à l'utilisateur qu'une action en échec a abouti. La réponse ≥ 500 d'une action consignée est
+> donc retenue cinq minutes en mémoire (`auth/reponses_carte.py` — un seul processus,
+> `backend/Dockerfile`) et rendue telle quelle au rejeu, qui ne déclenche toujours rien ; une
+> réponse 2xx ou 4xx n'est pas retenue, son rejeu reste refusé. Retirer l'empreinte sur un 5xx
+> laisserait HubSpot retraiter l'action : une panne survenue après un effet (document copié,
+> HubSpot écrit) le doublerait.
 > Un contrôle structurel vérifie qu'aucune écriture de la carte n'y échappe
 > (`tests/test_auth_carte_signature.py`).
 
@@ -823,6 +831,8 @@ Une transaction sans étude renvoie un **état vide explicite** (`etude: null`),
 
 Middlewares (`main.py`, du plus interne au plus externe) :
 
+- retenue des réponses en échec des actions de la carte (`auth/reponses_carte.py`, §5.2), juste
+  autour du filet d'exceptions pour en voir aussi le `500` ;
 - **limite de taille du corps** (`413`) : 1 Mo, sauf sur les routes de fichier (`ROUTES_IMPORT`) —
   la taille du fichier admis plus une enveloppe multipart. Un phasage technique dépasse couramment le
   mégaoctet, ce qui est précisément pourquoi il ne passe pas par `hubspot.fetch()` (cahier §4.5) ;

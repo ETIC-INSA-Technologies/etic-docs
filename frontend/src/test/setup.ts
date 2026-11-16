@@ -28,6 +28,8 @@ afterEach(() => {
   // s'accumuleraient dans le même document (« found multiple elements »).
   cleanup();
   // Le DOM de test garde `localStorage` d'un test à l'autre : une colonne masquée par un test
-  // (préférences de colonnes) ne doit pas l'être encore au suivant.
+  // (préférences de colonnes) ne doit pas l'être encore au suivant. De même `sessionStorage` :
+  // un dépôt retenu pour un lien (page de dépôt) ne doit pas l'être au test suivant.
   localStorage.clear();
+  sessionStorage.clear();
 });
