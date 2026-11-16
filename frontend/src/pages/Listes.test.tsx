@@ -16,6 +16,7 @@ const DOCUMENT = {
   type_document_id: 1,
   drive_file_id: "drive-5",
   nom_fichier: "convention.pdf",
+  nom_standard: "4117 - CE - Convention d'étude.pdf",
   statut: "brouillon",
   created_at: "2026-09-01T10:00:00Z",
   updated_at: "2026-09-01T10:00:00Z",

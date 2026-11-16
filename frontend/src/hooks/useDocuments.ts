@@ -7,6 +7,7 @@ import {
   importerDocument,
   listerDocuments,
   rattacherLivrable,
+  renommerDocument,
   supprimerDocument,
 } from "../api/documents";
 import { invaliderCles } from "../lib/queryClient";
@@ -94,6 +95,19 @@ export function useSupprimerDocument() {
         });
       }
     },
+  });
+}
+
+/** Renommage d'un document : les documents sont relus. */
+export function useRenommerDocument() {
+  const queryClient = useQueryClient();
+  return useMutation<Document, ErreurApi, { id: number; nom: string }>({
+    mutationFn: ({ id, nom }) => renommerDocument(id, nom),
+    // 409 : document régénéré, renommé par ailleurs ou absent du Drive — la liste est relue.
+    onError: (erreur) => {
+      if (erreur.status === 409) invaliderDocuments(queryClient);
+    },
+    onSuccess: () => invaliderDocuments(queryClient),
   });
 }
 

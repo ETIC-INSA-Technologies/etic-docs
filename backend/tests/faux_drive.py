@@ -411,9 +411,9 @@ class _FauxFichiers:
         return _Requete(self._service, contenu)
 
     def update(self, **kw: Any) -> _Requete:
-        """Trois usages du client : renommer un dossier (§5.1.1), mettre un fichier à la
-        corbeille (`trashed`, GEN-06 et la compensation de NFR-06), et y mettre le dossier d'une
-        étude supprimée, avec son contenu.
+        """Quatre usages du client : renommer un dossier (§5.1.1) ou un fichier, mettre un
+        fichier à la corbeille (`trashed`, GEN-06 et la compensation de NFR-06), et y mettre le
+        dossier d'une étude supprimée, avec son contenu.
 
         `404` sur une corbeille visant un fichier inconnu : c'est ce cas que le client tolère,
         et il ne le tolérerait pour rien si la simulation le rendait impossible.
@@ -437,7 +437,12 @@ class _FauxFichiers:
         if dossier is not None:
             del self._service.dossiers[dossier]
             self._service.dossiers[(dossier[0], nom)] = identifiant
-        return _Requete(self._service, {"id": identifiant, "name": nom})
+            return _Requete(self._service, {"id": identifiant, "name": nom})
+        fichier = self._service._fichier(identifiant)
+        if fichier is None:
+            return _Requete(self._service, None, erreur=erreur_http(404))
+        fichier["name"] = nom
+        return _Requete(self._service, dict(fichier))
 
 
 class FauxServiceDocsSlides:

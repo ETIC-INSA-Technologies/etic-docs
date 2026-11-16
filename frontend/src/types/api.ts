@@ -115,6 +115,7 @@ export type DocumentStatutEcriture = S["DocumentStatutIn"];
 /** Livrable que désigne un document de livrable (PVFR, MET-20) : numéro L<n> et nom, servis. */
 export type LivrableDesigne = S["LivrableDesigneOut"];
 export type DocumentLivrableEcriture = S["DocumentLivrableIn"];
+export type DocumentNomEcriture = S["DocumentNomIn"];
 export type ParamsDocuments = Query<"lister_documents_api_v1_documents_get">;
 /** Signature électronique d'un document (SIG-09) : dernier envoi, suivi et actions possibles. */
 export type SignatureDocument = S["SignatureDocumentOut"];

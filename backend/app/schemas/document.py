@@ -96,6 +96,15 @@ class DocumentLivrableIn(BaseModel):
     livrable_id: str = Field(min_length=1, max_length=64)
 
 
+class DocumentNomIn(BaseModel):
+    """Nouveau nom d'un document, appliqué au fichier du Drive puis à sa référence. L'extension
+    d'un fichier importé est ajoutée si le nom ne la porte pas."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nom: str = Field(min_length=1, max_length=255)
+
+
 class DocumentGestionOut(AvenantsOut):
     """Un document tel que le sert l'explorateur de l'admin (`eticdocs.manage`, DATA-03) —
     métadonnées seules, jamais de contenu (INT-04).
@@ -114,6 +123,10 @@ class DocumentGestionOut(AvenantsOut):
     type_document_id: int
     drive_file_id: str
     nom_fichier: str
+    #: Le nom que lui donnerait ETIC Docs aujourd'hui (§15.29,
+    #: `services/nommage.py::nom_standard`), extension d'un fichier importé comprise : ce que
+    #: l'admin propose au renommage (`PATCH /documents/{id}/nom`).
+    nom_standard: str
     statut: StatutDocument
     created_at: datetime
     updated_at: datetime

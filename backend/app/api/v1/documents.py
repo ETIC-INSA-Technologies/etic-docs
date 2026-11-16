@@ -20,12 +20,19 @@ from app.schemas.common import Paginated, SensTri
 from app.schemas.document import (
     DocumentGestionOut,
     DocumentLivrableIn,
+    DocumentNomIn,
     DocumentStatutIn,
     StatutDocument,
     TriDocuments,
 )
 from app.schemas.signature import ApercuSignatureOut
-from app.services import documents, generation, noms_membres, suppression_document
+from app.services import (
+    documents,
+    generation,
+    noms_membres,
+    renommage_document,
+    suppression_document,
+)
 from app.services.signature import envoi as envoi_signature
 from app.services.signature.sortie import apercu_signature_out
 
@@ -224,6 +231,32 @@ def changer_statut(
         request=request,
     )
     return documents.document_gestion_out(document)
+
+
+@router.patch("/{document_id}/nom", summary="Renomme un document et son fichier Drive")
+async def renommer_document(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    document_id: Annotated[int, Path(ge=1)],
+    donnees: DocumentNomIn,
+) -> DocumentGestionOut:
+    """Renomme le fichier sur le Drive, son PDF exporté s'il en a un, puis le document ;
+    journalisé `document.renommage`. Réservé à l'admin : la carte ne renomme pas.
+
+    Le nom est assaini comme à l'import ; l'extension d'un fichier importé est ajoutée s'il ne
+    la porte pas. `nom_standard`, servi avec chaque document, est le nom que lui donnerait ETIC
+    Docs aujourd'hui (§15.29).
+
+    Refus : `404` document introuvable ; `422` sur `nom` s'il ne reste rien du nom saisi ;
+    `409` (`details.raison`) si le fichier n'est plus dans le Drive partagé
+    (`document_absent_du_drive`) ou si le document a été régénéré pendant l'appel Drive
+    (`document_modifie`) ; `502` si le Drive est indisponible, sans rien écrire.
+    """
+    document = await renommage_document.renommer(
+        db, document_id=document_id, nom=donnees.nom, principal=principal, request=request
+    )
+    return await run_in_threadpool(documents.document_gestion_out, document)
 
 
 @router.patch(

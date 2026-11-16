@@ -82,6 +82,7 @@ DOMAINES_PAR_LOGGER: Final[dict[str, str]] = {
     "app.services.generation": "generation",
     "app.services.documents": "generation",
     "app.services.suppression_document": "generation",
+    "app.services.renommage_document": "generation",
     "app.services.retribution": "generation",
     "app.services.balises": "generation",
     "app.integrations.docs_slides": "generation",

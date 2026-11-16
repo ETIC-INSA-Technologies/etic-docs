@@ -1407,6 +1407,36 @@ export interface paths {
         patch: operations["rattacher_livrable_api_v1_documents__document_id__livrable_patch"];
         trace?: never;
     };
+    "/api/v1/documents/{document_id}/nom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Renomme un document et son fichier Drive
+         * @description Renomme le fichier sur le Drive, son PDF exporté s'il en a un, puis le document ;
+         *     journalisé `document.renommage`. Réservé à l'admin : la carte ne renomme pas.
+         *
+         *     Le nom est assaini comme à l'import ; l'extension d'un fichier importé est ajoutée s'il ne
+         *     la porte pas. `nom_standard`, servi avec chaque document, est le nom que lui donnerait ETIC
+         *     Docs aujourd'hui (§15.29).
+         *
+         *     Refus : `404` document introuvable ; `422` sur `nom` s'il ne reste rien du nom saisi ;
+         *     `409` (`details.raison`) si le fichier n'est plus dans le Drive partagé
+         *     (`document_absent_du_drive`) ou si le document a été régénéré pendant l'appel Drive
+         *     (`document_modifie`) ; `502` si le Drive est indisponible, sans rien écrire.
+         */
+        patch: operations["renommer_document_api_v1_documents__document_id__nom_patch"];
+        trace?: never;
+    };
     "/api/v1/documents/{document_id}/pdf": {
         parameters: {
             query?: never;
@@ -4404,6 +4434,8 @@ export interface components {
             motif_non_supprimable: string | null;
             /** Nom Fichier */
             nom_fichier: string;
+            /** Nom Standard */
+            nom_standard: string;
             /**
              * Origine
              * @enum {string}
@@ -4494,6 +4526,8 @@ export interface components {
             motif_non_supprimable?: string | null;
             /** Nom Fichier */
             nom_fichier: string;
+            /** Nom Standard */
+            nom_standard: string;
             /**
              * Origine
              * @enum {string}
@@ -4549,6 +4583,15 @@ export interface components {
         DocumentLivrableIn: {
             /** Livrable Id */
             livrable_id: string;
+        };
+        /**
+         * DocumentNomIn
+         * @description Nouveau nom d'un document, appliqué au fichier du Drive puis à sa référence. L'extension
+         *     d'un fichier importé est ajoutée si le nom ne la porte pas.
+         */
+        DocumentNomIn: {
+            /** Nom */
+            nom: string;
         };
         /**
          * DocumentResumeOut
@@ -12329,6 +12372,95 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DocumentLivrableIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentGestionOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    renommer_document_api_v1_documents__document_id__nom_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentNomIn"];
             };
         };
         responses: {

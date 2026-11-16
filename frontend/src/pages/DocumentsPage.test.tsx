@@ -26,6 +26,7 @@ function doc(id: number, surcharge: Partial<Document> = {}): Document {
     type_document_id: 1,
     drive_file_id: `drive-${id}`,
     nom_fichier: `document-${id}.pdf`,
+    nom_standard: `0421 - CE - Convention d'étude.pdf`,
     statut: "brouillon",
     created_at: "2026-09-01T10:00:00Z",
     updated_at: "2026-09-01T10:00:00Z",
@@ -1928,7 +1929,7 @@ describe("tiroir du document", () => {
     const tiroir = within(await screen.findByRole("dialog"));
     fireEvent.click(await tiroir.findByRole("button", { name: "Plus d'actions" }));
     const menu = within(await screen.findByRole("menu"));
-    expect(entreesActives(menu)).toEqual(["Exporter en PDF", "Supprimer"]);
+    expect(entreesActives(menu)).toEqual(["Exporter en PDF", "Renommer", "Supprimer"]);
   });
 
   it("liste les avenants du document et ouvre l'un d'eux", async () => {
@@ -2033,5 +2034,74 @@ describe("avenants (§5.3)", () => {
         "/etudes/7/documents/nouveau?avenant-de=40&type=5",
       ),
     );
+  });
+});
+
+/* -- Renommage d'un document ------------------------------------------------------------ */
+
+describe("renommage d'un document", () => {
+  function simuler(appels: AppelEcriture[], reponsePatch: () => Response) {
+    return simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        (url, init) => {
+          if (init?.method === "PATCH") {
+            appels.push({ url, corps: JSON.parse(String(init.body)) });
+            return reponsePatch();
+          }
+          return liste([doc(1, { nom_fichier: "av1 rm1.pdf" })]);
+        },
+      ],
+    ]);
+  }
+
+  async function ouvrirRenommage() {
+    fireEvent.click((await menuDe("av1 rm1.pdf")).getByRole("menuitem", { name: "Renommer" }));
+    await screen.findByRole("dialog");
+    const modale = dialogue();
+    return { modale, champ: modale.getByRole("textbox", { name: /Nom/ }) as HTMLInputElement };
+  }
+
+  it("remplit le nom standard, envoie le PATCH et annonce le nouveau nom", async () => {
+    const appels: AppelEcriture[] = [];
+    simuler(appels, () =>
+      reponseJson(doc(1, { nom_fichier: "0421 - CE - Convention d'étude.pdf" })),
+    );
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const { modale, champ } = await ouvrirRenommage();
+    expect(champ.value).toBe("av1 rm1.pdf");
+    fireEvent.change(champ, { target: { value: " " } });
+    expect(estBloque(modale.getByRole("button", { name: "Renommer" }))).toBe(true);
+
+    fireEvent.click(modale.getByRole("button", { name: "Nom standard" }));
+    expect(champ.value).toBe("0421 - CE - Convention d'étude.pdf");
+    fireEvent.click(modale.getByRole("button", { name: "Renommer" }));
+
+    await waitFor(() => expect(appels).toHaveLength(1));
+    expect(appels[0]?.url).toContain("/api/v1/documents/1/nom");
+    expect(appels[0]?.corps).toEqual({ nom: "0421 - CE - Convention d'étude.pdf" });
+    expect(
+      await screen.findByText(
+        /« av1 rm1\.pdf » est renommé « 0421 - CE - Convention d'étude\.pdf »/,
+      ),
+    ).toBeDefined();
+  });
+
+  it("affiche sous le champ le refus du serveur", async () => {
+    simuler([], () =>
+      reponseErreur("validation_error", 422, {
+        errors: [{ loc: ["body", "nom"], type: "nom_vide", msg: "Saisissez un nom." }],
+      }),
+    );
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const { modale, champ } = await ouvrirRenommage();
+    fireEvent.change(champ, { target: { value: ".pdf" } });
+    fireEvent.click(modale.getByRole("button", { name: "Renommer" }));
+
+    expect(await modale.findByText("Saisissez un nom.")).toBeDefined();
+    expect(screen.getByRole("dialog")).toBeDefined();
   });
 });

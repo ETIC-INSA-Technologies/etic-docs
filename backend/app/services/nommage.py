@@ -180,18 +180,58 @@ def nom_fichier_importe(*, standard: str, saisi: str | None, depose: str) -> str
     est borné **avant** l'extension, qui n'est jamais coupée. Un nom saisi qui n'est que
     l'extension (`.pdf`) laisse le nom standard.
     """
+    extension = PurePosixPath(depose).suffix
+    base = _base_sans_extension(saisi or "", extension) or _base_sans_extension(standard, extension)
+    return _avec_extension(base, extension)
+
+
+def nom_fichier_renomme(saisi: str, *, extension: str) -> str | None:
+    """Nom d'un document renommé depuis l'admin : celui saisi, assaini comme à l'import, suivi
+    de l'`extension` du fichier (`documents.extension_conservee`) s'il ne la porte pas déjà ;
+    `None` s'il ne reste rien du nom saisi.
+
+    Sans extension à garder (un Google Docs ou Slides), l'extension d'un format de fichier saisie
+    par mégarde (`convention.pdf`) est retirée : le document n'est pas un PDF, et son PDF exporté
+    s'appellerait `convention.pdf.pdf`."""
+    from app.services.documents import FORMATS_IMPORT
+
+    retiree = extension
+    if not extension:
+        suffixe = PurePosixPath(saisi.strip()).suffix
+        retiree = suffixe if suffixe.lower() in FORMATS_IMPORT else ""
+    base = _base_sans_extension(saisi, retiree)
+    return _avec_extension(base, extension) if base else None
+
+
+def nom_standard(document: Document, *, numero_livrable: int | None, extension: str) -> str:
+    """Le nom que porterait ce document s'il était généré ou importé aujourd'hui (§15.29) :
+    `nom_fichier_document`, la désignation telle que la carte l'affiche (`designation_affichee` :
+    rang de l'avenant et numéro du livrable relus à l'instant), suivi de l'`extension` du
+    fichier — ce que le bouton « Nom standard » de l'admin propose.
+
+    Le type, l'étude et le document d'origine d'un avenant doivent être chargés."""
+    designation = designation_affichee(
+        document, rang=avenants.rang_avenant(document), numero_livrable=numero_livrable
+    )
+    base = nom_fichier_document(document.etude, document.type_document, designation)
+    return _avec_extension(_base_sans_extension(base, extension), extension)
+
+
+def _base_sans_extension(nom: str, extension: str) -> str:
+    """Le nom sans séparateur ni caractère de contrôle, privé de son `extension` s'il la porte."""
+    base = "".join(caractere for caractere in _sans_separateurs(nom) if caractere.isprintable())
+    if extension and base.lower().endswith(extension.lower()):
+        base = base[: -len(extension)]
+    return base.strip().rstrip(" .")
+
+
+def _avec_extension(base: str, extension: str) -> str:
+    """Le nom borné **avant** l'extension, qui n'est jamais coupée."""
     from app.services.documents import LONGUEUR_MAX_NOM_FICHIER, nom_fichier_sur
 
-    extension = PurePosixPath(depose).suffix
-
-    def _base(nom: str) -> str:
-        base = _sans_separateurs(nom)
-        if extension and base.lower().endswith(extension.lower()):
-            base = base[: -len(extension)]
-        return base.rstrip(" .")
-
-    base = _base(saisi or "") or _base(standard)
-    return nom_fichier_sur(base[: LONGUEUR_MAX_NOM_FICHIER - len(extension)] + extension)
+    # Recoupé : la borne peut tomber juste après une espace ou un point.
+    coupe = base[: LONGUEUR_MAX_NOM_FICHIER - len(extension)].rstrip(" .")
+    return nom_fichier_sur(coupe + extension)
 
 
 def designation_a_produire(
@@ -277,14 +317,20 @@ def bloc_affiche(document: Document, *, rang: int | None, numero_livrable: int |
     celui qui s'affiche : il ne diffère du code brut que pour un avenant sans origine, qui se lit
     alors `CE AV`.
     """
+    return bloc_nom(designation_affichee(document, rang=rang, numero_livrable=numero_livrable))
+
+
+def designation_affichee(
+    document: Document, *, rang: int | None, numero_livrable: int | None
+) -> Designation:
+    """La désignation d'un document déjà référencé, telle que `bloc_affiche` la montre et que
+    `nom_standard` la nomme ; mêmes chargements et mêmes paramètres que `bloc_affiche`."""
     type_document = document.type_document
-    return bloc_nom(
-        designation_document(
-            type_document,
-            code=type_document.code_affiche,
-            numero_intervenant=document.numero_intervenant,
-            numero_livrable=numero_livrable,
-            rang=rang,
-            parent=document.document_parent,
-        )
+    return designation_document(
+        type_document,
+        code=type_document.code_affiche,
+        numero_intervenant=document.numero_intervenant,
+        numero_livrable=numero_livrable,
+        rang=rang,
+        parent=document.document_parent,
     )

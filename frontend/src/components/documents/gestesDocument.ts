@@ -94,6 +94,12 @@ export function gestesDocument(
       onChoisir: () => actions.exporterPdf(document),
     });
   }
+  gestes.push({
+    cle: "renommer",
+    libelle: "Renommer",
+    groupe: "fichier",
+    onChoisir: () => actions.demander({ action: "renommer", document }),
+  });
   if (document.livrable) {
     gestes.push({
       cle: "livrable",

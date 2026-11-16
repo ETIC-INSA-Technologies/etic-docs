@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core.constants import ORIGINE_DOCUMENT_GENERE
 from app.core.db import conflit_si_doublon
-from app.core.errors import conflict
+from app.core.errors import AppError, conflict
 from app.integrations.drive import DriveClient, FichierDrive, client_drive_partage
 from app.models import Document
 from app.services import audit, documents
@@ -30,6 +30,20 @@ RAISON_DOCUMENT_ABSENT_DU_DRIVE: Final[str] = "document_absent_du_drive"
 RAISON_PDF_CONCURRENT: Final[str] = "pdf_concurrent"
 
 
+def refus_document_absent_du_drive(
+    document_id: int, drive_file_id: str, *, consigne: str
+) -> AppError:
+    """`409 document_absent_du_drive` : la référence en base ne désigne plus rien sur le Drive
+    partagé, ce qui se corrige sur le Drive, pas en réessayant ; `consigne` dit quoi faire."""
+    return conflict(
+        "Le fichier de ce document n'est plus dans le Drive partagé : il a été supprimé, mis à "
+        f"la corbeille ou déplacé. {consigne}",
+        raison=RAISON_DOCUMENT_ABSENT_DU_DRIVE,
+        document_id=document_id,
+        drive_file_id=drive_file_id,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class PdfExporte:
     """Un export réussi : le document, son PDF rattaché, et les octets de ce PDF."""
@@ -38,13 +52,13 @@ class PdfExporte:
     contenu: bytes
 
 
-def nom_fichier_pdf(document: Document) -> str:
+def nom_fichier_pdf(nom_fichier: str) -> str:
     """Nom du PDF exporté : celui du document, suivi de `.pdf` (GEN-05).
 
     Le PDF se pose **à côté** du document, dans le même dossier : deux fichiers de même nom
     seraient indiscernables dans le Drive, et Drive les tolère tous les deux.
     """
-    return f"{document.nom_fichier}.pdf"
+    return f"{nom_fichier}.pdf"
 
 
 async def exporter_pdf(
@@ -84,19 +98,15 @@ async def exporter_pdf(
 
     try:
         fichier, contenu = await client.exporter_pdf(
-            file_id=drive_file_id, nom=nom_fichier_pdf(document)
+            file_id=drive_file_id, nom=nom_fichier_pdf(document.nom_fichier)
         )
     except ValueError as exc:
         # Le fichier a été supprimé du Drive depuis son référencement, mis à sa corbeille ou
         # sorti du Drive partagé. Ce n'est pas une panne du Drive, qui répond très bien : c'est
         # la référence en base qui ne désigne plus rien, et cela se corrige sur le Drive, pas en
         # réessayant.
-        raise conflict(
-            "Le fichier de ce document n'est plus dans le Drive partagé : il a été supprimé, "
-            "mis à la corbeille ou déplacé. Restaurez-le, régénérez-le, ou réimportez-le.",
-            raison=RAISON_DOCUMENT_ABSENT_DU_DRIVE,
-            document_id=document_id,
-            drive_file_id=drive_file_id,
+        raise refus_document_absent_du_drive(
+            document_id, drive_file_id, consigne="Restaurez-le, régénérez-le, ou réimportez-le."
         ) from exc
     # Lu **avant** le `try`, pour la même raison qu'en génération : `rollback()` expire les
     # instances, et relire `document.etude_id` dans la compensation lèverait avant la mise à la

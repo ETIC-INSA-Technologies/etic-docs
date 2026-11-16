@@ -8,6 +8,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { useExporterPdf } from "../../hooks/useGeneration";
 import type { ActionSignature, Document, StatutDocument } from "../../types/api";
 import { DialogueLivrable } from "./DialogueLivrable";
+import { DialogueRenommage } from "./DialogueRenommage";
 import { DialogueSignature } from "./DialogueSignature";
 import { DialogueStatut } from "./DialogueStatut";
 import { DialogueSuppression } from "./DialogueSuppression";
@@ -17,6 +18,7 @@ export type DemandeDocument =
   | { action: "statut"; document: Document; vers: StatutDocument }
   | { action: "signature"; document: Document; signature: ActionSignature }
   | { action: "livrable"; document: Document }
+  | { action: "renommer"; document: Document }
   | { action: "supprimer"; document: Document };
 
 /** Retour du dernier geste : réussite, attente (export) ou échec. */
@@ -121,6 +123,8 @@ export function useActionsDocument({
       dialogues = <DialogueSignature key={numero} {...commun} action={demande.signature} />;
     } else if (demande.action === "livrable") {
       dialogues = <DialogueLivrable key={numero} {...commun} />;
+    } else if (demande.action === "renommer") {
+      dialogues = <DialogueRenommage key={numero} {...commun} />;
     } else {
       dialogues = <DialogueSuppression key={numero} {...commun} />;
     }

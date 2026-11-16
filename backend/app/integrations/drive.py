@@ -793,6 +793,35 @@ class DriveClient(ClientGoogle):
                 return
         logger.warning("copie peut-être orpheline : introuvable après un échec", extra=journal)
 
+    async def renommer(self, file_id: str, nom: str) -> FichierDrive | None:
+        """Renomme un fichier du Drive partagé, sans le déplacer ; rend ses métadonnées, ou
+        `None` s'il n'y est plus (`404`).
+
+        Un fichier à la corbeille se renomme aussi : c'est à l'appelant, qui lit `corbeille`,
+        de dire si le renommage a encore un sens."""
+        _, http_error = _charger_google()
+
+        def _renommer() -> dict[str, Any]:
+            return (
+                self._service()
+                .files()
+                .update(
+                    fileId=file_id,
+                    body={"name": nom},
+                    fields=f"{_CHAMPS_FICHIER}, trashed",
+                    supportsAllDrives=True,
+                )
+                .execute(num_retries=self._max_retries)
+            )
+
+        try:
+            brut = await self._appeler(_renommer, http_error, "renommer un fichier")
+        except IntegrationError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return FichierDrive.depuis_api(brut)
+
     async def exporter_pdf(self, *, file_id: str, nom: str) -> tuple[FichierDrive, bytes]:
         """Exporte un document en PDF **à côté de lui**, dans le même dossier (GEN-05) ; rend le
         fichier déposé et ses octets — l'envoi en signature les relit sans retélécharger.

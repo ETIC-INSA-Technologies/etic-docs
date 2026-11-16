@@ -5,6 +5,7 @@ import type {
   ApercuSignature,
   Document,
   DocumentLivrableEcriture,
+  DocumentNomEcriture,
   DocumentStatutEcriture,
   Paginated,
   ParamsDocuments,
@@ -44,6 +45,12 @@ export function supprimerDocument(id: number, confirmation = false) {
 
 /** MET-20 — rattache un document de livrable à un autre livrable de son étude ; un livrable
  *  absent du JSON, ou un document d'une autre cible, revient en `422` sur `livrable_id`. */
+/** Renomme le document et son fichier sur le Drive (son PDF exporté avec lui). */
+export function renommerDocument(id: number, nom: string) {
+  const corps: DocumentNomEcriture = { nom };
+  return api.patch<Document>(`/api/v1/documents/${id}/nom`, corps);
+}
+
 export function rattacherLivrable(id: number, livrableId: string) {
   const corps: DocumentLivrableEcriture = { livrable_id: livrableId };
   return api.patch<Document>(`/api/v1/documents/${id}/livrable`, corps);

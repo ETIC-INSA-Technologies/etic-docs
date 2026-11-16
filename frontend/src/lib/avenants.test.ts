@@ -10,6 +10,7 @@ function document(id: number, surcharge: Partial<Document> = {}): Document {
     type_code: "CE",
     drive_file_id: `drive-${id}`,
     nom_fichier: `document-${id}`,
+    nom_standard: "0421 - CE - Convention d'étude",
     statut: "signe",
     statut_libelle: "Signé",
     origine: "importe",

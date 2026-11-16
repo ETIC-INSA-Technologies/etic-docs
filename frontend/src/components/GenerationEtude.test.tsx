@@ -122,6 +122,7 @@ function documentGenere(modifications: Partial<Document> = {}): Document {
     drive_file_id: "drive-9",
     lien_drive: "https://drive.google.com/open?id=drive-9",
     nom_fichier: "0421_CE.gdoc",
+    nom_standard: "0421 - CE - Convention d'étude",
     statut: "brouillon",
     statut_libelle: "Brouillon",
     transitions_possibles: ["envoye"],

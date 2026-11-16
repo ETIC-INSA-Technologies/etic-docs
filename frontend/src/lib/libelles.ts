@@ -121,6 +121,7 @@ const LIBELLES_ACTION_AUDIT: Record<string, string> = {
   "document.generation": "Génération de document",
   "document.export_pdf": "Export PDF d'un document",
   "document.livrable": "Rattachement d'un document à un livrable",
+  "document.renommage": "Renommage d'un document",
   "document.suppression": "Suppression d'un document",
   "retribution.confirmation": "Confirmation des taux de rétribution",
   "frais.fixation": "Frais de l'étude fixés dans HubSpot",

@@ -240,15 +240,21 @@ def document_gestion_out(
             {} if session is None else sortie_signature.derniers_dossiers(session, [document.id])
         )
     dossier = dossiers.get(document.id)
+    livrable = livrable_designe_out(document.etude_id, document.livrable_id, livrables or {})
     return DocumentGestionOut(
         id=document.id,
         etude_id=document.etude_id,
         type_document_id=document.type_document_id,
         drive_file_id=document.drive_file_id,
         nom_fichier=document.nom_fichier,
+        nom_standard=nommage.nom_standard(
+            document,
+            numero_livrable=None if livrable is None else livrable.numero,
+            extension=extension_conservee(document),
+        ),
         statut=document.statut,  # type: ignore[arg-type]
         hubspot_contact_id=document.hubspot_contact_id,
-        livrable=livrable_designe_out(document.etude_id, document.livrable_id, livrables or {}),
+        livrable=livrable,
         origine=document.origine,  # type: ignore[arg-type]
         cree_par=document.cree_par,
         cree_par_nom=auteurs.get(document.cree_par or ""),
@@ -418,17 +424,21 @@ def _pour_affichage(requete: Select[Any], *, tri: str) -> Select[Any]:
     # Avenants (§15.14, `avenants.champs_sortie`) : les types d'avenant du type de chaque ligne,
     # avec leurs templates par contrat (lus par `est_proposable`) ; les avenants de chaque ligne,
     # où `types_acceptes` cherche une rupture engagée sur un document signé ; pour le rang d'un
-    # avenant, ceux de son document d'origine. L'ordre de création vient de la relation. Une
-    # requête chacun pour toute la page, jamais une par ligne.
+    # avenant, ceux de son document d'origine, et pour son nom standard (`nommage.nom_standard`),
+    # le type et le numéro d'intervenant de celui-ci. L'ordre de création vient de la relation.
+    # Une requête chacun pour toute la page, jamais une par ligne.
     chargements[Document.type_document] = (
         chargements[Document.type_document]
         .selectinload(TypeDocument.types_avenant)
         .selectinload(TypeDocument.templates_par_contrat)
     )
-    parent = selectinload(Document.document_parent).load_only(Document.id)
+    parent = selectinload(Document.document_parent).load_only(
+        Document.id, Document.type_document_id, Document.numero_intervenant
+    )
     return requete.options(
         *chargements.values(),
         selectinload(Document.avenants).load_only(*_COLONNES_AVENANT),
+        parent.joinedload(Document.type_document),
         parent.selectinload(Document.avenants).load_only(*_COLONNES_AVENANT),
     )
 
@@ -786,6 +796,16 @@ def _message_livrable_documente(livrable: ContexteLivrable, type_document: TypeD
         f"Le livrable L{livrable.numero} « {livrable.livrable.nom} » a déjà son document "
         f"« {type_document.code_affiche} » : choisissez un autre livrable."
     )
+
+
+def extension_conservee(document: Document) -> str:
+    """L'extension que garde le nom d'un document renommé (`nommage.nom_fichier_renomme`) :
+    celle d'un fichier **importé**, si elle est d'un format accepté (`FORMATS_IMPORT`) ; rien
+    pour un document généré, un Google Docs ou Slides n'en portant pas sur le Drive."""
+    if document.origine != ORIGINE_DOCUMENT_IMPORTE:
+        return ""
+    extension = PurePosixPath(document.nom_fichier).suffix
+    return extension if extension.lower() in FORMATS_IMPORT else ""
 
 
 def nom_fichier_sur(nom: str | None) -> str:

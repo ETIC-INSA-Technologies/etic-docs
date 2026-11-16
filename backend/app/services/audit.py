@@ -69,6 +69,9 @@ ACTION_DOCUMENT_GENERATION: Final[str] = "document.generation"
 ACTION_DOCUMENT_EXPORT_PDF: Final[str] = "document.export_pdf"
 #: Document de livrable rattaché à un autre livrable de son étude (MET-20).
 ACTION_DOCUMENT_LIVRABLE: Final[str] = "document.livrable"
+#: Document renommé depuis l'admin, son fichier Drive avec lui
+#: (`services/renommage_document.py`).
+ACTION_DOCUMENT_RENOMMAGE: Final[str] = "document.renommage"
 #: Suppression d'un document non signé, son fichier mis à la corbeille du Drive
 #: (`services/suppression_document.py`).
 ACTION_DOCUMENT_SUPPRESSION: Final[str] = "document.suppression"
@@ -152,6 +155,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_DOCUMENT_GENERATION,
     ACTION_DOCUMENT_EXPORT_PDF,
     ACTION_DOCUMENT_LIVRABLE,
+    ACTION_DOCUMENT_RENOMMAGE,
     ACTION_DOCUMENT_SUPPRESSION,
     ACTION_RETRIBUTION_CONFIRMATION,
     ACTION_FRAIS_FIXATION,
