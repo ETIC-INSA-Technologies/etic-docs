@@ -1,4 +1,6 @@
 import {
+  Alert,
+  AlertDescription,
   Badge,
   DetailItem,
   DetailList,
@@ -211,7 +213,7 @@ export function ElementsEtude({ payload }: { payload: EtudeJsonPayload }) {
       <ListeElements
         titre="Éléments à fournir par le client"
         elements={payload.elements_client}
-        vide="Aucun élément renseigné."
+        vide="Sans élément client."
       />
     </div>
   );
@@ -231,13 +233,15 @@ function ListeElements({
 }: {
   titre: string;
   elements: ElementEtude[] | undefined;
-  /** Ce qui s'affiche quand la liste est vide. */
+  /** L'avertissement, non bloquant, d'une liste vide. */
   vide: string;
 }) {
   return (
     <SubSection titre={titre}>
       {!elements || elements.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{vide}</p>
+        <Alert variant="warning">
+          <AlertDescription>{vide}</AlertDescription>
+        </Alert>
       ) : (
         <ul className="flex flex-col gap-2">
           {elements.map((element, index) => (

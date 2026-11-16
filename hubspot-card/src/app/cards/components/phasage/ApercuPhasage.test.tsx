@@ -17,15 +17,25 @@ const LIVRABLE = {
   phase: 1,
 };
 
+const ELEMENT_CLIENT = {
+  nom: 'Accès au serveur',
+  fonctionnalites: null,
+  utilisation: null,
+  ressources: null,
+  format: null,
+  phases: [1],
+};
+
 function rendre(
   livrables: Apercu['livrables'],
   prixJehDefaut: PrixJehDefaut | null = null,
+  elementsClient: Apercu['elements_client'] = [],
 ) {
   const apercu: Apercu = {
     synthese: { description: null, objectifs: null, limites: null },
     phases: [],
     livrables,
-    elements_client: [],
+    elements_client: elementsClient,
     totaux: { prix_total: 0, nb_jeh_total: 0, jeh_par_intervenant: [] },
     type_client: null,
   };
@@ -45,13 +55,31 @@ const etiquettes = (rendu: ReturnType<typeof rendre>) =>
   rendu.findAll(Tag).map((tag) => tag.text);
 
 describe('ApercuPhasage — phasage sans livrable', () => {
-  it('le dit en tête de l’aperçu, sans le bloquer', () => {
-    expect(etiquettes(rendre([]))).toContain('Sans livrable client');
+  it('le dit en avertissement jaune, sans le bloquer', () => {
+    const tag = rendre([])
+      .findAll(Tag)
+      .find((t) => t.text === 'Sans livrable client');
+    expect(tag?.props.variant).toBe('warning');
   });
 
   it('ne le dit pas quand le phasage a un livrable', () => {
     expect(etiquettes(rendre([LIVRABLE]))).not.toContain(
       'Sans livrable client',
+    );
+  });
+});
+
+describe('ApercuPhasage — phasage sans élément client', () => {
+  const sansElement = (rendu: ReturnType<typeof rendre>) =>
+    rendu.findAll(Tag).find((tag) => tag.text === 'Sans élément client');
+
+  it('le dit en alerte jaune, sans le bloquer', () => {
+    expect(sansElement(rendre([LIVRABLE]))?.props.variant).toBe('warning');
+  });
+
+  it('ne le dit pas quand le phasage a un élément client', () => {
+    expect(sansElement(rendre([LIVRABLE], null, [ELEMENT_CLIENT]))).toBe(
+      undefined,
     );
   });
 });

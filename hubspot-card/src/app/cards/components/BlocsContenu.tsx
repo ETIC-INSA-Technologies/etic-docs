@@ -154,7 +154,7 @@ export function periodeDePhase(
 
 /** Ce qui se vérifie d'un coup d'œil : les totaux calculés à partir des phases (MET-06). */
 export function TotauxContenu({ contenu }: { contenu: ContenuEtude }) {
-  const { phases, livrables, totaux } = contenu;
+  const { phases, livrables, elements_client, totaux } = contenu;
   return (
     <Flex direction="row" gap="extra-small" wrap="wrap">
       <Tag inline>
@@ -162,7 +162,16 @@ export function TotauxContenu({ contenu }: { contenu: ContenuEtude }) {
       </Tag>
       <Tag inline>{totaux.nb_jeh_total} JEH</Tag>
       <Tag inline>{montantConnu(totaux.prix_total)}</Tag>
-      {livrables.length === 0 ? <Tag inline>Sans livrable client</Tag> : null}
+      {livrables.length === 0 ? (
+        <Tag inline variant="warning">
+          Sans livrable client
+        </Tag>
+      ) : null}
+      {elements_client.length === 0 ? (
+        <Tag inline variant="warning">
+          Sans élément client
+        </Tag>
+      ) : null}
     </Flex>
   );
 }

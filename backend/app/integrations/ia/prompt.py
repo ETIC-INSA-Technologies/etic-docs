@@ -107,6 +107,8 @@ désigne (livrable cité dans une phase, ou remis à sa fin). Sinon, laisse-le n
 manquant.
 
 ÉLÉMENTS À FOURNIR PAR LE CLIENT
+- Beaucoup de missions se font sans rien recevoir du client : si le document ne cite aucun \
+élément à fournir par le client, laisse la liste des éléments vide sans la déclarer manquante.
 - Les numéros de phase d'un élément à fournir par le client sont ceux des phases pendant \
 lesquelles il est nécessaire, quand le document les désigne (élément cité dans une phase, ou \
 attendu à son début). Sinon, laisse la liste vide sans la déclarer manquante.

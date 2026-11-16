@@ -42,4 +42,16 @@ describe("contenu d'une étude", () => {
     expect(screen.getAllByText(/phase/i)).toHaveLength(3);
     expect(container.textContent).not.toContain("0a1b2c3d");
   });
+
+  it("avertit d'une étude sans élément client ni livrable, pas d'une étude qui en a", () => {
+    const vide = { ...PAYLOAD, livrables: [], elements_client: [] } as EtudeJsonPayload;
+    const { unmount } = render(<CarteElements payload={vide} />);
+
+    const alertes = screen.getAllByRole("alert").map((alerte) => alerte.textContent);
+    expect(alertes).toEqual(["Sans livrable client.", "Sans élément client."]);
+    unmount();
+
+    render(<CarteElements payload={PAYLOAD} />);
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  });
 });

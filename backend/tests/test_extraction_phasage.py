@@ -120,6 +120,30 @@ def test_un_phasage_sans_livrable_n_a_pas_de_manque() -> None:
     assert ExtractionPhasage.model_validate(charge).manques == []
 
 
+def test_un_phasage_sans_element_client_n_a_pas_de_manque() -> None:
+    """Beaucoup de missions se font sans rien recevoir du client : l'absence d'élément à
+    fournir que le fournisseur déclare ne laisse pas l'analyse incomplète."""
+    charge = extraction_complete()
+    charge["elements_client"] = []
+    charge["manques"] = [
+        {"champ": "elements_client", "raison": "Le document ne cite aucun élément à fournir."},
+        {"champ": "elements_client[0].nom", "raison": "Aucun élément n'est nommé."},
+    ]
+
+    assert ExtractionPhasage.model_validate(charge).manques == []
+
+
+def test_un_manque_sur_un_element_client_existant_reste_declare() -> None:
+    """Un élément cité dont le document tait un champ reste un manque."""
+    charge = extraction_complete()
+    assert charge["elements_client"], "le jeu complet doit citer un élément à fournir"
+    charge["manques"] = [
+        {"champ": "elements_client[0].format", "raison": "Le format n'est pas donné."}
+    ]
+
+    assert _champs(ExtractionPhasage.model_validate(charge)) == ["elements_client[0].format"]
+
+
 def test_un_manque_sur_un_livrable_existant_reste_declare() -> None:
     """Un livrable cité dont le document tait un champ reste un manque."""
     charge = extraction_complete()

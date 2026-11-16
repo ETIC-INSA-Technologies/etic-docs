@@ -496,7 +496,8 @@ class ExtractionPhasage(ResultatExtraction):
     Tous les blocs sont obligatoires : une analyse répond sur la synthèse, les phases, les
     livrables et les éléments à fournir par le client — quitte à répondre « liste vide » et à
     dire pourquoi dans `manques`, que le schéma place en dernier (`_manques_en_dernier`) ; une
-    liste de livrables vide, elle, n'est pas un manque (`_CHEMIN_LIVRABLES`).
+    liste de livrables ou d'éléments client vide, elle, n'est pas un manque
+    (`_CHEMIN_LISTE_FACULTATIVE`).
     """
 
     model_config = ConfigDict(json_schema_extra=_manques_en_dernier)
@@ -559,7 +560,8 @@ class ExtractionPhasage(ResultatExtraction):
 
         - il **retire** ceux qui ne sont pas des manques du document : le prix du JEH et les
           intervenants, que l'analyse complète depuis la transaction (PHA-04), les dates ou
-          les semaines d'une phase déjà située dans le temps, et l'absence de livrable. Le
+          les semaines d'une phase déjà située dans le temps, et l'absence de livrable ou
+          d'élément à fournir par le client. Le
           fournisseur les déclare volontiers ; les garder ferait dire à l'écran, au journal et
           au résultat renvoyé lors d'un « compléter » qu'il manque ce qui ne manque pas ;
         - il **ajoute** le trou que PHA-02 nomme explicitement — une phase ni datée ni située
@@ -599,11 +601,12 @@ class ExtractionPhasage(ResultatExtraction):
     def _complete_ailleurs(self, champ: str) -> bool:
         """Vrai si ce chemin porte sur ce que l'analyse complète elle-même, sur ce qui n'est
         jamais un manque (offerte, optionnelle, phases d'un livrable ou d'un élément client :
-        GEN-16 ; livrables d'un phasage qui n'en prévoit aucun), ou sur la planification d'une
-        phase qui en a déjà une."""
+        GEN-16 ; livrables ou éléments client d'un phasage qui n'en prévoit aucun), ou sur la
+        planification d'une phase qui en a déjà une."""
         if _CHEMIN_RATTACHEMENT.match(champ) or _CHEMIN_JAMAIS_MANQUANT.match(champ):
             return True
-        if not self.livrables and _CHEMIN_LIVRABLES.match(champ):
+        listes = {"livrables": self.livrables, "elements_client": self.elements_client}
+        if (liste := _CHEMIN_LISTE_FACULTATIVE.match(champ)) and not listes[liste[1]]:
             return True
         trouve = _CHEMIN_PHASE.match(champ)
         if trouve is None:
@@ -637,10 +640,13 @@ _CHEMIN_JAMAIS_MANQUANT: Final[re.Pattern[str]] = re.compile(
     r"^(acompte|type_client|dates|montant_total_imprime|garantie_mois)(?:$|[.\[])"
 )
 
-#: Liste des livrables, ou l'un de ses champs (`livrables`, `livrables[0].nom`) : sur un
-#: phasage qui n'en prévoit aucun, jamais un manque — une mission sans livrable client est
-#: courante (décision du 2026-10-22).
-_CHEMIN_LIVRABLES: Final[re.Pattern[str]] = re.compile(r"^livrables(?:$|[.\[])")
+#: Liste des livrables ou des éléments à fournir par le client, ou l'un de leurs champs
+#: (`livrables`, `elements_client[0].nom`) : sur un phasage qui n'en prévoit aucun, jamais un
+#: manque — une mission sans livrable client est courante (décision du 2026-10-22), et beaucoup
+#: se font sans rien recevoir du client. Le groupe nomme la liste.
+_CHEMIN_LISTE_FACULTATIVE: Final[re.Pattern[str]] = re.compile(
+    r"^(livrables|elements_client)(?:$|[.\[])"
+)
 
 
 #: Champs qui situent une phase dans le temps : un manque sur l'un vaut pour tous.

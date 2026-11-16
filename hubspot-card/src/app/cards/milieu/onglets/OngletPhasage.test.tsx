@@ -333,7 +333,12 @@ describe('Onglet Analyse — ce que l’application change (PHA-09)', () => {
     const avertissements = rendu
       .findAll(Tag)
       .filter((tag) => tag.props.variant === 'warning');
-    expect(avertissements.map((tag) => tag.text)).toEqual(['!', '!']);
+    expect(avertissements.map((tag) => tag.text)).toEqual([
+      '!',
+      '!',
+      'Sans livrable client',
+      'Sans élément client',
+    ]);
     expect(textes(rendu)).toContain('Date de fin de l’étude');
     expect(textes(rendu)).toContain('28/02/2027 → 31/03/2027');
     expect(textes(rendu)).toContain('Durée de la garantie (en mois)');
