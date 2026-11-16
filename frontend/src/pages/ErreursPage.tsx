@@ -33,6 +33,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { CopierErreurs } from "../components/erreurs/CopierErreurs";
 import { BadgeNiveau, TiroirErreur } from "../components/erreurs/TiroirErreur";
 import { useErreurs, useMarquerErreursTraitees } from "../hooks/useErreurs";
 import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
@@ -238,6 +239,8 @@ export function ErreursPage() {
   };
 
   const erreurs = useErreurs(filtres);
+  // La copie vaut pour toute la liste filtrée, dans son ordre : sans la pagination.
+  const { limit: _limit, offset: _offset, ...filtresCopie } = filtres;
   const page = useServerPagination({
     ...liste.pagination,
     requete: erreurs,
@@ -316,17 +319,20 @@ export function ErreursPage() {
         titre="Erreurs"
         className="min-h-9"
         actions={
-          ouvertesAffichees > 0 && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                marquage.reset();
-                setToutMarquer(true);
-              }}
-            >
-              Tout marquer traité
-            </Button>
-          )
+          <>
+            {(erreurs.data?.total ?? 0) > 0 && <CopierErreurs filtres={filtresCopie} />}
+            {ouvertesAffichees > 0 && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  marquage.reset();
+                  setToutMarquer(true);
+                }}
+              >
+                Tout marquer traité
+              </Button>
+            )}
+          </>
         }
       />
 

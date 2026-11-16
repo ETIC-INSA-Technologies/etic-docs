@@ -118,6 +118,30 @@ describe("journal des erreurs", () => {
     );
   });
 
+  it("copie en brut toute la liste filtrée, relue au serveur sans la pagination", async () => {
+    const simulation = simuler();
+    const copies: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (texte: string) => void copies.push(texte) },
+    });
+    rendrePage(<ErreursPage />, "/erreurs?domaine=slack");
+    await screen.findByText("notification Slack non envoyée");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copier" }));
+
+    await waitFor(() => expect(copies).toHaveLength(1));
+    const lecture = simulation.appels.find((a) => a.url.includes("limit=200"))!;
+    expect(lecture.url).toContain("domaine=slack");
+    expect(lecture.url).toContain("offset=0");
+    const blocs = copies[0].split("\n\n");
+    expect(blocs).toHaveLength(2);
+    expect(blocs[0]).toMatch(/^2026-11-04T09:00:00Z WARNING .* notification Slack non envoyée\n/);
+    expect(blocs[1]).toContain("ERROR app.core.errors unhandled_exception");
+    expect(blocs[1]).toContain("Traceback (most recent call last):\nValueError: x");
+    expect(await screen.findByRole("button", { name: "Copié" })).toBeDefined();
+  });
+
   it("filtre par domaine et par état, dans l'URL et la requête", async () => {
     const simulation = simuler();
     const { router } = rendrePage(<ErreursPage />, "/erreurs");

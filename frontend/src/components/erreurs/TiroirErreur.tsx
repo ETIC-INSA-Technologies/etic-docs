@@ -16,6 +16,7 @@ import {
   SubSection,
   formaterDateHeure,
 } from "@etic-insa/ui";
+import { texteBrutErreur } from "../../lib/journalErreurs";
 import type { ErreurJournal, NiveauErreur } from "../../types/api";
 import { DetailsTechniques } from "../DetailsTechniques";
 
@@ -24,34 +25,6 @@ const TONS_NIVEAU: Record<NiveauErreur, StatusTon> = {
   error: "destructive",
   critical: "destructive",
 };
-
-/**
- * L'erreur en brut, comme une ligne de journal de conteneur : horodatage, niveau, logger,
- * message, puis les champs en `clé=valeur`, le contexte en JSON et la trace telle quelle.
- * Tout ce que le tiroir montre, détails techniques compris, déjà masqué par le serveur.
- */
-function texteBrutErreur(erreur: ErreurJournal): string {
-  const champs = {
-    source: erreur.source,
-    domaine: erreur.domaine,
-    service: erreur.service,
-    code: erreur.code,
-    correlation_id: erreur.correlation_id,
-    occurrences: erreur.occurrences,
-    premiere_occurrence: erreur.premiere_occurrence,
-  };
-  const lignes = [
-    `${erreur.derniere_occurrence} ${erreur.niveau.toUpperCase()} ${erreur.logger} ` +
-      erreur.message,
-    Object.entries(champs)
-      .filter(([, valeur]) => valeur !== null && valeur !== undefined)
-      .map(([cle, valeur]) => `${cle}=${valeur}`)
-      .join(" "),
-  ];
-  if (erreur.details) lignes.push(JSON.stringify(erreur.details));
-  if (erreur.trace) lignes.push(erreur.trace);
-  return lignes.join("\n");
-}
 
 /** La gravité d'une erreur, en badge d'état. */
 export function BadgeNiveau({ erreur }: { erreur: ErreurJournal }) {
