@@ -306,8 +306,9 @@ export function ChampEffort({
 
 /**
  * Adresse de signature du président : activée, sa demande de signature part à cette adresse,
- * toujours la même, au lieu de celle d'ETIC Members ; il signe toujours sous son nom. Le champ
- * n'apparaît qu'activé.
+ * toujours la même, au lieu de celle d'ETIC Members ; il signe toujours sous son nom. Désactivée,
+ * la demande part à la sous-adresse `+signature` de celle d'ETIC Members. Le champ n'apparaît
+ * qu'activé.
  */
 export function ChampAdressePresident({
   saisie,
@@ -327,7 +328,7 @@ export function ChampAdressePresident({
     ? "La valeur enregistrée est inexploitable\xa0: les demandes partent à l'adresse d'ETIC Members."
     : saisie.active
       ? undefined
-      : "Les demandes du président partent à son adresse dans ETIC Members.";
+      : "Les demandes du président partent à son adresse dans ETIC Members, avec +signature avant l'@.";
 
   return (
     <div className="flex flex-col gap-4 sm:col-span-2">

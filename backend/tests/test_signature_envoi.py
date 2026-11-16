@@ -59,6 +59,8 @@ PRESIDENT_ANNUAIRE: dict[str, Any] = {
     "email": "prisca.presidente@temoin.test",
     "phone": "+33 6 00 00 00 01",
 }
+#: Le président reçoit la demande à la sous-adresse `+signature` de son adresse (§15.35).
+EMAIL_SIGNATURE_PRESIDENT = "prisca.presidente+signature@temoin.test"
 CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
     (
         SIGNATAIRE,
@@ -233,7 +235,7 @@ def test_sig04_envoi_complet_depuis_l_admin(
     # SIG-02 : le président d'abord, puis le contact « Signataire », chacun sur sa directive.
     etat = fournisseur_signature._dossiers[dossier.dossier_externe_id]
     assert [(s.ordre, s.role, s.email) for s in etat.signataires] == [
-        (1, "president", PRESIDENT_ANNUAIRE["email"]),
+        (1, "president", EMAIL_SIGNATURE_PRESIDENT),
         (2, "signataire", "paul@client.test"),
     ]
     assert [s.emplacements[0].page for s in etat.signataires] == [1, 1]
@@ -255,7 +257,7 @@ def test_sig02_un_rm_part_a_son_intervenant(
     (dossier,) = _dossiers(db, document)
     etat = fournisseur_signature._dossiers[dossier.dossier_externe_id]
     assert [(s.role, s.email) for s in etat.signataires] == [
-        ("president", PRESIDENT_ANNUAIRE["email"]),
+        ("president", EMAIL_SIGNATURE_PRESIDENT),
         ("intervenant", "jeanne@etic.test"),
     ]
 
@@ -452,8 +454,8 @@ def _regler_adresse_president(db: Session, *, active: bool, email: str | None) -
 def test_sig02_l_adresse_de_signature_fixe_remplace_celle_du_president(
     client, entetes_manage, db, pret, sources, document_genere, fournisseur_signature
 ) -> None:
-    """Cochée, l'adresse fixe reçoit la demande du président, qui signe sous son nom — même
-    sans adresse dans l'annuaire ; l'aperçu le montre."""
+    """Cochée, l'adresse fixe reçoit telle quelle (sans `+signature`) la demande du président,
+    qui signe sous son nom — même sans adresse dans l'annuaire ; l'aperçu le montre."""
     _regler_adresse_president(db, active=True, email=ADRESSE_SIGNATURE)
     sources(president={**PRESIDENT_ANNUAIRE, "email": None})
     document = document_genere("CE")
@@ -488,7 +490,22 @@ def test_sig02_decochee_l_adresse_fixe_est_ignoree(
     assert reponse.status_code == 200, reponse.text
     (dossier,) = _dossiers(db, document)
     etat = fournisseur_signature._dossiers[dossier.dossier_externe_id]
-    assert etat.signataires[0].email == PRESIDENT_ANNUAIRE["email"]
+    assert etat.signataires[0].email == EMAIL_SIGNATURE_PRESIDENT
+
+
+@pytest.mark.parametrize(
+    ("adresse", "attendue"),
+    [
+        ("prenom.nom@etic-insa.com", "prenom.nom+signature@etic-insa.com"),
+        ("prenom.nom+signature@etic-insa.com", "prenom.nom+signature@etic-insa.com"),
+        ("Prenom.Nom+Signature@etic-insa.com", "Prenom.Nom+Signature@etic-insa.com"),
+        ("signature+dsi@etic-insa.com", "signature+dsi+signature@etic-insa.com"),
+    ],
+)
+def test_sig02_la_demande_du_president_part_a_sa_sous_adresse_signature(
+    adresse: str, attendue: str
+) -> None:
+    assert envoi.adresse_de_signature(adresse) == attendue
 
 
 def test_sig03_directive_absente(client, entetes_manage, db, pret, document_genere) -> None:
@@ -709,7 +726,7 @@ def test_sig04_l_apercu_nomme_les_signataires(
                 "role": "president",
                 "role_libelle": "Président",
                 "nom": "Prisca Temoinpresidente",
-                "email": PRESIDENT_ANNUAIRE["email"],
+                "email": EMAIL_SIGNATURE_PRESIDENT,
                 "refus": None,
             },
             {

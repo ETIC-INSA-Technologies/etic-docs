@@ -7,7 +7,8 @@
 2. resynchronisation de l'étude (MET-10), comme toute action qui produit un document ;
 3. signataires, dans l'ordre (SIG-02) : le **président** en poste (annuaire ETIC Members, lu
    pendant la resynchronisation ; sa demande part à l'adresse de signature fixe quand le
-   paramètre `signature.adresse_president` est coché), puis la contrepartie — le contact de
+   paramètre `signature.adresse_president` est coché, sinon à la sous-adresse `+signature` de
+   son adresse d'annuaire, `adresse_de_signature`), puis la contrepartie — le contact de
    rôle « Signataire » (règle « un et un seul » de `resolution_balises.contact_unique`) ou
    l'intervenant du document, que son type de contact HubSpot doit dire intervenant valide. Un
    signataire manquant ou non valide refuse l'envoi, avec la correction à faire ;
@@ -190,11 +191,26 @@ class SignatairePrevu:
         return resolution_balises.sans_vide(self.prenom, self.nom)
 
 
+#: Sous-adresse à laquelle part la demande de signature du président sans adresse fixe (cahier
+#: §15.35) : `prenom.nom@…` reçoit à `prenom.nom+signature@…`, que sa messagerie trie à part.
+SOUS_ADRESSE_SIGNATURE: Final[str] = "+signature"
+
+
+def adresse_de_signature(email: str) -> str:
+    """`email` avec `+signature` à la fin de sa partie locale ; inchangée si elle y est déjà,
+    quelle que soit la casse."""
+    locale, arobase, domaine = email.rpartition("@")
+    if not arobase or locale.lower().endswith(SOUS_ADRESSE_SIGNATURE):
+        return email
+    return f"{locale}{SOUS_ADRESSE_SIGNATURE}@{domaine}"
+
+
 async def _president(annuaire: AnnuaireClient, adresse_fixe: str | None) -> SignatairePrevu:
     """Le président en poste, lu dans l'annuaire avec ses coordonnées. Siège vacant ou scope
     refusé : un refus, avec la correction ; annuaire indisponible : `502`. `adresse_fixe`
     (`parametres.adresse_signature_president`) remplace son e-mail : il signe toujours, sous son
-    nom, mais la demande part à cette adresse."""
+    nom, mais la demande part à cette adresse, telle quelle. Sans elle, la demande part à la
+    sous-adresse `+signature` de son adresse d'annuaire (`adresse_de_signature`)."""
     lu = await contexte_etude.lire_coordonnees_president(annuaire)
     if lu == resolution_balises.MOTIF_POSTE_VACANT:
         return SignatairePrevu(
@@ -217,9 +233,8 @@ async def _president(annuaire: AnnuaireClient, adresse_fixe: str | None) -> Sign
             service=SERVICE_ANNUAIRE,
         )
     # `MembreEtic` : chaque champ vide y vaut déjà `None` (`contexte_etude._membre_etic`).
-    prevu = SignatairePrevu(
-        1, ROLE_PRESIDENT, prenom=lu.prenom, nom=lu.nom, email=adresse_fixe or lu.email
-    )
+    email = adresse_fixe or (adresse_de_signature(lu.email) if lu.email else None)
+    prevu = SignatairePrevu(1, ROLE_PRESIDENT, prenom=lu.prenom, nom=lu.nom, email=email)
     if prevu.email is None:
         return _sans_email(prevu, "Le président n'a pas d'adresse e-mail dans ETIC Members")
     return prevu
