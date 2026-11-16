@@ -12,12 +12,14 @@ lecture, d'effet et de refus sont joués sur les deux surfaces (`lire`, `fixer`)
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
 
-from app.services import audit
+from app.core.logging import HORS_JOURNAL_ERREURS
+from app.services import audit, parametres
 from tests.aides import erreur, evenements_audit
 
 CHEMIN_LECTURE = "/api/v1/carte/retribution/lecture"
@@ -175,6 +177,42 @@ def test_un_taux_de_45_pourcent_est_accepte_et_signale_comme_inhabituel(fixer, d
     entree = evenements_audit(db, action=audit.ACTION_RETRIBUTION_CONFIRMATION)[-1]
     assert entree.details["inhabituels"] == [INTERVENANT]
     assert entree.details["taux_pourcent"] == {INTERVENANT: 45}
+
+
+def test_un_taux_inhabituel_confirme_entre_au_journal_des_erreurs(fixer, caplog):
+    """Un avertissement à relire depuis l'admin, pas seulement une ligne du conteneur."""
+    with caplog.at_level(logging.WARNING):
+        assert fixer(45).status_code == 200
+
+    (trace,) = [
+        r for r in caplog.records if r.getMessage() == "taux de rétribution inhabituels confirmés"
+    ]
+    assert trace.levelno == logging.WARNING
+    assert not getattr(trace, HORS_JOURNAL_ERREURS, False)
+    assert trace.intervalle_normal == [50, 60]
+
+
+def test_l_intervalle_normal_suit_les_parametres(client, entetes_manage, fixer):
+    """ADM-04 : l'intervalle réglé est celui que la fenêtre sert et juge. Descendre l'intervalle
+    se fait borne basse d'abord : elle ne dépasse jamais la haute."""
+    for cle, valeur in (
+        (parametres.CLE_TAUX_RETRIBUTION_NORMAL_MIN, 40),
+        (parametres.CLE_TAUX_RETRIBUTION_NORMAL_MAX, 50),
+    ):
+        reponse = client.put(
+            f"/api/v1/parametres/{cle}", json={"valeur": valeur}, headers=entetes_manage
+        )
+        assert reponse.status_code == 200, reponse.text
+
+    fenetre = fixer(45).json()
+    assert (fenetre["seuil_usuel_min_pourcent"], fenetre["seuil_usuel_max_pourcent"]) == (40, 50)
+    assert "inférieur à 40 % ou supérieur à 50 %" in fenetre["message_inhabituel"]
+    ligne = next(t for t in fenetre["taux"] if t["hubspot_contact_id"] == INTERVENANT)
+    assert ligne["inhabituel"] is False
+
+    fenetre = fixer(55).json()
+    ligne = next(t for t in fenetre["taux"] if t["hubspot_contact_id"] == INTERVENANT)
+    assert ligne["inhabituel"] is True
 
 
 def test_un_taux_usuel_n_est_pas_signale(fixer, db: Session):

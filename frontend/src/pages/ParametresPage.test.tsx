@@ -92,6 +92,20 @@ const REGLAGES: ReglageParametre[] = [
     { minimum: 1, maximum: 365 },
     true,
   ),
+  regle(
+    "retribution.taux_normal_min",
+    50,
+    "La borne basse du taux de rétribution normal est un pourcentage entier, de 0 à 100 : 50 pour 50 %.",
+    { minimum: 0, maximum: 100 },
+    true,
+  ),
+  regle(
+    "retribution.taux_normal_max",
+    60,
+    "La borne haute du taux de rétribution normal est un pourcentage entier, de 0 à 100 : 60 pour 60 %.",
+    { minimum: 0, maximum: 100 },
+    true,
+  ),
   regle("ia.cle_api", null, "La clé API se saisit en entier, telle que le fournisseur l'a délivrée."),
   regle(
     "ia.modele",
@@ -225,6 +239,7 @@ describe("écran des paramètres", () => {
     expect(screen.getAllByRole("heading", { level: 2 }).map((titre) => titre.textContent)).toEqual([
       "Montants par défaut",
       "Documents générés",
+      "Rétribution des intervenants",
       "Signature électronique",
       "Analyse des documents",
       "Slack",
@@ -657,6 +672,74 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0]).toEqual({ cle: "duree_recette_finale_semaines", valeur: 3 });
+  });
+
+  it("monte l'intervalle normal du taux de rétribution borne haute d'abord", async () => {
+    // Le serveur juge chaque borne contre l'autre en vigueur : 70 avant 80 croiserait 60.
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const basse = await screen.findByRole<HTMLInputElement>("textbox", { name: "Taux normal, à partir de" });
+    const haute = screen.getByRole<HTMLInputElement>("textbox", { name: "Taux normal, jusqu'à" });
+    expect([basse.value, haute.value]).toEqual(["50", "60"]);
+    fireEvent.change(basse, { target: { value: "70" } });
+    fireEvent.change(haute, { target: { value: "80" } });
+    fireEvent.click(boutonEnregistrer());
+
+    await waitFor(() => expect(ecritures).toHaveLength(2));
+    expect(ecritures).toEqual([
+      { cle: "retribution.taux_normal_max", valeur: 80 },
+      { cle: "retribution.taux_normal_min", valeur: 70 },
+    ]);
+  });
+
+  it("descend l'intervalle normal borne basse d'abord", async () => {
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    fireEvent.change(await screen.findByRole("textbox", { name: "Taux normal, jusqu'à" }), {
+      target: { value: "45" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Taux normal, à partir de" }), {
+      target: { value: "40" },
+    });
+    fireEvent.click(boutonEnregistrer());
+
+    await waitFor(() => expect(ecritures).toHaveLength(2));
+    expect(ecritures.map((ecriture) => ecriture.cle)).toEqual([
+      "retribution.taux_normal_min",
+      "retribution.taux_normal_max",
+    ]);
+  });
+
+  it("juge les bornes contre la valeur appliquée, pas une valeur enregistrée inexploitable", async () => {
+    // 150 n'est pas admis : le serveur applique 60, contre lequel 70 croise.
+    simulerReglages([
+      { cle: "retribution.taux_normal_max", valeur: 150, updated_at: "2026-11-17T09:00:00Z" },
+    ]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    fireEvent.change(await screen.findByRole("textbox", { name: "Taux normal, à partir de" }), {
+      target: { value: "70" },
+    });
+
+    expect(
+      screen.getByText("La borne basse du taux normal ne peut pas dépasser la borne haute."),
+    ).toBeDefined();
+  });
+
+  it("refuse une borne basse au-dessus de la borne haute, sans rien envoyer", async () => {
+    simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    fireEvent.change(await screen.findByRole("textbox", { name: "Taux normal, à partir de" }), {
+      target: { value: "65" },
+    });
+
+    expect(
+      screen.getByText("La borne basse du taux normal ne peut pas dépasser la borne haute."),
+    ).toBeDefined();
+    expect(rienAEnregistrer()).toBe(true);
   });
 
   it("refuse un acompte par défaut sous 1 %", async () => {

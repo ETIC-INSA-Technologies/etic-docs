@@ -15,6 +15,8 @@ import {
   CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
   CLE_SIGNATURE_VALIDITE_JOURS,
   CLE_SLACK_CANAL_ALERTES,
+  CLE_TAUX_RETRIBUTION_NORMAL_MAX,
+  CLE_TAUX_RETRIBUTION_NORMAL_MIN,
   EFFORTS_IA,
   adressePresidentDepuisValeur,
   analyserNombre,
@@ -36,7 +38,7 @@ import type { Parametre, ReglageParametre } from "../../types/api";
  */
 
 /** Une écriture `PUT /parametres/{cle}`. */
-interface Envoi {
+export interface Envoi {
   cle: string;
   valeur: unknown;
 }
@@ -186,6 +188,63 @@ export const RAPPEL_SIGNATURE: ReglageNombre = {
   libelle: "Rappel avant expiration",
 };
 
+/** Les bornes de l'intervalle normal du taux de rétribution, en % entiers : hors de lui, la
+ *  fenêtre de rétribution avertit. */
+const TAUX_RETRIBUTION = entier(
+  { singulier: "%", pluriel: "%" },
+  "La valeur enregistrée n'est pas un taux admis\xa0: elle est ignorée tant qu'elle n'est pas corrigée ici.",
+);
+
+export const TAUX_NORMAL_MIN: ReglageNombre = {
+  ...TAUX_RETRIBUTION,
+  cle: CLE_TAUX_RETRIBUTION_NORMAL_MIN,
+  libelle: "Taux normal, à partir de",
+};
+
+export const TAUX_NORMAL_MAX: ReglageNombre = {
+  ...TAUX_RETRIBUTION,
+  cle: CLE_TAUX_RETRIBUTION_NORMAL_MAX,
+  libelle: "Taux normal, jusqu'à",
+};
+
+export const MESSAGE_INTERVALLE_INVERSE =
+  "La borne basse du taux normal ne peut pas dépasser la borne haute.";
+
+/**
+ * Les deux bornes du taux normal ensemble : la basse ne dépasse jamais la haute, et une saisie
+ * qui les croise est à corriger sur le champ modifié. `basse` et `haute` : les valeurs à l'écran
+ * (saisies, sinon en vigueur).
+ */
+export function etatsIntervalleRetribution(
+  etatBasse: EtatReglage,
+  etatHaute: EtatReglage,
+  basse: number | null,
+  haute: number | null,
+): { basse: EtatReglage; haute: EtatReglage } {
+  const inverse = basse !== null && haute !== null && basse > haute;
+  const juger = (etat: EtatReglage) =>
+    inverse && etat.erreur === null && etat.envoi !== null
+      ? aCorriger(MESSAGE_INTERVALLE_INVERSE)
+      : etat;
+  return { basse: juger(etatBasse), haute: juger(etatHaute) };
+}
+
+/**
+ * Les envois dans l'ordre où le serveur les admet. Il juge chaque borne du taux normal contre
+ * l'autre **en vigueur** : une borne haute qui monte part donc avant la basse — sinon la basse
+ * d'abord. Aucune des deux écritures ne croise alors l'autre ; les autres envois gardent leur
+ * ordre.
+ */
+export function ordonnerEnvois(envois: readonly Envoi[], hauteEnVigueur: unknown): Envoi[] {
+  const haute = envois.find((envoi) => envoi.cle === CLE_TAUX_RETRIBUTION_NORMAL_MAX);
+  const monte =
+    typeof haute?.valeur === "number" &&
+    typeof hauteEnVigueur === "number" &&
+    haute.valeur > hauteEnVigueur;
+  if (!monte) return [...envois];
+  return [haute, ...envois.filter((envoi) => envoi !== haute)];
+}
+
 /** Âge au-delà duquel la synchronisation d'une étude avec HubSpot est dite périmée. */
 export const SEUIL_FRAICHEUR: ReglageNombre = {
   cle: CLE_SEUIL_FRAICHEUR_HEURES,
@@ -212,6 +271,8 @@ export const REGLAGES_NOMBRE: readonly ReglageNombre[] = [
   RECETTE_INTERMEDIAIRE,
   RECETTE_FINALE,
   VALIDITE_PROPOSITION,
+  TAUX_NORMAL_MIN,
+  TAUX_NORMAL_MAX,
   VALIDITE_SIGNATURE,
   RAPPEL_SIGNATURE,
   SEUIL_FRAICHEUR,
@@ -260,6 +321,13 @@ export function valeurInexploitable(regle: ReglageParametre, valeur: unknown): b
   return !(typeof valeur === "number" && nombreAdmis(regle, valeur));
 }
 
+/** La saisie telle qu'elle partirait, arrondie ; `null` si le champ est vide ou n'est pas un
+ *  nombre. */
+export function valeurSaisie(reglage: ReglageNombre, texte: string): number | null {
+  const nombre = reglage.analyser(texte);
+  return nombre === null ? null : reglage.arrondir(nombre);
+}
+
 /**
  * La saisie est jugée arrondie, comme elle partirait : 0,004 € deviendrait 0, que le registre
  * refuse. Un champ vidé ne change rien — le ↶ ramène au défaut. Le défaut saisi part s'il
@@ -272,12 +340,11 @@ export function etatNombre(
   texte: string,
   vigueur: unknown,
 ): EtatReglage {
-  const nombre = reglage.analyser(texte);
-  if (texte.trim() !== "" && nombre === null) {
+  const valeur = valeurSaisie(reglage, texte);
+  if (texte.trim() !== "" && valeur === null) {
     return aCorriger(reglage.messageNonNombre ?? regle.refus);
   }
-  if (nombre === null) return INCHANGE;
-  const valeur = reglage.arrondir(nombre);
+  if (valeur === null) return INCHANGE;
   if (!nombreAdmis(regle, valeur)) return aCorriger(regle.refus);
   if (formeCanonique(valeur) === formeCanonique(vigueur)) return INCHANGE;
   return aEnvoyer(reglage.cle, valeur);

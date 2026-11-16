@@ -43,7 +43,11 @@ from app.core.chiffrement import (
     enveloppe,
     est_enveloppe,
 )
-from app.core.constants import PRIX_JEH_MAXIMUM
+from app.core.constants import (
+    PRIX_JEH_MAXIMUM,
+    TAUX_RETRIBUTION_NORMAL_MAX_DEFAUT,
+    TAUX_RETRIBUTION_NORMAL_MIN_DEFAUT,
+)
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, invalid_request, not_found
 from app.core.nombres import est_un_entier, est_un_nombre
@@ -107,6 +111,15 @@ DELAI_VALIDITE_PROPOSITION_JOURS_MAX: Final[int] = 365
 #: du montant total hors taxe de l'étude, frais compris : 30 pour 30 %. Toujours proposé actif,
 #: de 1 à 99, au centième (`pourcentage_acompte_valide`). Lu par `pourcentage_acompte_defaut`.
 CLE_POURCENTAGE_ACOMPTE_DEFAUT: Final[str] = "pourcentage.acompte_defaut"
+
+#: Bornes de l'intervalle **normal** du taux de rétribution d'un intervenant (ADM-04, GEN-08),
+#: en % entier du prix du JEH facturé, de 0 à 100. Un taux hors de cet intervalle est
+#: **inhabituel** : la fenêtre de rétribution avertit, le serveur accepte et le journalise — ce
+#: ne sont pas des bornes de validation du taux. La basse ne dépasse jamais la haute : contrôlé à
+#: l'écriture de chacune contre l'autre en vigueur (`_verifier_intervalle_retribution`). Lues
+#: ensemble par `intervalle_retribution_normal`.
+CLE_TAUX_RETRIBUTION_NORMAL_MIN: Final[str] = "retribution.taux_normal_min"
+CLE_TAUX_RETRIBUTION_NORMAL_MAX: Final[str] = "retribution.taux_normal_max"
 
 #: Réglages que lit la préparation d'une génération, en **une** lecture (`valeurs`) : durées de
 #: recette, délai de validité (`contexte_etude.lire_contexte_generation`) et acompte proposé.
@@ -221,11 +234,11 @@ def pourcentage_acompte_valide(valeur: Any) -> bool:
     return pourcentage_valide(valeur) and pourcentage_acompte_admis(valeur)
 
 
-def _entier_jusqu_a(maximum: int) -> Callable[[Any], bool]:
-    """Prédicat : un nombre entier de 1 à `maximum`. `True` n'en est pas un."""
+def _entier_jusqu_a(maximum: int, *, minimum: int = 1) -> Callable[[Any], bool]:
+    """Prédicat : un nombre entier de `minimum` à `maximum`. `True` n'en est pas un."""
 
     def admis(valeur: Any) -> bool:
-        return est_un_entier(valeur) and 1 <= valeur <= maximum
+        return est_un_entier(valeur) and minimum <= valeur <= maximum
 
     return admis
 
@@ -361,6 +374,19 @@ def _duree_recette(defaut: int) -> Reglage:
     )
 
 
+def _borne_taux_retribution(quelle: str, defaut: int) -> Reglage:
+    """Une borne de l'intervalle normal du taux de rétribution, en % entier de 0 à 100 : la
+    plage du taux lui-même."""
+    return Reglage(
+        admis=_entier_jusqu_a(100, minimum=0),
+        refus=f"La borne {quelle} du taux de rétribution normal est un pourcentage entier, "
+        f"de 0 à 100 : {defaut} pour {defaut} %.",
+        defaut=defaut,
+        bornes={"minimum": 0, "maximum": 100},
+        entier=True,
+    )
+
+
 def _modele_ia(defaut: str) -> Reglage:
     """Le modèle du fournisseur d'IA, son défaut en exemple du refus."""
     return Reglage(
@@ -407,6 +433,12 @@ REGLAGES: Final[Mapping[str, Reglage]] = MappingProxyType(
             defaut=450,
             bornes={"minimum": 1, "maximum": _PRIX_JEH_DEFAUT_MAXIMUM},
             entier=True,
+        ),
+        CLE_TAUX_RETRIBUTION_NORMAL_MIN: _borne_taux_retribution(
+            "basse", TAUX_RETRIBUTION_NORMAL_MIN_DEFAUT
+        ),
+        CLE_TAUX_RETRIBUTION_NORMAL_MAX: _borne_taux_retribution(
+            "haute", TAUX_RETRIBUTION_NORMAL_MAX_DEFAUT
         ),
         CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES: _duree_recette(1),
         CLE_DUREE_RECETTE_FINALE_SEMAINES: _duree_recette(2),
@@ -615,6 +647,40 @@ def duree_recette_finale_semaines(db: Session, *, lus: Lus = None) -> int:
     return int(_lire(db, CLE_DUREE_RECETTE_FINALE_SEMAINES, lus))
 
 
+def intervalle_retribution_normal(db: Session) -> tuple[int, int]:
+    """Bornes de l'intervalle normal du taux de rétribution, en % entiers (GEN-08) : un taux
+    hors de `[basse, haute]` est inhabituel. Deux bornes inversées, qui ne peuvent avoir été
+    écrites que hors API, ramènent l'intervalle à son défaut."""
+    lus = valeurs(db, (CLE_TAUX_RETRIBUTION_NORMAL_MIN, CLE_TAUX_RETRIBUTION_NORMAL_MAX))
+    basse = int(_lire(db, CLE_TAUX_RETRIBUTION_NORMAL_MIN, lus))
+    haute = int(_lire(db, CLE_TAUX_RETRIBUTION_NORMAL_MAX, lus))
+    if basse > haute:
+        logger.warning("intervalle de rétribution normal inversé, repli sur le défaut")
+        return TAUX_RETRIBUTION_NORMAL_MIN_DEFAUT, TAUX_RETRIBUTION_NORMAL_MAX_DEFAUT
+    return basse, haute
+
+
+def _verifier_intervalle_retribution(db: Session, cle: str, valeur: Any) -> None:
+    """Une borne du taux de rétribution normal ne croise pas l'autre **en vigueur** (enregistrée,
+    sinon son défaut) : `422` sur `valeur`. Appelée sur une valeur déjà admise."""
+    if cle == CLE_TAUX_RETRIBUTION_NORMAL_MIN:
+        basse, haute = valeur, int(_lire(db, CLE_TAUX_RETRIBUTION_NORMAL_MAX))
+    elif cle == CLE_TAUX_RETRIBUTION_NORMAL_MAX:
+        basse, haute = int(_lire(db, CLE_TAUX_RETRIBUTION_NORMAL_MIN)), valeur
+    else:
+        return
+    if basse > haute:
+        raise champ_refuse(
+            "valeur",
+            f"La borne basse du taux de rétribution normal ({basse} %) ne peut pas dépasser la "
+            f"borne haute ({haute} %).",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
+            basse=basse,
+            haute=haute,
+        )
+
+
 def delai_validite_proposition_jours(db: Session, *, lus: Lus = None) -> int:
     """Délai de validité d'une proposition commerciale, en jours."""
     return int(_lire(db, CLE_DELAI_VALIDITE_PROPOSITION_JOURS, lus))
@@ -763,6 +829,7 @@ def creer(
     a_stocker = _valeur_a_stocker(cle, valeur)
     if db.get(Parametre, cle) is not None:
         raise conflict("Un paramètre porte déjà cette clé.", cle=cle)
+    _verifier_intervalle_retribution(db, cle, valeur)
     if _vaut_defaut(cle, valeur):
         raise champ_refuse(
             "valeur",
@@ -807,6 +874,7 @@ def definir(
     """
     _refuser_cle_reservee(cle)
     a_stocker = _valeur_a_stocker(cle, valeur)
+    _verifier_intervalle_retribution(db, cle, valeur)
     if _vaut_defaut(cle, valeur):
         _supprimer(db, cle=cle, principal=principal, request=request)
         return None

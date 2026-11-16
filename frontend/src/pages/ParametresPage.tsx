@@ -33,6 +33,8 @@ import {
   RECETTE_INTERMEDIAIRE,
   REGLAGES_NOMBRE,
   SEUIL_FRAICHEUR,
+  TAUX_NORMAL_MAX,
+  TAUX_NORMAL_MIN,
   VALIDITE_PROPOSITION,
   VALIDITE_SIGNATURE,
   choixEffort,
@@ -44,6 +46,10 @@ import {
   etatCleApi,
   etatEffort,
   etatJson,
+  etatsIntervalleRetribution,
+  ordonnerEnvois,
+  valeurInexploitable,
+  valeurSaisie,
   etatModele,
   etatNombre,
   nombreAuDefaut,
@@ -230,10 +236,29 @@ function FormulaireParametres({
         [cle, etatJson(cle, forme, texte(cle, enregistre))] as const,
     ),
   ]);
+  // Les deux bornes du taux normal se jugent ensemble, comme le serveur les jugera : la saisie,
+  // sinon la valeur qu'il applique — l'enregistrée si elle est admise, sinon le défaut.
+  const appliquee = (reglage: ReglageNombre) => {
+    const enPlace = vigueur(reglage.cle);
+    return valeurInexploitable(regle(reglage.cle), enPlace) ? defautDe(reglage) : (enPlace as number);
+  };
+  const aLEcran = (reglage: ReglageNombre) =>
+    valeurSaisie(reglage, texteNombre(reglage)) ?? appliquee(reglage);
+  const intervalle = etatsIntervalleRetribution(
+    etats.get(TAUX_NORMAL_MIN.cle)!,
+    etats.get(TAUX_NORMAL_MAX.cle)!,
+    aLEcran(TAUX_NORMAL_MIN),
+    aLEcran(TAUX_NORMAL_MAX),
+  );
+  etats.set(TAUX_NORMAL_MIN.cle, intervalle.basse);
+  etats.set(TAUX_NORMAL_MAX.cle, intervalle.haute);
   const liste = [...etats.values()];
   const modifie = liste.some((etat) => etat.erreur !== null || etat.envoi !== null);
   const aCorriger = liste.some((etat) => etat.erreur !== null);
-  const envois = liste.flatMap((etat) => (etat.envoi ? [etat.envoi] : []));
+  const envois = ordonnerEnvois(
+    liste.flatMap((etat) => (etat.envoi ? [etat.envoi] : [])),
+    appliquee(TAUX_NORMAL_MAX),
+  );
   // Une saisie à corriger, ou refusée, ne reste pas repliée : elle bloquerait l'enregistrement
   // sans se montrer.
   const avanceAVoir = autres.some(({ parametre }) => erreur(parametre.cle) !== null);
@@ -347,6 +372,16 @@ function FormulaireParametres({
               {nombre(VALIDITE_PROPOSITION)}
               {nombre(RECETTE_INTERMEDIAIRE)}
               {nombre(RECETTE_FINALE)}
+            </div>
+          </SectionCard>
+
+          <SectionCard
+            titre="Rétribution des intervenants"
+            description="Hors de cet intervalle, la fenêtre de rétribution signale un taux inhabituel, sans le refuser."
+          >
+            <div className="grid gap-5 sm:grid-cols-2">
+              {nombre(TAUX_NORMAL_MIN)}
+              {nombre(TAUX_NORMAL_MAX)}
             </div>
           </SectionCard>
 

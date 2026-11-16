@@ -12,10 +12,6 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.constants import (
-    TAUX_RETRIBUTION_USUEL_MAX_POURCENT,
-    TAUX_RETRIBUTION_USUEL_MIN_POURCENT,
-)
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude import IdentifiantTransaction
 
@@ -42,21 +38,26 @@ class TauxRetributionOut(BaseModel):
 class FenetreRetributionOut(BaseModel):
     """La fenêtre de rétribution, pré-remplie (GEN-08) : un contrôle par intervenant de l'étude.
 
-    Servie à l'ouverture de la fenêtre et en réponse à la confirmation. Les seuils sont servis
-    plutôt que recopiés dans l'écran — le jour où ils changent, ils changent en un seul endroit.
+    Servie à l'ouverture de la fenêtre et en réponse à la confirmation. Les bornes de
+    l'intervalle normal sont servies, réglées dans les paramètres (ADM-04), plutôt que recopiées
+    dans l'écran : la carte et l'admin n'en connaissent aucune.
     """
 
     model_config = SORTIE_COMPLETE
 
     etude_id: int
     taux: list[TauxRetributionOut] = Field(default_factory=list)
-    seuil_usuel_min_pourcent: int = TAUX_RETRIBUTION_USUEL_MIN_POURCENT
-    seuil_usuel_max_pourcent: int = TAUX_RETRIBUTION_USUEL_MAX_POURCENT
+    seuil_usuel_min_pourcent: int
+    seuil_usuel_max_pourcent: int
     #: Phrase de l'avertissement de GEN-08, à afficher pour chaque taux `inhabituel`.
-    message_inhabituel: str = (
-        f"Un taux inférieur à {TAUX_RETRIBUTION_USUEL_MIN_POURCENT} % ou supérieur à "
-        f"{TAUX_RETRIBUTION_USUEL_MAX_POURCENT} % est inhabituel : vérifiez-le avant de "
-        "confirmer."
+    message_inhabituel: str
+
+
+def message_inhabituel(basse: int, haute: int) -> str:
+    """L'avertissement de GEN-08 pour l'intervalle normal `[basse, haute]`."""
+    return (
+        f"Un taux inférieur à {basse} % ou supérieur à {haute} % est inhabituel : vérifiez-le "
+        "avant de confirmer."
     )
 
 

@@ -359,10 +359,11 @@ masquage que la ligne JSON (`contexte_masque`, `trace_masquee`, qui formate la t
 pour les deux). Ni ce que le journal écrit de lui-même ni ce qui se journalise dans son fil n'y
 entre, ni une ligne dont l'`extra` porte `HORS_JOURNAL_ERREURS` (`core/logging.py`) : elle reste
 dans les logs du conteneur — ainsi d'une incohérence détectée (`services/incoherences.py`), qui se
-traite et se lève depuis sa page, d'un refus rendu à l'utilisateur dans le fonctionnement normal
-(création d'étude, action ou resynchronisation sur une étude incohérente) ou d'un choix qu'il a
-confirmé. Les loggers de bibliothèques de `LOGGERS_HORS_JOURNAL` n'y entrent pas davantage, tel
-celui des nouvelles tentatives de `googleapiclient`. **Un incident, une ligne, inscrite par qui le traite** : les échecs
+traite et se lève depuis sa page, ou d'un refus rendu à l'utilisateur dans le fonctionnement
+normal (création d'étude, action ou resynchronisation sur une étude incohérente). Un taux de
+rétribution inhabituel confirmé y entre, lui, comme avertissement (GEN-08). Les loggers de
+bibliothèques de `LOGGERS_HORS_JOURNAL` n'y entrent pas davantage, tel celui des nouvelles
+tentatives de `googleapiclient`. **Un incident, une ligne, inscrite par qui le traite** : les échecs
 que journalisent les clients d'`integrations/` (tentatives, refus, échec final) en restent
 exclus — un `404` attendu, un refus que l'appelant guérit ne sont pas des incidents. L'appelant
 inscrit l'échec avec son contexte (service et code dans l'`extra`), ou le laisse remonter : le

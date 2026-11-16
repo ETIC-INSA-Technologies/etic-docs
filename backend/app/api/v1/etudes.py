@@ -454,7 +454,7 @@ async def lire_retribution(
     """Un taux par intervenant de l'étude. `POST` : la lecture resynchronise (MET-10) ; refus :
     `502` / `409` de MET-10."""
     modele = await retribution.lire(db, etude_id=etude_id, principal=principal, request=request)
-    return retribution.fenetre_out(etude_id, modele)
+    return await retribution.fenetre(db, etude_id, modele)
 
 
 @router.put("/{etude_id}/retribution", summary="Confirme les taux de rétribution (GEN-08)")
@@ -464,7 +464,8 @@ async def confirmer_retribution(
     """Écrit dans le JSON d'étude le taux de chaque intervenant cité.
 
     `confirmation: true` exigé, sinon `422 confirmation_requise` et rien d'écrit. Un taux hors
-    de 50 à 60 % est accepté et signalé `inhabituel` ; `422 intervenant_hors_etude` pour un
+    de l'intervalle normal (paramètres) est accepté et signalé `inhabituel` ;
+    `422 intervenant_hors_etude` pour un
     contact qui n'est pas intervenant de l'étude.
     """
     modele = await retribution.confirmer(
@@ -475,4 +476,4 @@ async def confirmer_retribution(
         principal=principal,
         request=request,
     )
-    return retribution.fenetre_out(etude_id, modele)
+    return await retribution.fenetre(db, etude_id, modele)

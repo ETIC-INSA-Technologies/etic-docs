@@ -136,6 +136,15 @@ def test_adm04_parametre_absent_vaut_le_defaut(db: Session) -> None:
     assert parametres.valeur(db, "inexistant.cle", defaut="repli") == "repli"
 
 
+def _borne_basse(db: Session) -> int:
+    """Les deux bornes du taux de rétribution se lisent ensemble ; ici, la basse."""
+    return parametres.intervalle_retribution_normal(db)[0]
+
+
+def _borne_haute(db: Session) -> int:
+    return parametres.intervalle_retribution_normal(db)[1]
+
+
 #: L'accesseur typé de chaque clé du registre qui a un défaut.
 _ACCESSEURS: dict[str, Callable[[Session], object]] = {
     parametres.CLE_SEUIL_FRAICHEUR_HEURES: parametres.seuil_fraicheur_heures,
@@ -150,6 +159,8 @@ _ACCESSEURS: dict[str, Callable[[Session], object]] = {
     parametres.CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS: parametres.rappel_expiration_jours,
     parametres.CLE_IA_MODELE: parametres.modele_ia,
     parametres.CLE_IA_EFFORT: parametres.effort_ia,
+    parametres.CLE_TAUX_RETRIBUTION_NORMAL_MIN: _borne_basse,
+    parametres.CLE_TAUX_RETRIBUTION_NORMAL_MAX: _borne_haute,
 }
 
 
@@ -473,6 +484,69 @@ def test_gen18_un_acompte_par_defaut_ecrit_hors_api_hors_plage_est_ignore(
     db.flush()
 
     assert parametres.pourcentage_acompte_defaut(db) == parametres.defauts()[_CLE_ACOMPTE]
+
+
+_CLE_TAUX_MIN = parametres.CLE_TAUX_RETRIBUTION_NORMAL_MIN
+_CLE_TAUX_MAX = parametres.CLE_TAUX_RETRIBUTION_NORMAL_MAX
+
+
+def test_gen08_l_intervalle_de_retribution_normal_se_regle(
+    client, entetes_manage, db: Session
+) -> None:
+    """De 50 à 60 % sans réglage ; réglé, relu tel quel. Monter l'intervalle se fait borne haute
+    d'abord : la basse ne la dépasse jamais."""
+    assert parametres.intervalle_retribution_normal(db) == (50, 60)
+
+    for cle, valeur in ((_CLE_TAUX_MAX, 80), (_CLE_TAUX_MIN, 70)):
+        reponse = _ecrire(client, entetes_manage, cle, valeur)
+        assert reponse.status_code == 200, reponse.text
+
+    db.expire_all()
+    assert parametres.intervalle_retribution_normal(db) == (70, 80)
+
+
+@pytest.mark.parametrize(
+    ("enregistres", "cle", "valeur"),
+    [
+        # La basse au-dessus de la haute par défaut (60).
+        ({}, _CLE_TAUX_MIN, 61),
+        # La haute sous la basse par défaut (50).
+        ({}, _CLE_TAUX_MAX, 49),
+        # La haute remise à son défaut (60), sous une basse réglée à 70.
+        ({_CLE_TAUX_MIN: 70, _CLE_TAUX_MAX: 80}, _CLE_TAUX_MAX, 60),
+    ],
+)
+def test_gen08_une_borne_qui_croise_l_autre_est_refusee(
+    client, entetes_manage, db: Session, enregistres, cle, valeur
+) -> None:
+    """La borne en vigueur de l'autre côté, enregistrée ou par défaut, fait foi ; rien n'est
+    écrit."""
+    for enregistree, sa_valeur in enregistres.items():
+        db.add(Parametre(cle=enregistree, valeur=sa_valeur))
+    db.commit()
+    avant = parametres.intervalle_retribution_normal(db)
+
+    reponse = _ecrire(client, entetes_manage, cle, valeur)
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    db.expire_all()
+    assert parametres.intervalle_retribution_normal(db) == avant
+
+
+@pytest.mark.parametrize("valeur", [-1, 101, 55.5, "55", True, None])
+def test_gen08_une_borne_hors_de_0_a_100_entier_est_refusee(valeur) -> None:
+    refus = _refus(_CLE_TAUX_MIN, valeur)
+
+    assert (refus.details["minimum"], refus.details["maximum"]) == (0, 100)
+
+
+def test_gen08_des_bornes_inversees_ecrites_hors_api_ramenent_le_defaut(db: Session) -> None:
+    db.add(Parametre(cle=_CLE_TAUX_MIN, valeur=70))
+    db.add(Parametre(cle=_CLE_TAUX_MAX, valeur=65))
+    db.flush()
+
+    assert parametres.intervalle_retribution_normal(db) == (50, 60)
 
 
 def test_adm04_les_reglages_de_la_generation_se_lisent_en_une_requete(db: Session) -> None:

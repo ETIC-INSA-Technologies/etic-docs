@@ -1261,8 +1261,8 @@ export interface paths {
          * @description Écrit dans le JSON d'étude le taux de chaque intervenant, et rend la fenêtre à jour.
          *
          *     `confirmation: true` est exigé : sans lui, **rien n'est enregistré** et la réponse est un
-         *     `422` sur le champ `confirmation`. Un taux inférieur à 50 % ou supérieur à 60 % est
-         *     **accepté** — il est inhabituel, pas invalide (GEN-08) : la réponse le signale
+         *     `422` sur le champ `confirmation`. Un taux hors de l'intervalle normal réglé dans les
+         *     paramètres est **accepté** — il est inhabituel, pas invalide (GEN-08) : la réponse le signale
          *     (`taux[].inhabituel`), la carte avertit, et la confirmation est journalisée.
          */
         post: operations["retribution_confirmation_api_v1_carte_retribution_post"];
@@ -2049,7 +2049,8 @@ export interface paths {
          * @description Écrit dans le JSON d'étude le taux de chaque intervenant cité.
          *
          *     `confirmation: true` exigé, sinon `422 confirmation_requise` et rien d'écrit. Un taux hors
-         *     de 50 à 60 % est accepté et signalé `inhabituel` ; `422 intervenant_hors_etude` pour un
+         *     de l'intervalle normal (paramètres) est accepté et signalé `inhabituel` ;
+         *     `422 intervenant_hors_etude` pour un
          *     contact qui n'est pas intervenant de l'étude.
          */
         put: operations["confirmer_retribution_api_v1_etudes__etude_id__retribution_put"];
@@ -5473,26 +5474,18 @@ export interface components {
          * FenetreRetributionOut
          * @description La fenêtre de rétribution, pré-remplie (GEN-08) : un contrôle par intervenant de l'étude.
          *
-         *     Servie à l'ouverture de la fenêtre et en réponse à la confirmation. Les seuils sont servis
-         *     plutôt que recopiés dans l'écran — le jour où ils changent, ils changent en un seul endroit.
+         *     Servie à l'ouverture de la fenêtre et en réponse à la confirmation. Les bornes de
+         *     l'intervalle normal sont servies, réglées dans les paramètres (ADM-04), plutôt que recopiées
+         *     dans l'écran : la carte et l'admin n'en connaissent aucune.
          */
         FenetreRetributionOut: {
             /** Etude Id */
             etude_id: number;
-            /**
-             * Message Inhabituel
-             * @default Un taux inférieur à 50 % ou supérieur à 60 % est inhabituel : vérifiez-le avant de confirmer.
-             */
+            /** Message Inhabituel */
             message_inhabituel: string;
-            /**
-             * Seuil Usuel Max Pourcent
-             * @default 60
-             */
+            /** Seuil Usuel Max Pourcent */
             seuil_usuel_max_pourcent: number;
-            /**
-             * Seuil Usuel Min Pourcent
-             * @default 50
-             */
+            /** Seuil Usuel Min Pourcent */
             seuil_usuel_min_pourcent: number;
             /** Taux */
             taux: components["schemas"]["TauxRetributionOut"][];

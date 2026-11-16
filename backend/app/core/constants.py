@@ -276,12 +276,11 @@ ORIGINES_DOCUMENT: Final[tuple[str, ...]] = (
     ORIGINE_DOCUMENT_GENERE,
 )
 
-# Seuils de retribution (GEN-08, cahier §5.5), en pourcentage du prix du JEH facture au client.
-# Un taux **hors** de cet intervalle est **inhabituel** : l'interface avertit, le backend
-# accepte et journalise. Ce ne sont pas des bornes de validation — un taux refuse serait un
-# blocage, que le cahier ecarte explicitement.
-TAUX_RETRIBUTION_USUEL_MIN_POURCENT: Final[int] = 50
-TAUX_RETRIBUTION_USUEL_MAX_POURCENT: Final[int] = 60
+# Intervalle normal du taux de retribution par defaut (GEN-08, cahier §5.5), en pourcentage du
+# prix du JEH facture au client — reglable dans les parametres (ADM-04,
+# `services/parametres.py::intervalle_retribution_normal`).
+TAUX_RETRIBUTION_NORMAL_MIN_DEFAUT: Final[int] = 50
+TAUX_RETRIBUTION_NORMAL_MAX_DEFAUT: Final[int] = 60
 
 # Taux de TVA des montants toutes taxes comprises de l'acompte et du solde (GEN-18). Ils ne
 # sont imprimes qu'**a titre indicatif** : le montant qui engage est hors taxe, et aucun

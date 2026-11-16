@@ -1387,8 +1387,7 @@ async def retribution_lecture(
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
     modele = await retribution.lire(db, etude_id=etude.id, principal=principal, request=request)
-    # Construction pure, sans session ni réseau : pas de détour par le pool de threads.
-    return retribution.fenetre_out(etude.id, modele)
+    return await retribution.fenetre(db, etude.id, modele)
 
 
 @router.post("/retribution", summary="Confirme les taux de rétribution (GEN-08)")
@@ -1398,8 +1397,8 @@ async def retribution_confirmation(
     """Écrit dans le JSON d'étude le taux de chaque intervenant, et rend la fenêtre à jour.
 
     `confirmation: true` est exigé : sans lui, **rien n'est enregistré** et la réponse est un
-    `422` sur le champ `confirmation`. Un taux inférieur à 50 % ou supérieur à 60 % est
-    **accepté** — il est inhabituel, pas invalide (GEN-08) : la réponse le signale
+    `422` sur le champ `confirmation`. Un taux hors de l'intervalle normal réglé dans les
+    paramètres est **accepté** — il est inhabituel, pas invalide (GEN-08) : la réponse le signale
     (`taux[].inhabituel`), la carte avertit, et la confirmation est journalisée.
     """
     _exiger(principal, PERMISSION_WRITE)
@@ -1412,7 +1411,7 @@ async def retribution_confirmation(
         principal=principal,
         request=request,
     )
-    return retribution.fenetre_out(etude.id, modele)
+    return await retribution.fenetre(db, etude.id, modele)
 
 
 @router.post("/frais/lecture", summary="Frais de gestion et éco-participation de l'étude")

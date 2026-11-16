@@ -20,28 +20,35 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import (
-    TAUX_RETRIBUTION_USUEL_MAX_POURCENT,
-    TAUX_RETRIBUTION_USUEL_MIN_POURCENT,
-)
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
-from app.core.logging import HORS_JOURNAL_ERREURS
 from app.core.taux import en_fraction, en_pourcent
 from app.schemas.etude_json import EtudeJsonV7
-from app.schemas.retribution import FenetreRetributionOut, TauxRetributionOut
-from app.services import etudes_json, synchronisation_action
+from app.schemas.retribution import (
+    FenetreRetributionOut,
+    TauxRetributionOut,
+    message_inhabituel,
+)
+from app.services import etudes_json, parametres, synchronisation_action
 
 logger = logging.getLogger(__name__)
 
 
-def taux_inhabituel(taux_pourcent: int) -> bool:
-    """Un taux hors de l'intervalle usuel : l'interface avertit, le serveur accepte (GEN-08)."""
-    return not (
-        TAUX_RETRIBUTION_USUEL_MIN_POURCENT <= taux_pourcent <= TAUX_RETRIBUTION_USUEL_MAX_POURCENT
-    )
+def taux_inhabituel(taux_pourcent: int, intervalle: tuple[int, int]) -> bool:
+    """Un taux hors de l'intervalle normal `(basse, haute)` réglé dans les paramètres : l'interface
+    avertit, le serveur accepte (GEN-08)."""
+    basse, haute = intervalle
+    return not basse <= taux_pourcent <= haute
 
 
-def fenetre_out(etude_id: int, modele: EtudeJsonV7) -> FenetreRetributionOut:
+async def fenetre(db: Session, etude_id: int, modele: EtudeJsonV7) -> FenetreRetributionOut:
+    """`fenetre_out` avec l'intervalle normal en vigueur, lu hors de la boucle d'événements."""
+    intervalle = await run_in_threadpool(parametres.intervalle_retribution_normal, db)
+    return fenetre_out(etude_id, modele, intervalle)
+
+
+def fenetre_out(
+    etude_id: int, modele: EtudeJsonV7, intervalle: tuple[int, int]
+) -> FenetreRetributionOut:
     """La fenêtre de GEN-08 : un contrôle par intervenant, pré-rempli avec les taux enregistrés.
 
     L'ordre est celui du bloc Personnes, donc celui de HubSpot : la fenêtre ne réordonne rien,
@@ -52,14 +59,18 @@ def fenetre_out(etude_id: int, modele: EtudeJsonV7) -> FenetreRetributionOut:
     un contrôle vide n'a rien d'inhabituel, il est à remplir.
     """
     jeh = {entree.hubspot_contact_id: entree.nb_jeh for entree in modele.totaux.jeh_par_intervenant}
+    basse, haute = intervalle
     return FenetreRetributionOut(
         etude_id=etude_id,
+        seuil_usuel_min_pourcent=basse,
+        seuil_usuel_max_pourcent=haute,
+        message_inhabituel=message_inhabituel(basse, haute),
         taux=[
             TauxRetributionOut(
                 hubspot_contact_id=intervenant.hubspot_contact_id,
                 taux_pourcent=taux,
                 nb_jeh=jeh.get(intervenant.hubspot_contact_id),
-                inhabituel=taux is not None and taux_inhabituel(taux),
+                inhabituel=taux is not None and taux_inhabituel(taux, intervalle),
             )
             for intervenant in modele.personnes.intervenants
             for taux in [
@@ -104,7 +115,8 @@ async def confirmer(
     `confirmation` est exigée **ici**, avant toute lecture de HubSpot et toute écriture : un
     refus écrit dans le routeur serait une garde qu'un second appelant pourrait oublier.
 
-    Un taux **inhabituel** (< 50 % ou > 60 %) est **accepté et journalisé** : l'avertissement
+    Un taux **inhabituel** (hors de l'intervalle normal réglé dans les paramètres, 50 à 60 % par
+    défaut) est **accepté et journalisé** : l'avertissement
     est affaire d'interface (GEN-08), et refuser ici un taux que le cahier dit possible
     bloquerait une négociation légitime.
 
@@ -162,18 +174,19 @@ def _ecrire(
     principal: Principal,
     request: Any,
 ) -> EtudeJsonV7:
+    intervalle = parametres.intervalle_retribution_normal(db)
     inhabituels = sorted(
-        contact for contact, pourcent in demandes.items() if taux_inhabituel(pourcent)
+        contact for contact, pourcent in demandes.items() if taux_inhabituel(pourcent, intervalle)
     )
     if inhabituels:
-        # Un choix confirmé par l'utilisateur, pas un incident : hors du journal des erreurs.
+        # Au journal des erreurs, en avertissement : un taux hors de l'intervalle normal se relit.
         logger.warning(
             "taux de rétribution inhabituels confirmés",
             extra={
                 "etude_id": etude_id,
                 "nb_inhabituels": len(inhabituels),
                 "taux_pourcent": sorted(demandes.values()),
-                HORS_JOURNAL_ERREURS: True,
+                "intervalle_normal": list(intervalle),
             },
         )
     # La ligne écrite ne sert pas ici : la fenêtre de rétribution se sert du modèle validé.
