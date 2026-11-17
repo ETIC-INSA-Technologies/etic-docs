@@ -2,7 +2,6 @@
 import type {
   ModeleIA,
   Parametre,
-  ParametreCreation,
   ParametreEcriture,
   ReglageParametre,
 } from "../types/api";
@@ -25,18 +24,10 @@ export function listerParametres(signal?: AbortSignal) {
   return api.get<Parametre[]>("/api/v1/parametres", { signal });
 }
 
-/** `manage` requis. La valeur est un JSON libre (scalaire ou objet) : figer un
- *  type par clé imposerait une migration du contrat à chaque paramètre (ADM-04).
- *  Le défaut d'une clé du registre la supprime : la réponse est alors `null`. */
+/** `manage` requis. La valeur est propre à chaque clé du registre, validée par
+ *  le serveur (`422`) ; une clé hors registre est refusée (`400`). Le défaut
+ *  d'une clé la supprime : la réponse est alors `null`. */
 export function enregistrerParametre(cle: string, valeur: unknown) {
   const corps: ParametreEcriture = { valeur };
   return api.put<Parametre | null>(`/api/v1/parametres/${encodeURIComponent(cle)}`, corps);
-}
-
-/** Création **stricte** (`manage` requis) : `409 conflict` si la clé existe
- *  déjà, là où `PUT` l'écraserait. Clé mal formée : `400` ; valeur refusée
- *  pour une clé lue par l'application : `422`. */
-export function creerParametre(cle: string, valeur: unknown) {
-  const corps: ParametreCreation = { cle, valeur };
-  return api.post<Parametre>("/api/v1/parametres", corps);
 }

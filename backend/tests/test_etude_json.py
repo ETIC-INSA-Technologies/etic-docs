@@ -256,7 +256,7 @@ def test_met08_metadonnees_de_fraicheur_posees_par_le_serveur(
 ) -> None:
     """MET-08 : une synchronisation déclarée par le client ne prouverait rien — le serveur
     pose la fraîcheur. Un JSON créé par l'admin n'a rien lu de HubSpot : pas de bloc `sync`,
-    pas de `sync_at`, et il est périmé."""
+    pas de `sync_at` : l'admin le dit « Jamais synchronisée »."""
     etude = make_etude()
 
     reponse = _mettre(
@@ -269,9 +269,7 @@ def test_met08_metadonnees_de_fraicheur_posees_par_le_serveur(
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
     assert charge["payload"]["sync"] is None
-    assert charge["fraicheur"]["sync_at"] is None
-    assert charge["fraicheur"]["age_secondes"] is None
-    assert charge["fraicheur"]["perimee"] is True
+    assert charge["fraicheur"] == {"sync_at": None}
     ligne = _ligne(db, etude.id)
     assert "sync" not in ligne.payload
     assert ligne.sync_at is None
@@ -540,9 +538,7 @@ def test_adm05_lecture_du_json(client, entetes_manage, make_etude) -> None:
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
     assert charge["payload"]["synthese"]["description"] == "Refonte"
-    assert charge["fraicheur"]["sync_at"] is None
-    assert charge["fraicheur"]["age_secondes"] is None
-    assert charge["fraicheur"]["perimee"] is True
+    assert charge["fraicheur"] == {"sync_at": None}
 
 
 def test_adm05_etude_sans_json_et_etude_inexistante_sont_distinctes(
@@ -578,33 +574,7 @@ def test_met12_export_porte_la_version_de_chaque_etude(client, entetes_manage, m
     assert {e["schema_version"] for e in charge["etudes"]} == {SCHEMA_VERSION_COURANTE}
 
 
-# --- MET-08 : fraîcheur périmée, MET-06 : champ calculé de type invalide -----------------
-
-
-def test_met10_un_json_perime_est_signale(client, entetes_manage, make_etude, db) -> None:
-    """MET-08 : le contrôle de fraîcheur doit savoir dire « périmé », pas seulement « à jour ».
-
-    Toutes les assertions existantes portaient sur `perimee is False` : un seuil inversé, ou un
-    calcul d'âge toujours nul, aurait passé la suite sans être vu.
-    """
-    from datetime import UTC, datetime, timedelta
-
-    from app.models import EtudeJson
-    from app.services import etudes_json
-
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    _mettre(client, entetes_manage, etude.id, {})
-
-    db.expire_all()
-    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
-    vieillie = datetime.now(UTC) - timedelta(seconds=etudes_json.SEUIL_FRAICHEUR_SECONDES + 60)
-    ligne.sync_at = vieillie
-    db.commit()
-
-    charge = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
-
-    assert charge["fraicheur"]["perimee"] is True
-    assert charge["fraicheur"]["age_secondes"] > etudes_json.SEUIL_FRAICHEUR_SECONDES
+# --- MET-06 : champ calculé de type invalide -----------------------------------------------
 
 
 def test_met12_un_json_illisible_est_signale_sans_interrompre_l_export(
@@ -673,54 +643,6 @@ def test_met06_une_valeur_calculee_de_type_invalide_est_ignoree_et_non_rejetee(
         "jeh_par_intervenant": [],
     }
     assert charge["phases"][0]["prix_phase"] == 1600.0
-
-
-def test_met10_le_seuil_de_fraicheur_vient_des_parametres(
-    client, entetes_manage, make_etude, db
-) -> None:
-    """`seuil.fraicheur_heures` (ADM-04) règle le seuil : il n'était lu nulle part, figé à 24 h."""
-    from datetime import UTC, datetime, timedelta
-
-    reglage = client.put(
-        "/api/v1/parametres/seuil.fraicheur_heures", json={"valeur": 1}, headers=entetes_manage
-    )
-    assert reglage.status_code == 200, reglage.text
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    _mettre(client, entetes_manage, etude.id, {})
-    db.expire_all()
-    ligne = _ligne(db, etude.id)
-    ligne.sync_at = datetime.now(UTC) - timedelta(hours=2)
-    db.commit()
-
-    fraicheur = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()[
-        "fraicheur"
-    ]
-
-    assert fraicheur["seuil_secondes"] == 3600
-    assert fraicheur["perimee"] is True
-
-
-def test_met10_sans_parametre_le_seuil_est_de_24_heures(client, entetes_manage, make_etude) -> None:
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-    fraicheur = _mettre(client, entetes_manage, etude.id, {}).json()["fraicheur"]
-
-    assert fraicheur["seuil_secondes"] == 24 * 3600
-
-
-def test_met10_un_seuil_illisible_en_base_retombe_sur_24_heures(
-    client, entetes_manage, make_etude, db
-) -> None:
-    """Refusé à l'écriture par l'API ; une valeur écrite hors API ne doit rien casser."""
-    from app.models import Parametre
-
-    db.add(Parametre(cle="seuil.fraicheur_heures", valeur="vingt-quatre"))
-    db.commit()
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-    fraicheur = _mettre(client, entetes_manage, etude.id, {}).json()["fraicheur"]
-
-    assert fraicheur["seuil_secondes"] == 24 * 3600
 
 
 # --- MET-07 : versionnement — la version courante est la seule relisible ------------------

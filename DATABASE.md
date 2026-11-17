@@ -358,11 +358,10 @@ Paramètres applicatifs persistés (ADM-04).
 | `valeur` | `jsonb` | `NOT NULL` | Valeur typée (scalaire ou objet) |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-**Valeur libre, sauf pour les clés que le code lit** : validées à l'écriture (`422` sinon) — accepter une valeur que le traitement ignorerait laisserait croire à un réglage sans effet. Le registre (`services/parametres.py::REGLAGES`) donne aussi le **défaut** d'une clé lue, qui s'applique tant qu'elle n'est pas enregistrée ; il n'est jamais enregistré : `PUT` au défaut supprime la clé (réponse `null`, journalisé), `POST` le refuse (`422`) et le seed ne pose aucun paramètre (§7) — un défaut changé dans le code s'applique ainsi à tout réglage que personne n'a écarté (migration 0052, §8) :
+**Seules les clés que le code lit s'écrivent**, validées à l'écriture (`422` sinon) ; toute autre clé est refusée (`400`) et une ligne hors registre écrite hors API n'est pas listée — accepter une clé ou une valeur que le traitement ignorerait laisserait croire à un réglage sans effet. Le registre (`services/parametres.py::REGLAGES`) donne aussi le **défaut** d'une clé lue, qui s'applique tant qu'elle n'est pas enregistrée ; il n'est jamais enregistré : `PUT` au défaut supprime la clé (réponse `null`, journalisé) et le seed ne pose aucun paramètre (§7) — un défaut changé dans le code s'applique ainsi à tout réglage que personne n'a écarté (migration 0052, §8) :
 
 | Clé | Valeurs admises | Défaut | Usage |
 |---|---|---|---|
-| `seuil.fraicheur_heures` | nombre d'heures strictement positif (`true` n'en est pas un) | `24` | Au-delà, la fraîcheur d'un JSON d'étude est affichée périmée (MET-08, HUB-04, ADM-05) |
 | `pourcentage.frais_gestion_defaut` | **pourcentage** du montant total, frais compris, de 0 inclus à 100 exclu (`15` = 15 %) | `15` | Règle des frais de gestion quand l'étude n'en a pas d'enregistrée (`regles_frais`) et que la transaction ne les porte pas : appliquée à l'import du phasage, qui en écrit le **montant** dans HubSpot (ADM-04, cahier MET-19, §15.39) |
 | `pourcentage.eco_participation_defaut` | idem | `3` | Éco-participation, même règle |
 | `montant.prix_jeh_defaut` | nombre **entier** d'euros, de 1 à 5000 (`true` n'en est pas un) | `450` | Prix du JEH d'une phase dont le phasage ne donne pas le prix, lu quand l'analyse établit son complément (ADM-04, PHA-04) |
@@ -392,8 +391,6 @@ Paramètres applicatifs persistés (ADM-04).
 **Correspondance HubSpot** (clés `hubspot.*`) : écrites **uniquement** par `PUT /api/v1/correspondance-hubspot`, qui vérifie les noms modifiés sur le portail et journalise chaque clé (`parametre.modification`) ; un nom remis à son défaut supprime la clé, comme pour les autres réglages (migration 0053, §8) ; les routes génériques ne les listent pas et refusent de les écrire (`400`). Seule exception à la relecture en base : la correspondance est relue au démarrage et tenue en mémoire du processus (un seul worker), remplacée après le commit de chaque écriture — le client HubSpot qui la lit n'a pas de session. Une valeur non admise écrite hors de l'API est ignorée (repli sur le défaut) ; deux noms identiques dans une catégorie font retomber toute la catégorie sur ses défauts.
 
 **Prompts IA** (clés `ia.prompt.*`) : écrites **uniquement** par `PUT /api/v1/prompts-ia/{cle}`, qui supprime la clé quand le texte est celui par défaut (aux espaces de bord près), chaque écriture et suppression journalisée (`parametre.modification`) ; les routes génériques ne les listent pas et refusent de les écrire (`400`). Rétablir un texte supprime sa clé plutôt que d'y recopier le défaut : un défaut amélioré dans le code s'applique aux textes que personne n'a modifiés. Relues à chaque analyse ; une valeur illisible écrite hors de l'API vaut le défaut.
-
-Toute autre clé reste libre (ADM-04) : création par `POST /api/v1/parametres` (`409` si la clé existe), modification par `PUT /api/v1/parametres/{cle}`.
 
 ### 4.9 `incoherences`
 

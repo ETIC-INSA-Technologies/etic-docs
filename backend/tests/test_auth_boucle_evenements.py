@@ -266,6 +266,9 @@ def test_contexte_d_etude_hors_de_la_boucle(db: Session, make_etude, sources_ext
         hubspot=HubSpotClient(),
         resynchronisation=resynchronisation_de(db, etude),
     )
+    # Sinon l'étude créée par la fixture viendrait de la session : la fraîcheur ne lisant aucun
+    # paramètre, l'agrégation n'émettrait aucune requête à mesurer.
+    db.expire_all()
 
     with _releve_sql() as releve:
         asyncio.run(agregation)

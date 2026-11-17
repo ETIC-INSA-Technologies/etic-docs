@@ -209,7 +209,7 @@ def test_le_balayage_voit_les_messages_de_l_api() -> None:
 
     assert len(messages) > 50
     # Un message de chaque forme : littéral, f-string, table de messages, défaut de fabrique.
-    assert "Un paramètre porte déjà cette clé." in messages
+    assert "Ce paramètre vient d'être créé par ailleurs." in messages
     assert any(m.startswith("Le nom de la transaction HubSpot « …") for m in messages)
     assert any("ETIC Docs ne choisit pas à votre place" in m for m in messages)
     assert "Ressource introuvable." in messages

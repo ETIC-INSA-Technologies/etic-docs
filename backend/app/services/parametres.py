@@ -1,7 +1,8 @@
 """Paramètres applicatifs persistés — ADM-04 (`DATABASE.md` §4.8).
 
-Table à clé naturelle, valeur JSON libre : « extensible au fil du développement » (ADM-04)
-signifie qu'ajouter un paramètre ne doit demander ni migration ni changement de contrat.
+Table à clé naturelle, valeur JSON : « extensible au fil du développement » (ADM-04) signifie
+qu'ajouter un paramètre ne doit demander ni migration ni changement de contrat — une entrée du
+registre `REGLAGES` suffit.
 
 Le critère d'acceptation d'ADM-04 est explicite — « valeur relue après redémarrage de
 l'application » : la valeur vit en base, jamais dans un cache mémoire du processus.
@@ -11,9 +12,9 @@ leur page et leur route, qui les valident et les mettent en vigueur. Les routes 
 les listent ni ne les écrivent — une écriture par là contournerait ces contrôles — et le
 propriétaire écrit par `definir_reservee`.
 
-Valeur libre **sauf** pour les clés que le code consomme et dont les valeurs admises sont
-connues (`REGLAGES`) : celles-là sont validées **à l'écriture** (`422`). Accepter un
-pourcentage de frais négatif — qui se retrancherait du devis au lieu de s'y ajouter — c'est
+Les routes génériques n'écrivent que les clés que le code consomme (`REGLAGES`), validées **à
+l'écriture** (`422`) ; une autre clé est refusée (`400`). Accepter une clé que rien ne lit, ou
+un pourcentage de frais négatif — qui se retrancherait du devis au lieu de s'y ajouter —, c'est
 laisser croire à un réglage qui n'a pas l'effet attendu.
 
 Un **secret d'intégration** réglé par un administrateur (la clé API du fournisseur d'IA) est
@@ -32,7 +33,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Final
 
-from sqlalchemy import not_, or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal
@@ -49,7 +50,7 @@ from app.core.constants import (
     TAUX_RETRIBUTION_NORMAL_MIN_DEFAUT,
 )
 from app.core.db import conflit_si_doublon
-from app.core.errors import champ_refuse, conflict, invalid_request, not_found
+from app.core.errors import champ_refuse, invalid_request, not_found
 from app.core.nombres import est_un_entier, est_un_nombre
 from app.integrations.ia.base import ModeleDisponible
 from app.models import Parametre
@@ -68,9 +69,6 @@ logger = logging.getLogger(__name__)
 # Leur sens est dit ici ; leurs valeurs admises et leur valeur par défaut, dans le registre
 # `REGLAGES`, plus bas, d'où se déduisent la validation à l'écriture, le repli des accesseurs
 # et `GET /parametres/reglages`.
-
-#: Seuil de fraîcheur du JSON d'étude, en heures (MET-08) — lu par `seuil_fraicheur_heures`.
-CLE_SEUIL_FRAICHEUR_HEURES: Final[str] = "seuil.fraicheur_heures"
 
 #: Pourcentages par défaut des frais de gestion et de l'éco-participation (ADM-04, §5.4.4),
 #: **du montant total** de l'étude, frais compris : 15 pour 15 %. Les frais sont des
@@ -212,11 +210,6 @@ def _valider_cle(cle: str) -> str:
             attendu="minuscules, chiffres et « _ », segments séparés par des points",
         )
     return cle
-
-
-def seuil_heures_valide(valeur: Any) -> bool:
-    """Nombre d'heures strictement positif et fini — `True` n'est pas un nombre ici."""
-    return est_un_nombre(valeur, fini=True) and valeur > 0
 
 
 def pourcentage_valide(valeur: Any) -> bool:
@@ -398,16 +391,10 @@ def _modele_ia(defaut: str) -> Reglage:
 
 #: **Le** registre des clés que le code consomme : leurs valeurs admises et leur valeur par
 #: défaut. La validation à l'écriture, le repli des accesseurs et `GET /parametres/reglages` en
-#: découlent ; une clé ajoutée ici a tout cela d'un coup. Toute autre clé reste libre (ADM-04 :
-#: « extensible au fil du développement »).
+#: découlent ; une clé ajoutée ici a tout cela d'un coup (ADM-04 : « extensible au fil du
+#: développement »). Hors préfixe réservé, les routes génériques refusent toute autre clé.
 REGLAGES: Final[Mapping[str, Reglage]] = MappingProxyType(
     {
-        CLE_SEUIL_FRAICHEUR_HEURES: Reglage(
-            admis=seuil_heures_valide,
-            refus="Le seuil de fraîcheur est un nombre d'heures strictement positif (ex. 24).",
-            defaut=24.0,
-            bornes={"minimum_exclu": 0},
-        ),
         CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: _pourcentage(15.0),
         CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: _pourcentage(3.0),
         CLE_POURCENTAGE_ACOMPTE_DEFAUT: Reglage(
@@ -521,27 +508,22 @@ def _prefixe_reserve(cle: str) -> str | None:
 
 
 def lister(db: Session) -> Sequence[Parametre]:
-    """Les paramètres de la page générique, triés par clé — sans les clés réservées."""
-    requete = select(Parametre).order_by(Parametre.cle)
-    if _PREFIXES_RESERVES:
-        requete = requete.where(
-            not_(
-                or_(
-                    *(
-                        Parametre.cle.startswith(prefixe, autoescape=True)
-                        for prefixe in _PREFIXES_RESERVES
-                    )
-                )
-            )
-        )
+    """Les paramètres de la page générique, triés par clé : les clés du registre enregistrées.
+    Une ligne hors registre (écrite hors API) n'a rien à régler : elle n'est pas listée."""
+    requete = select(Parametre).where(Parametre.cle.in_(REGLAGES)).order_by(Parametre.cle)
     return db.execute(requete).scalars().all()
 
 
-def _refuser_cle_reservee(cle: str) -> None:
-    """Une clé réservée ne s'écrit pas par les routes génériques (`400`)."""
+def _refuser_hors_registre(cle: str) -> None:
+    """Les routes génériques n'écrivent que les clés du registre (`400`) ; une clé réservée
+    reçoit le message de son propriétaire, qui dit où elle se règle. Une clé mal formée garde
+    son propre refus (`_valider_cle`)."""
+    _valider_cle(cle)
     prefixe = _prefixe_reserve(cle)
     if prefixe is not None:
         raise invalid_request(_PREFIXES_RESERVES[prefixe], cle=cle)
+    if cle not in REGLAGES:
+        raise invalid_request(f"Paramètre inconnu : « {cle} ».", cle=cle)
 
 
 def chercher(db: Session, cle: str) -> Parametre | None:
@@ -606,11 +588,6 @@ def _lire(db: Session, cle: str, lus: Lus = None) -> Any:
         logger.warning("réglage non admis, repli sur le défaut", extra={"cle": cle})
         return reglage.defaut
     return enregistree
-
-
-def seuil_fraicheur_heures(db: Session, *, lus: Lus = None) -> float:
-    """Âge, en heures, au-delà duquel un JSON d'étude est dit périmé (MET-08)."""
-    return float(_lire(db, CLE_SEUIL_FRAICHEUR_HEURES, lus))
 
 
 def pourcentage_frais_gestion_defaut(db: Session, *, lus: Lus = None) -> float:
@@ -790,7 +767,7 @@ def _journaliser(
     request: Any,
 ) -> None:
     """Une écriture de paramètre au journal — les deux valeurs d'un secret rédigées ici, à
-    l'endroit unique par lequel `creer` et `definir` passent : une rotation de clé ne doit
+    l'endroit unique par lequel toute écriture passe : une rotation de clé ne doit
     pas laisser l'ancienne derrière elle."""
     audit.enregistrer_membre(
         db,
@@ -805,48 +782,6 @@ def _journaliser(
         },
         request=request,
     )
-
-
-def creer(
-    db: Session,
-    *,
-    cle: str,
-    valeur: Any,
-    principal: Principal,
-    request: Any = None,
-) -> Parametre:
-    """Crée un paramètre **qui n'existe pas encore** — `409` sinon, sans rien écraser (ADM-04).
-
-    Pendant strict de `definir` pour l'écran de création : deux administrateurs créant la même
-    clé en même temps ne doivent pas s'écraser l'un l'autre. Le contrôle préalable donne un
-    message précis ; la clé primaire tranche la course que ce contrôle laisse passer.
-    Journalisé comme une écriture de paramètre (`parametre.modification`, `creation: true`).
-
-    Le défaut d'une clé du registre ne se crée pas (`422`) : il s'applique déjà, et l'enregistrer
-    le figerait.
-    """
-    _refuser_cle_reservee(cle)
-    a_stocker = _valeur_a_stocker(cle, valeur)
-    if db.get(Parametre, cle) is not None:
-        raise conflict("Un paramètre porte déjà cette clé.", cle=cle)
-    _verifier_intervalle_retribution(db, cle, valeur)
-    if _vaut_defaut(cle, valeur):
-        raise champ_refuse(
-            "valeur",
-            "C'est la valeur par défaut : elle s'applique sans être enregistrée.",
-            type_=_VALEUR_NON_ADMISE,
-            cle=cle,
-        )
-
-    parametre = Parametre(cle=cle, valeur=a_stocker)
-    db.add(parametre)
-    with conflit_si_doublon("Un paramètre porte déjà cette clé.", cle=cle):
-        db.flush()
-
-    _journaliser(
-        db, principal, cle=cle, creation=True, ancienne=None, valeur=a_stocker, request=request
-    )
-    return parametre
 
 
 def definir(
@@ -870,9 +805,10 @@ def definir(
     Le **défaut** d'une clé du registre la supprime plutôt que de l'enregistrer — c'est le
     retour au défaut, et un défaut changé dans le code s'appliquera de nouveau : `None`.
 
-    Une clé réservée est refusée (`400`) : son propriétaire l'écrit par `definir_reservee`.
+    Une clé hors registre est refusée (`400`) ; une clé réservée aussi : son propriétaire
+    l'écrit par `definir_reservee`.
     """
-    _refuser_cle_reservee(cle)
+    _refuser_hors_registre(cle)
     a_stocker = _valeur_a_stocker(cle, valeur)
     _verifier_intervalle_retribution(db, cle, valeur)
     if _vaut_defaut(cle, valeur):

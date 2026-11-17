@@ -7,7 +7,6 @@ import {
   apercuSecret,
   secretARessaisir,
   cleApiValide,
-  cleParametreValide,
   formeCanonique,
   modeleIaValide,
   arrondiAuCentieme,
@@ -15,25 +14,6 @@ import {
   nombreAuCentieme,
   prixJehValide,
 } from "./parametres";
-
-describe("validation d'une clé de paramètre", () => {
-  it("accepte le snake_case, éventuellement pointé", () => {
-    expect(cleParametreValide("seuil.fraicheur_heures")).toBe(true);
-    expect(cleParametreValide("pourcentage.frais_gestion_defaut")).toBe(true);
-    expect(cleParametreValide("seuil2")).toBe(true);
-  });
-
-  it("refuse ce que le serveur refuse", () => {
-    for (const cle of ["", "Taux", "taux-frais", "2taux", "taux.", ".taux", "taux..x", "taux._x"]) {
-      expect(cleParametreValide(cle), cle).toBe(false);
-    }
-  });
-
-  it("borne la longueur à 80 caractères", () => {
-    expect(cleParametreValide("a".repeat(80))).toBe(true);
-    expect(cleParametreValide("a".repeat(81))).toBe(false);
-  });
-});
 
 describe("forme canonique d'une valeur JSON", () => {
   it("ignore l'ordre des clés d'objet, à toute profondeur", () => {

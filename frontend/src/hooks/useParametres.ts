@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ErreurApi } from "@etic-insa/auth";
 import {
-  creerParametre,
   enregistrerParametre,
   listerReglagesParametres,
   listerModelesIa,
@@ -66,20 +65,6 @@ export function useEnregistrerParametre() {
           : [...liste, parametre];
       });
       if (cle === CLE_IA_CLE_API) invaliderCles(queryClient, clesParametres.modelesIa());
-    },
-  });
-}
-
-/** ADM-04 — création stricte. Un `409` signifie que la clé a été créée
- *  ailleurs entre-temps : la liste est relue pour la faire apparaître. */
-export function useCreerParametre() {
-  const queryClient = useQueryClient();
-  return useMutation<Parametre, ErreurApi, { cle: string; valeur: unknown }>({
-    mutationFn: ({ cle, valeur }) => creerParametre(cle, valeur),
-    onSettled: (_donnees, erreur) => {
-      if (erreur === null || erreur.status === 409) {
-        invaliderCles(queryClient, clesParametres.liste());
-      }
     },
   });
 }

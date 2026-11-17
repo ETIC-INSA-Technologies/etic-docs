@@ -161,12 +161,12 @@ def test_adm04_le_seed_ne_pose_aucun_parametre(db: Session) -> None:
     """Un réglage vaut son défaut tant qu'il n'est pas enregistré : le poser au défaut le
     figerait, et un défaut changé dans le code ne s'appliquerait plus. Un secret, lui, ne
     s'invente pas. Un réglage d'administrateur n'est pas touché par un redéploiement."""
-    db.add(Parametre(cle=parametres.CLE_SEUIL_FRAICHEUR_HEURES, valeur=48))
+    db.add(Parametre(cle=parametres.CLE_PRIX_JEH_DEFAUT, valeur=500))
     db.commit()
 
     _seeder()
 
     db.expire_all()
     assert [(p.cle, p.valeur) for p in db.query(Parametre).all()] == [
-        (parametres.CLE_SEUIL_FRAICHEUR_HEURES, 48)
+        (parametres.CLE_PRIX_JEH_DEFAUT, 500)
     ]

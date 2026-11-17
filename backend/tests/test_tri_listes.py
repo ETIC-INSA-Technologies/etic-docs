@@ -173,7 +173,11 @@ def test_audit_trie_par_action_croissante(client, entetes_manage, make_document)
     client.patch(
         f"/api/v1/documents/{document.id}/statut", json={"statut": "envoye"}, headers=entetes_manage
     )
-    client.put("/api/v1/parametres/essai.reglage", json={"valeur": 0.05}, headers=entetes_manage)
+    client.put(
+        "/api/v1/parametres/pourcentage.eco_participation_defaut",
+        json={"valeur": 4},
+        headers=entetes_manage,
+    )
 
     reponse = client.get(
         "/api/v1/audit", params={"tri": "action", "sens": "asc"}, headers=entetes_manage

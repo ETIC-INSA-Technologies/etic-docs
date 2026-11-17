@@ -82,12 +82,7 @@ export const JSON_ETUDE = {
     phasage: { analyse_id: null, applique_le: null, fichier: null },
     sync: { synchronise_le: "2026-09-01T10:00:00Z" },
   },
-  fraicheur: {
-    sync_at: "2026-09-01T10:00:00Z",
-    age_secondes: 120,
-    perimee: false,
-    seuil_secondes: 86400,
-  },
+  fraicheur: { sync_at: "2026-09-01T10:00:00Z" },
   updated_at: "2026-09-01T10:00:00Z",
 } satisfies EtudeJson;
 

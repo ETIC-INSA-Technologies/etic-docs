@@ -132,12 +132,6 @@ class FraicheurOut(BaseModel):
     #: Une édition, une application de phasage ou une confirmation de rétribution ne le font
     #: pas avancer (MET-08).
     sync_at: datetime | None
-    #: Âge en secondes au moment de la réponse ; `null` sans synchronisation.
-    age_secondes: float | None
-    #: `True` si l'âge dépasse le seuil de fraîcheur appliqué (MET-08), ou si le JSON n'a jamais
-    #: été synchronisé.
-    perimee: bool
-    seuil_secondes: float
 
 
 class VerificationMontantsOut(BaseModel):

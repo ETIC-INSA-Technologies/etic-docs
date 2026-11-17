@@ -8,8 +8,8 @@ Routeur mince : chemin, permission, schémas, appel de service. Toute la règle 
 `services/generation/correction.py`.
 
 Les routes qui attendent HubSpot restent `async` : leurs services passent leurs accès base par
-`run_in_threadpool`, et la réponse — horodatages posés par la base, seuil de fraîcheur lu dans
-les paramètres — est construite de même. Les autres routes sont `def`.
+`run_in_threadpool`, et la réponse — horodatages posés par la base — est construite de même.
+Les autres routes sont `def`.
 """
 
 from __future__ import annotations

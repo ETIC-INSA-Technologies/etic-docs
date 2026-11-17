@@ -110,15 +110,16 @@ def test_nfr04_modification_de_parametre_journalise_avant_et_apres(
     client, entetes_manage, db: Session
 ) -> None:
     """NFR-04 : un paramètre change le comportement du système — l'audit dit qui et depuis quoi."""
-    client.put("/api/v1/parametres/essai.reglage", json={"valeur": 0.05}, headers=entetes_manage)
-    client.put("/api/v1/parametres/essai.reglage", json={"valeur": 0.07}, headers=entetes_manage)
+    chemin = "/api/v1/parametres/pourcentage.eco_participation_defaut"
+    client.put(chemin, json={"valeur": 4}, headers=entetes_manage)
+    client.put(chemin, json={"valeur": 5}, headers=entetes_manage)
 
     entrees = list(evenements_audit(db, action="parametre.modification"))
     assert len(entrees) == 2
-    assert entrees[0].details == {"creation": True, "valeur_avant": None, "valeur_apres": 0.05}
-    assert entrees[1].details == {"creation": False, "valeur_avant": 0.05, "valeur_apres": 0.07}
+    assert entrees[0].details == {"creation": True, "valeur_avant": None, "valeur_apres": 4}
+    assert entrees[1].details == {"creation": False, "valeur_avant": 4, "valeur_apres": 5}
     assert entrees[1].cible_type == "parametre"
-    assert entrees[1].cible_id == "essai.reglage"
+    assert entrees[1].cible_id == "pourcentage.eco_participation_defaut"
 
 
 # --- Les six actions sensibles de §11.2, depuis leurs endpoints réels -------------------------

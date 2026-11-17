@@ -427,12 +427,10 @@ function SansJsonEtude({
   );
 }
 
-/** MET-08 — fraîcheur du JSON d'étude, calculée par le serveur (seuil configurable). Un JSON
- *  jamais synchronisé est tenu pour périmé. */
+/** MET-08 — un JSON jamais synchronisé est tenu pour périmé. Synchronisé, rien à signaler :
+ *  « Synchronisée il y a… », sous le titre, suffit (R5). */
 function BadgeFraicheur({ json }: { json: EtudeJson }) {
-  if (!json.fraicheur.sync_at) return <StatusBadge ton="warning">Jamais synchronisée</StatusBadge>;
-  // À jour, rien à signaler : « Synchronisée il y a… », sous le titre, suffit (R5).
-  return json.fraicheur.perimee ? <StatusBadge ton="warning">Périmée</StatusBadge> : null;
+  return json.fraicheur.sync_at ? null : <StatusBadge ton="warning">Jamais synchronisée</StatusBadge>;
 }
 
 /** Ligne discrète sous le titre, séparée par des points : convention cadre d'un bon de

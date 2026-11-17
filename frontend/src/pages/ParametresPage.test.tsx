@@ -21,10 +21,10 @@ import {
   simulerApi,
 } from "../test/rendu";
 
-/** Une clé sans champ propre : elle se règle en JSON, dans « Paramètres avancés ». */
+/** Un réglage du registre, enregistré : le prix du JEH par défaut. */
 const PARAMETRE = {
-  cle: "exemple.seuil",
-  valeur: 24,
+  cle: "montant.prix_jeh_defaut",
+  valeur: 500,
   updated_at: "2026-09-01T10:00:00Z",
 };
 
@@ -55,12 +55,6 @@ const POURCENTAGE = "Ce pourcentage se règle de 0 à moins de 100 : 15 pour 15 
 
 /** Le registre du serveur (`services/parametres.py::REGLAGES`). */
 const REGLAGES: ReglageParametre[] = [
-  regle(
-    "seuil.fraicheur_heures",
-    24,
-    "Le seuil de fraîcheur est un nombre d'heures strictement positif (ex. 24).",
-    { minimum_exclu: 0 },
-  ),
   regle("pourcentage.frais_gestion_defaut", 15, POURCENTAGE, { minimum: 0, maximum_exclu: 100 }),
   regle("pourcentage.eco_participation_defaut", 3, POURCENTAGE, { minimum: 0, maximum_exclu: 100 }),
   regle("pourcentage.acompte_defaut", 30, "De 1 % à 99 %, au centième.", { minimum: 1, maximum: 99 }),
@@ -164,21 +158,9 @@ function rienAEnregistrer() {
   return bouton === null || inactif(bouton);
 }
 
-/** Déplie « Paramètres avancés », replié d'office. */
-async function ouvrirAvances() {
-  const repli = await screen.findByRole("button", { name: /Paramètres avancés/ });
-  if (repli.getAttribute("aria-expanded") !== "true") fireEvent.click(repli);
-}
-
-/** Le champ JSON d'une clé sans champ propre. */
-async function champAvance(cle: string) {
-  await ouvrirAvances();
-  return screen.findByLabelText(cle);
-}
-
-async function boutonNouveauParametre() {
-  await ouvrirAvances();
-  return screen.findByRole("button", { name: "Nouveau paramètre" });
+/** Le champ du réglage `PARAMETRE`. */
+function champPrix() {
+  return screen.findByRole<HTMLInputElement>("textbox", { name: "Prix du JEH" });
 }
 
 describe("écran des paramètres", () => {
@@ -189,8 +171,8 @@ describe("écran des paramètres", () => {
     ]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await champAvance(PARAMETRE.cle);
-    fireEvent.change(champ, { target: { value: "48" } });
+    const champ = await champPrix();
+    fireEvent.change(champ, { target: { value: "480" } });
     fireEvent.click(boutonEnregistrer());
 
     await waitFor(() =>
@@ -202,33 +184,6 @@ describe("écran des paramètres", () => {
     );
     // Un seul réglage modifié : un seul envoi.
     expect(simulation.appels.filter((appel) => appel.methode === "PUT")).toHaveLength(1);
-  });
-
-  it("refuse localement une valeur qui n'est pas du JSON", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE, DEFAUTS_SERVIS,
-      ["/api/v1/parametres", () => reponseJson([PARAMETRE])],
-    ]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    const champ = await champAvance(PARAMETRE.cle);
-    fireEvent.change(champ, { target: { value: "pas du json" } });
-
-    expect(await screen.findByText(/JSON invalide/)).toBeDefined();
-    expect(rienAEnregistrer()).toBe(true);
-    expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
-  });
-
-  it("n'affirme pas que les valeurs par défaut viennent du fichier .env", async () => {
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([])]]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    await ouvrirAvances();
-    expect(screen.getByText(/Aucun autre paramètre enregistré/)).toBeDefined();
-    expect(screen.getByText(/sa valeur par défaut s'applique/)).toBeDefined();
-    expect(screen.queryByText(/\.env/)).toBeNull();
-    // La création reste accessible quand la liste est vide : c'est là qu'elle sert.
-    expect(screen.getByRole("button", { name: "Nouveau paramètre" })).toBeDefined();
   });
 
   it("range les réglages par domaine, sous un seul « Enregistrer » montré dès qu'un réglage change", async () => {
@@ -243,11 +198,11 @@ describe("écran des paramètres", () => {
       "Signature électronique",
       "Analyse des documents",
       "Slack",
-      "Synchronisation avec HubSpot",
     ]);
     // Rien à enregistrer : pas de barre, qui flotterait sans rien dire.
     expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
-    // Les clés sans champ propre sont repliées.
+    // Aucune clé sans champ propre : ni section repliée, ni création à la main.
+    expect(screen.queryByText(/Paramètres avancés/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Nouveau paramètre" })).toBeNull();
 
     fireEvent.change(screen.getByRole("textbox", { name: "Prix du JEH" }), { target: { value: "500" } });
@@ -255,167 +210,15 @@ describe("écran des paramètres", () => {
     expect(inactif(boutonEnregistrer())).toBe(false);
   });
 
-  it("déplie d'office les paramètres avancés quand l'un est à corriger", async () => {
+  it("ne garde pas « Enregistrer » actif sur la valeur enregistrée saisie avec des espaces", async () => {
     simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await champAvance(PARAMETRE.cle);
-    fireEvent.change(champ, { target: { value: "pas du json" } });
-    fireEvent.click(screen.getByRole("button", { name: /Paramètres avancés/ }));
-    // Replié, le champ fautif bloquerait l'enregistrement sans se montrer.
-    expect(screen.getByLabelText(PARAMETRE.cle)).toBeDefined();
-  });
-
-  it("crée une clé depuis l'écran, par la route de création stricte (ADM-04)", async () => {
-    const corps: unknown[] = [];
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE, DEFAUTS_SERVIS,
-      [
-        "/api/v1/parametres",
-        (_url, init) => {
-          if (init?.method !== "POST") return reponseJson([PARAMETRE]);
-          corps.push(JSON.parse(String(init.body)));
-          return reponseJson({ ...PARAMETRE, cle: "seuil.relance_jours", valeur: 0.12 }, 201);
-        },
-      ],
-    ]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    fireEvent.click(await boutonNouveauParametre());
-    const modale = within(await screen.findByRole("dialog"));
-    const creer = modale.getByRole("button", { name: "Créer" });
-    expect(inactif(creer)).toBe(true);
-
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: " seuil.relance_jours " } });
-    fireEvent.change(modale.getByLabelText("Valeur (JSON)"), { target: { value: "0.12" } });
-    expect(inactif(creer)).toBe(false);
-    fireEvent.click(creer);
-
-    await waitFor(() =>
-      expect(
-        simulation.appels.some(
-          (appel) => appel.methode === "POST" && appel.url.endsWith("/api/v1/parametres"),
-        ),
-      ).toBe(true),
-    );
-    // `POST` refuse une clé existante (409) là où `PUT` l'écraserait : la
-    // création ne passe jamais par `PUT`.
-    expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
-    expect(corps).toEqual([{ cle: "seuil.relance_jours", valeur: 0.12 }]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    // Rouvert, le dialogue garde de nouveau sa saisie.
-    fireEvent.click(screen.getByRole("button", { name: "Nouveau paramètre" }));
-    const seconde = within(await screen.findByRole("dialog"));
-    fireEvent.change(seconde.getByLabelText("Clé"), { target: { value: "seuil.autre" } });
-    fireEvent.click(seconde.getByRole("button", { name: "Annuler" }));
-    expect(await seconde.findByText("Abandonner la saisie ?")).toBeDefined();
-  });
-
-  it("affiche le refus du serveur quand la clé a été créée entre-temps (409)", async () => {
-    let listes = 0;
-    simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE, DEFAUTS_SERVIS,
-      [
-        "/api/v1/parametres",
-        (_url, init) => {
-          if (init?.method === "POST") {
-            return reponseJson(
-              {
-                error: {
-                  code: "conflict",
-                  message: "Un paramètre porte déjà cette clé.",
-                  details: { cle: "seuil.relance_jours" },
-                },
-              },
-              409,
-            );
-          }
-          listes += 1;
-          return reponseJson([PARAMETRE]);
-        },
-      ],
-    ]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    fireEvent.click(await boutonNouveauParametre());
-    const modale = within(await screen.findByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: "seuil.relance_jours" } });
-    fireEvent.change(modale.getByLabelText("Valeur (JSON)"), { target: { value: "0.12" } });
-    const listesAvant = listes;
-    fireEvent.click(modale.getByRole("button", { name: "Créer" }));
-
-    expect(await modale.findByText("Un paramètre porte déjà cette clé.")).toBeDefined();
-    // Ni code technique, ni « Réessayer », ni fermeture du dialogue.
-    expect(modale.queryByText(/conflict/)).toBeNull();
-    expect(modale.queryByRole("button", { name: "Réessayer" })).toBeNull();
-    expect(screen.getByRole("dialog")).toBeDefined();
-    // La liste est relue : la clé créée ailleurs y apparaît.
-    await waitFor(() => expect(listes).toBeGreaterThan(listesAvant));
-  });
-
-  it("refuse localement une clé que le serveur rejetterait", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE, DEFAUTS_SERVIS,
-      ["/api/v1/parametres", () => reponseJson([PARAMETRE])],
-    ]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    fireEvent.click(await boutonNouveauParametre());
-    const modale = within(await screen.findByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: "Taux-Frais" } });
-    fireEvent.change(modale.getByLabelText("Valeur (JSON)"), { target: { value: "1" } });
-
-    expect(modale.getByText(/Clé invalide/)).toBeDefined();
-    expect(inactif(modale.getByRole("button", { name: "Créer" }))).toBe(true);
-    expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(false);
-  });
-
-  it("signale localement une clé déjà listée, sans attendre le refus du serveur", async () => {
-    // Confort : le serveur refuserait de toute façon (409), mais la liste
-    // affichée suffit à le dire avant l'envoi.
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    fireEvent.click(await boutonNouveauParametre());
-    const modale = within(await screen.findByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: PARAMETRE.cle } });
-    fireEvent.change(modale.getByLabelText("Valeur (JSON)"), { target: { value: "48" } });
-
-    expect(modale.getByText(/Cette clé existe déjà/)).toBeDefined();
-    expect(inactif(modale.getByRole("button", { name: "Créer" }))).toBe(true);
-  });
-
-  it("ne ferme pas d'un geste distrait le dialogue de création déjà rempli", async () => {
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([])]]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    fireEvent.click(await boutonNouveauParametre());
-    const modale = within(await screen.findByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Clé"), { target: { value: "seuil.relance_jours" } });
-    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
-
-    expect(await modale.findByText("Abandonner la saisie ?")).toBeDefined();
-    expect(screen.getByRole("dialog")).toBeDefined();
-  });
-
-  it("ne garde pas « Enregistrer » actif sur une valeur équivalente autrement formatée", async () => {
-    const objet = { ...PARAMETRE, cle: "exemple.objet", valeur: { a: 2, b: 1 } };
-    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, DEFAUTS_SERVIS, ["/api/v1/parametres", () => reponseJson([PARAMETRE, objet])]]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    const champ = await champAvance(PARAMETRE.cle);
-    fireEvent.change(champ, { target: { value: "  24 " } });
+    const champ = await champPrix();
+    fireEvent.change(champ, { target: { value: "  500 " } });
     expect(rienAEnregistrer()).toBe(true);
-    fireEvent.change(champ, { target: { value: "48" } });
+    fireEvent.change(champ, { target: { value: "480" } });
     expect(inactif(boutonEnregistrer())).toBe(false);
-    fireEvent.change(champ, { target: { value: "24" } });
-
-    // Espaces ET ordre des clés : PostgreSQL ne conserve ni l'un ni l'autre.
-    fireEvent.change(screen.getByLabelText("exemple.objet"), {
-      target: { value: '{ "b" : 1, "a" : 2 }' },
-    });
-    expect(rienAEnregistrer()).toBe(true);
   });
 
   it("désactive « Enregistrer » une fois la valeur enregistrée, même saisie avec des espaces", async () => {
@@ -435,11 +238,11 @@ describe("écran des paramètres", () => {
     ]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await champAvance(PARAMETRE.cle);
-    fireEvent.change(champ, { target: { value: " 48 " } });
+    const champ = await champPrix();
+    fireEvent.change(champ, { target: { value: " 480 " } });
     fireEvent.click(boutonEnregistrer());
 
-    await waitFor(() => expect(stockee).toBe(48));
+    await waitFor(() => expect(stockee).toBe(480));
     expect(await screen.findByText("Enregistré")).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
   });
@@ -456,7 +259,7 @@ describe("écran des paramètres", () => {
                   error: {
                     code: "validation_error",
                     message: "Valeur non admise pour ce paramètre.",
-                    details: { cle: PARAMETRE.cle, valeurs_admises: ["admin", "hubspot"] },
+                    details: { cle: PARAMETRE.cle, valeurs_admises: [450, 500] },
                   },
                 },
                 422,
@@ -466,14 +269,12 @@ describe("écran des paramètres", () => {
     ]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await champAvance(PARAMETRE.cle);
-    fireEvent.change(champ, { target: { value: '"sgne"' } });
+    const champ = await champPrix();
+    fireEvent.change(champ, { target: { value: "480" } });
     fireEvent.click(boutonEnregistrer());
 
     expect(await screen.findByText("Valeur non admise pour ce paramètre.")).toBeDefined();
-    expect(screen.getByText(/Valeurs admises/).textContent).toBe(
-      'Valeurs admises\xa0: "admin", "hubspot"',
-    );
+    expect(screen.getByText(/Valeurs admises/).textContent).toBe("Valeurs admises\xa0: 450, 500");
     expect(champ.getAttribute("aria-invalid")).toBe("true");
     // Un refus de saisie n'est pas une panne : pas de « Réessayer », pas de code.
     expect(screen.queryByRole("button", { name: "Réessayer" })).toBeNull();
@@ -481,7 +282,7 @@ describe("écran des paramètres", () => {
     expect(screen.queryByText("Enregistré")).toBeNull();
 
     // Corriger la saisie efface le refus qui la visait.
-    fireEvent.change(champ, { target: { value: '"admin"' } });
+    fireEvent.change(champ, { target: { value: "450" } });
     expect(screen.queryByText("Valeur non admise pour ce paramètre.")).toBeNull();
   });
 
@@ -500,8 +301,8 @@ describe("écran des paramètres", () => {
     ]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await champAvance(PARAMETRE.cle);
-    fireEvent.change(champ, { target: { value: '"sgne"' } });
+    const champ = await champPrix();
+    fireEvent.change(champ, { target: { value: "480" } });
     fireEvent.click(boutonEnregistrer());
 
     expect(await screen.findByText("Valeur non admise.")).toBeDefined();
@@ -522,7 +323,7 @@ describe("écran des paramètres", () => {
     ]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    fireEvent.change(await champAvance(PARAMETRE.cle), { target: { value: "48" } });
+    fireEvent.change(await champPrix(), { target: { value: "480" } });
     fireEvent.click(boutonEnregistrer());
 
     expect(await screen.findByText(/Refus : internal_error/)).toBeDefined();
@@ -870,27 +671,6 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(ecritures[0]).toEqual({ cle: "pourcentage.eco_participation_defaut", valeur: 4 });
   });
 
-  it("règle le délai au-delà duquel la synchronisation d'une étude est périmée", async () => {
-    const { ecritures } = simulerReglages([]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    const seuil = await screen.findByRole<HTMLInputElement>("textbox", { name: "Synchronisation périmée après" });
-    expect(seuil.value).toBe("24");
-    fireEvent.change(seuil, { target: { value: "0" } });
-    expect(screen.getByText(/strictement positif/)).toBeDefined();
-    // Jugé arrondi au centième, comme il partirait : 0,004 ferait 0.
-    fireEvent.change(seuil, { target: { value: "0,004" } });
-    expect(screen.getByText(/strictement positif/)).toBeDefined();
-    fireEvent.change(seuil, { target: { value: "12,5" } });
-    fireEvent.click(boutonEnregistrer());
-
-    await waitFor(() => expect(ecritures).toHaveLength(1));
-    expect(ecritures[0]).toEqual({ cle: "seuil.fraicheur_heures", valeur: 12.5 });
-    // Un réglage à champ propre ne se modifie pas aussi en JSON brut.
-    await ouvrirAvances();
-    expect(screen.queryByLabelText("seuil.fraicheur_heures")).toBeNull();
-  });
-
   it("ne compte pas un champ vidé comme une modification : il n'efface rien", async () => {
     simulerReglages([FRAIS_GESTION]);
     rendrePage(<ParametresPage />, "/parametres");
@@ -906,15 +686,13 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     const champ = await screen.findByRole<HTMLInputElement>("textbox", { name: "Frais de gestion" });
     expect(champ.value).toBe("15");
     expect(rienAEnregistrer()).toBe(true);
-    // Un réglage à champ propre ne se modifie pas aussi en JSON brut.
-    expect(screen.queryByLabelText(FRAIS_GESTION.cle)).toBeNull();
   });
 
   it("n'affiche aucune date de modification", async () => {
     simulerReglages([FRAIS_GESTION, CLE_API, MODELE, PARAMETRE]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    expect(await champAvance(PARAMETRE.cle)).toBeDefined();
+    expect(await champPrix()).toBeDefined();
     expect(screen.queryByText(/Modifiée? le/)).toBeNull();
   });
 
@@ -1165,23 +943,6 @@ describe("modèle du fournisseur d'IA, saisi quand la liste est indisponible (AD
   });
 });
 
-describe("création d'une clé : les réglages à champ propre en sont exclus", () => {
-  it("renvoie vers le champ dédié plutôt que de créer la clé en JSON brut", async () => {
-    simulerReglages([MODELE]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    fireEvent.click(await boutonNouveauParametre());
-    const modale = within(await screen.findByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Clé"), {
-      target: { value: "pourcentage.frais_gestion_defaut" },
-    });
-    fireEvent.change(modale.getByLabelText("Valeur (JSON)"), { target: { value: "0.05" } });
-
-    expect(modale.getByText(/son propre champ/)).toBeDefined();
-    expect(inactif(modale.getByRole("button", { name: "Créer" }))).toBe(true);
-  });
-});
-
 const EFFORT = {
   cle: "ia.effort",
   valeur: "low",
@@ -1356,23 +1117,6 @@ function retourGeneral() {
 }
 
 describe("registre servi par le serveur", () => {
-  it("garde modifiable, en JSON, une clé du registre que la page ne présente pas", async () => {
-    const nouvelle = regle("essai.nouveau_reglage", 7, "Refusé.", { minimum: 1 });
-    simulerApi(MEMBRE_MANAGE, [
-      SANS_CATALOGUE,
-      ["/api/v1/parametres/reglages", () => reponseJson([...REGLAGES, nouvelle])],
-      [
-        "/api/v1/parametres",
-        () =>
-          reponseJson([{ cle: nouvelle.cle, valeur: 9, updated_at: "2026-11-08T09:00:00Z" }]),
-      ],
-    ]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    const champ = await champAvance(nouvelle.cle);
-    expect((champ as HTMLInputElement).value).toBe("9");
-  });
-
   it("reste utilisable quand le registre servi n'a pas une clé que la page présente", async () => {
     simulerApi(MEMBRE_MANAGE, [
       SANS_CATALOGUE,

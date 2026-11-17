@@ -620,9 +620,7 @@ def test_les_routes_generiques_ne_touchent_pas_la_correspondance(
     assert client.get("/api/v1/parametres", headers=entetes_manage).json() == []
     for reponse in (
         client.put(f"/api/v1/parametres/{CLE_FRAIS}", json={"valeur": "x"}, headers=entetes_manage),
-        client.post(
-            "/api/v1/parametres", json={"cle": CLE_ECO, "valeur": "x"}, headers=entetes_manage
-        ),
+        client.put(f"/api/v1/parametres/{CLE_ECO}", json={"valeur": "x"}, headers=entetes_manage),
     ):
         assert reponse.status_code == 400
         assert "Correspondance HubSpot" in erreur(reponse)["message"]

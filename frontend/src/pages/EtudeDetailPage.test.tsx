@@ -407,13 +407,13 @@ describe("contenu d'une étude", () => {
     const json = {
       ...JSON_ETUDE,
       payload,
-      fraicheur: { ...JSON_ETUDE.fraicheur, sync_at: null, age_secondes: null, perimee: true },
+      fraicheur: { sync_at: null },
     };
     simulerEtude({ lecture: () => json });
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
-    // Dans l'en-tête, un état de fraîcheur en avertissement, comme « Périmée » : jamais « À
-    // jour », et pas de « Synchronisée il y a… ».
+    // Dans l'en-tête, un état de fraîcheur en avertissement : jamais « À jour », et pas de
+    // « Synchronisée il y a… ».
     expect(await screen.findByText("Jamais synchronisée")).toBeDefined();
     expect(screen.queryByText("À jour")).toBeNull();
     expect(screen.queryByText(/Synchronisée il y a/)).toBeNull();

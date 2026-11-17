@@ -10,7 +10,6 @@ import {
   CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_POURCENTAGE_FRAIS_GESTION,
   CLE_PRIX_JEH_DEFAUT,
-  CLE_SEUIL_FRAICHEUR_HEURES,
   CLE_SIGNATURE_ADRESSE_PRESIDENT,
   CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
   CLE_SIGNATURE_VALIDITE_JOURS,
@@ -245,23 +244,6 @@ export function ordonnerEnvois(envois: readonly Envoi[], hauteEnVigueur: unknown
   return [haute, ...envois.filter((envoi) => envoi !== haute)];
 }
 
-/** Âge au-delà duquel la synchronisation d'une étude avec HubSpot est dite périmée. */
-export const SEUIL_FRAICHEUR: ReglageNombre = {
-  cle: CLE_SEUIL_FRAICHEUR_HEURES,
-  libelle: "Synchronisation périmée après",
-  unite: { singulier: "heure", pluriel: "heures" },
-  inputMode: "decimal",
-  // Saisie lue arrondie, comme elle partira : 0,004 h deviendrait 0, que le serveur refuse.
-  analyser: (texte) => {
-    const heures = analyserNombre(texte);
-    return heures === null ? null : arrondiAuCentieme(heures);
-  },
-  arrondir: arrondiAuCentieme,
-  depuis: nombreAuCentieme,
-  indiceInexploitable: DELAI_INEXPLOITABLE,
-  messageNonNombre: "Ce délai s'écrit en heures, en chiffres : 24 pour un jour.",
-};
-
 /** Tous les réglages chiffrés, dans l'ordre de la page. */
 export const REGLAGES_NOMBRE: readonly ReglageNombre[] = [
   PRIX_JEH,
@@ -275,7 +257,6 @@ export const REGLAGES_NOMBRE: readonly ReglageNombre[] = [
   TAUX_NORMAL_MAX,
   VALIDITE_SIGNATURE,
   RAPPEL_SIGNATURE,
-  SEUIL_FRAICHEUR,
 ];
 
 /** Le défaut chiffré d'un réglage, tel que le registre le donne ; `null` s'il n'en a pas. */
@@ -444,25 +425,4 @@ export function etatAdresse(
   const valeur = { active: saisie.active, email };
   if (formeCanonique(valeur) === formeCanonique(enVigueur)) return INCHANGE;
   return aEnvoyer(CLE_SIGNATURE_ADRESSE_PRESIDENT, valeur);
-}
-
-/* -- Autres paramètres, en JSON ------------------------------------------------------------- */
-
-/** Le paramètre est un JSON typé (scalaire ou objet, DATABASE.md §4.8) : ce qui n'est pas
- *  parsable est refusé localement plutôt qu'envoyé au hasard. */
-export function analyserJson(texte: string): { valeur: unknown; erreur: string | null } {
-  try {
-    return { valeur: JSON.parse(texte), erreur: null };
-  } catch {
-    return { valeur: undefined, erreur: 'JSON invalide (exemples : 12, "texte", true, {"a":1}).' };
-  }
-}
-
-/** Comparaison des VALEURS, pas du texte : `{ "a" : 1 }` enregistré revient `{"a":1}`.
- *  `formeEnregistree` : la `formeCanonique` de la valeur enregistrée. */
-export function etatJson(cle: string, formeEnregistree: string, texte: string): EtatReglage {
-  const { valeur, erreur } = analyserJson(texte);
-  if (erreur !== null) return aCorriger(erreur);
-  if (formeCanonique(valeur) === formeEnregistree) return INCHANGE;
-  return aEnvoyer(cle, valeur);
 }

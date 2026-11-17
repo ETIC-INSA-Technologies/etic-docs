@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Request, status
+from fastapi import APIRouter, Path, Request
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
 from app.schemas.parametre import (
     BornesOut,
     ModeleIAOut,
-    ParametreCreationIn,
     ParametreMajIn,
     ParametreOut,
     ReglageOut,
@@ -30,7 +29,7 @@ def lister_parametres(db: SessionDb, principal: Gestion) -> list[ParametreOut]:
 def lister_reglages(principal: Gestion) -> list[ReglageOut]:
     """Chaque clé du registre : sa valeur par défaut, que la page Paramètres propose de
     rétablir, et ce qu'elle admet — bornes d'un nombre, message de refus —, que la page contrôle
-    avant l'envoi. Les autres clés sont libres."""
+    avant l'envoi. Seules ces clés s'écrivent par `PUT /parametres/{cle}`."""
     return [
         ReglageOut(
             cle=cle,
@@ -51,24 +50,7 @@ def lister_modeles_ia(db: SessionDb, principal: Gestion) -> list[ModeleIAOut]:
     return [ModeleIAOut.model_validate(modele) for modele in parametres.modeles_ia_disponibles(db)]
 
 
-@router.post(
-    "",
-    status_code=status.HTTP_201_CREATED,
-    summary="Crée un paramètre, 409 si la clé existe déjà (ADM-04)",
-)
-def creer_parametre(
-    db: SessionDb, principal: Gestion, request: Request, donnees: ParametreCreationIn
-) -> ParametreOut:
-    """Création stricte : deux administrateurs ne peuvent pas s'écraser l'un l'autre. Clé mal
-    formée : 400 ; valeur non admise d'une clé connue, ou son défaut, qui ne s'enregistre pas :
-    422. Journalisée (NFR-04)."""
-    parametre = parametres.creer(
-        db, cle=donnees.cle, valeur=donnees.valeur, principal=principal, request=request
-    )
-    return ParametreOut.model_validate(parametre)
-
-
-@router.put("/{cle}", summary="Crée ou met à jour un paramètre (ADM-04)")
+@router.put("/{cle}", summary="Règle un paramètre du registre (ADM-04)")
 def definir_parametre(
     db: SessionDb,
     principal: Gestion,
@@ -78,8 +60,8 @@ def definir_parametre(
 ) -> ParametreOut | None:
     """`PUT` idempotent : la clé vient du chemin, la valeur du corps. Le changement est
     journalisé avec l'ancienne et la nouvelle valeur (NFR-04) — sauf celle d'un secret, qui
-    n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé du registre
-    (`GET /parametres/reglages`) : 422.
+    n'est journalisée ni en clair ni chiffrée. Clé hors du registre (`GET /parametres/reglages`) :
+    400 ; valeur non admise : 422.
 
     Le **défaut** d'une clé du registre la supprime : le retour au défaut, qui suivra le code si
     le défaut change. La réponse est alors `null`.

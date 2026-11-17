@@ -1,11 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ErreurApi } from "@etic-insa/auth";
 import {
-  Button,
-  Disclosure,
   ErrorBanner,
-  FormField,
-  Input,
   QueryBoundary,
   SaveBar,
   SectionCard,
@@ -22,7 +18,6 @@ import {
   ChampNombre,
   type ErreurReglage,
 } from "../components/parametres/ChampsReglages";
-import { DialogueNouveauParametre } from "../components/parametres/DialogueNouveauParametre";
 import {
   ACOMPTE,
   ECO_PARTICIPATION,
@@ -32,7 +27,6 @@ import {
   RECETTE_FINALE,
   RECETTE_INTERMEDIAIRE,
   REGLAGES_NOMBRE,
-  SEUIL_FRAICHEUR,
   TAUX_NORMAL_MAX,
   TAUX_NORMAL_MIN,
   VALIDITE_PROPOSITION,
@@ -45,7 +39,6 @@ import {
   etatCanal,
   etatCleApi,
   etatEffort,
-  etatJson,
   etatsIntervalleRetribution,
   ordonnerEnvois,
   valeurInexploitable,
@@ -76,7 +69,6 @@ import {
   CLE_IA_MODELE,
   CLE_SIGNATURE_ADRESSE_PRESIDENT,
   CLE_SLACK_CANAL_ALERTES,
-  formeCanonique,
   secretARessaisir,
 } from "../lib/parametres";
 import type { Parametre, ReglageParametre } from "../types/api";
@@ -84,16 +76,9 @@ import type { Parametre, ReglageParametre } from "../types/api";
 /**
  * ADM-04 — Paramètres généraux : un formulaire, rangé par domaine, et un seul enregistrement.
  *
- * Deux niveaux, et c'est voulu :
- *   • les réglages que le code CONSOMME ont leur libellé, leur unité et leur validation
- *     propres : un pourcentage se saisit en %, une clé API ne se relit pas ;
- *   • tout le reste est rendu tel qu'il est stocké, en JSON, et une clé s'y crée à la main —
- *     c'est ce qui rend la page extensible. Ce second niveau, rare, est replié (« Paramètres
- *     avancés »), et s'ouvre de lui-même quand l'une de ses saisies est à corriger.
- *
- * Un réglage du premier groupe n'apparaît PAS dans le second : deux chemins d'écriture pour une
- * même clé, c'est une valeur brute qui contourne sa propre validation — et, pour la clé API, un
- * champ prérempli de l'aperçu que le serveur refuse (422).
+ * Chaque réglage que le code consomme a son libellé, son unité et sa validation propres : un
+ * pourcentage se saisit en %, une clé API ne se relit pas. Il n'y a pas d'autre clé : le
+ * serveur refuse celles que le code ne lit pas.
  *
  * « Enregistrer » écrit chaque réglage modifié, l'un après l'autre (la clé API avant le modèle,
  * que le fournisseur liste pour elle) ; un refus s'affiche sous son champ.
@@ -120,17 +105,6 @@ export function ParametresPage() {
   );
 }
 
-/** Les clés que la page présente chacune dans son champ ; les autres vont aux paramètres
- *  avancés, en JSON, et ne s'y créent pas (leur champ les règle). */
-const CLES_PRESENTEES: readonly string[] = [
-  ...REGLAGES_NOMBRE.map((reglage) => reglage.cle),
-  CLE_SIGNATURE_ADRESSE_PRESIDENT,
-  CLE_SLACK_CANAL_ALERTES,
-  CLE_IA_CLE_API,
-  CLE_IA_MODELE,
-  CLE_IA_EFFORT,
-];
-
 /** Un réglage qui a un défaut : le texte qui le rétablit, et si la saisie ou ce qui est
  *  enregistré le valent déjà. Calculé une fois, pour le ↶ du champ comme pour le ↶ général. */
 interface Retour {
@@ -149,19 +123,10 @@ function FormulaireParametres({
   reglages: ReglageParametre[];
 }) {
   // Ce qui est enregistré ne change pas à la frappe : lu une fois par liste reçue.
-  const { parCle, registre, autres } = useMemo(
+  const { parCle, registre } = useMemo(
     () => ({
       parCle: new Map(parametres.map((parametre) => [parametre.cle, parametre])),
       registre: new Map(reglages.map((regle) => [regle.cle, regle])),
-      // Les autres paramètres, en JSON : leur texte et leur forme comparable. Une clé du
-      // registre que la page ne présente pas y reste, pour rester modifiable.
-      autres: parametres
-        .filter((parametre) => !CLES_PRESENTEES.includes(parametre.cle))
-        .map((parametre) => ({
-          parametre,
-          texte: JSON.stringify(parametre.valeur),
-          forme: formeCanonique(parametre.valeur),
-        })),
     }),
     [parametres, reglages],
   );
@@ -181,8 +146,6 @@ function FormulaireParametres({
   const [adresse, setAdresse] = useState<SaisieAdresse | null>(null);
   const { refus, panne, enCours, enregistre, enregistrer: envoyer, ...suivi } =
     useSaveByKey<ErreurApi>();
-  const [creationOuverte, setCreationOuverte] = useState(false);
-  const [avanceOuvert, setAvanceOuvert] = useState(false);
   const enregistrement = useEnregistrerParametre();
 
   // Ce qui est à l'écran : la saisie, ou à défaut le texte de la valeur enregistrée.
@@ -231,10 +194,6 @@ function FormulaireParametres({
     [CLE_IA_CLE_API, etatCleApi(cleApi, regle(CLE_IA_CLE_API).refus)],
     [CLE_IA_MODELE, etatModele(modele, vigueur(CLE_IA_MODELE), regle(CLE_IA_MODELE).refus)],
     [CLE_IA_EFFORT, etatEffort(effort, lu(CLE_IA_EFFORT), effortDefaut)],
-    ...autres.map(
-      ({ parametre: { cle }, texte: enregistre, forme }) =>
-        [cle, etatJson(cle, forme, texte(cle, enregistre))] as const,
-    ),
   ]);
   // Les deux bornes du taux normal se jugent ensemble, comme le serveur les jugera : la saisie,
   // sinon la valeur qu'il applique — l'enregistrée si elle est admise, sinon le défaut.
@@ -259,9 +218,6 @@ function FormulaireParametres({
     liste.flatMap((etat) => (etat.envoi ? [etat.envoi] : [])),
     appliquee(TAUX_NORMAL_MAX),
   );
-  // Une saisie à corriger, ou refusée, ne reste pas repliée : elle bloquerait l'enregistrement
-  // sans se montrer.
-  const avanceAVoir = autres.some(({ parametre }) => erreur(parametre.cle) !== null);
 
   /** La saisie fautive d'abord (tant qu'elle l'est, rien n'est parti), puis le refus du serveur. */
   function erreur(cle: string): ErreurReglage {
@@ -431,60 +387,16 @@ function FormulaireParametres({
             </div>
           </SectionCard>
 
-          {/* Deux cartes d'un champ chacune : côte à côte, plutôt que deux demi-lignes vides. */}
-          <div className="grid gap-6 lg:grid-cols-2">
-            <SectionCard
-              titre="Slack"
-              description="Erreurs à corriger&nbsp;: accès refusé par un service, crédits de signature épuisés, notification non postée."
-            >
-              <ChampCanal
-                texte={canal}
-                erreur={erreur(CLE_SLACK_CANAL_ALERTES)}
-                onChange={(valeur) => changer(CLE_SLACK_CANAL_ALERTES, valeur)}
-              />
-            </SectionCard>
-            <SectionCard titre="Synchronisation avec HubSpot">{nombre(SEUIL_FRAICHEUR)}</SectionCard>
-          </div>
-
-          <Disclosure
-            variante="carte"
-            titre="Paramètres avancés"
-            compteur={autres.length > 0 ? autres.length : undefined}
-            ouvert={avanceOuvert || avanceAVoir}
-            onOuvertChange={setAvanceOuvert}
+          <SectionCard
+            titre="Slack"
+            description="Erreurs à corriger&nbsp;: accès refusé par un service, crédits de signature épuisés, notification non postée."
           >
-            <div className="flex flex-col gap-4 py-2">
-              {autres.length === 0 ? (
-                // Sans clé en base, chaque traitement applique sa valeur par défaut. Rien ne
-                // vient du fichier .env.
-                <p className="text-sm text-muted-foreground">
-                  Aucun autre paramètre enregistré. Tant qu'une clé n'est pas enregistrée, sa
-                  valeur par défaut s'applique.
-                </p>
-              ) : (
-                <div className="grid gap-5 sm:grid-cols-2">
-                  {autres.map(({ parametre: { cle }, texte: enregistre }) => (
-                    <FormField key={cle} libelle={cle} erreur={erreur(cle)}>
-                      <Input
-                        value={texte(cle, enregistre)}
-                        spellCheck={false}
-                        autoComplete="off"
-                        onChange={(e) => changer(cle, e.target.value)}
-                      />
-                    </FormField>
-                  ))}
-                </div>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                className="self-end"
-                onClick={() => setCreationOuverte(true)}
-              >
-                Nouveau paramètre
-              </Button>
-            </div>
-          </Disclosure>
+            <ChampCanal
+              texte={canal}
+              erreur={erreur(CLE_SLACK_CANAL_ALERTES)}
+              onChange={(valeur) => changer(CLE_SLACK_CANAL_ALERTES, valeur)}
+            />
+          </SectionCard>
         </fieldset>
 
         <ErrorBanner erreur={panne} />
@@ -500,13 +412,6 @@ function FormulaireParametres({
           retablirDefauts={{ onRetablir: toutRetablir, masque: retourGeneralCache }}
         />
       </form>
-
-      <DialogueNouveauParametre
-        ouvert={creationOuverte}
-        onOuvertChange={setCreationOuverte}
-        clesExistantes={parametres.map((parametre) => parametre.cle)}
-        clesPresentees={CLES_PRESENTEES}
-      />
 
       <UnsavedChangesDialog
         blocage={blocage}

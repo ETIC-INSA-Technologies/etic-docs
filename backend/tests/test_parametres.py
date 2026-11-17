@@ -84,27 +84,40 @@ def test_adm04_put_idempotent(client, entetes_manage) -> None:
     """ADM-04 : `PUT` pose l'état voulu — rejouer la même valeur ne casse rien."""
     for _ in range(2):
         reponse = client.put(
-            "/api/v1/parametres/seuil.fraicheur_heures", json={"valeur": 48}, headers=entetes_manage
+            f"/api/v1/parametres/{_CLE_ECO}", json={"valeur": 4}, headers=entetes_manage
         )
         assert reponse.status_code == 200
 
     liste = client.get("/api/v1/parametres", headers=entetes_manage).json()
-    assert [p["cle"] for p in liste] == ["seuil.fraicheur_heures"]
+    assert [p["cle"] for p in liste] == [_CLE_ECO]
 
 
-@pytest.mark.parametrize(
-    "valeur",
-    [0.05, 24, "texte", True, None, {"a": 1, "b": [1, 2]}, [1, 2, 3]],
-    ids=["float", "int", "texte", "bool", "null", "objet", "liste"],
-)
-def test_adm04_valeur_json_libre(client, entetes_manage, valeur) -> None:
-    """ADM-04 : « extensible au fil du développement » — aucun type figé par clé."""
+def test_adm04_une_cle_hors_registre_est_refusee(client, entetes_manage, db: Session) -> None:
+    """Une clé que le code ne lit pas ne s'enregistre pas : elle laisserait croire à un réglage
+    qui n'a aucun effet. Ni ligne, ni entrée d'audit."""
+    avant = len(evenements_audit(db, action="parametre.modification"))
+
     reponse = client.put(
-        "/api/v1/parametres/essai.libre", json={"valeur": valeur}, headers=entetes_manage
+        "/api/v1/parametres/essai.libre", json={"valeur": 1}, headers=entetes_manage
     )
 
-    assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["valeur"] == valeur
+    assert reponse.status_code == 400, reponse.text
+    assert erreur(reponse)["code"] == "invalid_request"
+    assert db.get(Parametre, "essai.libre") is None
+    assert len(evenements_audit(db, action="parametre.modification")) == avant
+
+
+def test_adm04_une_ligne_hors_registre_n_est_pas_listee(
+    client, entetes_manage, db: Session
+) -> None:
+    """Une ligne écrite hors API sous une clé que le code ne lit pas n'a rien à régler."""
+    db.add(Parametre(cle="essai.libre", valeur=1))
+    db.add(Parametre(cle=_CLE_ECO, valeur=4))
+    db.commit()
+
+    liste = client.get("/api/v1/parametres", headers=entetes_manage).json()
+
+    assert [p["cle"] for p in liste] == [_CLE_ECO]
 
 
 def test_adm04_cle_mal_formee_refusee(client, entetes_manage) -> None:
@@ -125,7 +138,7 @@ def test_adm04_les_formes_de_cle_refusees(cle: str) -> None:
 
 def test_adm04_consultation_reservee_a_un_manage(client, entetes_manage, entetes_read) -> None:
     """ADM-04/AUTH-08 : l'admin est réservée à `manage`, consultation des paramètres comprise."""
-    client.put("/api/v1/parametres/essai.lecture", json={"valeur": 1}, headers=entetes_manage)
+    client.put(f"/api/v1/parametres/{_CLE_ECO}", json={"valeur": 4}, headers=entetes_manage)
 
     assert client.get("/api/v1/parametres", headers=entetes_manage).status_code == 200
     assert client.get("/api/v1/parametres", headers=entetes_read).status_code == 403
@@ -147,7 +160,6 @@ def _borne_haute(db: Session) -> int:
 
 #: L'accesseur typé de chaque clé du registre qui a un défaut.
 _ACCESSEURS: dict[str, Callable[[Session], object]] = {
-    parametres.CLE_SEUIL_FRAICHEUR_HEURES: parametres.seuil_fraicheur_heures,
     parametres.CLE_PRIX_JEH_DEFAUT: parametres.prix_jeh_defaut,
     _CLE_FRAIS: parametres.pourcentage_frais_gestion_defaut,
     _CLE_ECO: parametres.pourcentage_eco_participation_defaut,
@@ -243,28 +255,6 @@ def test_adm04_le_defaut_supprime_le_reglage_plutot_que_de_le_figer(
     assert len(evenements_audit(db, action="parametre.modification")) == avant
 
 
-def test_adm04_le_defaut_ne_se_cree_pas(client, entetes_manage, db: Session) -> None:
-    """La création stricte refuse le défaut d'une clé du registre : il s'applique déjà."""
-    reponse = client.post(
-        "/api/v1/parametres",
-        json={"cle": parametres.CLE_IA_EFFORT, "valeur": "low"},
-        headers=entetes_manage,
-    )
-
-    assert reponse.status_code == 422, reponse.text
-    assert db.get(Parametre, parametres.CLE_IA_EFFORT) is None
-
-    # Une clé déjà réglée : le conflit l'emporte, le défaut ne la remplace pas.
-    db.add(Parametre(cle=parametres.CLE_IA_EFFORT, valeur="high"))
-    db.commit()
-    existante = client.post(
-        "/api/v1/parametres",
-        json={"cle": parametres.CLE_IA_EFFORT, "valeur": "low"},
-        headers=entetes_manage,
-    )
-    assert existante.status_code == 409, existante.text
-
-
 def test_adm04_chaque_defaut_du_registre_est_admis_et_applique_par_son_accesseur(
     db: Session,
 ) -> None:
@@ -285,36 +275,6 @@ def test_adm04_chaque_defaut_du_registre_est_admis_et_applique_par_son_accesseur
 
 
 # --- Paramètres aux valeurs admises connues -------------------------------------------------
-
-
-_CLE_FRAICHEUR = "seuil.fraicheur_heures"
-
-
-def test_adm04_un_seuil_de_fraicheur_nul_est_refuse(client, entetes_manage, db: Session) -> None:
-    """MET-08 : un seuil nul ou négatif rendrait tout JSON « périmé », un texte serait ignoré."""
-    reponse = _ecrire(client, entetes_manage, _CLE_FRAICHEUR, 0)
-
-    assert reponse.status_code == 422, reponse.text
-    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
-    assert parametres.chercher(db, _CLE_FRAICHEUR) is None
-
-
-@pytest.mark.parametrize("valeur", [-1, "24", True, None, float("inf")])
-def test_adm04_un_seuil_de_fraicheur_non_positif_ou_non_numerique_est_refuse(valeur) -> None:
-    _refus(_CLE_FRAICHEUR, valeur)
-
-
-def test_adm04_un_seuil_de_fraicheur_positif_est_accepte(client, entetes_manage) -> None:
-    reponse = client.put(
-        f"/api/v1/parametres/{_CLE_FRAICHEUR}", json={"valeur": 48}, headers=entetes_manage
-    )
-
-    assert reponse.status_code == 200, reponse.text
-
-
-@pytest.mark.parametrize("valeur", [1, 0.5])
-def test_adm04_les_seuils_de_fraicheur_positifs_sont_admis(valeur) -> None:
-    parametres._valider_valeur(_CLE_FRAICHEUR, valeur)
 
 
 # --- Pourcentages de frais par défaut (ADM-04, §5.4.4) ---------------------------------------
@@ -649,7 +609,7 @@ def test_0052_les_reglages_au_defaut_sont_supprimes_les_autres_gardes(db: Sessio
     db.add_all(
         [
             Parametre(cle=_CLE_FRAIS, valeur=15),
-            Parametre(cle=parametres.CLE_SEUIL_FRAICHEUR_HEURES, valeur=24),
+            Parametre(cle="seuil.fraicheur_heures", valeur=24),
             Parametre(cle=parametres.CLE_IA_EFFORT, valeur="low"),
             Parametre(cle=_CLE_ECO, valeur=4),
             Parametre(cle=_CLE_RECETTE_INTERMEDIAIRE, valeur=True),
@@ -1238,78 +1198,11 @@ def test_adm04_les_modeles_proposes_sont_reserves_a_un_manage(client, entetes_re
     assert reponse.status_code == 403, reponse.text
 
 
-# --- Création stricte (ADM-04) --------------------------------------------------------------
-
-
-def test_adm04_creation_stricte_d_un_parametre(client, entetes_manage, db: Session) -> None:
-    """`POST` crée la clé et journalise `parametre.modification` avec `creation: true`."""
-    reponse = client.post(
-        "/api/v1/parametres",
-        json={"cle": "essai.reglage", "valeur": 0.05},
-        headers=entetes_manage,
-    )
-
-    assert reponse.status_code == 201, reponse.text
-    assert reponse.json()["cle"] == "essai.reglage"
-    assert reponse.json()["valeur"] == 0.05
-    (entree,) = evenements_audit(db, action="parametre.modification")
-    assert entree.cible_id == "essai.reglage"
-    assert entree.details["creation"] is True
-    assert entree.details["valeur_apres"] == 0.05
-
-
-def test_adm04_creer_une_cle_existante_repond_409_sans_l_ecraser(
-    client, entetes_manage, db: Session
-) -> None:
-    """Deux administrateurs créant la même clé : le second ne doit pas écraser le premier."""
-    client.post(
-        "/api/v1/parametres", json={"cle": "essai.cle", "valeur": "premier"}, headers=entetes_manage
-    )
-
-    reponse = client.post(
-        "/api/v1/parametres", json={"cle": "essai.cle", "valeur": "second"}, headers=entetes_manage
-    )
-
-    assert reponse.status_code == 409, reponse.text
-    assert erreur(reponse)["code"] == "conflict"
-    assert erreur(reponse)["details"]["cle"] == "essai.cle"
-    assert parametres.valeur(db, "essai.cle") == "premier"
-    assert len(evenements_audit(db, action="parametre.modification")) == 1
-
-
-def test_adm04_la_creation_stricte_applique_les_memes_regles(client, entetes_manage) -> None:
-    """Clé mal formée : 400 (`details.attendu`) ; valeur non admise d'une clé connue : 422."""
-    cle_invalide = client.post(
-        "/api/v1/parametres", json={"cle": "Frais Gestion", "valeur": 1}, headers=entetes_manage
-    )
-    valeur_invalide = client.post(
-        "/api/v1/parametres",
-        json={"cle": parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, "valeur": -5},
-        headers=entetes_manage,
-    )
-
-    assert cle_invalide.status_code == 400, cle_invalide.text
-    assert erreur(cle_invalide)["details"]["attendu"]
-    assert valeur_invalide.status_code == 422, valeur_invalide.text
-    assert erreur(valeur_invalide)["details"]["minimum"] == 0
-
-
-def test_adm04_la_creation_stricte_est_reservee_a_un_manage(
-    client, entetes_read, entetes_write, db: Session
-) -> None:
-    for entetes in (entetes_read, entetes_write):
-        reponse = client.post(
-            "/api/v1/parametres", json={"cle": "essai.cle", "valeur": 1}, headers=entetes
-        )
-        assert reponse.status_code == 403, reponse.text
-    assert parametres.chercher(db, "essai.cle") is None
-
-
 def test_updated_at_relu_par_l_ecriture_elle_meme(client, entetes_manage) -> None:
     """Une seule horloge, celle de la base, et aucun `SELECT` après l'écriture : `updated_at`
     revient par `RETURNING` (`eager_defaults`), à la création comme à la mise à jour."""
-    chemin = "/api/v1/parametres/seuil.fraicheur_heures"
-    for valeur in (12, 48):
+    chemin = f"/api/v1/parametres/{_CLE_ECO}"
+    for valeur in (4, 5):
         with requetes_sql() as requetes:
             reponse = client.put(chemin, json={"valeur": valeur}, headers=entetes_manage)
 
@@ -1334,21 +1227,21 @@ def test_updated_at_relu_par_l_ecriture_elle_meme(client, entetes_manage) -> Non
 
 
 def test_un_prefixe_reserve_ferme_les_routes_generiques_a_ses_cles(
-    client, entetes_manage, db: Session, monkeypatch
+    client, entetes_manage, monkeypatch
 ) -> None:
     """Le registre est tenu par le module propriétaire : `parametres` ne connaît aucun préfixe.
     Le `_` d'un préfixe n'est pas un joker : `essai_x.` ne couvre pas `essaiax.`."""
     monkeypatch.setattr(parametres, "_PREFIXES_RESERVES", {})
     parametres.reserver_prefixe("essai_x.", message="Réglé ailleurs.")
-    db.add_all([Parametre(cle="essai_x.a", valeur=1), Parametre(cle="essaiax.b", valeur=2)])
-    db.commit()
-
-    liste = client.get("/api/v1/parametres", headers=entetes_manage).json()
     refus = client.put("/api/v1/parametres/essai_x.a", json={"valeur": 3}, headers=entetes_manage)
+    hors_prefixe = client.put(
+        "/api/v1/parametres/essaiax.b", json={"valeur": 3}, headers=entetes_manage
+    )
 
-    assert [ligne["cle"] for ligne in liste] == ["essaiax.b"]
     assert refus.status_code == 400
     assert erreur(refus)["message"] == "Réglé ailleurs."
+    assert hors_prefixe.status_code == 400
+    assert erreur(hors_prefixe)["message"] == "Paramètre inconnu : « essaiax.b »."
 
 
 def test_seul_le_proprietaire_ecrit_une_cle_reservee(db: Session, principal_manage) -> None:
@@ -1370,5 +1263,5 @@ def test_seul_le_proprietaire_ecrit_une_cle_reservee(db: Session, principal_mana
 
     with pytest.raises(ValueError, match="aucun préfixe réservé"):
         parametres.definir_reservee(
-            db, cle="seuil.fraicheur_heures", valeur=12, defaut=24.0, principal=principal_manage
+            db, cle=_CLE_ECO, valeur=4, defaut=3.0, principal=principal_manage
         )

@@ -14,6 +14,7 @@ le test dédié.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy.orm import Session
@@ -87,6 +88,12 @@ def _resynchroniser(client, entetes_manage, etude_id: int):
     return client.post(CHEMIN_ADMIN.format(etude_id=etude_id), headers=entetes_manage)
 
 
+def _age_secondes(corps: dict) -> float:
+    """Âge de la dernière synchronisation que porte la réponse (`fraicheur.sync_at`)."""
+    sync_at = datetime.fromisoformat(corps["fraicheur"]["sync_at"])
+    return (datetime.now(UTC) - sync_at).total_seconds()
+
+
 # --- Chemin nominal (MET-09, MET-08, INT-01) --------------------------------------------
 
 
@@ -116,16 +123,13 @@ def test_met08_la_synchronisation_pose_la_fraicheur(
     synchronisation pose le bloc `sync` et `sync_at`, ce que la carte affiche."""
     etude = _preparer(client, entetes_manage, make_etude, PAYLOAD_SAISI)
     avant = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
-    assert avant["fraicheur"]["sync_at"] is None
-    assert avant["fraicheur"]["perimee"] is True
+    assert avant["fraicheur"] == {"sync_at": None}
     sources_externes()
 
     corps = _resynchroniser(client, entetes_manage, etude.id).json()
 
     assert set(corps["payload"]["sync"]) == {"synchronise_le"}
-    assert corps["fraicheur"]["sync_at"] is not None
-    assert corps["fraicheur"]["perimee"] is False
-    assert corps["fraicheur"]["age_secondes"] < 60
+    assert _age_secondes(corps) < 60
 
 
 def test_met09_les_champs_saisis_dans_etic_docs_sont_preserves(
@@ -559,7 +563,7 @@ def test_met08_une_edition_ne_rafraichit_pas_la_fraicheur(
     assert _resynchroniser(client, entetes_manage, etude.id).status_code == 200
     db.expire_all()
     ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
-    vieillie = datetime.now(UTC) - timedelta(seconds=etudes_json.SEUIL_FRAICHEUR_SECONDES + 60)
+    vieillie = datetime.now(UTC) - timedelta(days=3)
     ligne.sync_at = vieillie
     ligne.payload = {
         **ligne.payload,
@@ -580,7 +584,6 @@ def test_met08_une_edition_ne_rafraichit_pas_la_fraicheur(
     assert corps["payload"]["synthese"]["description"] == "Corrigée"
     assert corps["fraicheur"]["sync_at"] == avant["fraicheur"]["sync_at"]
     assert corps["payload"]["sync"] == avant["payload"]["sync"]
-    assert corps["fraicheur"]["perimee"] is True
     # L'édition reste datée : `updated_at` de la ligne, et l'audit.
     assert corps["updated_at"] >= avant["updated_at"]
     assert len(evenements_audit(db, action="json.edition")) == 1
@@ -604,8 +607,7 @@ def test_met08_la_resynchronisation_suivante_rafraichit_la_fraicheur(
 
     corps = _resynchroniser(client, entetes_manage, etude.id).json()
 
-    assert corps["fraicheur"]["perimee"] is False
-    assert corps["fraicheur"]["age_secondes"] < 60
+    assert _age_secondes(corps) < 60
 
 
 # --- Frais : ceux de la transaction, et rien d'autre (§15.39) ------------------------------

@@ -79,8 +79,7 @@ class FraicheurCarteOut(BaseModel):
     """Fraîcheur du JSON d'étude (MET-08), affichée par HUB-04 : la date de la dernière
     synchronisation HubSpot.
 
-    Lue sur la colonne de la ligne, jamais dans le payload. Le verdict de péremption, que la
-    carte n'affiche pas, n'est pas calculé : il coûterait la lecture du seuil paramétré.
+    Lue sur la colonne de la ligne, jamais dans le payload.
     """
 
     sync_at: datetime

@@ -147,12 +147,7 @@ def contexte(
         etude_id=1,
         schema_version=SCHEMA_VERSION_COURANTE,
         payload=valider_payload(payload or _payload()),
-        fraicheur=FraicheurOut(
-            sync_at=maintenant,
-            age_secondes=0.0,
-            perimee=False,
-            seuil_secondes=86400.0,
-        ),
+        fraicheur=FraicheurOut(sync_at=maintenant),
         updated_at=maintenant,
     )
     defaut_contacts = [

@@ -2359,13 +2359,7 @@ export interface paths {
         /** Liste les paramètres applicatifs */
         get: operations["lister_parametres_api_v1_parametres_get"];
         put?: never;
-        /**
-         * Crée un paramètre, 409 si la clé existe déjà (ADM-04)
-         * @description Création stricte : deux administrateurs ne peuvent pas s'écraser l'un l'autre. Clé mal
-         *     formée : 400 ; valeur non admise d'une clé connue, ou son défaut, qui ne s'enregistre pas :
-         *     422. Journalisée (NFR-04).
-         */
-        post: operations["creer_parametre_api_v1_parametres_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2405,7 +2399,7 @@ export interface paths {
          * Registre des réglages que le code consomme (ADM-04)
          * @description Chaque clé du registre : sa valeur par défaut, que la page Paramètres propose de
          *     rétablir, et ce qu'elle admet — bornes d'un nombre, message de refus —, que la page contrôle
-         *     avant l'envoi. Les autres clés sont libres.
+         *     avant l'envoi. Seules ces clés s'écrivent par `PUT /parametres/{cle}`.
          */
         get: operations["lister_reglages_api_v1_parametres_reglages_get"];
         put?: never;
@@ -2425,11 +2419,11 @@ export interface paths {
         };
         get?: never;
         /**
-         * Crée ou met à jour un paramètre (ADM-04)
+         * Règle un paramètre du registre (ADM-04)
          * @description `PUT` idempotent : la clé vient du chemin, la valeur du corps. Le changement est
          *     journalisé avec l'ancienne et la nouvelle valeur (NFR-04) — sauf celle d'un secret, qui
-         *     n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé du registre
-         *     (`GET /parametres/reglages`) : 422.
+         *     n'est journalisée ni en clair ni chiffrée. Clé hors du registre (`GET /parametres/reglages`) :
+         *     400 ; valeur non admise : 422.
          *
          *     Le **défaut** d'une clé du registre la supprime : le retour au défaut, qui suivra le code si
          *     le défaut change. La réponse est alors `null`.
@@ -5495,8 +5489,7 @@ export interface components {
          * @description Fraîcheur du JSON d'étude (MET-08), affichée par HUB-04 : la date de la dernière
          *     synchronisation HubSpot.
          *
-         *     Lue sur la colonne de la ligne, jamais dans le payload. Le verdict de péremption, que la
-         *     carte n'affiche pas, n'est pas calculé : il coûterait la lecture du seuil paramétré.
+         *     Lue sur la colonne de la ligne, jamais dans le payload.
          */
         FraicheurCarteOut: {
             /**
@@ -5510,12 +5503,6 @@ export interface components {
          * @description Fraîcheur du JSON d'étude (MET-08) — affichée par la carte (HUB-04).
          */
         FraicheurOut: {
-            /** Age Secondes */
-            age_secondes: number | null;
-            /** Perimee */
-            perimee: boolean;
-            /** Seuil Secondes */
-            seuil_secondes: number;
             /** Sync At */
             sync_at: string | null;
         };
@@ -6369,29 +6356,12 @@ export interface components {
             total: number;
         };
         /**
-         * ParametreCreationIn
-         * @description Création **stricte** d'un paramètre (ADM-04) : `409` si la clé existe déjà.
-         *
-         *     La clé suit la même règle que dans le chemin de `PUT` (minuscules, chiffres et « _ »,
-         *     segments séparés par des points) ; une clé mal formée est refusée en `400`.
-         */
-        ParametreCreationIn: {
-            /**
-             * Cle
-             * @description Clé du paramètre.
-             */
-            cle: string;
-            /** Valeur */
-            valeur?: unknown;
-        };
-        /**
          * ParametreMajIn
          * @description Écriture d'un paramètre (ADM-04) — la clé vient du chemin, jamais du corps.
          *
-         *     `valeur` est volontairement non typée : la page Paramètres est « extensible au fil du
-         *     développement » (ADM-04), et figer un type par clé imposerait une migration du contrat
-         *     à chaque nouveau paramètre. La validation métier d'une clé donnée appartient au service
-         *     qui la consomme.
+         *     `valeur` est volontairement non typée : son type dépend de la clé (nombre, texte, objet),
+         *     et chaque clé est validée par son entrée du registre `REGLAGES` — ajouter un réglage ne
+         *     change pas le contrat (ADM-04).
          */
         ParametreMajIn: {
             /** Valeur */
@@ -16131,93 +16101,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ParametreOut"][];
-                };
-            };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    creer_parametre_api_v1_parametres_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ParametreCreationIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ParametreOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

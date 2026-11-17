@@ -56,7 +56,7 @@ from datetime import UTC, datetime
 from typing import Any, Final, NamedTuple
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
@@ -111,16 +111,6 @@ RAISON_JSON_MODIFIE_ENTRE_TEMPS: Final[str] = "json_modifie_entre_temps"
 #: `details.errors[0].type` d'une édition sans `updated_at_lu` alors que l'étude a un JSON.
 TYPE_VERSION_LUE_REQUISE: Final[str] = "version_lue_requise"
 
-#: Seuil de fraîcheur **par défaut** (MET-08), réglable par le paramètre
-#: `seuil.fraicheur_heures` (ADM-04, voir `seuil_fraicheur_secondes`).
-#:
-#: Ce seuil ne sert qu'à *signaler* une donnée périmée (HUB-04, ADM-05), jamais à la rafraîchir
-#: tout seul : le JSON se resynchronise à l'action (MET-10) ou sur demande, jamais
-#: automatiquement (§5.4.4).
-SEUIL_FRAICHEUR_SECONDES: Final[float] = (
-    float(parametres.defauts()[parametres.CLE_SEUIL_FRAICHEUR_HEURES]) * 3600.0
-)
-
 # --- Lecture ----------------------------------------------------------------------------
 
 
@@ -166,41 +156,14 @@ def modele_en_base(db: Session, etude_id: int) -> EtudeJsonV7 | None:
     return None if ligne is None else modele_valide(ligne)
 
 
-def seuil_fraicheur_secondes(db: Session | None) -> float:
-    """Seuil de péremption en secondes : le paramètre `seuil.fraicheur_heures`, sinon son défaut.
+def fraicheur(ligne: EtudeJson) -> FraicheurOut:
+    """Fraîcheur du JSON, pour l'affichage (MET-08) : la date de la **dernière synchronisation
+    HubSpot** (`sync_at`, qu'une édition ne fait pas avancer), `None` si aucune n'a eu lieu.
 
-    Une valeur illisible en base (écrite hors API : `PUT /parametres` la refuse) est journalisée
-    et remplacée par le défaut (`parametres.seuil_fraicheur_heures`) — le contrôle de fraîcheur
-    ne doit pas tomber en panne pour un réglage. Sans session (ligne détachée), le défaut.
-    """
-    if db is None:
-        return SEUIL_FRAICHEUR_SECONDES
-    return parametres.seuil_fraicheur_heures(db) * 3600.0
-
-
-def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> FraicheurOut:
-    """Fraîcheur du JSON et verdict de péremption, pour l'affichage (MET-08).
-
-    Service dédié et sans effet de bord : la carte l'affiche (HUB-04) et l'admin aussi
-    (ADM-05). Il n'autorise aucune action — avant une action, le JSON est resynchronisé
+    Elle n'autorise ni ne bloque aucune action : avant une action, le JSON est resynchronisé
     (MET-10, risque 14.4).
-
-    L'âge est celui de la **dernière synchronisation HubSpot** (`sync_at`, qu'une édition ne
-    fait pas avancer). Un JSON jamais synchronisé n'a pas d'âge et est **périmé** : rien de ce
-    qu'il porte n'a été lu dans HubSpot. Sans `seuil_secondes` explicite, le seuil est lu dans
-    les paramètres par la session de la ligne (`seuil_fraicheur_secondes`) : les appelants
-    n'ont pas à la passer.
     """
-    if seuil_secondes is None:
-        seuil_secondes = seuil_fraicheur_secondes(object_session(ligne))
-    sync_at = None if ligne.sync_at is None else en_utc(ligne.sync_at)
-    age = None if sync_at is None else (datetime.now(UTC) - sync_at).total_seconds()
-    return FraicheurOut(
-        sync_at=sync_at,
-        age_secondes=age,
-        perimee=age is None or age > seuil_secondes,
-        seuil_secondes=seuil_secondes,
-    )
+    return FraicheurOut(sync_at=None if ligne.sync_at is None else en_utc(ligne.sync_at))
 
 
 def sortie(ligne: EtudeJson, modele: EtudeJsonV7 | None = None) -> EtudeJsonOut:

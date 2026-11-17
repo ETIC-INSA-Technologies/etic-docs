@@ -10,16 +10,6 @@
 
 import type { ReglageParametre } from "../types/api";
 
-/** Copie de `_MOTIF_CLE` et `_LONGUEUR_MAX_CLE` (`backend/app/services/parametres.py`) :
- *  `snake_case`, segments éventuellement séparés par des points (`pourcentage.frais_gestion_defaut`). */
-const MOTIF_CLE_PARAMETRE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
-export const LONGUEUR_MAX_CLE_PARAMETRE = 80;
-
-/** Vrai si le serveur acceptera cette clé. */
-export function cleParametreValide(cle: string): boolean {
-  return cle.length <= LONGUEUR_MAX_CLE_PARAMETRE && MOTIF_CLE_PARAMETRE.test(cle);
-}
-
 /**
  * Forme canonique d'une valeur JSON : clés d'objet triées, aucun espace.
  *
@@ -45,9 +35,8 @@ function trierCles(valeur: unknown): unknown {
 
 /* -- Réglages à libellé et validation propres (ADM-04) ---------------------- */
 
-/** Clés du registre que la page présente chacune dans son champ, hors du tableau générique :
- *  leur valeur a un sens métier qu'un JSON brut n'exprime pas — et celle d'un secret ne se
- *  réécrit même pas telle qu'elle s'affiche. Le registre lui-même est servi par le serveur. */
+/** Clés du registre, que la page présente chacune dans son champ. Le registre lui-même
+ *  est servi par le serveur. */
 export const CLE_POURCENTAGE_FRAIS_GESTION = "pourcentage.frais_gestion_defaut";
 export const CLE_POURCENTAGE_ECO_PARTICIPATION = "pourcentage.eco_participation_defaut";
 export const CLE_IA_CLE_API = "ia.cle_api";
@@ -64,7 +53,6 @@ export const CLE_PRIX_JEH_DEFAUT = "montant.prix_jeh_defaut";
 export const CLE_SIGNATURE_VALIDITE_JOURS = "signature.validite_jours";
 export const CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS = "signature.rappel_expiration_jours";
 export const CLE_SLACK_CANAL_ALERTES = "slack.canal_alertes";
-export const CLE_SEUIL_FRAICHEUR_HEURES = "seuil.fraicheur_heures";
 
 /** Le nombre est admis par le registre du serveur : dans ses bornes, et entier s'il le faut. */
 export function nombreAdmis(regle: ReglageParametre, nombre: number): boolean {
