@@ -618,7 +618,7 @@ describe('Onglet Analyse — convention cadre (§5.6)', () => {
     const rendu = rendre(etat({ analyse: PRETE_CC }), true);
 
     expect(rendu.find(TextArea).props.placeholder).toBe(
-      'Les objectifs sont ceux de l’article 2 ; le client est une entreprise.',
+      'Les objectifs sont ceux de l’article 1 : reprends-les un par un, sans les résumer.',
     );
   });
 });

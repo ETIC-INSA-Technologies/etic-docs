@@ -1,6 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { arrondirCentime, formaterMontant } from './format.ts';
+import { arrondirCentime, formaterDate, formaterMontant } from './format.ts';
+
+describe('formaterDate', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    'America/New_York',
+    'Pacific/Honolulu',
+    'Europe/Paris',
+    'Asia/Tokyo',
+  ])('affiche le jour servi, pas la veille, en %s', (fuseau) => {
+    vi.stubEnv('TZ', fuseau);
+    expect(formaterDate('2026-07-05')).toBe('05/07/2026');
+  });
+});
 
 describe('formaterMontant', () => {
   const espaces = (texte: string) => texte.replace(/[\u00a0\u202f]/g, ' ');

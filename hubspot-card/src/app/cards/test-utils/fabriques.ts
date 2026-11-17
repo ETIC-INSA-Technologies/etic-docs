@@ -5,6 +5,7 @@
 
 import { ErreurApi } from '../api/client.ts';
 import type {
+  ApercuGeneration,
   ContexteCarte,
   DocumentCarte,
   DocumentResume,
@@ -154,6 +155,35 @@ export function valeurEtude(
 /** État de phasage d'une étude qui n'en a encore reçu aucun. */
 export function etatPhasageVide(): EtatPhasage {
   return { analyse: null, depot_possible: true, documents_analysables: [] };
+}
+
+/** Aperçu de génération d'un récapitulatif de mission pour l'intervenant 101, sans demande. */
+export function apercuGeneration(
+  surcharges: Partial<ApercuGeneration> = {},
+): ApercuGeneration {
+  return {
+    etude_id: 42,
+    cible: {
+      type_document_id: 5,
+      hubspot_contact_id: '101',
+      livrable_id: null,
+      document_parent_id: null,
+    },
+    type_document_id: 5,
+    type_code: 'RM',
+    type_code_affiche: 'RM',
+    type_libelle: 'Récapitulatif de mission',
+    famille: 'intervenant',
+    famille_libelle: 'Intervenant',
+    nom_fichier: '3732_RM',
+    demandes: [],
+    generation_possible: true,
+    donnees_manquantes: [],
+    incoherences_ouvertes: [],
+    regeneration: null,
+    sources_indisponibles: [],
+    ...surcharges,
+  };
 }
 
 interface OptionsErreur {

@@ -18,7 +18,7 @@ import {
   RAISON_ETUDE_INCOHERENTE,
   type ApercuGeneration,
 } from '../api/types.ts';
-import { erreurApi } from '../test-utils/fabriques.ts';
+import { apercuGeneration, erreurApi } from '../test-utils/fabriques.ts';
 import { useGeneration, type EtatGeneration } from './useGeneration.ts';
 
 vi.mock('../api/client.ts', async (importOriginal) => ({
@@ -40,8 +40,7 @@ const PHASE = {
 };
 
 function apercu(intervenants: string[]): ApercuGeneration {
-  return {
-    etude_id: 42,
+  return apercuGeneration({
     cible: {
       type_document_id: 3,
       hubspot_contact_id: null,
@@ -56,12 +55,7 @@ function apercu(intervenants: string[]): ApercuGeneration {
     famille_libelle: 'Commercial',
     nom_fichier: '0421_PC',
     demandes: [{ sorte: 'phases', phases: [PHASE], intervenants }],
-    generation_possible: true,
-    donnees_manquantes: [],
-    incoherences_ouvertes: [],
-    regeneration: null,
-    sources_indisponibles: [],
-  };
+  });
 }
 
 /** Rend le hook dans un composant minimal, et en expose le dernier état. */

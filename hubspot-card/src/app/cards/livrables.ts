@@ -19,7 +19,7 @@ function libelleOptionLivrable(livrable: {
 /** « L2 · Site » ; un livrable retiré du JSON n'a plus ni numéro ni nom. */
 export function titreLivrable(livrable: LivrableCarte): string {
   if (livrable.numero === null) {
-    return 'Livrable retiré du phasage';
+    return 'Livrable retiré';
   }
   return libelleOptionLivrable({ numero: livrable.numero, nom: livrable.nom });
 }

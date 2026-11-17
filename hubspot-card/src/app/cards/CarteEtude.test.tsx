@@ -61,7 +61,6 @@ import {
   type ReparationContenu,
   type AnalysePhasage,
   type AcompteClient,
-  type ApercuGeneration,
   type ApercuSignature,
   type ContenuEtude,
   type ContexteCarte,
@@ -77,6 +76,7 @@ import {
 import { CarteEtude } from './CarteEtude.tsx';
 import { LIBELLES } from './milieu/onglets/OngletTresorerie.tsx';
 import {
+  apercuGeneration as apercu,
   contexteCarte,
   contexteSansEtude,
   documentCarte,
@@ -161,32 +161,6 @@ const TAUX_MANQUANT: DonneeManquante = {
   origine_libelle: 'Rétribution des intervenants',
   message: 'Le taux de rétribution n’est pas fixé.',
 };
-
-function apercu(surcharges: Partial<ApercuGeneration> = {}): ApercuGeneration {
-  return {
-    etude_id: 42,
-    cible: {
-      type_document_id: RM.id,
-      hubspot_contact_id: '101',
-      livrable_id: null,
-      document_parent_id: null,
-    },
-    type_document_id: RM.id,
-    type_code: 'RM',
-    type_code_affiche: 'RM',
-    type_libelle: RM.libelle,
-    famille: 'intervenant',
-    famille_libelle: 'Intervenant',
-    nom_fichier: '3732_RM',
-    demandes: [],
-    generation_possible: true,
-    donnees_manquantes: [],
-    incoherences_ouvertes: [],
-    regeneration: null,
-    sources_indisponibles: [],
-    ...surcharges,
-  };
-}
 
 function fenetreRetribution(taux: number, inhabituel: boolean) {
   return {
@@ -2167,7 +2141,7 @@ describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
 
     expect(entree(rendu, 'envoyer')).toBeNull();
     expect(entree(rendu, 'relancer')?.text).toBe('Relancer les signataires');
-    expect(entree(rendu, 'annuler')?.text).toBe('Annuler l’envoi');
+    expect(entree(rendu, 'annuler')?.text).toBe('Annuler l’envoi en signature');
   });
 
   it('ne propose rien quand l’écriture est fermée', async () => {

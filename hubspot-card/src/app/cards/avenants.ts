@@ -35,20 +35,17 @@ function parRang(a: Rangeable, b: Rangeable): number {
 export function ordonnerAvecAvenants<TDocument extends Rangeable>(
   documents: readonly TDocument[],
 ): LigneDocument<TDocument>[] {
-  const parId = new Map(documents.map((document) => [document.id, document]));
-  // Rangé sous son origine seulement si celle-ci est dans la liste et n'est pas elle-même rangée
-  // sous une autre : un document ne peut ainsi ni disparaître de la liste ni y figurer deux fois.
+  // Même règle que l'admin : un avenant dont l'origine est dans la liste se range sous elle.
+  const ids = new Set(documents.map((document) => document.id));
   const avenantsParOrigine = new Map<number, TDocument[]>();
   const ranges = new Set<number>();
   for (const document of documents) {
-    const origine =
-      document.document_parent_id === null
-        ? undefined
-        : parId.get(document.document_parent_id);
-    if (origine !== undefined && origine.document_parent_id === null) {
-      const avenants = avenantsParOrigine.get(origine.id) ?? [];
-      avenants.push(document);
-      avenantsParOrigine.set(origine.id, avenants);
+    const origine = document.document_parent_id;
+    if (origine !== null && ids.has(origine)) {
+      avenantsParOrigine.set(origine, [
+        ...(avenantsParOrigine.get(origine) ?? []),
+        document,
+      ]);
       ranges.add(document.id);
     }
   }

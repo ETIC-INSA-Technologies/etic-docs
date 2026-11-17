@@ -48,7 +48,7 @@ export const LIBELLES_SIGNATURE: Record<
     entree: 'Envoyer en signature',
     confirmation: 'Envoyer',
     explication:
-      'Le PDF à jour est exporté puis envoyé ; chacun signe à son tour, dans cet ordre.',
+      'Le PDF à jour est exporté puis envoyé aux signataires, qui signent chacun à son tour, dans cet ordre. Le document passe au statut « Envoyé ».',
   },
   relancer: {
     entree: 'Relancer les signataires',
@@ -57,10 +57,10 @@ export const LIBELLES_SIGNATURE: Record<
       'Une nouvelle notification est envoyée aux signataires qui n’ont pas encore signé, et la demande reste valable plus longtemps.',
   },
   annuler: {
-    entree: 'Annuler l’envoi',
+    entree: 'Annuler l’envoi en signature',
     confirmation: 'Annuler l’envoi',
     explication:
-      'La demande de signature est abandonnée chez le prestataire et le document revient en brouillon. Les signatures déjà apposées sont perdues.',
+      'La demande est abandonnée chez le prestataire et le document revient en brouillon. Les signatures déjà apposées sont perdues.',
   },
 };
 

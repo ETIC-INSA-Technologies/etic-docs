@@ -38,7 +38,13 @@ export function formaterHorodatage(iso: string): string {
  * que le document ne donne pas.
  */
 export function formaterDate(iso: string): string {
-  return formaterInstant(iso, { dateStyle: 'short' });
+  // `YYYY-MM-DD` se lit en UTC (minuit UTC) : l'afficher dans le fuseau local donnerait la veille
+  // à l'ouest de Greenwich. Un instant complet, lui, s'affiche à l'heure locale.
+  const jourSeul = /^\d{4}-\d{2}-\d{2}$/.test(iso);
+  return formaterInstant(iso, {
+    dateStyle: 'short',
+    ...(jourSeul ? { timeZone: 'UTC' } : {}),
+  });
 }
 
 /** Durée en secondes, à la seconde : « 23 s », « 1 min 05 s » (durée d'une analyse, NFR-10). */

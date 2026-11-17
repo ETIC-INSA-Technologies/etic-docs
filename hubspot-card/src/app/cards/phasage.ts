@@ -31,11 +31,11 @@ export function varianteEtatAnalyse(
 ): 'danger' | 'warning' | 'info' | 'success' | 'default' {
   switch (etat) {
     case ETAT_ANALYSE_EN_COURS:
+    case ETAT_ANALYSE_PRETE:
       return 'info';
     case ETAT_ANALYSE_INCOMPLETE:
     case ETAT_ANALYSE_EN_ATTENTE:
       return 'warning';
-    case ETAT_ANALYSE_PRETE:
     case ETAT_ANALYSE_APPLIQUEE:
       return 'success';
     case ETAT_ANALYSE_ECHOUEE:
@@ -114,7 +114,7 @@ const PARCOURS_CONVENTION_CADRE: ParcoursAnalyse = {
   corriger:
     'Modifiez vous-même la description, les objectifs et le type de client avant d’appliquer.',
   exemplePrecision:
-    'Les objectifs sont ceux de l’article 2 ; le client est une entreprise.',
+    'Les objectifs sont ceux de l’article 1 : reprends-les un par un, sans les résumer.',
   appliquer:
     'Remplace la description, les objectifs et le type de client de l’étude.',
 };
