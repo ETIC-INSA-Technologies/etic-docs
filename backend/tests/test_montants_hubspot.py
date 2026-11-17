@@ -311,8 +311,9 @@ def test_le_detail_dit_tout_ce_qui_part_dans_hubspot(db: Session) -> None:
     detail = _detail(db, ligne, phasage)
 
     assert _espaces(detail) == (
-        "Sera écrit dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
-        "frais de gestion 2 625 €, éco-participation 525 €, montant total 17 500 € ; "
+        "Sera écrit dans HubSpot : montant total sans frais 12 300 € → 14 350 €, "
+        "nombre de JEH 30 → 35, frais de gestion 1 360 € → 2 625 €, "
+        "éco-participation 130 € → 525 €, montant total 13 790 € → 17 500 € ; "
         "lignes de la transaction : 5 créées."
     )
 
@@ -329,7 +330,8 @@ def test_le_detail_ne_cite_pas_des_jeh_inchanges(db: Session) -> None:
     detail = _detail(db, ligne, montant)
 
     assert _espaces(detail) == (
-        "Sera écrit dans HubSpot : montant total 13 790 € ; lignes de la transaction : 4 créées."
+        "Sera écrit dans HubSpot : montant total 14 000 € → 13 790 € ; "
+        "lignes de la transaction : 4 créées."
     )
 
 
@@ -346,7 +348,7 @@ def test_le_detail_cite_les_jeh_qui_partiront_sans_ecart_consigne(db: Session) -
     detail = _detail(db, ligne, montant)
 
     assert _espaces(detail) == (
-        "Sera écrit dans HubSpot : nombre de JEH 30, montant total 13 790 € ; "
+        "Sera écrit dans HubSpot : nombre de JEH 28 → 30, montant total 14 000 € → 13 790 € ; "
         "lignes de la transaction : 4 créées."
     )
 
@@ -361,8 +363,8 @@ def test_un_json_sans_reflet_des_jeh_les_annonce(db: Session) -> None:
     detail = _detail(db, ligne, montant)
 
     assert _espaces(detail) == (
-        "Sera écrit dans HubSpot : nombre de JEH 30, montant total 13 790 € ; "
-        "lignes de la transaction : 4 créées."
+        "Sera écrit dans HubSpot : nombre de JEH non renseigné → 30, "
+        "montant total 14 000 € → 13 790 € ; lignes de la transaction : 4 créées."
     )
 
 
@@ -487,8 +489,9 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     etude, ecritures = etude_en_ecart
     assert _ouvertes(db) == {"phasage_incoherent"}
     detail_attendu = (
-        "Sera écrit dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
-        "montant total 15 840 € ; lignes de la transaction : 5 créées."
+        "Sera écrit dans HubSpot : montant total sans frais 12 300 € → 14 350 €, "
+        "nombre de JEH 30 → 35, montant total 13 790 € → 15 840 € ; "
+        "lignes de la transaction : 5 créées."
     )
     chemin_admin = f"/api/v1/etudes/{etude.id}"
     if surface == "carte":
@@ -560,7 +563,7 @@ def test_un_montant_faux_dans_hubspot_se_recalcule_depuis_la_carte(
     # Sans phase, pas de ligne à tenir (§15.41) : seul le montant part.
     assert contexte["correction"]["libelle"] == "Écrire dans HubSpot"
     assert _espaces(contexte["correction"]["detail"]) == (
-        "Sera écrit dans HubSpot : montant total 13 790 €."
+        "Sera écrit dans HubSpot : montant total 14 000 € → 13 790 €."
     )
 
     reponse = requete_carte(

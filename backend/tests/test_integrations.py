@@ -245,7 +245,9 @@ async def test_nfr07_le_budget_borne_chaque_tentative(
     assert reponse == {"ok": True}
     premier, second = delais
     assert premier == pytest.approx(2.0, abs=0.1)
-    assert second <= 2.0 - lenteur
+    # Tolérance d'arrondi : l'horloge factice part de `time.monotonic()`, dont la grandeur (le
+    # temps depuis le démarrage du poste) dégrade la précision de `horloge + lenteur - horloge`.
+    assert second <= 2.0 - lenteur + 1e-9
 
 
 async def test_nfr07_un_timeout_impose_par_l_appelant_echappe_au_budget(

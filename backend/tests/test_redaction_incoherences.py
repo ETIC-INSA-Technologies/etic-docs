@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from app.core.typographie import INSECABLE, montant_ecran
 from app.integrations.hubspot import ContactAssocie
 from app.services import montants_hubspot
-from app.services.coherence_json import controles_phasage_en_echec
+from app.services.coherence_json import constat_montant, controles_phasage_en_echec
 from app.services.redaction_incoherences import (
     CorrectionContenu,
     RedactionEcart,
@@ -249,6 +250,80 @@ def test_un_json_divergent_nomme_les_boutons_de_la_resynchronisation() -> None:
         "HubSpot, puis faites de même."
     )
     assert correction_contenu("json_divergent", {"champs": []}) is None
+
+
+_MONTANT_FACE_AUX_LIGNES: dict[str, Any] = {
+    "controles": ["montant_lignes"],
+    "valeurs": {"montant_lignes": {"hubspot": 13670.0, "etic_docs": 109970.0}},
+}
+
+
+def test_un_montant_sur_une_etude_a_phases_propose_les_deux_sens() -> None:
+    """Sur une étude à phases, rien ne dit qui a raison : des phases reprises de lignes de
+    l'ancien outil (prix d'une phase entière en prix unitaire) sont fausses et le montant juste.
+    La consigne fait relire les phases, puis les reporter dans HubSpot ou les corriger, avec
+    leur bouton ; les frais en dernier."""
+    details = {**_MONTANT_FACE_AUX_LIGNES, "avec_phases": True}
+
+    redaction = rediger("montant_incoherent", details)
+
+    assert redaction.message == (
+        f"Le montant total ({montant_ecran(13670)}) ne vaut pas la somme de ses lignes "
+        f"({montant_ecran(109970)}). Si les phases de l'onglet « Contenu » sont justes, "
+        "reportez-les dans HubSpot depuis la carte (« Écrire dans HubSpot »), qui réécrit les "
+        "lignes et le montant. Sinon, corrigez-les (nombre et prix des JEH) : « Corriger le "
+        "contenu » sur la carte ou dans l'admin. Si ce sont les frais, refixez-les dans "
+        "l'onglet « Trésorerie », qui écrit le montant avec eux."
+    )
+    assert redaction.correction == CorrectionContenu("Corriger le contenu", [("phase", None)], [])
+
+
+def test_un_montant_consigne_sans_valeurs_propose_aussi_les_phases() -> None:
+    """Le bouton suit l'étude, pas les valeurs consignées : un épisode sans elles le reçoit."""
+    assert correction_contenu(
+        "montant_incoherent", {"controles": [], "avec_phases": True}
+    ) == CorrectionContenu("Corriger le contenu", [("phase", None)], [])
+
+
+@pytest.mark.parametrize(("phases", "attendu"), [([{"numero": 1, "nb_jeh": 3}], True), ([], False)])
+def test_le_constat_d_un_montant_dit_si_l_etude_a_des_phases(
+    phases: list[dict[str, Any]], attendu: bool
+) -> None:
+    """Le constat consigne `avec_phases`, que la consigne lit : 14 000 € face à 13 790 €."""
+    payload = {
+        "etude": {"type_contrat": "CE"},
+        "transaction": {
+            "montant": 14000.0,
+            "montant_total_sans_frais": 12300.0,
+            "montant_frais_gestion": 1360.0,
+            "montant_eco_participation": 130.0,
+        },
+        "phases": phases,
+    }
+
+    constat = constat_montant(payload, etude=SimpleNamespace(id=1, numero="0421"))
+
+    assert constat is not None
+    assert constat.details["avec_phases"] is attendu
+
+
+@pytest.mark.parametrize("avec_phases", [False, None])
+def test_un_montant_sans_phases_ne_propose_pas_la_correction_du_contenu(
+    avec_phases: bool | None,
+) -> None:
+    """Sans phases — ou consigné avant que les détails ne le disent —, la correction du contenu
+    n'a rien à corriger : le montant ou les frais."""
+    details = dict(_MONTANT_FACE_AUX_LIGNES)
+    if avec_phases is not None:
+        details["avec_phases"] = avec_phases
+
+    redaction = rediger("montant_incoherent", details)
+
+    assert redaction.correction is None
+    assert "Corriger le contenu" not in redaction.message
+    assert redaction.message.endswith(
+        "refixez les frais de l'étude dans l'onglet « Trésorerie », qui écrit le montant avec eux."
+    )
 
 
 def test_la_garantie_se_compare_en_mois_comme_l_apercu_l_annonce() -> None:

@@ -868,8 +868,13 @@ def montants_non_renseignes(payload: Mapping[str, Any]) -> list[str]:
 
 def constat_montant(payload: Mapping[str, Any], *, etude: Etude) -> Constat | None:
     """`montant_incoherent` du payload, sans HubSpot : `constats` l'établit avec les autres, et
-    `constats_sans_hubspot` seul."""
-    return _constat(INCOHERENCE_MONTANT_INCOHERENT, etude, controles_montant_en_echec(payload))
+    `constats_sans_hubspot` seul. Ses détails disent aussi si l'étude a des phases
+    (`avec_phases`) : la consigne propose alors de les corriger, le montant pouvant être juste
+    et les phases fausses."""
+    constat = _constat(INCOHERENCE_MONTANT_INCOHERENT, etude, controles_montant_en_echec(payload))
+    if constat is not None:
+        constat.details["avec_phases"] = bool(_elements(payload, "phases"))
+    return constat
 
 
 #: Natures que `constats` sait établir : ce que l'appelant peut lever quand la liste est vide.

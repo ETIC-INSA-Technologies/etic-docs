@@ -96,11 +96,11 @@ _ECRIRE: Final[str] = f"depuis la carte (« {libelles.BOUTON_ECRIRE_HUBSPOT} »)
 
 @dataclass(frozen=True, slots=True)
 class CorrectionContenu:
-    """Ce qu'un phasage incohérent se répare dans la correction du contenu (GEN-17), sans
-    HubSpot : le libellé du bouton de la carte, les éléments à ouvrir — `(type, rang)`, rang à
-    partir de 0, `None` pour la liste entière —, et les numéros des phases dont la répartition
-    des JEH est à reprendre, que l'éditeur signale même quand il ne voit pas l'écart (un
-    intervenant cité deux fois, qu'il ne lit qu'une)."""
+    """Ce qu'un phasage incohérent, ou un montant face aux phases, se répare dans la correction
+    du contenu (GEN-17), sans HubSpot : le libellé du bouton de la carte, les éléments à
+    ouvrir — `(type, rang)`, rang à partir de 0, `None` pour la liste entière —, et les
+    numéros des phases dont la répartition des JEH est à reprendre, que l'éditeur signale même
+    quand il ne voit pas l'écart (un intervenant cité deux fois, qu'il ne lit qu'une)."""
 
     libelle: str
     elements: list[tuple[str, int | None]]
@@ -533,19 +533,31 @@ _COMPOSANTES_MONTANT: Final[Mapping[str, str]] = {
     "montant_frais_gestion": "les frais de gestion",
     "montant_eco_participation": "l'éco-participation",
 }
-#: Les montants sont écrits par ETIC Docs (§15.39) : un écart est une saisie à la main dans
-#: HubSpot, que la carte répare.
+#: Où se refixent les frais, l'autre issue de tout écart de montant.
+_TRESORERIE: Final[str] = "dans l'onglet « Trésorerie », qui écrit le montant avec eux"
+#: Une étude sans phases : les montants sont écrits par ETIC Docs (§15.39), un écart est une
+#: saisie à la main dans HubSpot, que la carte répare.
 _CONSIGNE_MONTANT: Final[str] = (
-    f"Recalculez le montant {_ECRIRE}, ou refixez les frais de "
-    "l'étude dans son onglet « Trésorerie », qui écrit le montant avec eux."
+    f"Recalculez le montant {_ECRIRE}, ou refixez les frais de l'étude {_TRESORERIE}."
+)
+_CONSIGNE_FRAIS: Final[str] = f"Si ce sont les frais, refixez-les {_TRESORERIE}."
+#: Une étude à phases : l'alignement y reporte les phases d'ETIC Docs (lignes et montant), qui
+#: peuvent être fausses — reprises de lignes héritées de l'ancien outil, prix d'une phase
+#: entière en prix unitaire. Rien ne dit lequel est juste : on les relit, puis on les reporte
+#: ou on les corrige (la correction réécrit aussi lignes et montant).
+_CONSIGNE_MONTANT_PHASES: Final[str] = (
+    f"Si les phases de l'onglet « Contenu » sont justes, reportez-les dans HubSpot {_ECRIRE}, "
+    f"qui réécrit les lignes et le montant. Sinon, corrigez-les (nombre et prix des JEH) : "
+    f"« {_LIBELLE_CONTENU} » sur la carte ou dans l'admin. {_CONSIGNE_FRAIS}"
 )
 
 
 def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
     """Le montant face à la somme qui le compose (§15.37) et, quand la transaction a des lignes,
-    face à leur somme, et chaque frais face à sa ligne (§15.41) ; puis les deux façons de
-    corriger : le montant dans HubSpot, ou les frais depuis la carte — ceux que le JSON retient.
-    Un épisode consigné sans ses valeurs se dit sans chiffres."""
+    face à leur somme, et chaque frais face à sa ligne (§15.41) ; puis les façons de corriger.
+    Sur une étude à phases (`avec_phases`), rien ne dit qui a raison : reporter les phases dans
+    HubSpot depuis la carte, ou les corriger, dont le bouton est proposé, ou les frais ; sans
+    phases, le montant ou les frais. Un épisode consigné sans ses valeurs se dit sans chiffres."""
     comparaison: list[LigneComparaison] = []
     constats: list[str] = []
     paire = _valeurs(details, CONTROLE_MONTANT_TRANSACTION) or {}
@@ -580,7 +592,14 @@ def _montant_incoherent(details: Mapping[str, Any]) -> Redaction:
         )
     if not constats:
         constats.append("Le montant total ne vaut pas le montant total sans frais plus les frais.")
-    return Redaction(comparaison, " ".join([*constats, _CONSIGNE_MONTANT]))
+    # Une étude à phases (consigné avec le constat) : elles peuvent être fausses, et le montant
+    # juste. Sans phases, la correction du contenu n'aurait rien à corriger.
+    aux_phases = details.get("avec_phases") is True
+    return Redaction(
+        comparaison,
+        " ".join([*constats, _CONSIGNE_MONTANT_PHASES if aux_phases else _CONSIGNE_MONTANT]),
+        CorrectionContenu(_LIBELLE_CONTENU, [("phase", None)], []) if aux_phases else None,
+    )
 
 
 # --- Vérification des montants impossible (§15.37) : un avertissement, pas une incohérence ---

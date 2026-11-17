@@ -429,11 +429,22 @@ def _minuscule(libelle: str) -> str:
     return libelle[:1].lower() + libelle[1:]
 
 
-def rediger(ecrites: Mapping[str, float | str]) -> str | None:
+def rediger(
+    ecrites: Mapping[str, float | str],
+    avant: Mapping[str, float | str | None] | None = None,
+) -> str | None:
     """Les propriétés écrites, en clair (« montant total sans frais 12 000 €, nombre de JEH
-    30, … ») ; `None` s'il n'y en a aucune."""
+    30, … ») ; `None` s'il n'y en a aucune. Avec `avant`, la valeur remplacée précède chacune
+    (« montant total 13 670 € → 109 970 € », « non renseigné » si elle était vide)."""
+
+    def _valeur(nom: str, propriete: _Propriete) -> str:
+        nouvelle = propriete.former(ecrites[nom])
+        if avant is None:
+            return nouvelle
+        return f"{rediger_valeur(nom, avant.get(nom)) or 'non renseigné'} → {nouvelle}"
+
     termes = [
-        f"{_minuscule(propriete.libelle)} {propriete.former(ecrites[nom])}"
+        f"{_minuscule(propriete.libelle)} {_valeur(nom, propriete)}"
         for nom, propriete in PROPRIETES_ECRITES.items()
         if nom in ecrites
     ]
@@ -466,14 +477,16 @@ def annoncer(modele: EtudeJsonV7, cible_: Cible) -> Annonce:
     )
 
 
-def _rediger_annonce(annonce: Annonce) -> str | None:
+def _rediger_annonce(annonce: Annonce, *, avec_avant: bool = False) -> str | None:
     """Ce que l'écriture changera dans HubSpot, en clair — montants, puis lignes ; `None` si
     rien ne change. Les dates et la garantie n'y sont pas dites : l'aperçu les annonce une à une
-    (`differences_analyse.proprietes_hubspot`)."""
+    (`differences_analyse.proprietes_hubspot`). `avec_avant` : chaque montant dit aussi celui
+    qu'il remplace, lu dans le reflet de la transaction."""
     montants = {
         nom: valeur for nom, valeur in annonce.changees.items() if nom not in PROPRIETES_DU_DOCUMENT
     }
-    textes = [rediger(montants), lignes_hubspot.rediger_plan(annonce.plan)]
+    avant = annonce.reflet if avec_avant else None
+    textes = [rediger(montants, avant), lignes_hubspot.rediger_plan(annonce.plan)]
     return " ; ".join(texte for texte in textes if texte) or None
 
 
@@ -522,8 +535,9 @@ def detail_alignement(
     Lu dans le JSON d'étude — dont le bloc `transaction` reflète HubSpot à la dernière
     synchronisation, montants et JEH — : aucun appel à HubSpot. Il rédige l'écart que
     l'alignement écrira (`ecart`) : ce sont les valeurs d'ETIC Docs qui remplacent celles de
-    HubSpot, et le commercial doit le savoir avant de cliquer. Le JSON n'est validé qu'ici, une
-    fois une incohérence réparable trouvée : la lecture du contexte de la carte ne le valide pas.
+    HubSpot, et le commercial doit le savoir avant de cliquer, valeur remplacée comprise : un
+    montant multiplié par huit doit se voir. Le JSON n'est validé qu'ici, une fois une
+    incohérence réparable trouvée : la lecture du contexte de la carte ne le valide pas.
     """
     if not reparees or ligne is None:
         return None
@@ -531,7 +545,7 @@ def detail_alignement(
         modele = etudes_json.modele_valide(ligne)
     except AppError:
         return None
-    texte = _rediger_annonce(annoncer(modele, cible_etude(db, modele)))
+    texte = _rediger_annonce(annoncer(modele, cible_etude(db, modele)), avec_avant=True)
     return None if texte is None else f"{libelles.DETAIL_ECRIRE_HUBSPOT} : {texte}."
 
 

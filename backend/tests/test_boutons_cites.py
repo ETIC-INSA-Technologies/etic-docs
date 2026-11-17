@@ -51,7 +51,7 @@ BOUTONS_CITES: Final[dict[str, list[tuple[Path, str]]]] = {
 }
 
 #: Noms servis par le serveur lui-même, tels que l'écran les affiche.
-SERVIS: Final = frozenset({libelles.BOUTON_ECRIRE_HUBSPOT})
+SERVIS: Final = frozenset({libelles.BOUTON_ECRIRE_HUBSPOT, redaction_incoherences._LIBELLE_CONTENU})
 
 GUILLEMETS: Final = re.compile(r"« ([^»]+?) »")
 

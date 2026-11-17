@@ -18,7 +18,8 @@
  * déclenchée — dans l'état vide comme sur une étude existante.
  *
  * Un phasage incohérent qui se répare dans l'onglet Contenu (`reparation_contenu`) — répartition
- * des JEH, livrables et éléments client rattachés à aucune phase (GEN-16) — porte son bouton,
+ * des JEH, livrables et éléments client rattachés à aucune phase (GEN-16) —, ou un montant
+ * incohérent sur une étude à phases (elles peuvent être fausses et le montant juste) porte son bouton,
  * au libellé rédigé par le serveur, quand le parent sait ouvrir cette correction (`onReparer`) :
  * l'onglet Contenu, sur les seuls éléments en cause.
  *

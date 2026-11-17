@@ -599,14 +599,20 @@ describe('carte d’étude', () => {
         incoherences: [
           { ...incoherence(['generation_document']), id: 1 },
           {
-            ...incoherence(['generation_document']),
+            // Les deux sens : les phases si le montant est juste, le montant sinon.
+            ...incoherence(['generation_document'], {
+              libelle: 'Corriger le contenu',
+              elements: [{ type: 'phase', rang: null }],
+              phases: [],
+            }),
             id: 2,
             nature_libelle: 'Montant total incohérent',
           },
         ],
         correction: {
           libelle: 'Écrire dans HubSpot',
-          detail: 'Sera écrit dans HubSpot : montant total 15 840 €.',
+          detail:
+            'Sera écrit dans HubSpot : montant total 13 670 € → 15 840 €.',
           incoherences_levees: [2],
         },
       }),
@@ -623,15 +629,22 @@ describe('carte d’étude', () => {
     expect(
       alerte.find(
         Text,
-        avecTexte('Sera écrit dans HubSpot : montant total 15 840 €.'),
+        avecTexte(
+          'Sera écrit dans HubSpot : montant total 13 670 € → 15 840 €.',
+        ),
       ),
     ).toBeDefined();
+    expect(alerte.find(Button, { testId: 'reparer-contenu' }).text).toBe(
+      'Corriger le contenu',
+    );
     const renommee = rendu.find(Alert, { title: 'Transaction renommée' });
     expect(renommee.maybeFind(LoadingButton)).toBeNull();
     expect(
       renommee.maybeFind(
         Text,
-        avecTexte('Sera écrit dans HubSpot : montant total 15 840 €.'),
+        avecTexte(
+          'Sera écrit dans HubSpot : montant total 13 670 € → 15 840 €.',
+        ),
       ),
     ).toBeNull();
   });

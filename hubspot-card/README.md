@@ -857,8 +857,8 @@ génération : leur correction, leur acompte et leur type de client s'enregistre
 sert l'incohérence dans `incoherences_ouvertes` (rédigée comme le bandeau,
 `components/generation/IncoherencesOuvertes.tsx`) et « Générer » reste désactivé jusqu'à
 concordance, comme dans l'admin. Un livrable à rattacher ne ferme rien. Un phasage incohérent
-qui se répare dans le contenu porte aussi `reparation_contenu` (servi aussi à l'admin) : le
-libellé du bouton, rédigé par le serveur (« Corriger la répartition des JEH », « Rattacher aux
+qui se répare dans le contenu, ou un montant incohérent d'une étude à phases, porte aussi
+`reparation_contenu` (servi aussi à l'admin) : le libellé du bouton, rédigé par le serveur (« Corriger la répartition des JEH », « Rattacher aux
 phases », « Corriger le contenu »), les éléments qu'il ouvre en `{type, rang}` — `rang` nul : la
 liste entière —, et `phases`, les numéros des phases dont la répartition est à reprendre.
 L'éditeur s'ouvre sur l'élément seul, sur la liste s'ils sont d'une même liste, sinon en
