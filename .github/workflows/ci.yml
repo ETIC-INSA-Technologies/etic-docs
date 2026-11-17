@@ -6,11 +6,11 @@
 # encore de ce verdict (fin de cet en-tête).
 #
 #   1.     backend         — ruff check + ruff format --check + pytest -n auto
-#   2.     api-contract    — régénère openapi.gen.ts et exige `git diff --exit-code` ;
-#                            le `tsc -b` du job 4 compile ensuite le front contre ce
-#                            fichier. C'est ce couple qui transforme un champ Pydantic
-#                            renommé en erreur de compilation plutôt qu'en `undefined`
-#                            au runtime.
+#   2.     api-contract    — régénère les openapi.gen.ts de l'admin et de la carte et exige
+#                            `git diff --exit-code` ; le `tsc -b` du job 4 et le `tsc` du
+#                            job 3 bis compilent ensuite contre ces fichiers. C'est ce
+#                            couple qui transforme un champ Pydantic renommé en erreur de
+#                            compilation plutôt qu'en `undefined` au runtime.
 #   3.     audits          — pip-audit de `backend/uv.lock` (l'arbre même de l'image),
 #                            npm audit --audit-level=high des lockfiles du front et de la carte
 #   3 bis. carte           — eslint + tsc + prettier + vitest de la carte HubSpot
@@ -144,13 +144,22 @@ jobs:
         # `frontend/src/types/openapi.gen.ts`.
         run: npm run gen:api
 
-      - name: Vérifier que le fichier généré et commité est à jour
-        # Le fichier est commité (ARCHITECTURE.md §8) : s'il diffère de ce que
-        # produit l'OpenAPI courant, c'est que le contrat a bougé sans que le
-        # front soit régénéré. On affiche le diff avant d'échouer, pour que la
-        # correction soit évidente (`npm run gen:api` puis commit).
+      - name: Régénérer les types de la carte depuis l'OpenAPI
+        working-directory: hubspot-card/src/app/cards
+        # Même chaîne, restreinte à /api/v1/carte/* (ARCHITECTURE.md §9) : le script
+        # de la carte appelle `frontend/scripts/gen-api.mjs --carte`, avec
+        # l'openapi-typescript du frontend installé ci-dessus ; la carte n'a rien à
+        # installer pour cela.
+        run: npm run gen:api
+
+      - name: Vérifier que les fichiers générés et commités sont à jour
+        # Les fichiers sont commités (ARCHITECTURE.md §8, §9) : s'ils diffèrent de ce
+        # que produit l'OpenAPI courant, c'est que le contrat a bougé sans que le
+        # front ou la carte soit régénéré. On affiche le diff avant d'échouer, pour
+        # que la correction soit évidente (`npm run gen:api` puis commit).
         run: |
-          git --no-pager diff -- frontend/src/types/openapi.gen.ts
+          git --no-pager diff -- frontend/src/types/openapi.gen.ts \
+            hubspot-card/src/app/cards/api/openapi.gen.ts
           git diff --exit-code
 
   # ---------------------------------------------------------------------------

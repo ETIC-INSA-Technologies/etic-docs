@@ -1,0 +1,2 @@
+# Généré par `npm run gen:api` depuis l'OpenAPI du backend : comparé tel quel par la CI.
+api/openapi.gen.ts

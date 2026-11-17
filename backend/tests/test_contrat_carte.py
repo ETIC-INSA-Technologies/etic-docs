@@ -1,42 +1,45 @@
 """Contrat consommé par la carte HubSpot — garde-fou d'alignement (HUB-01 à HUB-10).
 
-**Pourquoi ce fichier existe.** La carte est compilée séparément du backend et ne peut pas
-dériver ses types de l'OpenAPI comme le fait l'admin web (`ARCHITECTURE.md` §8) : elle en tient
-un miroir écrit à la main, `hubspot-card/src/app/cards/api/types.ts`. Un miroir dérive — c'est
-arrivé deux fois sans qu'aucune suite ne bronche : la carte a lu des champs que l'API n'a jamais
-servis, puis a ignoré `lien_admin`, servi et déclaré, pour reconstruire le lien de l'admin depuis
-un domaine en dur.
+**Répartition des garanties.** Les types de réponse de la carte sont générés depuis l'OpenAPI
+(`hubspot-card/src/app/cards/api/openapi.gen.ts`, `npm run gen:api` de la carte, restreint aux
+routes `/api/v1/carte/*`) et `api/types.ts` n'en donne que des alias. Présence, nullabilité,
+type et valeurs d'enum de chaque champ lu sont donc vérifiés par `tsc` contre ce fichier, que la
+CI régénère et compare (job 2, `scripts/verifier.sh contrat`). Ce test garde ce qu'aucun
+compilateur ne voit : la jonction entre les chaînes de `client.ts` et les routes servies, et ce
+que la carte recopie à la main.
 
 **Ce que ce test lit.** Rien n'est recopié ici : tout est tiré des sources de la carte.
 
 - `api/client.ts` : chaque appel `appeler<T>(chemin, { methode, parametres, corps })` donne la
   route, la méthode, les paramètres de requête, les clés du corps et le type de réponse attendu.
-- `api/types.ts` : les interfaces, confrontées **champ par champ** au schéma OpenAPI de la
-  réponse, récursivement et dans les deux sens — présence, nullabilité, type de base, valeurs
-  d'un enum.
+- `api/types.ts` : les alias vers les schémas générés, et les codes recopiés (`CODE_*`,
+  `RAISON_*`, `CIBLE_*`, états d'analyse…).
+- `api/openapi.gen.ts` : les routes et les schémas qu'il décrit.
 - `components/erreurs.tsx` : les codes d'erreur traités (`case CODE_…`) et ceux qui retombent
   **explicitement** sur un rendu générique (`CODES_…_SANS_ECRAN`).
 - `config.ts` et `app-hsmeta.json` : la base des appels et `permittedUrls.fetch` ; les scopes
   de l'app, confrontés à ceux que justifie `INTEGRATIONS.md` §1.2.
 
-**Ce qu'il garantit.** Il échoue si la carte :
+**Ce qu'il garantit.** Il échoue si :
 
-- appelle une route, une méthode, un paramètre ou une clé de corps que l'API ne connaît pas, ou
-  omet un paramètre obligatoire — et, en sens inverse, laisse sans appel une route de carte
-  servie (c'était le cas de `GET /carte/documents`, repli d'une compatibilité morte) ;
-- déclare un champ que l'API ne sert pas, le croit non nul quand l'API peut l'omettre, lui
-  prête un autre type de base ou d'autres valeurs d'enum ;
-- ne déclare pas un champ que l'API lui sert : les schémas de la carte ne portent que ce qu'elle
-  lit (`app/schemas/carte.py`), un champ servi pour rien alourdit chaque ouverture ;
-- déclare un champ qu'elle ne lit nulle part (c'était le cas de `lien_admin`) ;
-- branche un code d'erreur inconnu du backend, ou laisse un code du backend sans traitement ni
-  repli déclaré.
+- la carte appelle une route, une méthode, un paramètre ou une clé de corps que l'API ne connaît
+  pas, ou omet un paramètre obligatoire — et, en sens inverse, laisse sans appel une route de
+  carte servie (c'était le cas de `GET /carte/documents`, repli d'une compatibilité morte) ;
+- le type qu'un appel attend n'est pas, par son alias, le schéma que la route sert ;
+- `types.ts` décrit à la main une forme que le contrat donne (une interface ou un objet au lieu
+  d'un alias) — c'est ainsi que le miroir d'autrefois a dérivé, deux fois ;
+- `openapi.gen.ts` ne décrit pas exactement les routes de carte servies et les schémas qu'elles
+  atteignent (fichier périmé : `npm run gen:api` de la carte) ;
+- un champ servi à la carte n'est lu nulle part : les schémas de la carte ne portent que ce
+  qu'elle lit (`app/schemas/carte.py`), un champ servi pour rien alourdit chaque ouverture
+  (c'était le cas de `lien_admin`, servi, déclaré et ignoré) ;
+- la carte branche un code d'erreur inconnu du backend, ou laisse un code du backend sans
+  traitement ni repli déclaré ; ou un code recopié diffère de celui du backend.
 
-**Limite assumée.** « Lu nulle part » se vérifie par nom (`.champ` hors de `types.ts`) : un
-champ homonyme lu sur un autre objet suffit à le satisfaire. C'est le prix d'une vérification
-sans compilateur TypeScript ; elle attrape le cas réel, un champ que plus aucun code ne touche.
-Les champs de schémas partagés avec l'admin que la carte ne lit pas sont nommés dans
-`CHAMPS_SERVIS_NON_LUS`, plutôt que couverts par un homonyme.
+**Limite assumée.** « Lu nulle part » se vérifie par nom (`.champ` hors des fichiers de types) :
+un champ homonyme lu sur un autre objet suffit à le satisfaire. Elle attrape le cas réel, un
+champ que plus aucun code ne touche. Les champs de schémas partagés avec l'admin que la carte ne
+lit pas sont nommés dans `CHAMPS_SERVIS_NON_LUS`, plutôt que couverts par un homonyme.
 
 Règle d'entretien : toute modification de `types.ts`, `client.ts` ou `erreurs.tsx` se vérifie ici,
 dans le même commit.
@@ -70,27 +73,38 @@ RACINE_CARTE = Path(__file__).resolve().parents[2] / "hubspot-card" / "src" / "a
 #: Codes produits par la carte elle-même, jamais par le backend.
 CODES_LOCAUX_CARTE = frozenset({"reponse_illisible"})
 
-#: Champs **servis à la carte et qu'elle ne lit pas**, dits ici plutôt que masqués par un
-#: homonyme lu ailleurs. Tous viennent de schémas partagés avec l'admin (`schemas/generation.py`),
-#: qui les affiche : « servi ⇒ déclaré » oblige la carte à les déclarer.
+#: Champs **servis à la carte et qu'elle ne lit pas**, par schéma OpenAPI, dits ici plutôt que
+#: masqués par un homonyme lu ailleurs. Tous viennent de schémas partagés avec l'admin
+#: (`schemas/generation.py`, `schemas/document.py`), qui les affiche.
 CHAMPS_SERVIS_NON_LUS = frozenset(
     {
         # Chemin de configuration d'une balise : un détail que la carte n'affiche pas.
-        ("DonneeManquante", "source"),
+        ("DonneeManquanteOut", "source"),
         # Provenance d'une donnée manquante, en clair : la carte ne l'affiche pas, le `message`
         # dit déjà où corriger. Son code (`origine`), lui, est lu : il attache « Régler les taux ».
-        ("DonneeManquante", "origine_libelle"),
+        ("DonneeManquanteOut", "origine_libelle"),
         # Doublons de ce que la carte lit ailleurs : `type.famille`, `document.id`.
-        ("ApercuGeneration", "famille"),
+        ("ApercuGenerationOut", "famille"),
         # Libellé de la famille (« Commercial ») : la fenêtre de génération ne l'affiche plus,
         # il chargeait l'en-tête sans rien apprendre de plus que le type choisi.
-        ("ApercuGeneration", "famille_libelle"),
-        ("DocumentConcerne", "id"),
+        ("ApercuGenerationOut", "famille_libelle"),
+        ("DocumentConcerneOut", "id"),
         # Avenants (`schemas/document.py::AvenantsOut`, commun à l'admin) : la carte n'importe
         # pas de document, et ne lit donc pas ce qu'un document accepte par import.
-        ("DocumentCarte", "types_avenant_acceptes"),
+        ("DocumentCarteOut", "types_avenant_acceptes"),
     }
 )
+
+#: Seules formes de `types.ts` écrites à la main hors des codes : la lecture défensive de
+#: l'enveloppe d'erreur, dont le corps peut venir d'un proxy (champs tous facultatifs).
+INTERFACES_LOCALES = frozenset({"EnveloppeErreur"})
+
+#: Seule forme admise pour un `export type` de `types.ts` : un nom (`Schemas` ou un autre alias),
+#: suivi d'accès indexés, éventuellement sous `NonNullable<…>` — ni objet, ni union, ni `&`.
+DERIVATION = re.compile(r"(?:NonNullable<)?(\w+)(?:\[(?:'[\w.-]+'|number)\])*>?")
+
+#: Fichiers de types de la carte : ni l'un ni l'autre ne « lit » un champ.
+FICHIERS_DE_TYPES = frozenset({"types.ts", "openapi.gen.ts"})
 
 
 # --------------------------------------------------------------------------------------------
@@ -100,7 +114,7 @@ CHAMPS_SERVIS_NON_LUS = frozenset(
 
 
 def _source(chemin: str) -> str:
-    return (RACINE_CARTE / chemin).read_text(encoding="utf-8")
+    return source(RACINE_CARTE / chemin)
 
 
 def _sans_commentaires(source: str) -> str:
@@ -140,16 +154,11 @@ def _decouper(texte: str, separateur: str) -> list[str]:
     return [m.strip() for m in morceaux if m.strip()]
 
 
-@dataclass(frozen=True)
-class ChampTs:
-    nom: str
-    optionnel: bool
-    type_ts: str
-
-
 @dataclass
 class TypesCarte:
-    interfaces: dict[str, list[ChampTs]] = field(default_factory=dict)
+    #: Interfaces écrites à la main (nom seul : leur forme n'est pas confrontée).
+    interfaces: set[str] = field(default_factory=set)
+    #: Alias exportés : nom → expression TypeScript.
     alias: dict[str, str] = field(default_factory=dict)
     constantes: dict[str, str] = field(default_factory=dict)
     #: Cibles d'un type de document, recopiées par la carte (`CIBLE_*`).
@@ -165,21 +174,21 @@ class TypesCarte:
     #: `TAILLE_MAX_CONTEXTE`, ou `None` si la carte ne la déclare pas.
     taille_max_contexte: int | None = None
 
-
-def _champs(corps: str) -> list[ChampTs]:
-    champs = []
-    for declaration in _decouper(corps, ";"):
-        trouve = re.fullmatch(r"(\w+)(\??)\s*:\s*(.+)", declaration, flags=re.S)
-        assert trouve, f"déclaration de champ illisible : {declaration!r}"
-        champs.append(ChampTs(trouve[1], bool(trouve[2]), " ".join(trouve[3].split())))
-    return champs
+    def schema(self, alias: str) -> str | None:
+        """Schéma OpenAPI qu'un alias désigne (`Schemas['X']`, au besoin par un autre alias qui
+        le nomme tel quel), sinon `None`."""
+        expression = self.alias.get(alias, "")
+        if expression in self.alias:
+            return self.schema(expression)
+        trouve = re.fullmatch(r"Schemas\['([\w.-]+)'\]", expression)
+        return trouve[1] if trouve else None
 
 
 def lire_types() -> TypesCarte:
     source = _sans_commentaires(_source("cards/api/types.ts"))
     types = TypesCarte()
-    for trouve in re.finditer(r"export interface (\w+)\s*\{", source):
-        types.interfaces[trouve[1]] = _champs(_bloc(source, trouve.end() - 1))
+    # Exportées ou non : une forme locale écrite à la main est une forme écrite à la main.
+    types.interfaces = set(re.findall(r"\binterface (\w+)", source))
     for trouve in re.finditer(r"export type (\w+)\s*=\s*([^;]+);", source):
         types.alias[trouve[1]] = " ".join(trouve[2].split())
     for trouve in re.finditer(r"export const (CODE_\w+)\s*=\s*'([^']+)'", source):
@@ -273,141 +282,43 @@ def _base_api_carte() -> str:
     return trouve[1]
 
 
-# --------------------------------------------------------------------------------------------
-# Confrontation d'un type TypeScript à un schéma OpenAPI
-# --------------------------------------------------------------------------------------------
+def _nom_schema(ref: str) -> str:
+    return ref.removeprefix("#/components/schemas/")
 
 
-class Confrontation:
-    """Compare un type de la carte au schéma servi et accumule les écarts, lisibles."""
+def schemas_atteints(openapi: dict[str, Any], racines: Any) -> set[str]:
+    """Schémas que `racines` (fragment du document) atteint, de proche en proche par `$ref`.
 
-    def __init__(self, openapi: dict[str, Any], types: TypesCarte) -> None:
-        self.schemas = openapi["components"]["schemas"]
-        self.types = types
-        self.ecarts: list[str] = []
-        self.interfaces_vues: set[str] = set()
+    Même parcours que `restreindreALaCarte` de `frontend/scripts/gen-api.mjs`, réécrit ici
+    volontairement : c'est lui qui contrôle le fichier que l'autre produit."""
+    schemas = openapi["components"]["schemas"]
+    atteints: set[str] = set()
+    a_voir = [racines]
+    while a_voir:
+        noeud = a_voir.pop()
+        if isinstance(noeud, list):
+            a_voir.extend(noeud)
+        elif isinstance(noeud, dict):
+            ref = noeud.get("$ref")
+            if isinstance(ref, str) and _nom_schema(ref) not in atteints:
+                atteints.add(_nom_schema(ref))
+                a_voir.append(schemas[_nom_schema(ref)])
+            a_voir.extend(noeud.values())
+    return atteints
 
-    def _resoudre(self, schema: dict[str, Any]) -> dict[str, Any]:
-        while "$ref" in schema:
-            schema = self.schemas[schema["$ref"].rsplit("/", 1)[-1]]
-        return schema
 
-    def _alternatives_oa(self, schema: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
-        schema = self._resoudre(schema)
-        variantes = schema.get("anyOf") or schema.get("oneOf") or [schema]
-        resolues = [self._resoudre(v) for v in variantes]
-        nullable = any(v.get("type") == "null" for v in resolues)
-        return [v for v in resolues if v.get("type") != "null"], nullable
-
-    def _alternatives_ts(self, type_ts: str) -> list[str]:
-        alternatives = []
-        for alternative in _decouper(type_ts, "|"):
-            if alternative in self.types.alias:
-                alternatives.extend(self._alternatives_ts(self.types.alias[alternative]))
-            else:
-                alternatives.append(alternative)
-        return alternatives
-
-    @staticmethod
-    def _type_oa(schema: dict[str, Any]) -> str:
-        if "type" in schema:
-            return str(schema["type"])
-        if "properties" in schema:
-            return "object"
-        return "inconnu"
-
-    def _accepte(self, alternatives: list[str], schema: dict[str, Any], chemin: str) -> bool:
-        """Vrai si l'une des alternatives TypeScript accepte toute valeur de `schema`."""
-        type_oa = self._type_oa(schema)
-        if type_oa in ("integer", "number"):
-            return "number" in alternatives
-        if type_oa == "boolean":
-            return "boolean" in alternatives
-        if type_oa == "string":
-            if "string" in alternatives:
-                return True
-            litteraux = {a.strip("'") for a in alternatives if a.startswith("'")}
-            valeurs = set(schema.get("enum", [])) | (
-                {schema["const"]} if "const" in schema else set()
-            )
-            return bool(valeurs) and valeurs <= litteraux
-        if type_oa == "array":
-            for alternative in alternatives:
-                if alternative.endswith("[]"):
-                    interne = alternative[:-2].strip("()")
-                    self.comparer(interne, schema.get("items", {}), f"{chemin}[]")
-                    return True
-            return False
-        if type_oa == "object":
-            if not schema.get("properties"):
-                return any(a.startswith("Record<") for a in alternatives)
-            # Union discriminée (`Field(discriminator=…)`, ex. les demandes de l'aperçu) : chaque
-            # variante se confronte à l'interface dont le discriminant porte le même littéral,
-            # pas à la première interface de l'union.
-            discriminee = self._alternative_discriminee(alternatives, schema)
-            if discriminee is not None:
-                self._comparer_objet(discriminee, schema, chemin)
-                return True
-            for alternative in alternatives:
-                if alternative in self.types.interfaces or alternative.startswith("{"):
-                    self._comparer_objet(alternative, schema, chemin)
-                    return True
-            return False
-        self.ecarts.append(f"{chemin} : schéma OpenAPI sans type exploitable ({schema})")
-        return True
-
-    def _alternative_discriminee(
-        self, alternatives: list[str], schema: dict[str, Any]
-    ) -> str | None:
-        """L'interface TypeScript qu'une variante d'union discriminée désigne, ou `None` si la
-        variante n'a pas de discriminant constant. Le discriminant est la propriété à valeur
-        `const` que les variantes partagent ; l'interface retenue y porte le même littéral."""
-        for nom, propriete in schema.get("properties", {}).items():
-            valeur = self._resoudre(propriete).get("const")
-            if not isinstance(valeur, str):
-                continue
-            for alternative in alternatives:
-                champs = self.types.interfaces.get(alternative, ())
-                if any(c.nom == nom and c.type_ts == f"'{valeur}'" for c in champs):
-                    return alternative
-        return None
-
-    def _comparer_objet(self, type_ts: str, schema: dict[str, Any], chemin: str) -> None:
-        if type_ts.startswith("{"):
-            champs = _champs(_bloc(type_ts, 0))
-        else:
-            champs = self.types.interfaces[type_ts]
-            self.interfaces_vues.add(type_ts)
-        proprietes = schema.get("properties", {})
-        requis = set(schema.get("required", []))
-        for superflu in sorted(set(proprietes) - {champ.nom for champ in champs}):
-            self.ecarts.append(
-                f"{chemin}.{superflu} : servi par l'API, ni déclaré ni lu par la carte"
-            )
-        for champ in champs:
-            ici = f"{chemin}.{champ.nom}"
-            if champ.nom not in proprietes:
-                self.ecarts.append(f"{ici} : lu par la carte, absent du contrat servi")
-                continue
-            _, nullable = self._alternatives_oa(proprietes[champ.nom])
-            alternatives = self._alternatives_ts(champ.type_ts)
-            tolere_absence = champ.optionnel or {"null", "undefined"} & set(alternatives)
-            if (nullable or champ.nom not in requis) and not tolere_absence:
-                self.ecarts.append(
-                    f"{ici} : l'API peut l'omettre ou le rendre nul, la carte le déclare "
-                    f"toujours présent ({champ.type_ts})"
-                )
-            self.comparer(champ.type_ts, proprietes[champ.nom], ici)
-
-    def comparer(self, type_ts: str, schema: dict[str, Any], chemin: str) -> None:
-        alternatives = [a for a in self._alternatives_ts(type_ts) if a not in ("null", "undefined")]
-        variantes, _ = self._alternatives_oa(schema)
-        for variante in variantes:
-            if not self._accepte(alternatives, variante, chemin):
-                self.ecarts.append(
-                    f"{chemin} : l'API sert un {self._type_oa(variante)}, la carte attend "
-                    f"`{type_ts}`"
-                )
+def lire_genere() -> tuple[set[str], set[str]]:
+    """(routes, schémas) que décrit `openapi.gen.ts`."""
+    source = _source("cards/api/openapi.gen.ts")
+    debut_paths = source.index("export interface paths {")
+    debut_components = source.index("export interface components {")
+    fin_components = source.index("\nexport ", debut_components + 1)
+    routes = set(re.findall(r'^    "(/[^"]+)": \{$', source[debut_paths:debut_components], re.M))
+    # Un nom qui n'est pas un identifiant (`Foo-Output`) est écrit entre guillemets.
+    schemas = set(
+        re.findall(r'^        "?([\w.-]+)"?: ', source[debut_components:fin_components], re.M)
+    )
+    return routes, schemas
 
 
 # --------------------------------------------------------------------------------------------
@@ -562,68 +473,94 @@ def test_les_scopes_de_l_app_sont_ceux_d_integrations() -> None:
 
 
 # --------------------------------------------------------------------------------------------
-# Réponses : champs, nullabilité, types de base
+# Réponses : types générés, alias, champs lus
 # --------------------------------------------------------------------------------------------
 
+#: Schéma de l'enveloppe d'erreur, lue par `client.ts` sur toute réponse non `ok`.
+ENVELOPPE_ERREUR = {"$ref": "#/components/schemas/ErrorEnvelope"}
 
-def test_les_types_de_la_carte_correspondent_aux_reponses_servies(
-    openapi, types_carte, appels
-) -> None:
-    """Chaque champ déclaré par `types.ts` existe, avec une nullabilité et un type compatibles ;
-    chaque champ servi à la carte est déclaré par `types.ts`."""
-    confrontation = Confrontation(openapi, types_carte)
-    for appel in appels:
-        confrontation.comparer(
-            appel.type_reponse,
-            _schema_succes(_operation(openapi, appel)),
-            f"{appel.fonction}→{appel.type_reponse}",
-        )
-    # Enveloppe d'erreur : lue par `client.ts` sur toute réponse non `ok`.
-    confrontation.comparer(
-        "EnveloppeErreur", {"$ref": "#/components/schemas/ErrorEnvelope"}, "EnveloppeErreur"
+
+def _schemas_servis_a_la_carte(openapi: dict[str, Any], appels: list[AppelCarte]) -> set[str]:
+    """Schémas des réponses que la carte lit : succès de chaque appel, et enveloppe d'erreur."""
+    racines = [_schema_succes(_operation(openapi, appel)) for appel in appels]
+    return schemas_atteints(openapi, [*racines, ENVELOPPE_ERREUR])
+
+
+def test_le_fichier_genere_decrit_exactement_le_contrat_de_la_carte(openapi) -> None:
+    """`openapi.gen.ts` est commité : périmé, `tsc` vérifierait la carte contre un contrat qui
+    n'est plus servi. La CI le compare octet par octet (job 2) ; ici, routes et schémas."""
+    prefixe = urlparse(_base_api_carte()).path.rstrip("/") + "/"
+    servies = {chemin for chemin in openapi["paths"] if chemin.startswith(prefixe)}
+    routes, schemas = lire_genere()
+    attendus = schemas_atteints(openapi, [openapi["paths"][chemin] for chemin in servies])
+    assert routes == servies, (
+        f"routes servies absentes : {sorted(servies - routes)} ; "
+        f"routes générées non servies : {sorted(routes - servies)} — `npm run gen:api` de la carte"
     )
-    assert not confrontation.ecarts, "\n".join(confrontation.ecarts)
+    assert schemas == attendus, (
+        f"schémas manquants : {sorted(attendus - schemas)} ; "
+        f"schémas en trop : {sorted(schemas - attendus)} — `npm run gen:api` de la carte"
+    )
 
 
-def test_types_ts_ne_decrit_que_des_reponses_de_l_api(openapi, types_carte, appels) -> None:
-    """Une interface qu'aucune réponse n'atteint échappe à la confrontation : hors contrat."""
-    confrontation = Confrontation(openapi, types_carte)
+def test_types_ts_n_ecrit_aucune_forme_du_contrat_a_la_main(types_carte) -> None:
+    """Le miroir écrit à la main a dérivé deux fois sans qu'aucune suite ne le voie : la carte a lu
+    des champs que l'API n'a jamais servis, puis ignoré `lien_admin`. Chaque type est désormais un
+    alias d'un schéma généré, ou d'un alias qui en dérive ; seule l'enveloppe d'erreur, lue sans
+    la croire, est écrite à la main."""
+    assert types_carte.interfaces == INTERFACES_LOCALES, (
+        f"interfaces écrites à la main : {sorted(types_carte.interfaces - INTERFACES_LOCALES)}"
+    )
+    a_la_main = sorted(
+        nom
+        for nom, expression in types_carte.alias.items()
+        if not (trouve := DERIVATION.fullmatch(expression))
+        or trouve[1] not in {"Schemas", *types_carte.alias}
+    )
+    assert not a_la_main, f"types de types.ts qui ne dérivent pas du contrat : {a_la_main}"
+
+
+def test_chaque_appel_attend_le_schema_que_sa_route_sert(openapi, types_carte, appels) -> None:
+    """`appeler<T>` caste la réponse : rien ne compile en erreur si `T` désigne le schéma d'une
+    autre route. L'alias de `T` doit être le schéma de la réponse 200/201 de la route appelée."""
+    ecarts = []
     for appel in appels:
-        confrontation.comparer(appel.type_reponse, _schema_succes(_operation(openapi, appel)), "")
-    confrontation.comparer("EnveloppeErreur", {"$ref": "#/components/schemas/ErrorEnvelope"}, "")
-    orphelines = set(types_carte.interfaces) - confrontation.interfaces_vues
-    assert not orphelines, f"interfaces de types.ts hors contrat : {sorted(orphelines)}"
+        servi = _schema_succes(_operation(openapi, appel))
+        attendu = _nom_schema(servi.get("$ref", "(schéma en ligne)"))
+        lu = types_carte.schema(appel.type_reponse)
+        if lu != attendu:
+            ecarts.append(f"{appel.fonction} : attend {appel.type_reponse} ({lu}), sert {attendu}")
+    assert not ecarts, "\n".join(ecarts)
 
 
-def test_chaque_champ_declare_est_lu_par_la_carte(types_carte) -> None:
-    """Un champ déclaré mais jamais lu est un contrat mort — `lien_admin` l'a été.
+def test_chaque_champ_servi_est_lu_par_la_carte(openapi, appels) -> None:
+    """Un champ servi mais jamais lu est un contrat mort — `lien_admin` l'a été.
 
     Servi, déclaré, testé côté backend, il n'était lu par aucun composant : la carte reconstruisait
     le lien depuis un domaine en dur. Ce test l'aurait signalé. Les tests de la carte et leurs
     fabriques ne comptent pas : un champ que seul un test lit reste mort.
     """
+    schemas = openapi["components"]["schemas"]
+    servis = {
+        (nom, champ)
+        for nom in _schemas_servis_a_la_carte(openapi, appels)
+        for champ in schemas[nom].get("properties", {})
+    }
     lecteurs = "\n".join(
-        chemin.read_text(encoding="utf-8")
+        source(chemin)
         for chemin in sources_front(RACINE_CARTE / "cards", "*.ts*", sans_tests=True)
-        if chemin.name != "types.ts"
+        if chemin.name not in FICHIERS_DE_TYPES
     )
     lecteurs = _sans_commentaires(lecteurs)
     morts = sorted(
-        f"{interface}.{champ.nom}"
-        for interface, champs in types_carte.interfaces.items()
-        for champ in champs
-        if (interface, champ.nom) not in CHAMPS_SERVIS_NON_LUS
-        and not re.search(rf"\.{champ.nom}\b", lecteurs)
+        f"{schema}.{champ}"
+        for schema, champ in servis - CHAMPS_SERVIS_NON_LUS
+        if not re.search(rf"\.{champ}\b", lecteurs)
     )
-    assert not morts, f"champs déclarés dans types.ts et lus nulle part : {morts}"
-    declares = {
-        (interface, champ.nom)
-        for interface, champs in types_carte.interfaces.items()
-        for champ in champs
-    }
-    assert declares >= CHAMPS_SERVIS_NON_LUS, (
-        f"CHAMPS_SERVIS_NON_LUS cite des champs que types.ts ne déclare plus : "
-        f"{sorted(CHAMPS_SERVIS_NON_LUS - declares)}"
+    assert not morts, f"champs servis à la carte et lus nulle part : {morts}"
+    assert servis >= CHAMPS_SERVIS_NON_LUS, (
+        f"CHAMPS_SERVIS_NON_LUS cite des champs que la carte ne reçoit plus : "
+        f"{sorted(CHAMPS_SERVIS_NON_LUS - servis)}"
     )
 
 

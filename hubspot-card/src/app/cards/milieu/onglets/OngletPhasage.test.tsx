@@ -106,6 +106,7 @@ const BASE: AnalysePhasage = {
   repartition: null,
   duree_analyse_s: null,
   applique_le: null,
+  avertissement: null,
   created_at: '2026-10-20T08:30:00Z',
   updated_at: '2026-10-20T08:30:00Z',
   apercu: null,

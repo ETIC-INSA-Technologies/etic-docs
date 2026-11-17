@@ -1012,9 +1012,22 @@ composant hors SDK.
 
 Les réponses de la carte ont des schémas **propres** (`schemas/carte.py`), qui ne portent que ce
 qu'elle lit : un JSON d'étude non conforme ne la fait donc pas échouer (seuls ses intervenants
-lisibles sont servis), et `tests/test_contrat_carte.py` vérifie l'accord dans les deux sens avec
-`hubspot-card/src/app/cards/api/types.ts`. Chaque écriture rend le contexte complet, que la carte
-applique sans le relire.
+lisibles sont servis). Chaque écriture rend le contexte complet, que la carte applique sans le
+relire.
+
+**Types dérivés de l'OpenAPI**, comme l'admin (§8) : `npm run gen:api` (depuis
+`hubspot-card/src/app/cards/`) appelle `frontend/scripts/gen-api.mjs --carte`, qui restreint le
+document aux routes `/api/v1/carte/*` et aux schémas qu'elles atteignent, puis écrit
+`api/openapi.gen.ts` avec l'`openapi-typescript` de l'admin. Le fichier est **commité**, fait de
+types seuls (effacés au build HubSpot), ignoré par eslint et prettier ; le job 2 de la CI le
+régénère et refuse tout écart, `scripts/verifier.sh contrat` le régénère en local. `api/types.ts`
+n'en donne que des alias, sous les noms qu'emploie la carte ; n'y sont écrits à la main que les
+codes que l'OpenAPI ne décrit pas (`CODE_*`, `details.raison`, cibles, états d'analyse) et la
+lecture défensive de l'enveloppe d'erreur. `tsc` vérifie donc chaque champ lu ;
+`tests/test_contrat_carte.py` garde le reste : routes, paramètres et corps de `api/client.ts`
+confrontés aux routes servies (et chaque route de carte servie appelée), type attendu par chaque
+appel = schéma servi par sa route, fichier généré conforme aux routes et schémas servis, champ
+servi lu par la carte, codes recopiés égaux à ceux du backend.
 
 ---
 

@@ -180,7 +180,7 @@ données**. La chaîne carte → backend sur le portail de production fait parti
 bout en bout encore à jouer (cahier §13.2, §13.4) ; tant qu'elle n'y est pas constatée, la carte
 n'est pas une fonctionnalité vérifiée. En cas d'erreur, partir du titre affiché (« Diagnostic »
 ci-dessous) ; les causes déjà rencontrées sur le portail y figurent (identité lue dans la query
-string, URI signée décodée, liage sans cookie, miroir `api/types.ts` dérivé).
+string, URI signée décodée, liage sans cookie, types de la carte en désaccord avec l'API).
 
 ---
 
@@ -353,7 +353,8 @@ hubspot-card/
       config.ts               # URLs et constantes — SEUL endroit à modifier par environnement
       drapeaux.ts             # drapeauxEcriture(contexte) : droits et actions fermées, pur
       format.ts, phasage.ts, avenants.ts, livrables.ts, corrections.ts   # logique pure, sans React
-      api/types.ts            # miroir écrit à la main du contrat /api/v1/carte/*
+      api/openapi.gen.ts      # contrat /api/v1/carte/* généré (npm run gen:api), commité
+      api/types.ts            # alias nommés vers les types générés, codes recopiés
       api/client.ts           # SEUL appelant de hubspot.fetch() : routes, timeouts, refus, logger
       hooks/                  # état et appels : lecture et liage, contexte, écritures, phasage,
                               #   génération, saisies, taux, frais, aperçu de signature
@@ -727,23 +728,38 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 | Canal Slack des intervenants (HUB-14) | `GET /api/v1/carte/canal-slack?hubspot_deal_id=` · `POST /api/v1/carte/canal-slack` | Appelés seulement si le contexte porte `canal_slack_disponible` (sinon `409 slack_desactive`). La lecture rend `lien` (`null` sans canal), lu à l'affichage de l'onglet Intervenants, une fois par transaction ; un échec laisse le lien absent, sans alerte. L'action (écriture, `write`, MET-10) rend `nom`, `lien`, `cree`, `invites`, `deja_membres`, et par nom `introuvables` et `non_invites`, affichés dans un bilan sous le bouton ; un refus pour incohérence relit le contexte |
 | Liage (AUTH-05) | refus `account_link_required` de n'importe quelle route | `details.url_liage` |
 
-**Le miroir `api/types.ts`.** C'est un miroir **écrit à la main** du contrat OpenAPI : la carte
-est compilée séparément et ne peut pas dériver ses types comme le fait l'admin web. Un miroir
-dérive — c'est arrivé deux fois, sans qu'aucune suite ne le signale (champs jamais servis, puis
-`lien_admin` servi mais ignoré). Le garde-fou vit côté backend, `tests/test_contrat_carte.py`,
-et **lit les sources de la carte** : `api/client.ts` (routes, méthodes, paramètres de requête,
-corps — et chaque route de carte servie doit être appelée), `api/types.ts` (chaque champ confronté
-au schéma OpenAPI de la réponse, dans les deux sens : présence, nullabilité, type de base, valeurs
-d'enum ; un champ servi mais non déclaré échoue aussi), `components/erreurs.tsx` (chaque code du
-backend a un écran ou un repli déclaré), `config.ts` et `app-hsmeta.json` (base des appels dans
-`permittedUrls.fetch`). Il échoue aussi sur un champ déclaré dans `types.ts` et lu nulle part.
-Les schémas servis à la carte lui sont propres (`backend/app/schemas/carte.py`) et ne portent que
-ce qu'elle lit ; les libellés (statuts, provenance, natures d'incohérence) arrivent rédigés par le
-serveur (`backend/app/core/libelles.py`), la carte n'en tient aucune table. Toute modification
-de ces fichiers se vérifie par `.venv/bin/python -m pytest tests/test_contrat_carte.py` depuis
-`backend/`, dans le même commit. La source de vérité reste l'OpenAPI généré par FastAPI ; tous les
-champs sont lus **défensivement** : un champ absent dégrade l'affichage, il ne casse jamais le
-rendu (NFR-06).
+**Types générés : `api/openapi.gen.ts` et `api/types.ts`.** Les types de réponse sont générés
+depuis l'OpenAPI du backend, comme ceux de l'admin, restreints aux routes `/api/v1/carte/*` et
+aux schémas qu'elles atteignent (`ARCHITECTURE.md` §9). Après tout changement de schéma servi à
+la carte :
+
+```bash
+cd hubspot-card/src/app/cards
+npm run gen:api     # backend/scripts/export_openapi.py → api/openapi.gen.ts, à commiter
+```
+
+Le script exporte l'OpenAPI avec le Python du venv actif, sinon `python3` : sans venv activé,
+`PYTHON=../../../../backend/.venv/bin/python npm run gen:api`. Il emprunte aussi
+l'`openapi-typescript` de `frontend/` (`npm ci` dans `frontend/` s'il manque) ;
+`scripts/verifier.sh contrat` le lance aussi, et la CI refuse un fichier périmé. `api/types.ts`
+ne fait que nommer les schémas générés pour la carte (`ContexteCarte` = `CarteContexteOut`…) :
+`tsc` refuse donc la lecture d'un champ que l'API ne sert pas, ou nullable sans précaution. Y
+restent écrits à la main les codes que l'OpenAPI ne décrit pas (`CODE_*`, `details.raison`,
+cibles, états d'analyse) et la lecture défensive de l'enveloppe d'erreur.
+
+Le reste est gardé côté backend par `tests/test_contrat_carte.py`, qui **lit les sources de la
+carte** : `api/client.ts` (routes, méthodes, paramètres de requête, corps, type de réponse attendu
+= schéma servi par la route — et chaque route de carte servie doit être appelée), `api/types.ts`
+(alias seulement, codes recopiés égaux à ceux du backend), `api/openapi.gen.ts` (routes et
+schémas servis, ni plus ni moins), `components/erreurs.tsx` (chaque code du backend a un écran ou
+un repli déclaré), `config.ts` et `app-hsmeta.json` (base des appels dans `permittedUrls.fetch`).
+Il échoue aussi sur un champ servi à la carte et lu nulle part. Les schémas servis à la carte lui
+sont propres (`backend/app/schemas/carte.py`) et ne portent que ce qu'elle lit ; les libellés
+(statuts, provenance, natures d'incohérence) arrivent rédigés par le serveur
+(`backend/app/core/libelles.py`), la carte n'en tient aucune table. Toute modification de ces
+fichiers se vérifie par `.venv/bin/python -m pytest tests/test_contrat_carte.py` depuis
+`backend/`, dans le même commit. Un champ nul dégrade l'affichage, il ne casse jamais le rendu
+(NFR-06).
 
 HubSpot relaie ces requêtes depuis ses serveurs, y appose la **signature v3** et
 l'identité de l'utilisateur en paramètres de requête (`INTEGRATIONS.md` §1.3, §1.4). Le backend **vérifie la

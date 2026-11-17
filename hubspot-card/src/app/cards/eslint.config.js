@@ -1,4 +1,4 @@
-import { defineConfig } from 'eslint/config';
+import { defineConfig, globalIgnores } from 'eslint/config';
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import react from 'eslint-plugin-react';
@@ -8,6 +8,8 @@ import prettier from 'eslint-config-prettier';
 import { config as uiExtensionsConfig } from '@hubspot/eslint-config-ui-extensions';
 
 export default defineConfig([
+  // Généré par `npm run gen:api` depuis l'OpenAPI du backend : ni relu ni corrigé à la main.
+  globalIgnores(['api/openapi.gen.ts']),
   js.configs.recommended,
   tseslint.configs.recommended,
   tseslint.configs.stylistic,

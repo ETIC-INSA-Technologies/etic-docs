@@ -75,7 +75,7 @@ set -uo pipefail
 # code 3. Les audits du job 3 sont des contrôles (réseau), joués à chaque exécution.
 CIBLES=(
   "backend     uv.lock à jour, ruff, pytest -n <workers>               (job 1)"
-  "contrat     gen:api — régénère openapi.gen.ts s'il est périmé       (job 2)"
+  "contrat     gen:api — régénère les openapi.gen.ts (admin, carte)    (job 2)"
   "admin       oxlint, vitest, build (tsc -b + vite build)             (job 4)"
   "carte       eslint, tsc, prettier --check, vitest                   (job 3 bis)"
   "migrations  cycle PostgreSQL complet (Docker)                       (job 5)"
@@ -265,9 +265,9 @@ controles_projet() {
 }
 
 # pytest en deux étapes, pour qu'une modification du front ou de la carte ne relance pas toute la
-# suite : seuls les tests `croise` lisent leurs sources — le miroir de la carte et
-# `app-hsmeta.json` (`test_contrat_carte.py`), les libellés de l'admin (`test_libelles.py`), les
-# marqueurs des deux (`test_stubs.py`), les documents et leurs renvois
+# suite : seuls les tests `croise` lisent leurs sources — client, types, contrat généré et
+# `app-hsmeta.json` de la carte (`test_contrat_carte.py`), les libellés de l'admin
+# (`test_libelles.py`), les marqueurs des deux (`test_stubs.py`), les documents et leurs renvois
 # (`test_redaction_documents.py`, dont `DOSSIERS_LUS` reste égal à cette liste). Hors de
 # `backend/`, les autres ne lisent que le contrôle des listes du job 5
 # (`test_migrations_postgres.py`). Un test qui lirait le front sans le marqueur échapperait à
@@ -289,14 +289,6 @@ etapes_projet() {
       "cd backend && python -m pytest -n $workers --disable-warnings -m 'not croise'" \
       -- "${lus_par_pytest[@]}"
   fi
-  if veut backend || veut admin || veut carte; then
-    # Collecte bornée aux fichiers qui citent le marqueur : collecter toute la suite pour en
-    # garder 50 coûtait 3 s de plus que les tests eux-mêmes.
-    etape backend-croises "backend : tests croisés" '[0-9]+ (passed|failed|error)' \
-      "cd backend && python -m pytest --disable-warnings -m croise \
-\$(grep -l 'mark\.croise' tests/test_*.py)" \
-      -- "${lus_par_croises[@]}"
-  fi
 
   if veut contrat; then
     # Le fichier généré est commité : régénéré ici s'il est périmé, il rejoint le diff. Lourde :
@@ -306,6 +298,23 @@ etapes_projet() {
       'cd frontend && npm run -s gen:api' \
       -- backend/app backend/scripts backend/pyproject.toml frontend/scripts \
       frontend/src/types/openapi.gen.ts @venv @node-admin
+    # Même chaîne pour la carte, restreinte à /api/v1/carte/* (`gen-api.mjs --carte`, avec
+    # l'openapi-typescript de l'admin).
+    etape --lourd --ecrit "$carte/api/openapi.gen.ts" contrat-carte "contrat : gen:api carte" \
+      'openapi-typescript [0-9]' \
+      "cd $carte && npm run -s gen:api" \
+      -- backend/app backend/scripts backend/pyproject.toml frontend/scripts \
+      "$carte/package.json" "$carte/api/openapi.gen.ts" @venv @node-admin
+  fi
+
+  # Après le contrat : `test_contrat_carte.py` lit le `openapi.gen.ts` de la carte qu'il régénère.
+  if veut backend || veut admin || veut carte; then
+    # Collecte bornée aux fichiers qui citent le marqueur : collecter toute la suite pour en
+    # garder 50 coûtait 3 s de plus que les tests eux-mêmes.
+    etape backend-croises "backend : tests croisés" '[0-9]+ (passed|failed|error)' \
+      "cd backend && python -m pytest --disable-warnings -m croise \
+\$(grep -l 'mark\.croise' tests/test_*.py)" \
+      -- "${lus_par_croises[@]}"
   fi
 
   if veut admin; then

@@ -69,7 +69,7 @@ export function EditeurConventionCadre({
   );
   const objectifs = useObjectifsCc(objectifsDe(apercu.synthese), 0);
   const [typeClient, setTypeClient] = useState<TypeClient | null>(
-    apercu.type_client,
+    apercu.type_client ?? null,
   );
   const valide =
     description.trim().length <= LONGUEUR_MAX_DESCRIPTION && objectifs.valides;

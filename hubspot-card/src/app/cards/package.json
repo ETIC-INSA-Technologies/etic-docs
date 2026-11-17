@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",
+    "gen:api": "node ../../../../frontend/scripts/gen-api.mjs --carte",
     "test": "vitest run",
     "test:watch": "vitest"
   },
