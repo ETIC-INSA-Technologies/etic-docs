@@ -37,7 +37,7 @@ d'`INTEGRATIONS.md` qui change : le document se met à jour **dans le même comm
 ## Dépôt frère : ETIC Members
 
 ETIC Members est la source des identités, des droits et de plusieurs objets de l'API que ce dépôt
-manipule aussi. Accessible en lecture sur le poste de développement : `/home/linov/etic_members`
+manipule aussi. Accessible sur le poste de développement : `/home/linov/etic_members`
 (déclaré dans `.claude/settings.local.json`, non versionné ; ailleurs, s'en tenir aux contrats
 recopiés).
 
@@ -46,8 +46,8 @@ clients HTTP, journalisation, conventions Alembic. Même arborescence (`backend/
 models,schemas,services}`), mêmes outils : ce qui y est déjà résolu se réutilise plutôt que se
 réinventer, et un modèle divergent des deux côtés est un bug, pas un choix.
 
-Ne rien y modifier : c'est une référence, pas une dépendance de build. Son admin est dans
-`admin-frontend/` (pas `frontend/`). Les contrats qu'il publie sont recopiés dans `docs/etic-members/`
+Ce n'est pas une dépendance de build ; une modification s'y fait selon son propre `CLAUDE.md`. Son
+admin est dans `admin-frontend/` (pas `frontend/`). Les contrats qu'il publie sont recopiés dans `docs/etic-members/`
 et `docs/etic-data/`. Avant de modifier un appel à ETIC Members (SSO, jetons, droits, annuaire) ou
 la connexion à la base ETIC Data (rôles, sécurité), lancer `scripts/synchro-contrats-members.sh`
 (`--appliquer` s'il signale un écart).
