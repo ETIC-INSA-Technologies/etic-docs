@@ -19,7 +19,7 @@ from app.models import EvenementAudit, Incoherence
 from app.schemas.audit import TriAudit
 from app.schemas.document import TriDocuments
 from app.schemas.etude import TriEtudes
-from app.schemas.incoherence import TriIncoherences
+from app.schemas.incoherence import NatureIncoherence, TriIncoherences
 from app.services import audit, documents, etudes, incoherences
 from app.services.tri import motif_recherche, ordonner
 from tests.aides import erreur, requetes_sql
@@ -163,6 +163,39 @@ def test_incoherences_triees_par_etude_les_orphelines_en_dernier(
 
     assert reponse.status_code == 200, reponse.text
     assert [item["etude_numero"] for item in reponse.json()["items"]] == ["0421", "4117", None]
+
+
+def test_incoherences_triees_dans_l_ordre_ou_les_traiter(
+    client, entetes_manage, make_etude, db: Session
+) -> None:
+    """« À traiter » de la fiche : celle qui bloque le plus d'abord, quelle que soit la date."""
+    etude = make_etude(numero="0421")
+    db.add_all(
+        [
+            Incoherence(nature=nature, hubspot_deal_id=f"D-{rang}", etude_id=etude.id)
+            for rang, nature in enumerate(
+                ("livrables_a_rattacher", "phasage_incoherent", "numero_divergent")
+            )
+        ]
+    )
+    db.commit()
+
+    reponse = client.get(
+        "/api/v1/incoherences",
+        params={"etude": etude.id, "tri": "priorite", "sens": "asc"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert [item["nature"] for item in reponse.json()["items"]] == [
+        "numero_divergent",
+        "phasage_incoherent",
+        "livrables_a_rattacher",
+    ]
+
+
+def test_l_ordre_de_traitement_range_chaque_nature() -> None:
+    assert set(incoherences.ORDRE_DE_TRAITEMENT) == set(get_args(NatureIncoherence))
 
 
 # --- Journal d'audit ----------------------------------------------------------------------

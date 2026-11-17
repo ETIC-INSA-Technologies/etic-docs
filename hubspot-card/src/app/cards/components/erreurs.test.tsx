@@ -9,6 +9,7 @@ import {
   CODE_INTERNAL_ERROR,
   CODE_INVALID_DEAL_NAME,
   CODE_INVALID_REQUEST,
+  CODE_NOT_FOUND,
   CODE_REPONSE_ILLISIBLE,
 } from '../api/types.ts';
 import { CONTACT_SUPPORT } from '../config.ts';
@@ -56,6 +57,32 @@ describe('EtatErreurCarte (NFR-06)', () => {
 
     expect(etat.message).toMatch(/^Google Drive ne répond pas\./);
     expect(etat.message).not.toContain('google_drive');
+  });
+
+  it('garde la consigne du serveur quand un service ne répond pas', () => {
+    const etat = rendreEtat(
+      erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE, {
+        statut: 502,
+        message:
+          'Le prestataire de signature n’a pas confirmé l’envoi. Ne renvoyez pas le document.',
+        details: { service: 'signature', service_libelle: 'LiveConsent' },
+      }),
+    );
+
+    expect(etat.message).toContain('Ne renvoyez pas le document.');
+    expect(etat.message).not.toContain('Aucune donnée');
+  });
+
+  it('garde la consigne du serveur pour une ressource introuvable', () => {
+    const etat = rendreEtat(
+      erreurApi(CODE_NOT_FOUND, {
+        statut: 404,
+        message:
+          'La transaction a été fusionnée dans la transaction 42 : rattachez l’étude depuis la carte HubSpot de celle-ci.',
+      }),
+    );
+
+    expect(etat.message).toContain('rattachez l’étude depuis la carte');
   });
 
   it('renvoie au support un refus sans écran dédié', () => {

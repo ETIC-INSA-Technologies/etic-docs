@@ -39,17 +39,22 @@ import {
 import { TableauEcart } from './TableauEcart.tsx';
 
 import type { ErreurApi } from '../api/client.ts';
+import { ACTION_PHASAGE } from '../api/types.ts';
 import type {
   CorrectionCarte,
+  Destination,
   Incoherence,
   ReparationContenu,
   VerificationMontants,
 } from '../api/types.ts';
-import { nomIntervenant } from '../format.ts';
+import { enumerer, nomIntervenant } from '../format.ts';
 import { AlerteErreur } from './erreurs.tsx';
 
 /** Ouvre la correction du contenu sur ce qu'elle répare. */
 export type OuvrirReparation = (reparation: ReparationContenu) => void;
+
+/** Ouvre l'onglet où une incohérence se corrige (`destination`). */
+export type OuvrirOnglet = (onglet: Destination['onglet']) => void;
 
 interface ProprietesBandeauIncoherences {
   incoherences: Incoherence[];
@@ -68,6 +73,8 @@ interface ProprietesBandeauIncoherences {
   onReparer: OuvrirReparation | null;
   /** La correction du contenu est fermée par une autre incohérence : son bouton reste, grisé. */
   reparationBloquee: boolean;
+  /** Ouvre l'onglet d'une `destination` ; `null` : pas d'onglets (transaction sans étude). */
+  onAller: OuvrirOnglet | null;
   /** « Rafraîchir la synchro » ; `null` : pas offerte (compte `read`, transaction sans étude). */
   onResynchroniser: (() => void) | null;
   resynchronisationEnCours: boolean;
@@ -82,6 +89,7 @@ export function BandeauIncoherences({
   onCorriger,
   onReparer,
   reparationBloquee,
+  onAller,
   onResynchroniser,
   resynchronisationEnCours,
 }: ProprietesBandeauIncoherences) {
@@ -108,6 +116,17 @@ export function BandeauIncoherences({
   const detailCorrection = correction?.detail ? (
     <Text variant="microcopy">{correction.detail}</Text>
   ) : null;
+  // Ce qui grise la correction du contenu : les incohérences qui ferment le phasage, nommées
+  // sous le titre de leur alerte, déjà servies dans l'ordre où les traiter.
+  const bloquantes = incoherences
+    .filter((incoherence) =>
+      incoherence.actions_fermees.includes(ACTION_PHASAGE),
+    )
+    .map((incoherence) => `« ${incoherence.nature_libelle} »`);
+  const motifBlocage =
+    bloquantes.length > 0
+      ? `Disponible après correction de ${enumerer(bloquantes)}.`
+      : 'Disponible une fois corrigées les incohérences qui suspendent les modifications.';
   // Même écart entre les alertes que celui de la carte entre ses blocs (`medium`).
   return (
     <Flex direction="column" gap="medium">
@@ -121,6 +140,7 @@ export function BandeauIncoherences({
           onResynchroniser && incoherence.resynchronisable
             ? onResynchroniser
             : null;
+        const destination = onAller ? incoherence.destination : null;
         return (
           <Alert
             key={incoherence.id}
@@ -142,7 +162,15 @@ export function BandeauIncoherences({
                 </Text>
               ) : null}
               {corrigee ? detailCorrection : null}
-              {reparation || corrigee || resynchroniser ? (
+              {correction &&
+              porteuse !== undefined &&
+              incoherence.id !== porteuse &&
+              levees.has(incoherence.id) ? (
+                <Text variant="microcopy">
+                  {`Levée aussi par « ${correction.libelle} », plus haut.`}
+                </Text>
+              ) : null}
+              {reparation || corrigee || resynchroniser || destination ? (
                 <Flex direction="row" gap="small" wrap="wrap">
                   {reparation ? (
                     <Button
@@ -158,6 +186,18 @@ export function BandeauIncoherences({
                     </Button>
                   ) : null}
                   {corrigee}
+                  {destination ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      testId="aller-correction"
+                      onClick={() => {
+                        onAller?.(destination.onglet);
+                      }}
+                    >
+                      {destination.libelle}
+                    </Button>
+                  ) : null}
                   {resynchroniser ? (
                     <LoadingButton
                       variant="secondary"
@@ -172,10 +212,7 @@ export function BandeauIncoherences({
                 </Flex>
               ) : null}
               {reparation && onReparer === null ? (
-                <Text variant="microcopy">
-                  Disponible une fois corrigées les incohérences qui suspendent
-                  les modifications.
-                </Text>
+                <Text variant="microcopy">{motifBlocage}</Text>
               ) : null}
             </Flex>
           </Alert>

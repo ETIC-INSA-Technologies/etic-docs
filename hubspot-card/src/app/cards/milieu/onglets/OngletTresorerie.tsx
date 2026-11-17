@@ -30,8 +30,8 @@ import {
   ToggleGroup,
 } from '@hubspot/ui-extensions';
 
-import type { ModeFrais } from '../../api/client.ts';
-import type { DocumentCarte } from '../../api/types.ts';
+import { refusDeType, type ModeFrais } from '../../api/client.ts';
+import { TYPE_PRIX_INCONNU, type DocumentCarte } from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { ESPACE_ENTRE_SECTIONS } from '../../components/Section.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
@@ -139,9 +139,11 @@ function SaisieFrais({ cle, frais }: { cle: CleFrais; frais: EtatFrais }) {
 function FraisEtude({
   frais,
   onRelire,
+  onOuvrirAnalyse,
 }: {
   frais: EtatFrais;
   onRelire: () => void;
+  onOuvrirAnalyse: (() => void) | null;
 }) {
   const servis = frais.frais;
   const { rafraichirContexte } = useEtude();
@@ -221,6 +223,19 @@ function FraisEtude({
       ) : null}
 
       {frais.erreur ? <AlerteErreur erreur={frais.erreur} /> : null}
+      {/* Un pourcentage d'un montant total inconnu : l'analyse le donne. */}
+      {onOuvrirAnalyse && refusDeType(frais.erreur, TYPE_PRIX_INCONNU) ? (
+        <Flex direction="row">
+          <Button
+            variant="secondary"
+            size="sm"
+            testId="ouvrir-analyse-frais"
+            onClick={onOuvrirAnalyse}
+          >
+            Ouvrir l’analyse
+          </Button>
+        </Flex>
+      ) : null}
       {/* Sans frais servis, l'échec est celui de la lecture : rien à enregistrer avant elle. */}
       {frais.erreur && servis === null ? (
         <Flex direction="row">
@@ -314,11 +329,14 @@ export function OngletTresorerie({
   onRelire,
   acompteClient,
   onRelireAcompteClient,
+  onOuvrirAnalyse,
 }: {
   documents: DocumentCarte[];
   frais: EtatFrais;
   /** Relance la lecture des frais après son échec. */
   onRelire: () => void;
+  /** Ouvre l'onglet Analyse ; `null` quand le phasage est fermé. */
+  onOuvrirAnalyse: (() => void) | null;
   acompteClient: EtatAcompteClient;
   /** Relance la lecture de l'acompte et du type de client après son échec. */
   onRelireAcompteClient: () => void;
@@ -332,7 +350,11 @@ export function OngletTresorerie({
           HubSpot** existants (la gestion des devis reste native à HubSpot, §3.3). */}
       {ecritureOuverte ? (
         <>
-          <FraisEtude frais={frais} onRelire={onRelire} />
+          <FraisEtude
+            frais={frais}
+            onRelire={onRelire}
+            onOuvrirAnalyse={onOuvrirAnalyse}
+          />
           <Divider distance="flush" />
         </>
       ) : null}

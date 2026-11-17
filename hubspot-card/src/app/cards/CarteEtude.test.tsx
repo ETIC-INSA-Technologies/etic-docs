@@ -160,6 +160,7 @@ const TAUX_MANQUANT: DonneeManquante = {
   origine: 'retribution',
   origine_libelle: 'Rétribution des intervenants',
   message: 'Le taux de rétribution n’est pas fixé.',
+  destination: { libelle: 'Régler les taux', onglet: 'intervenants' },
 };
 
 function fenetreRetribution(taux: number, inhabituel: boolean) {
@@ -271,6 +272,7 @@ function incoherence(
     message: 'Corrigez le nom de la transaction dans HubSpot.',
     actions_fermees,
     reparation_contenu,
+    destination: null,
     resynchronisable: false,
     contacts_a_associer: [],
   };
@@ -570,6 +572,51 @@ describe('carte d’étude', () => {
     );
   });
 
+  it('mène à l’onglet où l’incohérence se corrige', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          {
+            ...incoherence([]),
+            nature_libelle: 'Document à rattacher',
+            destination: {
+              libelle: 'Rattacher le document',
+              onglet: 'documents',
+            },
+          },
+        ],
+      }),
+    );
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+
+    const bouton = rendu.findByTestId(Button, 'aller-correction');
+    expect(bouton.text).toBe('Rattacher le document');
+    bouton.trigger('onClick');
+
+    expect(rendu.find(Tabs).props.selected).toBe('documents');
+  });
+
+  it('ne mène pas à une correction un compte qui ne fait que lire', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        permissions: ['eticdocs.read'],
+        incoherences: [
+          {
+            ...incoherence([]),
+            destination: {
+              libelle: 'Rattacher le document',
+              onglet: 'documents',
+            },
+          },
+        ],
+      }),
+    );
+    const rendu = await rendreEtude();
+
+    expect(rendu.maybeFindByTestId(Button, 'aller-correction')).toBeNull();
+  });
+
   it('nomme les contacts à associer, par leur identifiant à défaut de nom', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({
@@ -591,6 +638,47 @@ describe('carte d’étude', () => {
     rendu
       .find(Alert, { title: 'Phasage incohérent' })
       .find(Text, avecTexte('À associer : Marie Dupont, Contact 8'));
+  });
+
+  it('dit des autres alertes qu’elles sont levées par la même correction', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          {
+            ...incoherence(['generation_document']),
+            id: 1,
+            nature_libelle: 'Montant total incohérent',
+          },
+          {
+            ...incoherence(['generation_document']),
+            id: 2,
+            nature_libelle: 'Phasage incohérent',
+          },
+        ],
+        correction: {
+          libelle: 'Écrire dans HubSpot',
+          detail: null,
+          incoherences_levees: [1, 2],
+        },
+      }),
+    );
+    const rendu = await rendreEtude();
+
+    const phasage = rendu.find(Alert, { title: 'Phasage incohérent' });
+    expect(phasage.maybeFind(LoadingButton)).toBeNull();
+    expect(
+      phasage.find(
+        Text,
+        avecTexte('Levée aussi par « Écrire dans HubSpot », plus haut.'),
+      ),
+    ).toBeDefined();
+    const montant = rendu.find(Alert, { title: 'Montant total incohérent' });
+    expect(
+      montant.maybeFind(
+        Text,
+        avecTexte('Levée aussi par « Écrire dans HubSpot », plus haut.'),
+      ),
+    ).toBeNull();
   });
 
   it('place la correction du serveur dans l’alerte qu’elle lève', async () => {
@@ -1061,11 +1149,10 @@ describe('carte d’étude', () => {
 
     const bouton = rendu.findByTestId(Button, 'reparer-contenu');
     expect(bouton.props.disabled).toBe(true);
+    // Le motif nomme l'incohérence qui bloque, sous le titre de son alerte.
     rendu.find(
       Text,
-      avecTexte(
-        'Disponible une fois corrigées les incohérences qui suspendent les modifications.',
-      ),
+      avecTexte('Disponible après correction de « Transaction renommée ».'),
     );
   });
 
@@ -1577,6 +1664,47 @@ describe('réglages en place', () => {
     expect(rendu.maybeFindByTestId(Button, 'relire-taux')).toBeNull();
   });
 
+  it('lit l’acompte après les frais, qui resynchronisent son total', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    let servirFrais: (frais: typeof FRAIS) => void = () => undefined;
+    vi.mocked(lireFrais).mockReturnValueOnce(
+      new Promise((resoudre) => {
+        servirFrais = resoudre;
+      }),
+    );
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+    await vi.waitFor(() => expect(appelsPour(lireFrais, rendu)).toBe(1));
+    expect(appelsPour(lireAcompteClient, rendu)).toBe(0);
+
+    servirFrais(FRAIS);
+
+    await vi.waitFor(() =>
+      expect(appelsPour(lireAcompteClient, rendu)).toBe(1),
+    );
+  });
+
+  it('relit l’acompte après l’enregistrement des frais, qui réécrit le total', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(lireFrais).mockResolvedValue(FRAIS);
+    vi.mocked(fixerFrais).mockResolvedValue(FRAIS);
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+    await vi.waitFor(() =>
+      expect(appelsPour(lireAcompteClient, rendu)).toBe(1),
+    );
+    await rendu.waitFor(() =>
+      rendu.findByTestId(LoadingButton, 'enregistrer-frais'),
+    );
+    rendu.findByTestId(LoadingButton, 'enregistrer-frais').trigger('onClick');
+
+    await vi.waitFor(() =>
+      expect(appelsPour(lireAcompteClient, rendu)).toBe(2),
+    );
+  });
+
   it('propose « Réessayer » sous l’échec de la lecture des frais', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
     vi.mocked(lireFrais)
@@ -1689,6 +1817,32 @@ describe('réglages en place', () => {
       onglet(rendu, 'tresorerie').find(Alert, TITRE_INDISPONIBLE),
     );
     expect(appelsPour(chargerContexte, rendu)).toBe(1);
+  });
+
+  it('mène à l’analyse quand le montant total des frais en % est inconnu', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(lireFrais).mockResolvedValue(FRAIS);
+    vi.mocked(fixerFrais).mockRejectedValue(
+      erreurApi('validation_error', {
+        statut: 422,
+        message: 'Le montant total sans frais n’est pas encore connu.',
+        details: { errors: [{ loc: ['body'], type: 'prix_inconnu', msg: '' }] },
+      }),
+    );
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+    await rendu.waitFor(() =>
+      rendu.findByTestId(LoadingButton, 'enregistrer-frais'),
+    );
+    rendu.findByTestId(LoadingButton, 'enregistrer-frais').trigger('onClick');
+    await rendu.waitFor(() =>
+      rendu.findByTestId(Button, 'ouvrir-analyse-frais'),
+    );
+
+    rendu.findByTestId(Button, 'ouvrir-analyse-frais').trigger('onClick');
+
+    expect(rendu.find(Tabs).props.selected).toBe('phasage');
   });
 
   it('règle le type de client et l’acompte depuis l’onglet Trésorerie', async () => {
@@ -1973,14 +2127,16 @@ describe('fenêtre de génération unique', () => {
 
     const rendu = await rendreEtude();
     rendu.find(Modal, { id: ID_FENETRE_ALICE }).trigger('onOpen');
-    await rendu.waitFor(() => rendu.findByTestId(Button, 'regler-taux'));
+    await rendu.waitFor(() =>
+      rendu.findByTestId(Button, 'aller-donnee-manquante'),
+    );
 
     // La provenance n'est pas affichée : le message dit déjà où corriger.
     expect(
       rendu.maybeFind(Text, avecTexte(TAUX_MANQUANT.origine_libelle)),
     ).toBeNull();
 
-    rendu.findByTestId(Button, 'regler-taux').trigger('onClick');
+    rendu.findByTestId(Button, 'aller-donnee-manquante').trigger('onClick');
 
     expect(rendu.mocks.actions.closeOverlay.calls).toContainEqual([
       ID_FENETRE_ALICE,
@@ -2015,7 +2171,9 @@ describe('fenêtre de génération unique', () => {
         .find(Text, avecTexte(TAUX_MANQUANT.message)),
     );
 
-    expect(rendu.maybeFindByTestId(Button, 'regler-taux')).toBeNull();
+    expect(
+      rendu.maybeFindByTestId(Button, 'aller-donnee-manquante'),
+    ).toBeNull();
   });
 });
 
@@ -2443,5 +2601,30 @@ describe('suppression d’un document non signé (HUB-13)', () => {
     expect(rendu.mocks.actions.closeOverlay.calls).not.toContainEqual([
       'etic-docs-suppression-7',
     ]);
+  });
+
+  it('donne le lien de l’admin quand seul l’admin peut supprimer', async () => {
+    vi.mocked(supprimerDocument).mockRejectedValue(
+      erreurApi(CODE_CONFLICT, {
+        statut: 409,
+        message: 'Seul un administrateur peut le supprimer, depuis l’admin.',
+        details: { raison: 'numero_en_circulation' },
+      }),
+    );
+    const rendu = await rendreAvec(brouillon, {
+      lien_admin: 'https://docs.example/etudes/1',
+    });
+
+    fenetre(rendu).trigger('onOpen');
+    fenetre(rendu)
+      .find(LoadingButton, avecTexte('Supprimer'))
+      .trigger('onClick');
+
+    await rendu.waitFor(() =>
+      expect(fenetre(rendu).find(Link).props.href).toEqual({
+        url: 'https://docs.example/etudes/1',
+        external: true,
+      }),
+    );
   });
 });

@@ -163,6 +163,7 @@ from app.core.typographie import (
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
 from app.schemas.contexte import ContactHubSpot, ContexteEtude, ContexteIntervenant, Officier
 from app.schemas.etude_json import ElementClient, EtudeJsonV7, Livrable, Phase
+from app.schemas.incoherence import DestinationOut
 from app.services import roles_hubspot, type_client
 from app.services.acompte import MontantsAcompte, MontantsEtude, montants_etude
 from app.services.acompte import montants as montants_acompte
@@ -275,11 +276,21 @@ class DonneeManquante:
     libelle: str
     origine: str
     message: str
+    #: L'onglet où la corriger, posé par l'absence qui rédige son propre message
+    #: (`_Absence.ou_corriger`) ; sinon déduit de la phrase d'action générique.
+    ou_corriger: DestinationOut | None = None
 
     @property
     def origine_libelle(self) -> str:
         """Provenance telle qu'elle s'affiche."""
         return libelle(libelles.ORIGINES_DONNEE, self.origine)
+
+    @property
+    def destination(self) -> DestinationOut | None:
+        """L'onglet de la carte où elle se corrige, et le bouton qui y mène ; `None` quand elle
+        se corrige dans la fenêtre même (une liste, l'acompte) ou hors de l'étude (HubSpot,
+        l'annuaire, la configuration)."""
+        return self.ou_corriger or _DESTINATIONS.get(self.message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,6 +348,14 @@ class _Absence:
 
     origine: str
     message: str
+    #: L'onglet de la carte que son message désigne, s'il en désigne un.
+    ou_corriger: DestinationOut | None = None
+
+
+#: Les boutons des absences qui rédigent leur propre message (`_Absence.ou_corriger`).
+_OUVRIR_ANALYSE: Final = DestinationOut(libelle="Ouvrir l'analyse", onglet="phasage")
+_FIXER_FRAIS: Final = DestinationOut(libelle="Fixer les frais", onglet="tresorerie")
+_CORRIGER_CONTENU: Final = DestinationOut(libelle="Corriger le contenu", onglet="contenu")
 
 
 _HUBSPOT_INDISPONIBLE: Final[str] = (
@@ -1221,6 +1240,7 @@ _ACOMPTE_SANS_TOTAL: Final[_Absence] = _Absence(
     "Le montant total de l'étude n'est pas connu : appliquez l'analyse d'un document depuis "
     "l'onglet « Analyse » de la carte (ETIC Docs écrit alors les montants dans HubSpot), ou "
     "fixez les frais dans son onglet « Trésorerie », puis relancez la génération.",
+    _OUVRIR_ANALYSE,
 )
 
 #: Un montant que la transaction ne porte pas (§15.39) : ETIC Docs les y écrit à l'import du
@@ -1231,6 +1251,7 @@ _MONTANT_ABSENT: Final[_Absence] = _Absence(
     "Ce montant n'est pas encore dans la transaction : appliquez l'analyse d'un document depuis "
     "l'onglet « Analyse » de la carte, qui écrit les montants dans HubSpot, puis relancez la "
     "génération.",
+    _OUVRIR_ANALYSE,
 )
 
 #: Un frais que la transaction ne porte pas (§15.39).
@@ -1239,6 +1260,7 @@ _FRAIS_ABSENT: Final[_Absence] = _Absence(
     "Ce frais n'est pas renseigné dans la transaction : fixez-le dans l'onglet « Trésorerie » "
     "de la carte, ou appliquez l'analyse d'un document (ETIC Docs l'écrit alors dans HubSpot), "
     "puis relancez la génération.",
+    _FIXER_FRAIS,
 )
 
 
@@ -2087,6 +2109,7 @@ _INTERVENANT_SANS_JEH: Final[_Absence] = _Absence(
     "Un intervenant de l'étude n'a de JEH sur aucune phase : rattachez-le à une phase (sans "
     "phase, déposez d'abord le document qui les décrit) ou retirez-le des intervenants, puis "
     "relancez la génération.",
+    _CORRIGER_CONTENU,
 )
 
 
@@ -2336,6 +2359,7 @@ def _retribution_decimale(lue: _PhaseLue) -> Decimal | _Absence | None:
             f"Le prix du JEH de la phase {lue.phase.numero} n'est pas renseigné : il vient de "
             "l'analyse d'un document - appliquez une analyse qui le renseigne, ou corrigez-le "
             "dans le JSON d'étude.",
+            _OUVRIR_ANALYSE,
         )
     # Au centime, la moitié vers le haut (`typographie.au_centime`) : le montant s'imprime au
     # même centime en chiffres et en lettres.
@@ -3289,6 +3313,22 @@ def _se_corrige_sans_analyse(source: str) -> bool:
 _SYNTHESE: Final = "synthese"
 
 
+#: Le bouton qui mène là où une donnée manquante se corrige, et l'onglet de la carte qu'il
+#: ouvre, d'après la phrase d'action : lu dans le message même, le bouton ne peut pas le
+#: contredire. Une liste se corrige dans la fenêtre même (« Corriger ») : pas de bouton.
+_DESTINATIONS: Final[Mapping[str, DestinationOut]] = MappingProxyType(
+    {
+        libelles.ACTIONS_ORIGINE_DONNEE[ORIGINE_DONNEE_PHASAGE]: _OUVRIR_ANALYSE,
+        libelles.ACTION_SYNTHESE_CORRIGEABLE: DestinationOut(
+            libelle="Corriger la synthèse", onglet="contenu"
+        ),
+        libelles.ACTIONS_ORIGINE_DONNEE[ORIGINE_DONNEE_RETRIBUTION]: DestinationOut(
+            libelle="Régler les taux", onglet="intervenants"
+        ),
+    }
+)
+
+
 def _action(origine: str, source: str | None) -> str:
     """Où corriger une donnée manquante : la phrase de sa provenance, sauf pour ce qui se
     corrige aussi sans nouvelle analyse (`_se_corrige_sans_analyse`, la synthèse)."""
@@ -3301,7 +3341,12 @@ def _action(origine: str, source: str | None) -> str:
 
 
 def _manquante(
-    cle: str, source: str | None, libelle_donnee: str, origine: str, message: str | None = None
+    cle: str,
+    source: str | None,
+    libelle_donnee: str,
+    origine: str,
+    message: str | None = None,
+    ou_corriger: DestinationOut | None = None,
 ) -> DonneeManquante:
     return DonneeManquante(
         cle=cle,
@@ -3309,6 +3354,7 @@ def _manquante(
         libelle=libelle_donnee,
         origine=origine,
         message=message or _action(origine, source),
+        ou_corriger=ou_corriger,
     )
 
 
@@ -3350,7 +3396,9 @@ def _resoudre_une(vue: _Vue, definition: DefinitionBalise) -> str | DonneeManqua
 
     valeur = analyse.lire(vue)
     if isinstance(valeur, _Absence):
-        return _manquante(cle, source, analyse.libelle, valeur.origine, valeur.message)
+        return _manquante(
+            cle, source, analyse.libelle, valeur.origine, valeur.message, valeur.ou_corriger
+        )
 
     rendu = None if valeur is None else _RENDUS[format_](valeur)
     if rendu is None:
@@ -3576,6 +3624,7 @@ def nombre_dans_element(nom_liste: str, index: int, champ: str, vue: _Vue) -> in
             entree.libelle,
             valeur.origine,
             valeur.message,
+            valeur.ou_corriger,
         )
     return len(valeur) if isinstance(valeur, list) else 0
 
@@ -3599,7 +3648,12 @@ def elements(nom_liste: str, vue: _Vue) -> int | DonneeManquante:
     valeurs = collection.extraire(vue)
     if isinstance(valeurs, _Absence):
         return _manquante(
-            nom_liste, nom_liste, collection.libelle, valeurs.origine, valeurs.message
+            nom_liste,
+            nom_liste,
+            collection.libelle,
+            valeurs.origine,
+            valeurs.message,
+            valeurs.ou_corriger,
         )
     return len(valeurs)
 

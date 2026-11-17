@@ -1074,3 +1074,16 @@ def test_nfr06_une_integration_error_non_traduite_sort_en_502(
         "service_libelle": "Google Drive",
     }
     assert "panne simulée" not in corps["message"]
+    # Les écrans affichent le message tel quel : il nomme le service.
+    assert corps["message"] == "Google Drive ne répond pas. Réessayez dans quelques instants."
+
+
+def test_une_route_inconnue_repond_un_message_redige(client, entetes_manage) -> None:
+    """Pas la phrase HTTP anglaise de Starlette (« Not Found ») : la carte affiche le message,
+    sous le titre « Ressource introuvable » — qu'il ne répète pas."""
+    reponse = client.get("/api/v1/route-inexistante", headers=entetes_manage)
+
+    assert reponse.status_code == 404
+    assert reponse.json()["error"]["message"] == (
+        "La ressource demandée n'existe pas, ou plus, dans ETIC Docs."
+    )

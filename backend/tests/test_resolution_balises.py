@@ -406,6 +406,48 @@ def test_gen04_une_liste_corrigeable_dit_qu_elle_se_corrige_sans_analyse() -> No
     assert sans_phase.message == phasage
 
 
+def test_gen04_le_bouton_d_une_donnee_manquante_suit_sa_phrase_d_action() -> None:
+    """Le bouton mène où la phrase dit de corriger : une liste se corrige dans la fenêtre même
+    (pas de bouton), la synthèse dans l'onglet « Contenu », le reste de l'analyse dans
+    l'onglet Analyse — la synthèse d'une étude sans phase aussi, que « Contenu » ne corrige pas."""
+
+    def bouton(manquante: resolution_balises.DonneeManquante) -> tuple[str, str] | None:
+        lieu = manquante.destination
+        return None if lieu is None else (lieu.libelle, lieu.onglet)
+
+    assert bouton(manque("phases[7].titre", FORMAT_BALISE_TEXTE)) is None
+    assert bouton(manque("phases[7].prix_jeh", FORMAT_BALISE_MONTANT)) == (
+        "Ouvrir l'analyse",
+        "phasage",
+    )
+    assert bouton(
+        manque(
+            "synthese.limites",
+            FORMAT_BALISE_TEXTE,
+            contexte=contexte(payload=_payload(synthese={})),
+        )
+    ) == ("Corriger la synthèse", "contenu")
+    sans_phase = contexte(payload=_payload(synthese={}, phases=[]))
+    assert bouton(manque("synthese.limites", FORMAT_BALISE_TEXTE, contexte=sans_phase)) == (
+        "Ouvrir l'analyse",
+        "phasage",
+    )
+    taux = manque(
+        "intervenant.taux_retribution",
+        FORMAT_BALISE_TEXTE,
+        intervenant=intervenant(taux_retribution=None),
+    )
+    assert bouton(taux) == ("Régler les taux", "intervenants")
+    assert bouton(manque("intervenant.nom", FORMAT_BALISE_TEXTE)) is None
+    # Une absence qui rédige son propre message porte son bouton.
+    sans_frais = contexte(
+        payload=_payload(transaction={"montant": 1805.0, "montant_total_sans_frais": 1800.0})
+    )
+    frais = manque("transaction.montant_frais_gestion", FORMAT_BALISE_MONTANT, contexte=sans_frais)
+    assert "onglet « Trésorerie »" in frais.message
+    assert bouton(frais) == ("Fixer les frais", "tresorerie")
+
+
 # --------------------------------------------------------------------------------------
 # Chemin absent, balise inconnue (GEN-02) et provenance du refus (GEN-04)
 # --------------------------------------------------------------------------------------

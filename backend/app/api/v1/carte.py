@@ -419,6 +419,7 @@ def _incoherence_out(incoherence: Incoherence) -> IncoherenceCarteOut:
         message=texte.message,
         actions_fermees=synchronisation_action.actions_fermees(incoherence.nature),  # type: ignore[arg-type]
         reparation_contenu=incoherences.reparation_contenu(texte),
+        destination=texte.destination,
         resynchronisable=texte.resynchronisable,
         # Nommés avec les intervenants : par `_contexte_out` (contexte vérifié), par
         # `_identifier` (écritures).
@@ -552,7 +553,13 @@ def _contexte_out(
     s'ils sont déjà connus (sinon `nom` et `validite` restent `null`). `verifie` : faux pour le
     contexte lu en base seule."""
     etude = lecture.etude
-    servies = [_incoherence_out(incoherence) for incoherence in ouvertes]
+    # Dans l'ordre où les traiter : celle qui bloque le plus d'abord (`ORDRE_DE_TRAITEMENT`).
+    servies = [
+        _incoherence_out(incoherence)
+        for incoherence in sorted(
+            ouvertes, key=lambda inc: incoherences.rang_de_traitement(inc.nature)
+        )
+    ]
     return CarteContexteOut(
         etude=None if etude is None else EtudeCarteOut.model_validate(etude),
         fraicheur=lecture.fraicheur,
@@ -1631,16 +1638,16 @@ async def rattacher_livrable(
 
     def rattacher() -> None:
         etude = _etude_de(db, donnees.hubspot_deal_id)
-        # Un document cité deux fois n'est rattaché, et journalisé, qu'une fois.
         for document_id in dict.fromkeys(donnees.document_ids):
             _document_de_l_etude(db, etude, document_id)
-            documents.rattacher_livrable(
-                db,
-                document_id=document_id,
-                livrable_id=donnees.livrable_id,
-                principal=principal,
-                request=request,
-            )
+        documents.rattacher_livrables(
+            db,
+            etude=etude,
+            document_ids=donnees.document_ids,
+            livrable_id=donnees.livrable_id,
+            principal=principal,
+            request=request,
+        )
 
     await run_in_threadpool(rattacher)
     return await _contexte_document(db, principal, request, donnees)

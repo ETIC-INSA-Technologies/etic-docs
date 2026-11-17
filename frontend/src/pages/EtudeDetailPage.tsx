@@ -127,7 +127,13 @@ export function EtudeDetailPage() {
 }
 
 /** Les incohérences ouvertes de l'étude, que « À traiter » liste. */
-const filtresIncoherences = (etudeId: number) => ({ etude: etudeId, ouvertes_seulement: true });
+// Dans l'ordre où les traiter : celle qui bloque le plus d'abord.
+const filtresIncoherences = (etudeId: number) => ({
+  etude: etudeId,
+  ouvertes_seulement: true,
+  tri: "priorite" as const,
+  sens: "asc" as const,
+});
 
 /**
  * Ce que la fiche lit dès son premier rendu, lancé avec l'étude et non un aller-retour après

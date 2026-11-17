@@ -66,7 +66,7 @@ from app.core.typographie import (
     nombre_ecran,
 )
 from app.schemas.etude import VerificationMontantsOut
-from app.schemas.incoherence import LigneComparaison
+from app.schemas.incoherence import DestinationOut, LigneComparaison
 from app.services import roles_hubspot
 
 #: Côté sur lequel la donnée n'existe pas (ETIC Docs ne stocke pas le nom de la transaction).
@@ -114,6 +114,8 @@ class Redaction:
     #: La correction du contenu qui répare l'incohérence, dont le message nomme le bouton ;
     #: `None` : elle ne se répare pas là.
     correction: CorrectionContenu | None = None
+    #: L'onglet où elle se corrige, quand ce n'est ni le contenu ni HubSpot.
+    destination: DestinationOut | None = None
 
     @property
     def resynchronisable(self) -> bool:
@@ -677,10 +679,12 @@ def _elements_client_sans_phase(elements: object) -> str:
 
 def _livrables_a_rattacher(details: Mapping[str, Any]) -> Redaction:
     """Rien ne se compare à HubSpot : les documents en cause se disent en phrase, puis où les
-    rattacher. Ni refus ni bouton : la nature ne bloque que la régénération d'un document dont
-    le livrable a disparu (MET-20)."""
+    rattacher — l'onglet « Documents », où le bouton de l'incohérence mène (`destination`). Ni
+    refus : la nature ne bloque que la régénération d'un document dont le livrable a disparu
+    (MET-20)."""
     constats: list[str] = []
     consignes: list[str] = []
+    plusieurs = False
     for controle in _cles(details, "controles"):
         valeurs = _valeurs(details, controle) or {}
         if controle == CONTROLE_LIVRABLE_PVFR_ORPHELIN:
@@ -690,6 +694,7 @@ def _livrables_a_rattacher(details: Mapping[str, Any]) -> Redaction:
                 for document in documents or []
                 if isinstance(document, Mapping) and document.get("nom_fichier")
             ]
+            plusieurs = len(noms) > 1
             if len(noms) == 1:
                 constats.append(f"Le livrable du document {noms[0]} n'est plus dans l'étude.")
             elif noms:
@@ -699,15 +704,23 @@ def _livrables_a_rattacher(details: Mapping[str, Any]) -> Redaction:
             else:
                 constats.append("Le livrable d'un document n'est plus dans l'étude.")
             consignes.append(
-                "Rattachez le document à un autre livrable depuis l'admin, ou rétablissez son "
-                "livrable dans le JSON d'étude : il ne peut pas être régénéré d'ici là."
+                "Rattachez-les à un autre livrable, ou rétablissez leur livrable dans le JSON "
+                "d'étude : ils ne peuvent pas être régénérés d'ici là."
+                if plusieurs
+                else "Rattachez-le à un autre livrable, ou rétablissez son livrable dans le JSON "
+                "d'étude : il ne peut pas être régénéré d'ici là."
             )
     if not consignes:
         consignes.append(
-            "Rattachez le document à un livrable de l'étude depuis l'admin : il ne peut pas être "
-            "régénéré d'ici là."
+            "Rattachez le document à un livrable de l'étude : il ne peut pas être régénéré d'ici "
+            "là."
         )
-    return Redaction([], " ".join([*constats, *consignes]))
+    libelle = "Rattacher les documents" if plusieurs else "Rattacher le document"
+    return Redaction(
+        [],
+        " ".join([*constats, *consignes]),
+        destination=DestinationOut(libelle=libelle, onglet="documents"),
+    )
 
 
 def _numero_divergent(details: Mapping[str, Any]) -> Redaction:

@@ -53,7 +53,12 @@ from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.etude_json.v7 import TypeClient
 from app.schemas.frais import MontantsHubSpotOut
 from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
-from app.schemas.incoherence import ActionMet10, LigneComparaison, ReparationContenuOut
+from app.schemas.incoherence import (
+    ActionMet10,
+    DestinationOut,
+    LigneComparaison,
+    ReparationContenuOut,
+)
 from app.schemas.phasage import (
     AnalyseBaseOut,
     ChangementsOut,
@@ -240,6 +245,9 @@ class IncoherenceCarteOut(BaseModel):
     #: Phasage incohérent qui se répare dans l'onglet Contenu — répartition des JEH, éléments
     #: rattachés à aucune phase (GEN-16) : le bandeau propose son bouton. `null` sinon.
     reparation_contenu: ReparationContenuOut | None
+    #: L'onglet où elle se corrige (un document à rattacher : « Documents ») : le bandeau
+    #: propose le bouton qui l'ouvre. `null` sinon.
+    destination: DestinationOut | None
     #: Une correction faite dans HubSpot ne la lève qu'à la synchronisation suivante : le bandeau
     #: propose « Rafraîchir la synchro » dans son alerte.
     resynchronisable: bool

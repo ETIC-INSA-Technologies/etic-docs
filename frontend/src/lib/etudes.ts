@@ -8,6 +8,18 @@ export function estOngletEtude(valeur: string): valeur is OngletEtude {
   return (ONGLETS_ETUDE as readonly string[]).includes(valeur);
 }
 
+/** Une `destination` du serveur (le bouton qui mène où corriger, dans la carte) ramenée à
+ *  l'onglet de la fiche de même nom (« documents », « phasage ») ; `null` sans destination ou
+ *  quand la fiche n'a pas cet onglet. */
+export function ongletDeDestination(
+  destination: { libelle: string; onglet: string } | null | undefined,
+): { libelle: string; onglet: OngletEtude } | null {
+  const onglet = destination?.onglet;
+  return destination && onglet && estOngletEtude(onglet) && onglet !== "apercu"
+    ? { libelle: destination.libelle, onglet }
+    : null;
+}
+
 /** Adresse d'un onglet de la fiche : `/etudes/:id` pour l'aperçu, cible du lien de la carte
  *  HubSpot (HUB-05) ; `/etudes/:id/documents`, `/phasage`, `/json` pour les autres. */
 export function adresseOnglet(etudeId: string | number, onglet: OngletEtude): string {

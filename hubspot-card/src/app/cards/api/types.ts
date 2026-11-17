@@ -82,6 +82,11 @@ export const RAISON_NUMERO_INTERVENANT_CONCURRENT =
  */
 export const RAISON_CORRECTION_INCOHERENTE = 'correction_incoherente';
 /**
+ * `details.raison` du refus de supprimer depuis la carte un document dont le numero est en jeu
+ * (`services/documents.py`) : seul l'admin le supprime ; la fenetre donne son lien.
+ */
+export const RAISON_NUMERO_EN_CIRCULATION = 'numero_en_circulation';
+/**
  * `details.ecarts[]` du refus `correction_incoherente` de la fenetre de generation : la
  * repartition est a reprendre (`core/constants.py`).
  */
@@ -91,6 +96,11 @@ export const ECART_REPARTITION_A_SAISIR = 'repartition_a_saisir';
  * passe a « envoye » ou « signe » depuis l'apercu. Confronte au backend comme les raisons.
  */
 export const TYPE_CONFIRMATION_REQUISE = 'confirmation_requise';
+/**
+ * `details.errors[].type` d'un frais en pourcentage d'un montant total encore inconnu
+ * (`services/frais.py`) : l'onglet Trésorerie propose d'ouvrir l'analyse.
+ */
+export const TYPE_PRIX_INCONNU = 'prix_inconnu';
 
 /**
  * Enveloppe d'erreur du backend (`ErrorEnvelope`, ARCHITECTURE.md §3.3), lue **sans la croire** :
@@ -120,6 +130,8 @@ export type DocumentResume = Schemas['DocumentResumeOut'];
 export type Incoherence = Schemas['IncoherenceCarteOut'];
 export type LigneComparaison = Schemas['LigneComparaison'];
 export type ReparationContenu = Schemas['ReparationContenuOut'];
+/** L'onglet où une correction se fait, et le libellé du bouton qui l'ouvre, rédigé par le serveur. */
+export type Destination = Schemas['DestinationOut'];
 export type ElementACorriger = Schemas['ElementACorrigerOut'];
 
 /**
@@ -166,9 +178,6 @@ export const CIBLE_LIVRABLE = 'livrable' satisfies TypeGenerable['cible'];
 
 export type TypeGenerable = Schemas['TypeGenerableOut'];
 export type DonneeManquante = Schemas['DonneeManquanteOut'];
-
-/** Provenance d'une donnee qui tient au taux de retribution, regle dans l'onglet Intervenants. */
-export const ORIGINE_DONNEE_RETRIBUTION = 'retribution';
 
 /**
  * Ce que la generation produirait, **sans rien creer** (GEN-04, GEN-06) : le seul aller-retour

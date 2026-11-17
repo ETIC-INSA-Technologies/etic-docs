@@ -61,7 +61,7 @@ from app.core import constants, errors, natures
 from app.integrations import base as integrations_base
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.schemas.incoherence import ActionMet10
-from app.services import generation, nommage, synchronisation_action
+from app.services import documents, frais, generation, nommage, synchronisation_action
 from tests.aides import source, sources_front
 
 pytestmark = pytest.mark.croise
@@ -629,7 +629,8 @@ def test_les_raisons_de_refus_de_la_carte_sont_celles_du_backend(types_carte) ->
     (`ACTION_*`, lues dans `actions_fermees`) et le type d'un refus de confirmation (`TYPE_*`).
 
     Confrontées aux constantes de `services/synchronisation_action.py`, de
-    `services/generation`, de `services/nommage.py` et de `core/errors.py` : une constante
+    `services/generation`, de `services/nommage.py`, de `core/errors.py`, de
+    `services/documents.py` et de `services/frais.py` : une constante
     prise ailleurs par la carte fera échouer ce test, qui devra alors l'aller chercher où
     elle vit."""
     assert types_carte.raisons, "aucune constante RAISON_* relevée dans types.ts"
@@ -637,7 +638,14 @@ def test_les_raisons_de_refus_de_la_carte_sont_celles_du_backend(types_carte) ->
         attendu = next(
             (
                 getattr(module, nom)
-                for module in (synchronisation_action, generation, nommage, errors)
+                for module in (
+                    synchronisation_action,
+                    generation,
+                    nommage,
+                    errors,
+                    documents,
+                    frais,
+                )
                 if hasattr(module, nom)
             ),
             None,

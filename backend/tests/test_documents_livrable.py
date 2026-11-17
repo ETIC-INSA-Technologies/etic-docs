@@ -482,6 +482,11 @@ def test_met20_le_pvfr_orphelin_signale_sous_son_nom_et_sans_numero_dans_l_admin
         "/api/v1/incoherences", params={"ouvertes": True}, headers=entetes_manage
     ).json()["items"]
     assert pv["nom_fichier"] in signale["message"], "signalement : message de l'incohérence"
+    assert "admin" not in signale["message"], "signalement : la carte rattache aussi"
+    assert signale["destination"] == {
+        "libelle": "Rattacher le document",
+        "onglet": "documents",
+    }, "signalement : bouton vers l'onglet Documents"
     ligne = client.get(DOCUMENTS, params={"etude": etude.id}, headers=entetes_manage).json()
     assert ligne["items"][0]["livrable"]["numero"] is None, "liste de l'admin : sans numéro"
 
@@ -500,6 +505,10 @@ def test_met20_le_pvfr_orphelin_signale_sous_son_nom_et_sans_numero_dans_l_admin
     )
     assert [document["id"] for document in derniere["documents"]] == [pv["id"]], (
         "contexte de la carte : le PVFR orphelin reste sur sa ligne"
+    )
+    (bandeau,) = carte["incoherences"]
+    assert bandeau["destination"] == signale["destination"], (
+        "contexte de la carte : même bouton que dans l'admin"
     )
 
 

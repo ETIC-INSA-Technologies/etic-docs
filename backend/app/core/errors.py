@@ -24,6 +24,7 @@ import contextlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Any, Final, Literal
 
 from fastapi import FastAPI, Request
@@ -245,18 +246,24 @@ def not_implemented(
     return AppError(CODE_NOT_IMPLEMENTED, message, 501, details)
 
 
-def external_service_unavailable(
-    message: str = "Un service externe est momentanément indisponible.", **details: Any
-) -> AppError:
+def external_service_unavailable(message: str | None = None, **details: Any) -> AppError:
     """502 — traduction au bord d'une `IntegrationError` (NFR-06, `ARCHITECTURE.md` §6).
 
-    `details["service"]` porte le nom du service externe pour que l'interface affiche un etat
-    degrade lisible (« HubSpot est indisponible ») plutot qu'une erreur generique ; son libelle
-    accompagne le code dans `details["service_libelle"]` (`core/libelles.py`).
+    `details["service"]` porte le nom du service externe ; son libelle accompagne le code dans
+    `details["service_libelle"]` (`core/libelles.py`). Sans `message` de l'appelant, le message
+    nomme ce service (« HubSpot ne répond pas ») : les écrans affichent toujours le message,
+    qui peut dire aussi ce qui a été fait malgré la panne (« Ne renvoyez pas le document »).
     """
     service = details.get("service")
+    libelle_service = None
     if isinstance(service, str):
-        details["service_libelle"] = libelles.libelle(libelles.SERVICES_EXTERNES, service)
+        libelle_service = libelles.libelle(libelles.SERVICES_EXTERNES, service)
+        details["service_libelle"] = libelle_service
+    if message is None:
+        message = (
+            f"{libelle_service or 'Un service externe'} ne répond pas. "
+            "Réessayez dans quelques instants."
+        )
     return AppError(CODE_EXTERNAL_SERVICE_UNAVAILABLE, message, 502, details)
 
 
@@ -311,6 +318,14 @@ _CODES_PAR_STATUT: Final[dict[int, str]] = {
 _MESSAGE_INTERNE: Final[str] = (
     "Une erreur interne est survenue. L'incident a été journalisé ; réessayez ultérieurement."
 )
+
+
+def _phrase_http(statut: int) -> str | None:
+    """La phrase HTTP standard d'un statut (« Not Found »), `None` pour un statut inconnu."""
+    try:
+        return HTTPStatus(statut).phrase
+    except ValueError:
+        return None
 
 
 def _assainir_erreurs_validation(erreurs: list[Any]) -> list[dict[str, Any]]:
@@ -465,6 +480,14 @@ def register_exception_handlers(app: FastAPI) -> None:
         # `detail` n'est repris que s'il s'agit d'une chaine : les details structures de
         # bibliotheques tierces peuvent contenir des internes qu'on ne veut pas exposer.
         message = exc.detail if isinstance(exc.detail, str) and exc.detail else "Requête refusée."
+        # Sans `detail`, Starlette met la phrase HTTP anglaise (« Not Found ») : les écrans
+        # affichent le message tel quel, il doit donc être rédigé.
+        if message == _phrase_http(exc.status_code):
+            message = (
+                "La ressource demandée n'existe pas, ou plus, dans ETIC Docs."
+                if exc.status_code == 404
+                else "Requête refusée."
+            )
         if exc.status_code >= 500:
             message = _MESSAGE_INTERNE
             logger.error(

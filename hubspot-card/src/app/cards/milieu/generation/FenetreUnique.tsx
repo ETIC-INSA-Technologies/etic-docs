@@ -24,10 +24,10 @@ import {
   type ReactNode,
 } from 'react';
 
-import {
-  ORIGINE_DONNEE_RETRIBUTION,
-  type DonneeManquante,
-  type TypeGenerable,
+import type {
+  Destination,
+  DonneeManquante,
+  TypeGenerable,
 } from '../../api/types.ts';
 import { FenetreGeneration } from '../../components/generation/FenetreGeneration.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
@@ -94,14 +94,15 @@ interface Ouverture {
 }
 
 export function FournisseurFenetreGeneration({
-  onReglerTaux,
+  onAller,
   children,
 }: {
   /**
-   * Mène au réglage du taux de rétribution (onglet Intervenants) ; `null` quand ce réglage n'y
-   * est pas offert : « Régler les taux » n'est alors pas proposé.
+   * Mène à l'onglet où une donnée manquante se corrige (`destination` : l'analyse, la synthèse,
+   * les taux) ; `null` pour un onglet qui n'y offre pas la correction : le bouton n'est alors
+   * pas proposé.
    */
-  onReglerTaux: (() => void) | null;
+  onAller: (onglet: Destination['onglet']) => (() => void) | null;
   children: ReactNode;
 }) {
   const {
@@ -136,24 +137,29 @@ export function FournisseurFenetreGeneration({
     }
   }, [ouverte, reinitialiser, choisirType]);
 
+  // La fenêtre se referme : l'onglet où corriger est dessous.
   const actionDonneeManquante = useCallback(
-    (manquante: DonneeManquante) =>
-      manquante.origine === ORIGINE_DONNEE_RETRIBUTION &&
-      ouverte !== null &&
-      onReglerTaux !== null ? (
+    (manquante: DonneeManquante) => {
+      const destination = manquante.destination;
+      const aller = destination ? onAller(destination.onglet) : null;
+      if (destination === null || aller === null || ouverte === null) {
+        return null;
+      }
+      return (
         <Button
           variant="secondary"
           size="xs"
-          testId="regler-taux"
+          testId="aller-donnee-manquante"
           onClick={() => {
             closeOverlay(idFenetre(ouverte.cible));
-            onReglerTaux();
+            aller();
           }}
         >
-          Régler les taux
+          {destination.libelle}
         </Button>
-      ) : null,
-    [closeOverlay, onReglerTaux, ouverte],
+      );
+    },
+    [closeOverlay, onAller, ouverte],
   );
 
   const fenetrePour = useCallback<FenetrePour>(

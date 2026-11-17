@@ -37,7 +37,10 @@ ActionMet10 = Literal[
 ]
 
 #: Clés de tri de l'écran des incohérences (`?tri=`). Miroir de `services.incoherences.TRIS`.
-TriIncoherences = Literal["detectee_at", "nature", "etude_numero", "hubspot_deal_id", "levee_at"]
+#: `priorite` : l'ordre où les traiter, celle qui bloque le plus d'abord (en ordre croissant).
+TriIncoherences = Literal[
+    "detectee_at", "priorite", "nature", "etude_numero", "hubspot_deal_id", "levee_at"
+]
 
 
 class LigneComparaison(BaseModel):
@@ -72,6 +75,19 @@ class ReparationContenuOut(BaseModel):
     phases: list[int]
 
 
+#: Onglets de la carte d'étude où une correction se fait. L'admin n'a pas les mêmes : il ouvre
+#: son onglet de même nom quand il en a un (« documents », « phasage »).
+OngletCorrection = Literal["documents", "intervenants", "contenu", "phasage", "tresorerie"]
+
+
+class DestinationOut(BaseModel):
+    """Où se fait une correction que l'écran ne fait pas sur place : le libellé du bouton qui
+    y mène, rédigé par le serveur, et l'onglet qu'il ouvre."""
+
+    libelle: str
+    onglet: OngletCorrection
+
+
 class IncoherenceOut(BaseModel):
     """Incohérence constatée entre une étude et sa transaction HubSpot.
 
@@ -91,6 +107,8 @@ class IncoherenceOut(BaseModel):
     #: Phasage incohérent qui se répare dans le contenu — répartition des JEH, éléments
     #: rattachés à aucune phase (GEN-16) : la fiche de l'étude propose son bouton. `null` sinon.
     reparation_contenu: ReparationContenuOut | None
+    #: L'onglet où elle se corrige (un document à rattacher : « Documents ») ; `null` sinon.
+    destination: DestinationOut | None
     #: La consigne demande de synchroniser : la fiche propose « Synchroniser » sur la ligne.
     resynchronisable: bool
     #: Contacts HubSpot cités dans les phases sans être associés à la transaction, que l'admin

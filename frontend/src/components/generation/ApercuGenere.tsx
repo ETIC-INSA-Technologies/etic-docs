@@ -5,6 +5,7 @@ import {
   AlertTitle,
   Badge,
   Button,
+  ButtonLink,
   DetailItem,
   DetailList,
   ErrorBanner,
@@ -16,6 +17,7 @@ import {
 import type { ChoixAcompte } from "../../hooks/useGeneration";
 import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
+import { adresseOnglet, ongletDeDestination } from "../../lib/etudes";
 import { grouperDonneesManquantes, type RefusConfirmation } from "../../lib/generation";
 import { libelleTypeDocument } from "../../lib/typesDocument";
 import type {
@@ -43,6 +45,7 @@ import { DemandesGeneration, DocumentConcerne, type ReponseDemande } from "./Dem
  * aperçu (GEN-06).
  */
 export function ApercuGenere({
+  etudeId,
   apercu,
   onFaireAvenant,
   onRepondre,
@@ -59,6 +62,8 @@ export function ApercuGenere({
   erreurAcompte,
   onEnregistrerAcompte,
 }: {
+  /** L'étude, dont un onglet peut porter la correction d'une donnée manquante. */
+  etudeId: string;
   apercu: ApercuGeneration;
   onFaireAvenant: (demande: AvenantDemande) => void;
   /** Réponse à une désignation : la vérification repart aussitôt. */
@@ -179,7 +184,12 @@ export function ApercuGenere({
         {incoherences.length > 0 && <IncoherencesOuvertes incoherences={incoherences} />}
 
         {manquantes.length > 0 && (
-          <DonneesManquantes donnees={manquantes} perime={perime} onRevalider={onRevalider} />
+          <DonneesManquantes
+            etudeId={etudeId}
+            donnees={manquantes}
+            perime={perime}
+            onRevalider={onRevalider}
+          />
         )}
 
         {apercu.regeneration?.issue === "remplacement" && !confirmationDue && (
@@ -213,10 +223,12 @@ export function ApercuGenere({
  * absente » ferait perdre exactement ce qui permet de la corriger.
  */
 function DonneesManquantes({
+  etudeId,
   donnees,
   perime,
   onRevalider,
 }: {
+  etudeId: string;
   donnees: DonneeManquante[];
   perime: boolean;
   onRevalider: () => void;
@@ -235,12 +247,26 @@ function DonneesManquantes({
             <div key={groupe.cle}>
               <p className="font-medium text-foreground">{groupe.libelle}</p>
               <ul className="mt-1 flex flex-col gap-1.5">
-                {groupe.elements.map((donnee) => (
-                  <li key={`${donnee.cle}-${donnee.libelle}`}>
-                    <span className="font-medium text-foreground">{donnee.libelle}</span>
-                    <p>{donnee.message}</p>
-                  </li>
-                ))}
+                {groupe.elements.map((donnee) => {
+                  // Seuls les onglets que la fiche a aussi : l'analyse, les documents.
+                  const destination = ongletDeDestination(donnee.destination);
+                  return (
+                    <li key={`${donnee.cle}-${donnee.libelle}`}>
+                      <span className="font-medium text-foreground">{donnee.libelle}</span>
+                      <p>{donnee.message}</p>
+                      {destination && (
+                        <ButtonLink
+                          href={adresseOnglet(etudeId, destination.onglet)}
+                          variant="outline"
+                          size="sm"
+                          className="mt-1"
+                        >
+                          {destination.libelle}
+                        </ButtonLink>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ))}

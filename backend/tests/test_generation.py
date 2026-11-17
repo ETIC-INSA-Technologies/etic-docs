@@ -883,6 +883,7 @@ def test_gen04_une_propriete_hubspot_vide_est_une_donnee_manquante_d_origine_hub
     manquante = next(d for d in details["donnees_manquantes"] if d["cle"] == "signature")
     assert manquante["origine"] == "hubspot"
     assert manquante["origine_libelle"]
+    assert manquante["destination"] is None, "corrigée dans HubSpot : aucun onglet n'y mène"
     assert drive_simule.parametres("copy") == []
 
 

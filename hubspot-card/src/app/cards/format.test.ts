@@ -1,6 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { arrondirCentime, formaterDate, formaterMontant } from './format.ts';
+import {
+  arrondirCentime,
+  enumerer,
+  formaterDate,
+  formaterMontant,
+} from './format.ts';
+
+describe('enumerer', () => {
+  it('sépare par des virgules, le dernier par « et »', () => {
+    expect(enumerer([])).toBe('');
+    expect(enumerer(['A'])).toBe('A');
+    expect(enumerer(['A', 'B'])).toBe('A et B');
+    expect(enumerer(['A', 'B', 'C'])).toBe('A, B et C');
+  });
+});
 
 describe('formaterDate', () => {
   afterEach(() => {

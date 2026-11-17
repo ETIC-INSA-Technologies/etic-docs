@@ -37,6 +37,7 @@ from app.schemas.etude import (
 )
 from app.schemas.etude_json.v7 import PourcentageAcompte, TypeClient
 from app.schemas.extraction_convention_cadre import NOMBRE_MAX_OBJECTIFS
+from app.schemas.incoherence import DestinationOut
 from app.schemas.type_document import CibleDocument, FamilleDocument
 
 #: Issue d'une régénération (GEN-06). `remplacement` : le brouillon généré cède sa place, son
@@ -69,6 +70,9 @@ class DonneeManquanteOut(BaseModel):
     origine: str
     origine_libelle: str
     message: str
+    #: L'onglet de la carte où elle se corrige, et le libellé du bouton qui y mène ; `null`
+    #: quand elle se corrige dans la fenêtre même ou hors de l'étude (HubSpot, annuaire).
+    destination: DestinationOut | None
 
 
 class DocumentConcerneOut(BaseModel):

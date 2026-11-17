@@ -145,3 +145,11 @@ export function nomIntervenant(
 ): string {
   return nom ?? `Contact ${hubspotContactId}`;
 }
+
+/** `A`, `A et B`, `A, B et C`. */
+export function enumerer(termes: readonly string[]): string {
+  if (termes.length <= 1) {
+    return termes.join('');
+  }
+  return `${termes.slice(0, -1).join(', ')} et ${termes[termes.length - 1]}`;
+}

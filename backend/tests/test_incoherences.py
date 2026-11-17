@@ -67,6 +67,7 @@ def test_renommage_signale_sur_la_carte_sans_renumeroter(
         "message",
         "actions_fermees",
         "reparation_contenu",
+        "destination",
         "resynchronisable",
         "contacts_a_associer",
     }

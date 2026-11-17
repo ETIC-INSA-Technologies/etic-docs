@@ -25,6 +25,7 @@ function manquante(modifications: Partial<DonneeManquante> & { cle: string }): D
     origine: "hubspot",
     origine_libelle: "HubSpot",
     message: "Renseignez la propriété dans HubSpot.",
+    destination: null,
     ...modifications,
   };
 }
@@ -61,6 +62,17 @@ describe("refus d'une génération faute de données", () => {
           origine: "retribution",
           origine_libelle: "Rétribution des intervenants",
           message: "Générez d'abord la proposition commerciale.",
+          destination: { libelle: "Régler les taux", onglet: "intervenants" },
+        },
+        {
+          cle: "phase",
+          source: null,
+          libelle: "Phase",
+          origine: "phasage",
+          origine_libelle: "Phasage technique",
+          message: "Appliquez une analyse.",
+          // Un onglet inconnu : la donnée reste, sans bouton.
+          destination: { libelle: "Ailleurs", onglet: "inconnu" },
         },
       ],
     });
@@ -73,6 +85,16 @@ describe("refus d'une génération faute de données", () => {
         origine: "retribution",
         origine_libelle: "Rétribution des intervenants",
         message: "Générez d'abord la proposition commerciale.",
+        destination: { libelle: "Régler les taux", onglet: "intervenants" },
+      },
+      {
+        cle: "phase",
+        source: null,
+        libelle: "Phase",
+        origine: "phasage",
+        origine_libelle: "Phasage technique",
+        message: "Appliquez une analyse.",
+        destination: null,
       },
     ]);
   });

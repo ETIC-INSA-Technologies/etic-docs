@@ -21,7 +21,7 @@ incohérent, que la fixation des frais répare.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -44,6 +44,10 @@ from app.services import (
     synchronisation_action,
 )
 from app.services.acompte import prix_sans_frais
+
+#: `details.errors[].type` d'un frais en pourcentage d'un montant total encore inconnu : seule
+#: une analyse appliquée le donne (la carte propose d'ouvrir l'onglet Analyse).
+TYPE_PRIX_INCONNU: Final[str] = "prix_inconnu"
 
 
 def regles_saisies(
@@ -76,7 +80,7 @@ def regles_saisies(
             "frais_gestion",
             "Le montant total sans frais n'est pas encore connu : appliquez l'analyse d'un "
             "document dans l'onglet Analyse, ou saisissez les frais en euros.",
-            type_="prix_inconnu",
+            type_=TYPE_PRIX_INCONNU,
         )
     return regles, fixes
 

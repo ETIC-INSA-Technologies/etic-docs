@@ -22,7 +22,10 @@ import type { ReactNode } from 'react';
 
 import { ETATS_ANALYSE_OUVERTS, type ReparationContenu } from '../api/types.ts';
 import type { ContexteAvecEtude } from '../components/AiguillageCarte.tsx';
-import type { OuvrirReparation } from '../components/BandeauIncoherences.tsx';
+import type {
+  OuvrirOnglet,
+  OuvrirReparation,
+} from '../components/BandeauIncoherences.tsx';
 import { AlerteErreur } from '../components/erreurs.tsx';
 import {
   FournisseurEtude,
@@ -74,13 +77,15 @@ interface ReglageEnPlace {
 /**
  * Lecture d'un réglage en place, à la `version` de l'étude : lancée d'elle-même une fois par
  * version, et sur demande (`reessayer`) tant qu'aucune n'a abouti à cette version ; jamais sans
- * `permise`, pendant une action ni par-dessus une saisie en cours.
+ * `permise`, pendant une action ni par-dessus une saisie en cours. `forcer` relit même ce qui
+ * est lu à cette version. Rend vrai si la lecture vient de partir ou si une action du réglage
+ * est en cours.
  */
 function useLectureEnPlace(
   version: string,
   permise: boolean,
   { ouvrir, actionEnCours, enregistrable, lu }: ReglageEnPlace,
-): (reessayer: boolean) => void {
+): (reessayer: boolean, forcer?: boolean) => boolean {
   /** Version de la dernière lecture lancée : un échec n'est pas relancé de lui-même. */
   const demandee = useRef<string | null>(null);
   /** Version de la dernière lecture **aboutie**. */
@@ -91,14 +96,60 @@ function useLectureEnPlace(
     }
   }, [lu]);
   return useCallback(
-    (reessayer: boolean) => {
-      const aLire = (reessayer ? lue.current : demandee.current) !== version;
+    (reessayer: boolean, forcer = false) => {
+      const aLire =
+        forcer || (reessayer ? lue.current : demandee.current) !== version;
       if (aLire && permise && actionEnCours === null && !enregistrable) {
         demandee.current = version;
         ouvrir();
+        return true;
       }
+      return actionEnCours !== null;
     },
     [version, permise, actionEnCours, enregistrable, ouvrir],
+  );
+}
+
+type LectureEnPlace = (reessayer: boolean, forcer?: boolean) => boolean;
+
+/**
+ * Lecture de l'onglet Trésorerie : les frais, puis l'acompte. Les montants de l'acompte se
+ * calculent sur le total du JSON d'étude, que la lecture des frais resynchronise et que leur
+ * enregistrement réécrit : lu avec eux, il daterait d'avant. Il attend donc la fin de toute
+ * action sur les frais pour se relire, forcé, dès qu'aucune action de l'acompte ne tourne ; sans
+ * action des frais, il se lit comme tout réglage en place. La lecture forcée marque la version
+ * lue : celle qui suit ne repart pas, quel que soit l'ordre des effets.
+ */
+function useLectureTresorerie(
+  lireFrais: LectureEnPlace,
+  lireAcompte: LectureEnPlace,
+  actionFrais: string | null,
+  actionAcompte: string | null,
+): (reessayer: boolean) => void {
+  /** Une action sur les frais est attendue : l'acompte se lira à sa fin, pas avant. */
+  const attendreFrais = useRef(false);
+  const aRelire = useRef(false);
+  const precedente = useRef(actionFrais);
+  useEffect(() => {
+    if (precedente.current !== null && actionFrais === null) {
+      attendreFrais.current = false;
+      aRelire.current = true;
+    }
+    precedente.current = actionFrais;
+    if (aRelire.current && actionAcompte === null) {
+      aRelire.current = false;
+      lireAcompte(true, true);
+    }
+  }, [actionFrais, actionAcompte, lireAcompte]);
+  return useCallback(
+    (reessayer: boolean) => {
+      if (lireFrais(reessayer)) {
+        attendreFrais.current = true;
+      } else if (!attendreFrais.current) {
+        lireAcompte(reessayer);
+      }
+    },
+    [lireFrais, lireAcompte],
   );
 }
 
@@ -114,11 +165,13 @@ interface ProprietesEtudeMilieu {
   /**
    * Bandeau des incohérences et sa correction, partagé avec l'état sans étude ; rendu avec ce
    * qui ouvre la correction du contenu, ou `null` quand elle n'est pas offerte — grisée
-   * (`reparationBloquee`) quand une autre incohérence la ferme.
+   * (`reparationBloquee`) quand une autre incohérence la ferme ; `onAller` ouvre l'onglet où
+   * une incohérence se corrige (`destination`).
    */
   bandeau: (
     onReparer: OuvrirReparation | null,
     reparationBloquee: boolean,
+    onAller: OuvrirOnglet | null,
   ) => ReactNode;
   hubspotDealId: string;
   portalId: number;
@@ -201,17 +254,22 @@ export function EtudeMilieu({
       lu: acompteClient.lu !== null,
     },
   );
+  const lireTresorerie = useLectureTresorerie(
+    lireFrais,
+    lireAcompteClient,
+    frais.actionEnCours,
+    acompteClient.actionEnCours,
+  );
   const lireReglage = useCallback(
     (cible: Onglet, reessayer: boolean) => {
       if (cible === 'intervenants') {
         lireTaux(reessayer);
       }
       if (cible === 'tresorerie') {
-        lireFrais(reessayer);
-        lireAcompteClient(reessayer);
+        lireTresorerie(reessayer);
       }
     },
-    [lireTaux, lireFrais, lireAcompteClient],
+    [lireTaux, lireTresorerie],
   );
   // « Réessayer » sous l'échec d'une lecture.
   const relireTaux = useCallback(() => {
@@ -328,10 +386,6 @@ export function EtudeMilieu({
     ],
   );
 
-  const reglerTaux = useCallback(() => {
-    choisirOnglet('intervenants');
-  }, [choisirOnglet]);
-
   // Le bouton d'une incohérence qui se répare dans le contenu (bandeau : répartition des JEH,
   // rattachement aux phases) : l'onglet Contenu ouvre sa correction sur les éléments en cause.
   // Offert avec la correction du contenu : une étude à phases, le phasage ouvert. Le contenu
@@ -351,6 +405,26 @@ export function EtudeMilieu({
     setReparation(null);
   }, []);
   const reparationOfferte = contexte.phasage_attendu && phasageOuvert;
+
+  // Le bouton d'une donnée manquante de la fenêtre de génération (`destination`) : seulement
+  // vers un onglet qui offre la correction — les taux réglables, la synthèse corrigeable,
+  // l'analyse ouverte.
+  const allerDepuisFenetre = useCallback(
+    (cible: Onglet) => {
+      const offert =
+        (cible === 'intervenants' && reglageTaux) ||
+        (cible === 'contenu' && reparationOfferte) ||
+        (cible === 'phasage' && phasageOuvert) ||
+        cible === 'documents' ||
+        cible === 'tresorerie';
+      return offert
+        ? () => {
+            choisirOnglet(cible);
+          }
+        : null;
+    },
+    [choisirOnglet, phasageOuvert, reglageTaux, reparationOfferte],
+  );
   // Contexte jamais importé : signalé hors de l'onglet Analyse, qui l'importe, et tu dès qu'une
   // analyse est ouverte (état lu à la première visite de l'onglet) — elle dit où en est l'import.
   const analyseOuverte =
@@ -365,9 +439,7 @@ export function EtudeMilieu({
 
   return (
     <FournisseurEtude valeur={valeur}>
-      <FournisseurFenetreGeneration
-        onReglerTaux={reglageTaux ? reglerTaux : null}
-      >
+      <FournisseurFenetreGeneration onAller={allerDepuisFenetre}>
         <Flex direction="column" gap="medium">
           <EnTeteEtude
             etude={contexte.etude}
@@ -377,7 +449,12 @@ export function EtudeMilieu({
             onResynchroniser={carte.lancerResynchronisation}
           />
 
-          {bandeau(reparationOfferte ? reparer : null, reparationBloquee)}
+          {/* Une destination mène à une correction : un compte `read` ne l'a pas (AUTH-06). */}
+          {bandeau(
+            reparationOfferte ? reparer : null,
+            reparationBloquee,
+            carte.peutEcrire ? choisirOnglet : null,
+          )}
 
           {carte.erreurResynchronisation ? (
             <AlerteErreur erreur={carte.erreurResynchronisation} />
@@ -463,6 +540,13 @@ export function EtudeMilieu({
                 onRelire={relireFrais}
                 acompteClient={acompteClient}
                 onRelireAcompteClient={relireAcompteClient}
+                onOuvrirAnalyse={
+                  phasageOuvert
+                    ? () => {
+                        choisirOnglet('phasage');
+                      }
+                    : null
+                }
               />
             </Tab>
           </Tabs>

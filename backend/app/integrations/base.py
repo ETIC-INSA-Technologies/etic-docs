@@ -227,14 +227,8 @@ def signaler_acces_refuse(erreur: IntegrationError) -> None:
             )
 
 
-#: Message d'une défaillance d'intégration traduite sans message propre.
-MESSAGE_SERVICE_INDISPONIBLE: Final[str] = (
-    "Le service externe est momentanément indisponible. Réessayez dans quelques instants."
-)
-
-
 def traduire_en_app_error(
-    exc: IntegrationError, message: str = MESSAGE_SERVICE_INDISPONIBLE, **details: Any
+    exc: IntegrationError, message: str | None = None, **details: Any
 ) -> AppError:
     """Traduit une défaillance d'intégration en erreur d'API `502` (NFR-06).
 

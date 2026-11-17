@@ -222,10 +222,14 @@ function presenterErreur(erreur: ErreurApi): Presentation {
         reessayable: true,
       };
 
+    // Le serveur dit ce qui manque, et parfois où aller (une transaction fusionnée : la carte
+    // de celle qui reste).
     case CODE_NOT_FOUND:
       return {
         titre: 'Ressource introuvable',
-        message: 'La ressource demandée n’existe pas, ou plus, dans ETIC Docs.',
+        message:
+          erreur.message ||
+          'La ressource demandée n’existe pas, ou plus, dans ETIC Docs.',
         type: 'support',
         reessayable: true,
       };
@@ -241,15 +245,17 @@ function presenterErreur(erreur: ErreurApi): Presentation {
         reessayable: false,
       };
 
-    // NFR-06 — HubSpot, Drive ou ETIC Members indisponible : état dégradé LISIBLE.
-    // Le nom du service est rédigé par le serveur (`details.service_libelle`), jamais son code.
+    // NFR-06 — HubSpot, Drive ou ETIC Members indisponible : état dégradé LISIBLE. Le message
+    // du serveur nomme le service et dit ce qui a pu se faire malgré la panne : un envoi en
+    // signature parti sans confirmation ne doit pas être renvoyé.
     case CODE_EXTERNAL_SERVICE_UNAVAILABLE: {
       const service = erreur.details?.service_libelle;
       return {
         titre: 'Service externe indisponible',
         message:
+          erreur.message ||
           `${typeof service === 'string' ? service : 'Un service externe'} ne répond pas. ` +
-          'Aucune donnée n’a été modifiée. Réessayez dans quelques instants.',
+            'Réessayez dans quelques instants.',
         type: 'error',
         reessayable: true,
       };

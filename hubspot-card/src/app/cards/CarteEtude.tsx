@@ -24,6 +24,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { AiguillageCarte } from './components/AiguillageCarte.tsx';
 import {
   BandeauIncoherences,
+  type OuvrirOnglet,
   type OuvrirReparation,
 } from './components/BandeauIncoherences.tsx';
 import { AlerteErreur } from './components/erreurs.tsx';
@@ -104,6 +105,7 @@ export function CarteEtude({
   const bandeau = (
     onReparer: OuvrirReparation | null,
     reparationBloquee = false,
+    onAller: OuvrirOnglet | null = null,
   ) => (
     <BandeauIncoherences
       incoherences={carte.incoherences}
@@ -114,6 +116,7 @@ export function CarteEtude({
       onCorriger={carte.lancerCorrection}
       onReparer={onReparer}
       reparationBloquee={reparationBloquee}
+      onAller={onAller}
       onResynchroniser={
         carte.synchroOuverte && carte.contexte?.etude
           ? carte.lancerResynchronisation

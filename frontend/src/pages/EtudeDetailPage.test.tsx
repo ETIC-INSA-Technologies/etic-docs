@@ -876,6 +876,7 @@ describe("incohérences sur la page d'une étude", () => {
           message: "Corrigez le nom de la transaction dans HubSpot.",
           details: {},
           reparation_contenu: null,
+          destination: null,
           resynchronisable: false,
           contacts_a_associer: [],
           detectee_at: "2026-09-13T10:00:00Z",
@@ -1179,6 +1180,7 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
     message: "Le nom de la transaction donne 0422.",
     details: {},
     reparation_contenu: null,
+    destination: null,
     resynchronisable: false,
     contacts_a_associer: [],
     detectee_at: "2026-09-13T10:00:00Z",
@@ -1214,6 +1216,19 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
 
     expect(await screen.findByText("Correction appliquée.")).toBeDefined();
     expect(simulation.correctionsAppliquees).toEqual([{ hubspot_deal_id: "DEAL-0421" }]);
+  });
+
+  it("dit d'une autre ligne qu'elle est levée par la même correction", async () => {
+    const TYPE = { ...RENOMMEE, id: 2, nature: "type_contradictoire", nature_libelle: "Type" };
+    simulerEtude({
+      incoherences: [RENOMMEE, TYPE],
+      corrections: [{ ...PROPOSEE, incoherences_levees: [1, 2] }],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    expect(await within(aTraiter).findAllByRole("button", { name: "Aligner sur HubSpot" })).toHaveLength(1);
+    expect(within(aTraiter).getAllByText(/Levée aussi par/)).toHaveLength(1);
   });
 
   it("affiche le refus dans la confirmation, sans son code", async () => {
@@ -1471,6 +1486,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
       message: "Rattachez-les à leurs phases.",
       details: {},
       reparation_contenu: { libelle: "Rattacher aux phases", elements, phases: [] },
+      destination: null,
       resynchronisable: false,
       contacts_a_associer: [] as string[],
       detectee_at: "2026-09-13T10:00:00Z",
@@ -1599,6 +1615,26 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
     const aTraiter = await screen.findByRole("list", { name: "À traiter" });
     expect(await within(aTraiter).findByRole("button", { name: "Synchroniser" })).toBeDefined();
     expect(within(aTraiter).getByText(/À associer/).textContent).toContain("999");
+  });
+
+  it("mène à l'onglet où se rattache un document orphelin", async () => {
+    simulerEtude({
+      contenu: CONTENU,
+      incoherences: [
+        {
+          ...aRattacher([]),
+          nature: "livrables_a_rattacher",
+          nature_libelle: "Document à rattacher",
+          reparation_contenu: null,
+          destination: { libelle: "Rattacher le document", onglet: "documents" },
+        },
+      ],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    const lien = await within(aTraiter).findByRole("link", { name: "Rattacher le document" });
+    expect(lien.getAttribute("href")).toBe("/etudes/42/documents");
   });
 
   it("ne propose pas le bouton quand le contenu ne se corrige pas", async () => {

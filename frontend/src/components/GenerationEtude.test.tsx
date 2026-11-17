@@ -377,6 +377,7 @@ describe("type de client (GEN-14)", () => {
                 origine: "hubspot",
                 origine_libelle: "HubSpot",
                 message: "Aucune entreprise n'est associée à la transaction.",
+                destination: null,
               },
             ],
       demandes: [{ sorte: "type_client", type_client: typeClient, enregistre }],
@@ -487,6 +488,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
               origine: "acompte",
               origine_libelle: "Acompte",
               message: "L'acompte n'est pas encore enregistré.",
+              destination: null,
             },
           ],
       demandes: [
@@ -666,6 +668,7 @@ describe("données manquantes (GEN-04)", () => {
         origine: "hubspot",
         origine_libelle: "HubSpot",
         message: "Renseignez le nom du contact « Client.e » dans HubSpot.",
+        destination: null,
       },
       {
         cle: "phase_1",
@@ -674,8 +677,18 @@ describe("données manquantes (GEN-04)", () => {
         origine: "phasage",
         origine_libelle: "Phasage technique",
         message: "Déposez le phasage technique et appliquez son analyse.",
+        destination: { libelle: "Ouvrir l'analyse", onglet: "phasage" },
       },
     ],
+  });
+
+  it("mène à l'onglet de l'étude où la donnée se corrige, s'il existe", async () => {
+    rendre(routes({ simulation: () => reponseJson(MANQUANTES) }));
+    await verifier(TYPE_CE);
+
+    const lien = await screen.findByRole("link", { name: "Ouvrir l'analyse" });
+    expect(lien.getAttribute("href")).toMatch(/^\/etudes\/\d+\/phasage$/);
+    expect(screen.getAllByRole("link", { name: /Ouvrir|Corriger|Régler/ })).toHaveLength(1);
   });
 
   it("les liste avec leur provenance et la phrase du serveur, sans rien reformuler", async () => {

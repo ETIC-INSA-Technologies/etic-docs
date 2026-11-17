@@ -145,15 +145,20 @@ export function refusARevoir(erreur: ErreurApi): boolean {
   ) {
     return true;
   }
-  const erreurs = erreur.details?.errors;
+  return refusDeType(erreur, TYPE_CONFIRMATION_REQUISE);
+}
+
+/** Vrai si le refus porte sur un champ, du type `type` (`details.errors[].type`). */
+export function refusDeType(erreur: ErreurApi | null, type: string): boolean {
+  const erreurs = erreur?.details?.errors;
   return (
-    erreur.code === CODE_VALIDATION_ERROR &&
+    erreur?.code === CODE_VALIDATION_ERROR &&
     Array.isArray(erreurs) &&
     erreurs.some(
       (entree) =>
         typeof entree === 'object' &&
         entree !== null &&
-        (entree as Record<string, unknown>).type === TYPE_CONFIRMATION_REQUISE,
+        (entree as Record<string, unknown>).type === type,
     )
   );
 }

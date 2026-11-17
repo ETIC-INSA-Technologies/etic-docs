@@ -2,7 +2,7 @@ import { Button, ButtonLink, SectionCard } from "@etic-insa/ui";
 import { ArrowRightIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useNomContact } from "../../hooks/useEtudes";
-import { adresseOnglet } from "../../lib/etudes";
+import { adresseOnglet, ongletDeDestination } from "../../lib/etudes";
 import { analyseAttendUneDecision } from "../../lib/phasage";
 import type {
   AnalysePhasage,
@@ -122,7 +122,8 @@ export function ATraiter({
   const actionsLigne = (incoherence: Incoherence, placee: CorrectionPlacee | undefined) => {
     const reparation = onReparer === null ? null : incoherence.reparation_contenu;
     const synchroniser = incoherence.resynchronisable;
-    if (!placee && !reparation && !synchroniser) return null;
+    const destination = ongletDeDestination(incoherence.destination);
+    if (!placee && !reparation && !synchroniser && !destination) return null;
     return (
       <div className="flex flex-wrap gap-2">
         {reparation && onReparer && (
@@ -131,6 +132,15 @@ export function ATraiter({
           </Button>
         )}
         {placee && bouton(placee)}
+        {destination && (
+          <ButtonLink
+            href={adresseOnglet(etude.id, destination.onglet)}
+            variant="outline"
+            size="sm"
+          >
+            {destination.libelle}
+          </ButtonLink>
+        )}
         {synchroniser && (
           <Button
             variant="outline"
@@ -171,6 +181,21 @@ export function ATraiter({
                 )}
               >
                 <EcartIncoherence incoherence={incoherence} />
+                {placees
+                  .filter(
+                    (placee) =>
+                      placee.incoherenceId !== null &&
+                      placee.incoherenceId !== incoherence.id &&
+                      placee.correction.incoherences_levees.includes(incoherence.id),
+                  )
+                  .map((placee) => (
+                    <p
+                      key={placee.correction.hubspot_deal_id}
+                      className="text-sm text-muted-foreground"
+                    >
+                      Levée aussi par «&nbsp;{placee.correction.action_libelle}&nbsp;», plus haut.
+                    </p>
+                  ))}
                 {incoherence.contacts_a_associer.length > 0 && (
                   <p className="text-sm font-medium">
                     À associer&nbsp;: {incoherence.contacts_a_associer.map(nomContact).join(", ")}

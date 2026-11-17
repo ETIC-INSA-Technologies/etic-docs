@@ -4426,6 +4426,20 @@ export interface components {
             type_client: "particulier" | "entreprise";
         };
         /**
+         * DestinationOut
+         * @description Où se fait une correction que l'écran ne fait pas sur place : le libellé du bouton qui
+         *     y mène, rédigé par le serveur, et l'onglet qu'il ouvre.
+         */
+        DestinationOut: {
+            /** Libelle */
+            libelle: string;
+            /**
+             * Onglet
+             * @enum {string}
+             */
+            onglet: "documents" | "intervenants" | "contenu" | "phasage" | "tresorerie";
+        };
+        /**
          * DifferencesBlocOut
          * @description Ce qui change dans un bloc du JSON d'étude si l'analyse est appliquée (PHA-09).
          *
@@ -4820,6 +4834,7 @@ export interface components {
         DonneeManquanteOut: {
             /** Cle */
             cle: string;
+            destination: components["schemas"]["DestinationOut"] | null;
             /** Libelle */
             libelle: string;
             /** Message */
@@ -5705,6 +5720,7 @@ export interface components {
             comparaison: components["schemas"]["LigneComparaison"][];
             /** Contacts A Associer */
             contacts_a_associer: components["schemas"]["ContactCiteOut"][];
+            destination: components["schemas"]["DestinationOut"] | null;
             /** Id */
             id: number;
             /** Message */
@@ -5727,6 +5743,7 @@ export interface components {
             comparaison: components["schemas"]["LigneComparaison"][];
             /** Contacts A Associer */
             contacts_a_associer: string[];
+            destination: components["schemas"]["DestinationOut"] | null;
             /** Details */
             details?: {
                 [key: string]: unknown;
@@ -15989,7 +16006,7 @@ export interface operations {
                 etude?: number | null;
                 hubspot_deal_id?: string | null;
                 /** @description Colonne de tri. */
-                tri?: "detectee_at" | "nature" | "etude_numero" | "hubspot_deal_id" | "levee_at";
+                tri?: "detectee_at" | "priorite" | "nature" | "etude_numero" | "hubspot_deal_id" | "levee_at";
                 /** @description Sens du tri. */
                 sens?: "asc" | "desc";
                 limit?: number;

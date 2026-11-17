@@ -19,10 +19,14 @@ import {
 import { useState } from 'react';
 
 import type { ErreurApi } from '../../api/client.ts';
-import type { DocumentCarte } from '../../api/types.ts';
+import {
+  RAISON_NUMERO_EN_CIRCULATION,
+  type DocumentCarte,
+} from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import type { EmplacementOnglet } from '../../extension.ts';
+import { LienAdmin } from '../Communs.tsx';
 
 export const idFenetreSuppression = (documentId: number) =>
   `etic-docs-suppression-${documentId}`;
@@ -56,6 +60,10 @@ export function FenetreSuppression({ document }: ProprietesFenetreSuppression) {
             corbeille du Drive, d’où ils restent récupérables 30 jours.
           </Text>
           {erreur ? <AlerteErreur erreur={erreur} /> : null}
+          {/* Le refus renvoie à l'admin : son lien, pour qui peut y supprimer. */}
+          {erreur?.details?.raison === RAISON_NUMERO_EN_CIRCULATION ? (
+            <LienAdmin />
+          ) : null}
         </Flex>
       </ModalBody>
       <ModalFooter>

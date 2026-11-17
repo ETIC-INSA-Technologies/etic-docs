@@ -45,13 +45,17 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
+    INCOHERENCE_JSON_DIVERGENT,
+    INCOHERENCE_LIVRABLES_A_RATTACHER,
+    INCOHERENCE_MONTANT_INCOHERENT,
     INCOHERENCE_NUMERO_DIVERGENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
 )
@@ -124,11 +128,42 @@ def ouvertes_par_etude(db: Session, etude_ids: Collection[int]) -> dict[int, int
     return dict(lignes)
 
 
+#: Ordre de traitement des incohérences ouvertes d'une même étude : d'abord celles qui
+#: désignent mal la transaction — elles refusent tout, la resynchronisation et les autres
+#: corrections comprises —, puis le JSON divergent, qui refuse toute action, puis ce qui ne
+#: refuse que la génération, enfin le document à rattacher, qui ne refuse rien
+#: (`synchronisation_action.ACTIONS_TOLERANTES`).
+ORDRE_DE_TRAITEMENT: tuple[str, ...] = (
+    INCOHERENCE_TRANSACTION_INTROUVABLE,
+    INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
+    INCOHERENCE_NUMERO_DIVERGENT,
+    INCOHERENCE_TYPE_CONTRADICTOIRE,
+    INCOHERENCE_JSON_DIVERGENT,
+    INCOHERENCE_MONTANT_INCOHERENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
+    INCOHERENCE_LIVRABLES_A_RATTACHER,
+)
+
+
+_RANGS: dict[str, int] = {nature: rang for rang, nature in enumerate(ORDRE_DE_TRAITEMENT)}
+
+
+def rang_de_traitement(nature: str) -> int:
+    """Le rang d'une nature dans `ORDRE_DE_TRAITEMENT` ; une nature inconnue va en dernier."""
+    return _RANGS.get(nature, len(_RANGS))
+
+
 #: Clés de tri acceptées par `lister()` — miroir de `schemas.incoherence.TriIncoherences`.
 #: `etude_numero` trie sur l'étude rattachée (jointure externe : une incohérence peut n'en
 #: avoir aucune, elle va alors en fin de liste).
 TRIS: dict[str, tuple[Any, ...]] = {
     "detectee_at": (Incoherence.detectee_at,),
+    # L'ordre où les traiter (« À traiter » de la fiche) : en ordre croissant, la première à
+    # corriger d'abord.
+    "priorite": (
+        case(_RANGS, value=Incoherence.nature, else_=len(_RANGS)),
+        Incoherence.detectee_at,
+    ),
     "nature": (Incoherence.nature, Incoherence.detectee_at),
     "etude_numero": (jointure_externe(Etude.numero),),
     "hubspot_deal_id": (Incoherence.hubspot_deal_id,),
@@ -252,6 +287,7 @@ def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[Incoher
                 message=texte.message,
                 details=dict(ligne.details or {}),
                 reparation_contenu=reparation_contenu(texte),
+                destination=texte.destination,
                 resynchronisable=texte.resynchronisable,
                 contacts_a_associer=redaction_incoherences.contacts_a_associer(
                     ligne.nature, ligne.details or {}

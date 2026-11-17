@@ -68,10 +68,34 @@ export function donneesManquantesDuRefus(erreur: unknown): DonneeManquante[] {
         origine: texte(donnee["origine"]) ?? "",
         origine_libelle: texte(donnee["origine_libelle"]) ?? "",
         message,
+        destination: destinationDuRefus(donnee["destination"]),
       },
     ];
   });
 }
+
+/** La `destination` d'une donnée manquante d'un refus ; `null` si elle manque ou est mal
+ *  formée : la donnée s'affiche alors sans son bouton. */
+function destinationDuRefus(valeur: unknown): DonneeManquante["destination"] {
+  const destination = (valeur ?? {}) as Record<string, unknown>;
+  const libelle = texte(destination["libelle"]);
+  const onglet = texte(destination["onglet"]);
+  const valide = ONGLETS_DESTINATION.find((connu) => connu === onglet);
+  return libelle === null || valide === undefined ? null : { libelle, onglet: valide };
+}
+
+type OngletDestination = NonNullable<DonneeManquante["destination"]>["onglet"];
+
+/** Les onglets d'une destination, tenus complets par le contrat : un onglet ajouté côté
+ *  serveur fait échouer la compilation après `gen:api`. */
+const ONGLETS_CONNUS = {
+  documents: true,
+  intervenants: true,
+  contenu: true,
+  phasage: true,
+  tresorerie: true,
+} satisfies Record<OngletDestination, true>;
+const ONGLETS_DESTINATION = Object.keys(ONGLETS_CONNUS) as OngletDestination[];
 
 /* -- Régénération (GEN-06) ------------------------------------------------ */
 

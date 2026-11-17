@@ -276,6 +276,7 @@ export function GenerationEtude({
 
       {apercu && (
         <ApercuGenere
+          etudeId={etudeId}
           apercu={apercu}
           onFaireAvenant={faireAvenant}
           onRepondre={repondre}

@@ -712,6 +712,26 @@ def rattacher_livrable(
     le JSON en base et n'écrit que la référence du document. Le fichier du Drive n'est pas
     renommé — son nom garde le numéro de sa génération.
     """
+    document = _rattacher(
+        db,
+        document_id=document_id,
+        livrable_id=livrable_id,
+        principal=principal,
+        request=request,
+    )
+    etudes_json.synchroniser_livrables(db, etude=document.etude, request=request)
+    return document
+
+
+def _rattacher(
+    db: Session,
+    *,
+    document_id: int,
+    livrable_id: str,
+    principal: Principal,
+    request: Any,
+) -> Document:
+    """`rattacher_livrable` sans le contrôle de l'orphelin, que l'appelant refait."""
     document = obtenir(db, document_id)
     etude = document.etude
     avant = document.livrable_id
@@ -745,8 +765,30 @@ def rattacher_livrable(
         },
         request=request,
     )
-    etudes_json.synchroniser_livrables(db, etude=etude, request=request)
     return document
+
+
+def rattacher_livrables(
+    db: Session,
+    *,
+    etude: Etude,
+    document_ids: Sequence[int],
+    livrable_id: str,
+    principal: Principal,
+    request: Any = None,
+) -> None:
+    """Rattache plusieurs documents au même livrable, comme `rattacher_livrable` chacun, puis
+    refait **une fois** le contrôle de l'orphelin de l'étude. Un document cité deux fois n'est
+    rattaché, et journalisé, qu'une fois ; un refus annule tout (la transaction de l'appelant)."""
+    for document_id in dict.fromkeys(document_ids):
+        _rattacher(
+            db,
+            document_id=document_id,
+            livrable_id=livrable_id,
+            principal=principal,
+            request=request,
+        )
+    etudes_json.synchroniser_livrables(db, etude=etude, request=request)
 
 
 def livrables_avec_pvfr(db: Session, etude: Etude) -> frozenset[str]:
