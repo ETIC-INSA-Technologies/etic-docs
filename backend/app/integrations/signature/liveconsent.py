@@ -541,7 +541,7 @@ def _destinataire(signataire: SignataireSignature, identifiant: str) -> dict[str
         "firstname": prenom,
         "lastname": nom,
         "email": signataire.email,
-        # Code de validation par e-mail, pas par SMS (décision de Lino, 2026-10-29).
+        # Code de validation par e-mail, pas par SMS (décision, 2026-10-29).
         "code_delivery": "email",
         "recipient_unique_id": identifiant,
         "order": signataire.ordre,

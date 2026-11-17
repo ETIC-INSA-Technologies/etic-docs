@@ -4,7 +4,7 @@ Revision ID: 0039
 Revises: 0038
 Create Date: 2026-10-31
 
-Lino a supprimé du portail HubSpot la propriété de transaction `type_de_livrable` (liste
+L'utilisateur a supprimé du portail HubSpot la propriété de transaction `type_de_livrable` (liste
 « Rapport d'études / Autres livrables ») et l'a remplacée par `garantie`, « Durée de la garantie
 (en mois) », un nombre, obligatoire pour passer l'étape « PC acceptée ». Les templates ne lisaient
 le type de livrable que pour choisir entre une garantie de 1 mois (rapport) et de 3 mois (tout

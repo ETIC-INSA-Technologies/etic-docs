@@ -4,7 +4,7 @@ Revision ID: 0032
 Revises: 0031
 Create Date: 2026-10-20
 
-Décision de Lino du 2026-10-20 (cahier MET-04 amendée, §15.27) : un BC se modifie par un
+Décision du 2026-10-20 (cahier MET-04 amendée, §15.27) : un BC se modifie par un
 **BC Rectificatif** (`BC-RECT`), qui le réécrit en entier, ou par un avenant (`AVBC`) ; la rupture
 du BC, `BCR` (« Bon de commande de rupture »), devient `BC-RUPT` (« BC Rupture »). Seize natures.
 

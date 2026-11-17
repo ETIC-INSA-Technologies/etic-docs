@@ -1,4 +1,4 @@
-"""Sources de balises que demandent les templates — décisions de Lino du 2026-10-20.
+"""Sources de balises que demandent les templates — décisions du 2026-10-20.
 
 Phases de l'intervenant composables et sa rétribution, durée et livrables d'une phase, semaine
 de livraison, durée de recette et pièce de validation d'un livrable, TVA et TTC de l'étude, date
@@ -884,7 +884,7 @@ def test_la_lecture_du_president_rend_son_motif(officiers_annuaire, reponse, mot
 
 
 # --------------------------------------------------------------------------------------
-# Guillemets des textes générés (décision de Lino du 2026-10-20)
+# Guillemets des textes générés (décision du 2026-10-20)
 # --------------------------------------------------------------------------------------
 
 

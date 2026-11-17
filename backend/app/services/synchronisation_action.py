@@ -36,7 +36,7 @@ l'étude elle-même ne désigne plus la bonne transaction —, sauf les deux nat
 JSON seul : `livrables_a_rattacher` (ci-dessous) et `montant_incoherent` (§15.37), qui laisse
 ouverts la fixation des frais, le phasage et les fenêtres de la génération.
 
-**Exception de la fenêtre de génération** (GEN-17, décision de Lino du 2026-10-19). Le JSON
+**Exception de la fenêtre de génération** (GEN-17, décision du 2026-10-19). Le JSON
 fait foi ; un JSON qui ne concorde pas avec HubSpot — total des JEH facturés, prix total,
 intervenant non associé — ou avec lui-même — la répartition des JEH d'une phase — refuse la
 **génération** (`ACTION_GENERATION`), comme toute action. Mais la fenêtre de correction écrit ces
@@ -51,7 +51,7 @@ demandes de la fenêtre, mais annonce la génération impossible, avec l'incohé
 (`generation.preparation`, `incoherences_ouvertes`). On génère ou non selon l'état du JSON face
 à HubSpot, jamais selon l'écran ouvert : admin et carte appliquent la même règle.
 
-**Contrôles internes** (décision de Lino du 2026-10-20, GEN-16 : « tous les contrôles internes
+**Contrôles internes** (décision du 2026-10-20, GEN-16 : « tous les contrôles internes
 sont bloquants »). Un livrable sans phase, un élément à fournir par le client sans aucune, ou un
 rattachement à une phase que l'étude n'a pas, sont des contrôles de `phasage_incoherent`
 (`coherence_json.controles_rattachement_en_echec`) : ils refusent toute génération, et la

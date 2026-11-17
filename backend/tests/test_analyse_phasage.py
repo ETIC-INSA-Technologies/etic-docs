@@ -958,7 +958,7 @@ def test_pha05_completer_part_de_la_fiche_corrigee(
     assert base.phases[0].titre == "Titre corrigé à la main"
 
 
-# --- PHA-01 : contexte au dépôt (décision de Lino du 2026-10-28) ---------------------------
+# --- PHA-01 : contexte au dépôt (décision du 2026-10-28) ---------------------------
 
 
 def test_pha01_le_contexte_du_depot_est_range_et_transmis_a_la_premiere_analyse(

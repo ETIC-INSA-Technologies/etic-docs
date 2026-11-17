@@ -2,7 +2,7 @@
 
 Le relais tient le rôle de HubSpot pour `hs project dev` (identité ajoutée, requête signée) ; si
 la reconstruction de l'URI signée change côté backend (`auth/hubspot_signature.py::uri_signee`),
-c'est ce test qui le dit, pas une carte en erreur sur le poste de Lino.
+c'est ce test qui le dit, pas une carte en erreur sur le poste de développement.
 """
 
 from __future__ import annotations

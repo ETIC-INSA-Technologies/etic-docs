@@ -57,7 +57,7 @@ export default defineConfig({
     // seul mécanisme, `src/test/setup.ts` ne le refait pas.
     restoreMocks: true,
     unstubGlobals: true,
-    // Par défaut, un worker par thread logique moins un (15 sur le poste de Lino), chacun
+    // Par défaut, un worker par thread logique moins un (15 sur le poste de développement), chacun
     // avec son DOM : ce pic a suffi à saturer la VM WSL. Quatre au plus. Seule cette clé
     // compte : les projets (`extends: true`) la reprennent, `--maxWorkers` en ligne de
     // commande non.

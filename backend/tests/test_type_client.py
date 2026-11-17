@@ -1,6 +1,6 @@
 """Type de client, particulier ou entreprise, et ligne de tableau conditionnelle — GEN-14.
 
-Critères d'acceptation (cahier GEN-14, décision de Lino du 2026-10-20) : « client particulier →
+Critères d'acceptation (cahier GEN-14, décision du 2026-10-20) : « client particulier →
 les paragraphes réservés aux entreprises disparaissent ; particulier sans SIRET → génération
 possible, la ligne SIRET retirée ; entreprise sans SIRET → refus qui le nomme ; transaction sans
 entreprise associée → fenêtre pré-remplie à "particulier" ».

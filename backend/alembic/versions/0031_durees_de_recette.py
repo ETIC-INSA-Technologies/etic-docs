@@ -4,7 +4,7 @@ Revision ID: 0031
 Revises: 0030
 Create Date: 2026-10-20
 
-Décision de Lino du 2026-10-20 (GEN-13, ADM-04) : la recette d'un livrable **intermédiaire**
+Décision du 2026-10-20 (GEN-13, ADM-04) : la recette d'un livrable **intermédiaire**
 dure 1 semaine par défaut, celle d'un livrable **final** — rattaché à la dernière phase non
 optionnelle de l'étude — 2 semaines. Les clés `duree_recette_intermediaire_semaines` et
 `duree_recette_finale_semaines` remplacent la durée unique `duree_recette_semaines`.

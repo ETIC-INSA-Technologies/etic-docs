@@ -31,13 +31,13 @@ Séquence de `enregistrer` — la confirmation, puis celle des autres fenêtres
    l'aperçu est rejoué (`synchronisation_action.admettre`) — la correction a pu ouvrir ou lever
    un phasage incohérent.
 
-**Enregistrer, puis bloquer** (décision de Lino du 2026-10-19). Une incohérence de phasage que
+**Enregistrer, puis bloquer** (décision du 2026-10-19). Une incohérence de phasage que
 la correction crée est enregistrée avec elle et annoncée ; l'aperçu recalculé dit alors la
 génération impossible, avec le motif, et la génération la refuse (MET-10) jusqu'à ce que JSON
 et transaction concordent — par une nouvelle correction, ou dans HubSpot. Une correction qui
 rétablit la concordance lève l'incohérence, et l'aperçu qu'elle rend redevient générable.
 
-**Exception, refuser avant d'écrire** (décision de Lino du 2026-10-21) : à plusieurs
+**Exception, refuser avant d'écrire** (décision du 2026-10-21) : à plusieurs
 intervenants, une répartition qui en omet un de la transaction relue — ajouté dans HubSpot
 pendant que la fenêtre était ouverte — est refusée en `409 correction_incoherente` sans rien
 écrire (`etudes_json.refuser_repartition_non_couvrante`) : écrite, elle donnerait 0 JEH en

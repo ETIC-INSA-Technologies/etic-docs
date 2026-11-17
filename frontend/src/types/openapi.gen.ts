@@ -2558,7 +2558,7 @@ export interface paths {
          *     rangé dans le dossier Drive de l'étude, sans devenir un document d'étude : l'analyse le
          *     désigne (`lien_drive`).
          *
-         *     **Le contexte facultatif est contrôlé avant le jeton** (décision de Lino du 2026-10-28) :
+         *     **Le contexte facultatif est contrôlé avant le jeton** (décision du 2026-10-28) :
          *     trop long, `422` sur `contexte` et le lien n'est pas consommé — l'utilisateur raccourcit
          *     son texte et redépose avec le même lien. Ce contrôle ne lit rien de l'étude ni du membre :
          *     le jeton reste la première chose qui ouvre l'accès à une donnée. La `nature` (PHA-08) l'est

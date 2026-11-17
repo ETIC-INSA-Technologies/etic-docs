@@ -1,6 +1,6 @@
 # Guides de rédaction à placer dans le Notion Commercial
 
-**En attente.** Rien n'est écrit dans Notion : Lino mettra le Notion à jour d'un coup, quand ETIC
+**En attente.** Rien n'est écrit dans Notion : l'utilisateur mettra le Notion à jour d'un coup, quand ETIC
 Docs sera plus avancé et que ses fonctionnalités bougeront moins (décision du 2026-10-21). Avant
 d'insérer, relire les fiches (elles ont pu changer) et vérifier que les règles citées valent
 toujours dans ETIC Docs.
@@ -20,7 +20,7 @@ relevée sur les fiches : `<callout>`, `<details>`, couleurs, tabulations pour l
 | [Relire un document contractuel](https://app.notion.com/p/2f8aea89befc4a29a692031bf653dfae) | Pièges par document : calculs et TVA, JEH ≤ 450 €, garantie, somme des JEH du RM, avenant qui reprend tout, facture intermédiaire ⇒ PVFR | 4.22 y devient une section transversale, sans répéter ces points |
 | [Checklist Quali](https://app.notion.com/p/fb359598438647aca485f2ede0c57610) | Page de 2024 qui renvoie à l'extension Google Docs « ETIC Doc » | Pas d'emplacement pour la grille : un lien seulement (voir 4.22, C) |
 
-**Tranché par Lino (2026-10-21)**
+**Tranché (2026-10-21)**
 
 1. **Noms de clients réels** dans les exemples (Alcyon…) : **gardés**, les fiches sont internes.
 2. **Formule des exclusions** : « **ETIC INSA Technologies** n'assurera pas », comme dans les

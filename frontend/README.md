@@ -115,7 +115,7 @@ fichier.
 Les règles que suit chaque écran, en plus de celles de la bibliothèque (README
 d'`@etic-insa/ui` : accessibilité, `FormField` autour de chaque champ, `TooltipButton` pour un
 bouton à icône seule…). Le code et les tests les citent par leur numéro (« R9 »). Un écran qui
-s'en écarte le propose à Lino avant d'être écrit.
+s'en écarte le propose à l'utilisateur avant d'être écrit.
 
 **Hiérarchie et actions**
 

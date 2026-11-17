@@ -2,7 +2,7 @@
 
 Idées de réécriture des passages commerciaux et de présentation des templates, issues de l'audit
 de contenu du 2026-10-20 (21 templates et 8 documents réels d'ETIC). **Rien n'est appliqué** :
-Lino tranche avant toute reprise dans les templates (`ETIC Docs APP/Templates`).
+L'utilisateur tranche avant toute reprise dans les templates (`ETIC Docs APP/Templates`).
 
 Conventions : ⟦…⟧ marque un passage à compléter par le rédacteur (surligné en jaune dans le
 template) ; `{{…}}` est une balise d'ETIC Docs (`docs/templates/GUIDE_MARQUEURS.md`) ; les

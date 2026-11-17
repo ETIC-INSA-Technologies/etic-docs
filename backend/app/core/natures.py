@@ -212,7 +212,7 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
     ),
     # Le bon de commande rectificatif réécrit tout le BC et le remplace (§15.27) : il en porte
     # les exigences — acompte et corrections —, mais, avenant, il ne reçoit pas d'avenant
-    # (§15.15). Les avenants CEAV et BCAV, eux, n'en portent aucune (Lino, 2026-10-20).
+    # (§15.15). Les avenants CEAV et BCAV, eux, n'en portent aucune (2026-10-20).
     DefinitionNature(
         "BCRE",
         "Bon de commande rectificatif",
@@ -370,7 +370,7 @@ def porte_numero_intervenant(nature: str | None) -> bool:
     return definie is not None and definie.numero_intervenant
 
 
-#: Familles dont toute nature s'envoie en signature électronique (Lot 3, décision de Lino du
+#: Familles dont toute nature s'envoie en signature électronique (Lot 3, décision du
 #: 2026-10-29) : contractuel et intervenant — pas la PC, de la famille commerciale.
 _FAMILLES_SIGNABLES: Final[frozenset[str]] = frozenset({FAMILLE_CONTRACTUEL, FAMILLE_INTERVENANT})
 

@@ -4,7 +4,7 @@ Revision ID: 0033
 Revises: 0032
 Create Date: 2026-10-20
 
-Décision de Lino du 2026-10-20 (cahier MET-04 amendée, §15.29) : un document qui en modifie un
+Décision du 2026-10-20 (cahier MET-04 amendée, §15.29) : un document qui en modifie un
 autre prend le code `<origine><sorte>`, quatre lettres sans tiret, la sorte étant `AV`
 (avenant), `RE` (rectificatif) ou `RU` (rupture). Huit codes changent, et trois libellés de
 départ deviennent des noms entiers :

@@ -69,7 +69,7 @@ def test_met04_les_seize_natures_du_cahier() -> None:
 
 
 def test_signature_toutes_les_natures_contractuelles_et_intervenant_pas_la_pc() -> None:
-    """Décision de Lino du 2026-10-29 : les familles contractuel et intervenant s'envoient en
+    """Décision du 2026-10-29 : les familles contractuel et intervenant s'envoient en
     signature électronique, la PC non, un type libre jamais."""
     signables = [code for code in natures.CODES_NATURE if natures.nature_signable(code)]
 

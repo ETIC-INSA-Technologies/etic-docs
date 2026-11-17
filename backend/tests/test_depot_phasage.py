@@ -209,7 +209,7 @@ def test_auth09_un_lien_deja_utilise_est_refuse(
 def test_pha01_le_contexte_du_depot_par_le_lien_part_avec_la_premiere_analyse(
     client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """Décision de Lino du 2026-10-28 : le contexte part dans la même requête que le fichier."""
+    """Décision du 2026-10-28 : le contexte part dans la même requête que le fichier."""
     hubspot()
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])

@@ -1,6 +1,6 @@
 ---
 name: voir-carte
-description: Vérifier dans une vraie fiche HubSpot (compte de test 52197696, navigateur headless) une fonctionnalité de la carte ETIC Docs une fois terminée — rendu, parcours cliqué, console. Contrôle final, après verifier.sh vert, avant la relecture et la question de fusion, puis recontrôle ciblé de chaque défaut corrigé ; pas pour développer la fonctionnalité (vitest couvre la logique). À utiliser quand une tâche a modifié l'interface de la carte ou le contrat qu'elle appelle, ou quand Lino demande de « voir la carte ».
+description: Vérifier dans une vraie fiche HubSpot (compte de test 52197696, navigateur headless) une fonctionnalité de la carte ETIC Docs une fois terminée — rendu, parcours cliqué, console. Contrôle final, après verifier.sh vert, avant la relecture et la question de fusion, puis recontrôle ciblé de chaque défaut corrigé ; pas pour développer la fonctionnalité (vitest couvre la logique). À utiliser quand une tâche a modifié l'interface de la carte ou le contrat qu'elle appelle, ou quand l'utilisateur demande de « voir la carte ».
 model: sonnet
 ---
 
@@ -36,26 +36,26 @@ Playwright est lent (~30 s et ~55 k jetons par passage d'agent, plus chaque capt
    `scripts/carte-locale.sh start` — API, relais, `local.json`, puis `hs project dev` détaché sur
    le compte de test, qui sert la carte **de ce checkout**. `start --reinit` repart d'une base
    vide. Prérequis et échecs :
-   - `.env.carte-test.local` absent ou incomplet → `hubspot-card/README.md` § 4 (action de Lino).
+   - `.env.carte-test.local` absent ou incomplet → `hubspot-card/README.md` § 4 (action de l'utilisateur).
    - « HubSpot réclame un upload » (nouveau composant, `*-hsmeta.json` modifié) →
      `/deployer-carte dev`, puis relancer `start`.
    - Carte locale prise par un autre checkout (une seule à la fois sur le poste) : `start`
      **attend** qu'elle s'arrête, 4 min au plus (`CARTE_ATTENTE`, en secondes) — lancer la
      commande avec `timeout: 600000`. Ne jamais l'arrêter par `stop` : une autre session s'en
-     sert. Toujours prise à l'échéance → `scripts/carte-locale.sh status`, et demander à Lino
+     sert. Toujours prise à l'échéance → `scripts/carte-locale.sh status`, et demander à l'utilisateur
      plutôt que forcer.
    - La carte affiche « Session non reconnue » et le relais ne reçoit rien (`relais.log`) :
      HubSpot sert la carte déployée. La version locale n'est servie qu'à l'utilisateur HubSpot
      propriétaire de la clé `hs` du compte 52197696 (constaté le 2026-10-22) : cette clé doit
      être celle de l'utilisateur dédié au compte de test, celui de la session du navigateur
      (`hs account auth --account=52197696 --name=compte-de-test-etic-docs`, sans `--default` ;
-     `hs auth` est refusé avec la configuration globale ; action de Lino).
-   - Pas d'onglet ouvert chez Lino : `start` pose lui-même `hs config set
+     `hs auth` est refusé avec la configuration globale ; action de l'utilisateur).
+   - Pas d'onglet ouvert chez l'utilisateur : `start` pose lui-même `hs config set
      --auto-open-browser=false` (réglage global de la CLI, propre à chaque poste).
 2. **La fiche** : transaction(s) de test du compte 52197696, par le MCP `hubspot-test`
    (`search_crm_objects`, `DEAL`, requête « Transaction de test carte » ; créée le 2026-10-22, id
    66572312369). URL : `https://app.hubspot.com/contacts/52197696/record/0-3/<id>`. Introuvable :
-   proposer à Lino d'en créer une (l'outil d'écriture du MCP exige sa confirmation).
+   proposer à l'utilisateur d'en créer une (l'outil d'écriture du MCP exige sa confirmation).
 3. **Un seul agent** `subagent_type: "navigateur-hubspot"`, `model: "sonnet"`, consigne complète
    d'un coup :
    - l'URL de la fiche et le répertoire de travail (racine du worktree) ;
@@ -86,7 +86,7 @@ Playwright est lent (~30 s et ~55 k jetons par passage d'agent, plus chaque capt
   de démo, aucune étude). Les actions faites dans la carte (créer une étude…) écrivent dans cette
   base, et le backend local n'appelle que l'API HubSpot du compte de test (jeton de son app),
   jamais la production.
-- Session HubSpot expirée (l'agent le rapporte, il ne saisit jamais d'identifiants) : Lino relance
+- Session HubSpot expirée (l'agent le rapporte, il ne saisit jamais d'identifiants) : l'utilisateur relance
   `scripts/connexion-navigateur-hubspot.sh` (depuis la racine du dépôt), se connecte avec l'utilisateur dédié au
   compte de test, attend le portail, ferme la fenêtre.
 - MCP : `hubspot-test` = 52197696 ; `claude_ai_HubSpot` = production 8632125, jamais pour ces

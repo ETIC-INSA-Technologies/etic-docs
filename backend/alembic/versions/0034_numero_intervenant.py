@@ -4,7 +4,7 @@ Revision ID: 0034
 Revises: 0033
 Create Date: 2026-10-20
 
-Décision de Lino du 2026-10-20 (cahier §15.29) : le numéro d'un intervenant est le **rang du
+Décision du 2026-10-20 (cahier §15.29) : le numéro d'un intervenant est le **rang du
 premier RM** qu'il reçoit dans l'étude, figé ensuite. Il est porté par le RM et repris par les RM
 suivants de la même personne (`services/nommage.py`) ; il sert à la référence du RM et de ses
 avenants (`3732/RM2/AV1`) et à leur nom de fichier.

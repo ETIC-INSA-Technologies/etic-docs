@@ -37,8 +37,9 @@ d'`INTEGRATIONS.md` qui change : le document se met à jour **dans le même comm
 ## Dépôt frère : ETIC Members
 
 ETIC Members est la source des identités, des droits et de plusieurs objets de l'API que ce dépôt
-manipule aussi. Accessible en lecture sur le poste de Lino : `/home/linov/etic_members` (déclaré
-dans `.claude/settings.local.json`, non versionné ; ailleurs, s'en tenir aux contrats recopiés).
+manipule aussi. Accessible en lecture sur le poste de développement : `/home/linov/etic_members`
+(déclaré dans `.claude/settings.local.json`, non versionné ; ailleurs, s'en tenir aux contrats
+recopiés).
 
 **Y aller avant d'écrire du code qui touche à un objet partagé** — auth/SSO, RBAC, membres, rôles,
 clients HTTP, journalisation, conventions Alembic. Même arborescence (`backend/app/{api,auth,core,
@@ -89,7 +90,7 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   sous-agents partent de la branche de leur session). Lecture, diagnostic, audit sans
   correction : sur `main`, rien à commiter.
 - **Un worktree part du dernier commit** : il ne voit pas les modifications non commitées de `main`.
-  Si la tâche en dépend, demander à Lino de les commiter avant de commencer.
+  Si la tâche en dépend, demander à l'utilisateur de les commiter avant de commencer.
 - **Fin de tâche, sans attendre qu'on le demande** : `scripts/verifier.sh` vert, puis une relecture
   (outil Skill) **à la mesure du risque** :
   - **risque faible** — diff petit (≤ 150 lignes hors tests et `openapi.gen.ts`) **sans changement
@@ -101,15 +102,16 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   - dans le doute, le circuit complet. Les réponses ne disent ni le niveau retenu ni pourquoi.
 
   Corrections appliquées et revérifiées, commit sur sa branche (`git add <ses fichiers>`). Puis
-  **demander à Lino : « Fusionner `<branche>` dans main ? »**, avec le résumé et la dernière ligne
-  de `verifier.sh`.
+  **demander à l'utilisateur : « Fusionner `<branche>` dans main ? »**, avec le résumé et la
+  dernière ligne de `verifier.sh`.
 - **Sur son accord, fusionner en squash** : `ExitWorktree` (garder le worktree), puis sur `main`
   `git merge --squash <branche>` — un seul commit par tâche sur `main`, pas de commits
   intermédiaires ni de commit de fusion. Résoudre les conflits (documents compris),
   `scripts/verifier.sh` une fois, puis `git commit` : titre ≤ 72 caractères qui dit la tâche,
   corps qui résume ses commits (`git log --oneline main..<branche>`). Enfin `git worktree remove
   <chemin>` et `git branch -D <branche>` (`-D` : après un squash, git ne voit pas la branche comme
-  fusionnée). **Pas de push** : un push sur `main` part en production, c'est Lino qui pousse.
+  fusionnée). **Pas de push** : un push sur `main` part en production, c'est l'utilisateur qui
+  pousse.
 - **Sous-agents** qui modifient du code : `subagent_type: "methode:implementeur"` (son worktree
   part du HEAD de la session ; plugin `methode`, dépôt `ETIC-INSA-Technologies/claude-outils`,
   déclaré dans `.claude/settings.json` ; il lit ce fichier pour les commandes, cibles et documents
@@ -154,8 +156,8 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
 
 ## Conduite
 
-- **Fin de tour** : d'abord, en une ligne, ce qu'on attend de Lino — rien (terminé), un accord
-  (« Fusionner `<branche>` dans main ? »), une information, une décision (options et
+- **Fin de tour** : d'abord, en une ligne, ce qu'on attend de l'utilisateur — rien (terminé), un
+  accord (« Fusionner `<branche>` dans main ? »), une information, une décision (options et
   recommandation), ou le feu vert pour continuer (ce qui reste). Ensuite, court : ce qui change
   pour lui, ce qui n'est pas fait, comment reprendre. Ni récit du travail ni du circuit de
   vérification ; un détail technique seulement s'il sert sa réponse.
@@ -164,22 +166,22 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   un redémarrage (restées dans leur worktree) : `/methode:reprendre-sessions`, ou
   `scripts/reprendre-sessions.sh` depuis un terminal, les rouvre, un onglet chacune.
 - **Ne pas élargir la demande** : ne jamais assouplir une validation, retirer une explication ou un
-  garde-fou existant sans l'avoir proposé à Lino.
+  garde-fou existant sans l'avoir proposé à l'utilisateur.
 - **Modifier le code avec Edit/Write**, pas par script Python : le suivi des fichiers et `/rewind`
   ne voient que les premiers (redirections, `tee` et `sed -i` sont refusés par hook).
-- **Une commande à faire lancer par Lino** dit où (poste, VPS, conteneur, interface Dokploy ou
-  HubSpot), ce qu'elle fait et le résultat attendu ; un document cité l'est par son chemin et sa
-  section.
-- **Secrets** : jamais recopiés dans une réponse, un fichier ou une consigne d'agent ; si Lino en
-  colle un, le signaler pour qu'il le fasse tourner.
+- **Une commande à faire lancer par l'utilisateur** dit où (poste, VPS, conteneur, interface
+  Dokploy ou HubSpot), ce qu'elle fait et le résultat attendu ; un document cité l'est par son
+  chemin et sa section.
+- **Secrets** : jamais recopiés dans une réponse, un fichier ou une consigne d'agent ; si
+  l'utilisateur en colle un, le signaler pour qu'il le fasse tourner.
 - **Outils différés** (`EnterWorktree`, `ListAgents`, `SendMessage`) : les
   charger par `ToolSearch` avant le premier appel.
 
 ## Exploitation
 
 Un push sur `main` est redéployé en production par Dokploy dans la minute, migrations comprises.
-Aucun accès aux logs ni à la base de production depuis le poste : Lino colle les logs. Déploiement,
-variables d'environnement et routage : `EXPLOITATION.md` §1. Skills de projet :
+Aucun accès aux logs ni à la base de production depuis le poste : l'utilisateur colle les logs.
+Déploiement, variables d'environnement et routage : `EXPLOITATION.md` §1. Skills de projet :
 `/deployer-carte [prod|dev]` (upload HubSpot : `prod` depuis `main` seulement, `dev` sur le compte
 de test), `/demo-locale` (`scripts/demo-locale.sh start` : l'admin avec des données, connexion par
 un faux ETIC Members, sources locales d'etic-packages par défaut, captures par l'agent `navigateur`),

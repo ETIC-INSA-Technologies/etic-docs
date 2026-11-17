@@ -441,7 +441,7 @@ REGLAGES: Final[Mapping[str, Reglage]] = MappingProxyType(
         CLE_IA_EFFORT: Reglage(
             admis=effort_ia_valide,
             refus=f"L'effort est l'un des niveaux {', '.join(EFFORTS_IA)}.",
-            # Choix de Lino : au banc, une extraction équivalente à celle d'Opus 5 en `medium`,
+            # Choix : au banc, une extraction équivalente à celle d'Opus 5 en `medium`,
             # deux fois plus vite (`INTEGRATIONS.md` §6.2).
             defaut="low",
         ),

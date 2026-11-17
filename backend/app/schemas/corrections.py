@@ -8,7 +8,7 @@ serveur sert à l'éditeur (`…Out`) et ce que l'éditeur renvoie (`…In`).
 
 **Phases** : dans la fenêtre de génération, corrigées **à leur place** — elle n'en ajoute ni
 n'en retire, une phase vient du phasage technique. L'aperçu d'une analyse, lui, en ajoute et en
-retire (décision de Lino du 2026-10-27) : chaque phase dit alors de quelle phase en place elle
+retire (décision du 2026-10-27) : chaque phase dit alors de quelle phase en place elle
 vient (`origine`), et le prix du JEH de chacune s'y corrige (`prix_jeh`, vide pour le prix par
 défaut des paramètres, PHA-04) ; la fenêtre de génération ne le corrige pas. Les dates ne se
 corrigent nulle part : elles se calculent depuis la signature (MET-06). La répartition des

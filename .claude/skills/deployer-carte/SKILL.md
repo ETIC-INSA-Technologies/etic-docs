@@ -1,6 +1,6 @@
 ---
 name: deployer-carte
-description: Déployer la carte HubSpot d'ETIC Docs — `prod` (défaut) sur le portail de production 8632125, `dev` sur le compte de test développeur. Garde-fous (en prod : checkout principal sur main, arbre commité, contrat backend déjà poussé), contrôles, `hs project upload`, numéro de build. À utiliser quand Lino demande de « déployer », « uploader » ou « mettre en prod » la carte, ou après fusion dans main d'une branche qui modifie `hubspot-card/` ; `dev` quand il demande de la mettre sur le compte de test. « Mettre à jour la carte » seul est d'abord une demande de code, pas de déploiement.
+description: Déployer la carte HubSpot d'ETIC Docs — `prod` (défaut) sur le portail de production 8632125, `dev` sur le compte de test développeur. Garde-fous (en prod : checkout principal sur main, arbre commité, contrat backend déjà poussé), contrôles, `hs project upload`, numéro de build. À utiliser quand l'utilisateur demande de « déployer », « uploader » ou « mettre en prod » la carte, ou après fusion dans main d'une branche qui modifie `hubspot-card/` ; `dev` quand il demande de la mettre sur le compte de test. « Mettre à jour la carte » seul est d'abord une demande de code, pas de déploiement.
 argument-hint: "[prod|dev]"
 model: sonnet
 ---
@@ -8,7 +8,7 @@ model: sonnet
 # Déployer la carte HubSpot
 
 Argument reçu : `$ARGUMENTS` — `prod` ou rien : production ; `dev` : compte de test. Toute autre
-valeur : s'arrêter et demander à Lino laquelle des deux.
+valeur : s'arrêter et demander à l'utilisateur laquelle des deux.
 
 | | `prod` | `dev` |
 |---|---|---|
@@ -32,11 +32,11 @@ vaut hors de ce skill aussi — les garde-fous du § 1 ne tiennent qu'à leur ap
   hs account list | grep '\[test account\]'
   ```
   Exactement une ligne : `COMPTE=<son identifiant>`. Aucune (compte expiré après 90 jours sans
-  appel d'API, ou CLI non authentifié dessus) ou plusieurs : s'arrêter et le dire à Lino. Ne
+  appel d'API, ou CLI non authentifié dessus) ou plusieurs : s'arrêter et le dire à l'utilisateur. Ne
   jamais retomber sur 8632125, qui est le compte par défaut du CLI : `--account` est toujours
   passé explicitement.
 
-## 1. Garde-fous — s'arrêter et le dire à Lino si l'un d'eux bloque
+## 1. Garde-fous — s'arrêter et le dire à l'utilisateur si l'un d'eux bloque
 
 En `dev`, les garde-fous 1 à 3 ne s'appliquent pas : on y essaie justement ce qui n'est ni relu ni
 fusionné, et la carte du compte de test ne parle pas au backend de production (§ 4).
@@ -53,7 +53,7 @@ fusionné, et la carte du compte de test ne parle pas au backend de production (
    ```bash
    git status --porcelain -- hubspot-card/
    ```
-   Sinon, ne pas uploader et le dire à Lino (on ne commite pas sur `main` : c'est lui qui fusionne
+   Sinon, ne pas uploader et le dire à l'utilisateur (on ne commite pas sur `main` : c'est lui qui fusionne
    ou écarte ces modifications, qu'elles viennent de cette session ou d'une autre).
 3. **`prod` — contrat backend** : un push sur `main` est redéployé en production par Dokploy dans
    la minute (backend et migrations) — `origin/main` est donc l'état de la prod. Si la carte lit
@@ -66,7 +66,7 @@ fusionné, et la carte du compte de test ne parle pas au backend de production (
    git diff --quiet origin/main -- backend/app/api/v1/carte.py backend/app/schemas/ \
      || echo "contrat de la carte modifié depuis origin/main"
    ```
-   S'il a changé, ne pas uploader : dire à Lino l'ordre — pousser `main` d'abord (le backend est en
+   S'il a changé, ne pas uploader : dire à l'utilisateur l'ordre — pousser `main` d'abord (le backend est en
    prod une minute après), carte ensuite.
 4. **Rien d'interne dans l'UI** : aucun code d'exigence ni renvoi au cahier dans le texte affiché.
    ```bash
@@ -91,7 +91,7 @@ Les deux commandes `hs` ne modifient aucun fichier et ne créent pas de build. L
 `backend : pytest` couvre `hubspot-card/src` : une carte modifiée rejoue bien `test_contrat_carte`.
 Si le SDK installé ne correspond pas au lockfile (`npm ls @hubspot/ui-extensions` en erreur) :
 `(cd hubspot-card/src/app/cards && npm ci)` puis relancer — dans un worktree relié à main, le dire
-à Lino plutôt que d'installer (`scripts/preparer-worktree.sh`).
+à l'utilisateur plutôt que d'installer (`scripts/preparer-worktree.sh`).
 
 ## 3. Upload
 
@@ -122,7 +122,7 @@ Le build sert de préalable à `hs project dev` (HubSpot exige un upload avant),
 appels vont au backend local (`hubspot-card/README.md` § 4). Pour la voir rendue : `/voir-carte`.
 
 Au premier upload sur un compte de test, l'app y est créée : l'installer et poser la carte sur la
-fiche Transaction (`hubspot-card/README.md` § 6 et 7) — action de Lino, dans l'interface HubSpot
+fiche Transaction (`hubspot-card/README.md` § 6 et 7) — action de l'utilisateur, dans l'interface HubSpot
 du compte de test.
 
 ## 5. Rapport
@@ -132,4 +132,4 @@ visuellement » en `prod` ; « Build n° N sur le compte de test `<COMPTE>` (`<m
 préalable à `hs project dev`, la carte seule y appelle la production et s'y affiche en erreur »
 en `dev` ; ou la raison du report et l'ordre à suivre. Ne jamais affirmer un rendu non vu :
 le SDK accepte des propriétés que HubSpot ignore au rendu (build n° 15, `imageWidth`). « Rendu
-vérifié » seulement si Lino l'a vu sur une fiche Transaction.
+vérifié » seulement si l'utilisateur l'a vu sur une fiche Transaction.

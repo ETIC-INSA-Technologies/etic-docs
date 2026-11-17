@@ -38,7 +38,7 @@ INSECABLE: Final[str] = " "
 SYMBOLE_EURO: Final[str] = "€"
 
 #: Le guillemet de tout texte que la génération écrit dans un document : droit, celui que tape
-#: un commercial qui retouche le document (Lino, 2026-10-20). Jamais de guillemets français.
+#: un commercial qui retouche le document (2026-10-20). Jamais de guillemets français.
 GUILLEMET: Final[str] = '"'
 
 

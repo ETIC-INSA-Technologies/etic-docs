@@ -1388,7 +1388,7 @@ def refuser_repartition_non_couvrante(
     phases: Sequence[Mapping[str, Any]], contacts: Sequence[ContactAssocie]
 ) -> None:
     """Refuse **avant d'écrire** une correction dont la répartition ne couvre pas la
-    transaction relue (`contacts`) — GEN-17, décision de Lino du 2026-10-21.
+    transaction relue (`contacts`) — GEN-17, décision du 2026-10-21.
 
     Exception assumée à « enregistrer, puis bloquer », limitée à ce cas : un intervenant ajouté
     dans HubSpot pendant que la fenêtre était ouverte, que la répartition ne cite pas, serait
