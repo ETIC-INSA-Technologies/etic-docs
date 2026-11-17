@@ -1029,6 +1029,16 @@ confrontés aux routes servies (et chaque route de carte servie appelée), type 
 appel = schéma servi par sa route, fichier généré conforme aux routes et schémas servis, champ
 servi lu par la carte, codes recopiés égaux à ceux du backend.
 
+**Modules communs à la carte et à l'admin** : `src/app/cards/commun/`. Seul `src/` part chez
+HubSpot, donc le code pur que les deux clients partagent vit dans la carte, et l'admin l'importe
+par son chemin (`../../../hubspot-card/src/app/cards/commun/…`), sans copie. Un module de
+`commun/` est du TypeScript pur, sans aucun import hors de `commun/` (règle d'`eslint.config.js`) :
+ni React, ni SDK HubSpot, ni `@etic-insa/*`. Côté admin, Vite sert ce dossier
+(`server.fs.allow`), son image le reçoit par le contexte de build nommé `carte-commun`
+(`additional_contexts` de `docker-compose.yml`), et `scripts/verifier.sh` rejoue les tests et le
+build de l'admin quand il change. Ses tests tournent avec ceux de la carte. Ce qui y vit est le
+modèle, jamais l'écran : chaque client garde ses composants, et un adaptateur qui lit ses champs.
+
 ---
 
 ## 10. Audit, RGPD

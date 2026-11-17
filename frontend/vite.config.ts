@@ -38,9 +38,12 @@ export default defineConfig({
       // Dans un worktree, node_modules est un lien vers celui du checkout principal
       // (scripts/preparer-worktree.sh) : Vite suit le lien et refuserait (403) les fichiers
       // servis depuis là, les polices @fontsource en premier.
+      // Les modules communs à la carte et à l'admin vivent dans la carte (ARCHITECTURE.md §9) :
+      // hors de `frontend/`, ils sont servis par ce chemin.
       allow: [
         searchForWorkspaceRoot(process.cwd()),
         realpathSync(fileURLToPath(new URL("./node_modules", import.meta.url))),
+        fileURLToPath(new URL("../hubspot-card/src/app/cards/commun", import.meta.url)),
       ],
     },
   },

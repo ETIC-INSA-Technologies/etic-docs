@@ -12,7 +12,6 @@ import {
   arrondiAuCentieme,
   nombreAdmis,
   nombreAuCentieme,
-  prixJehValide,
 } from "./parametres";
 
 describe("forme canonique d'une valeur JSON", () => {
@@ -95,16 +94,7 @@ describe("nombre admis par le registre du serveur (ADM-04)", () => {
   });
 });
 
-describe("prix du JEH d'une phase (éditeur de corrections)", () => {
-  it("accepte de plus de 0 à 5000 €, une fois arrondi au centime, comme le serveur", () => {
-    for (const prix of [0.01, 450, 412.5, 5000, 5000.004]) {
-      expect(prixJehValide(prix), String(prix)).toBe(true);
-    }
-    for (const prix of [0, 0.004, -1, 5000.01, Number.NaN]) {
-      expect(prixJehValide(prix), String(prix)).toBe(false);
-    }
-  });
-
+describe("montants au centime", () => {
   it("arrondit au centime et affiche à la française", () => {
     expect(arrondiAuCentieme(412.506)).toBe(412.51);
     expect(nombreAuCentieme(412.5)).toBe("412,5");

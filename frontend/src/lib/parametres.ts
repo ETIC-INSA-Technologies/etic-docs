@@ -182,17 +182,3 @@ export function nombreAuCentieme(valeur: unknown): string {
   });
 }
 
-/**
- * Prix du JEH d'une phase du JSON d'étude, saisi dans l'éditeur de corrections : copie de
- * `prix_jeh_admis` (`schemas/etude_json`) — strictement positif, au centime, au plus
- * `PRIX_JEH_MAXIMUM` (`backend/app/core/constants.py`). La saisie est arrondie au centime avant
- * l'envoi. (Le réglage du prix par défaut, lui, suit le registre : `nombreAdmis`.)
- */
-export const PRIX_JEH_MAXIMUM = 5000;
-
-/** Vrai si le serveur acceptera ce prix une fois arrondi au centime. */
-export function prixJehValide(prix: number): boolean {
-  if (!Number.isFinite(prix)) return false;
-  const envoye = arrondiAuCentieme(prix);
-  return envoye > 0 && envoye <= PRIX_JEH_MAXIMUM;
-}

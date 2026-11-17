@@ -77,5 +77,25 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // Modules communs à la carte et à l'admin, que l'admin importe par leur chemin : TypeScript
+    // pur, sans dépendance — ni React, ni SDK HubSpot, ni module de la carte hors de `commun/`.
+    files: ['commun/**'],
+    ignores: ['commun/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\./[^/]+\\.ts$)',
+              message:
+                'Module commun à la carte et à l’admin : aucun import hors de `commun/`.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettier,
 ]);

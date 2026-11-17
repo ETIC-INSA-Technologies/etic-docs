@@ -85,6 +85,9 @@ CIBLES=(
 # Le venv du backend (celui de main dans un worktree, par lien) porte python, ruff et pytest.
 export PATH="$(git rev-parse --show-toplevel)/backend/.venv/bin:$PATH"
 carte=hubspot-card/src/app/cards
+# Modules communs à la carte et à l'admin, que l'admin importe : ses tests et son build les
+# lisent aussi.
+commun_carte_admin=$carte/commun
 
 # Workers pytest-xdist : `-n auto` en lance un par thread logique (16 sur le poste de Lino, dont
 # la moitié en hyperthreading), alors que chaque test mobilise déjà 2 ou 3 threads (portail
@@ -321,9 +324,9 @@ etapes_projet() {
     etape admin-lint "admin : oxlint" 'Found|warning|error' \
       'cd frontend && npx --no-install oxlint' -- frontend @node-admin
     etape --lourd admin-tests "admin : vitest" '^ +Tests ' \
-      'cd frontend && npm test' -- frontend @node-admin
+      'cd frontend && npm test' -- frontend "$commun_carte_admin" @node-admin
     etape --lourd admin-build "admin : build" 'built in|error' \
-      'cd frontend && npm run -s build' -- frontend @node-admin
+      'cd frontend && npm run -s build' -- frontend "$commun_carte_admin" @node-admin
   fi
 
   if veut carte; then

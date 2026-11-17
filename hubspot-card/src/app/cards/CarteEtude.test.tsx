@@ -1189,7 +1189,7 @@ describe('carte d’étude', () => {
     );
   });
 
-  it('envoie depuis l’éditeur complet le prix et l’origine de chaque phase', async () => {
+  it('envoie depuis l’éditeur complet l’origine de chaque phase, sans le prix inchangé', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
     vi.mocked(chargerContenu).mockResolvedValue({
       contenu: CONTENU,
@@ -1217,9 +1217,10 @@ describe('carte d’étude', () => {
       .trigger('onClick');
 
     await vi.waitFor(() => expect(corrigerContenu).toHaveBeenCalled());
-    expect(vi.mocked(corrigerContenu).mock.calls[0]?.[1].phases).toEqual([
-      expect.objectContaining({ origine: 1, prix_jeh: 400 }),
-    ]);
+    const phases = vi.mocked(corrigerContenu).mock.calls[0]?.[1].phases;
+    expect(phases).toEqual([expect.objectContaining({ origine: 1 })]);
+    // Omis, le prix reste celui de la phase (400 €) ; `null` le ramènerait au défaut.
+    expect(phases?.[0]).not.toHaveProperty('prix_jeh');
   });
 
   it('corrige la synthèse avec les listes, par le seul « Corriger » de l’onglet Contenu', async () => {

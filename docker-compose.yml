@@ -194,6 +194,9 @@ services:
     build:   # `pull` et `no_cache` : voir `api`
       context: ./frontend
       dockerfile: Dockerfile
+      # Modules communs à la carte et à l'admin, importés par l'admin (frontend/Dockerfile).
+      additional_contexts:
+        carte-commun: ./hubspot-card/src/app/cards/commun
       pull: true
       no_cache: true
     image: eticdocs-frontend:local

@@ -115,11 +115,28 @@ describe('blocs repliables de l’éditeur de corrections', () => {
     expect(champ.props.placeholder).toBe('Par défaut : 450 €');
   });
 
-  it('envoie le prix saisi, et le défaut vide sous `null`', () => {
+  it('omet le prix inchangé : la phase garde le sien', () => {
     const onEnregistrer = vi.fn();
     const rendu = rendre({ defaut: 450, phases: [1] }, onEnregistrer);
     rendu.find(LoadingButton).trigger('onClick');
-    expect(onEnregistrer.mock.calls[0][0].phases[0].prix_jeh).toBeNull();
+    expect('prix_jeh' in onEnregistrer.mock.calls[0][0].phases[0]).toBe(false);
+  });
+
+  it('envoie le prix saisi, et le champ vidé sous `null` (le prix par défaut)', async () => {
+    const onEnregistrer = vi.fn();
+    const rendu = rendre({ defaut: 450, phases: [] }, onEnregistrer);
+    const prix = () => rendu.find(NumberInput, { label: 'Prix du JEH (€)' });
+    expect(prix().props.value).toBe(450);
+
+    prix().trigger('onChange', 480.555 as never);
+    await rendu.waitFor(() => expect(prix().props.value).toBe(480.56));
+    rendu.find(LoadingButton).trigger('onClick');
+    expect(onEnregistrer.mock.calls[0][0].phases[0].prix_jeh).toBe(480.56);
+
+    prix().trigger('onChange', undefined as never);
+    await rendu.waitFor(() => expect(prix().props.value).toBeUndefined());
+    rendu.find(LoadingButton).trigger('onClick');
+    expect(onEnregistrer.mock.calls[1][0].phases[0].prix_jeh).toBeNull();
   });
 
   it('propose de passer en « Offerte » une phase mise à 0 JEH (GEN-16)', async () => {

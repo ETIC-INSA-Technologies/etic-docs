@@ -91,7 +91,7 @@ docker build --pull --no-cache-filter systeme --quiet --file backend/Dockerfile 
 
 etape "docker build — frontend"
 docker build --pull --no-cache-filter systeme --quiet --file frontend/Dockerfile --tag "$front" \
-  frontend > /dev/null
+  --build-context carte-commun=hubspot-card/src/app/cards/commun frontend > /dev/null
 
 etape "Scan Trivy des deux images"
 code=0

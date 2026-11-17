@@ -453,8 +453,11 @@ jobs:
         # sur la version de Node que déclare `frontend/Dockerfile` — et non sur
         # NODE_VERSION, que le job 4 couvre déjà. Les deux se complètent : le
         # job 4 dit « le code compile sur la version de référence », celui-ci
-        # dit « l'image se construit sur la version qu'elle déclare ».
-        run: docker build --file frontend/Dockerfile --tag eticdocs-frontend:ci frontend
+        # dit « l'image se construit sur la version qu'elle déclare ». `carte-commun` : les
+        # modules communs à la carte et à l'admin (`additional_contexts` de docker-compose.yml).
+        run: >-
+          docker build --file frontend/Dockerfile --tag eticdocs-frontend:ci
+          --build-context carte-commun=hubspot-card/src/app/cards/commun frontend
 
       # `pip-audit` (job 3) ne voit que les paquets du lock, pas ce que l'image de base apporte
       # (Debian, Alpine ; nginx, lui, à l'étape des cycles). Règles et version de Trivy :

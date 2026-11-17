@@ -15,6 +15,12 @@
 
 import { hubspot, logger } from '@hubspot/ui-extensions';
 
+import type {
+  CorrectionsEnvoyees,
+  ElementClientCorrige,
+  LivrableCorrige,
+  PhaseCorrigee,
+} from '../commun/corrections.ts';
 import { BASE_API_CARTE } from '../config.ts';
 import {
   CODE_CONFLICT,
@@ -800,52 +806,13 @@ export function corrigerAvantGeneration(
   });
 }
 
-/** Une phase corrigee, a sa place (`PhaseCorrigeeIn`, GEN-17) — ou, sur l'apercu d'une analyse,
- *  a sa nouvelle place : `origine` designe la phase en place qu'elle corrige, `null` une phase
- *  ajoutee (2026-10-27). */
-export interface PhaseCorrigee {
-  origine: number | null;
-  titre: string;
-  description: string | null;
-  offerte: boolean;
-  optionnelle: boolean;
-  /** `null` : phase d'une analyse incomplète laissée sans nombre de JEH (PHA-10). */
-  nb_jeh: number | null;
-  /** Prix du JEH, sur l'apercu d'une analyse seulement (PHA-04) : `null`, le prix par defaut des
-   *  parametres ; omis, le prix en place. La fenetre de generation ne l'envoie pas. */
-  prix_jeh?: number | null;
-  semaine_debut: number | null;
-  semaine_fin: number | null;
-  intervenants: JehIntervenant[];
-}
-
-/** Un livrable corrige (`LivrableCorrigeIn`) : `id` absent d'un livrable ajoute (MET-20). */
-export interface LivrableCorrige {
-  id: string | null;
-  nom: string;
-  format: string | null;
-  fonctionnalites: string | null;
-  utilisation: string | null;
-  ressources: string | null;
-  phase: number | null;
-}
-
-/** Un element a fournir par le client corrige (`ElementClientCorrigeIn`), avec ses phases (GEN-16). */
-export interface ElementClientCorrige {
-  nom: string;
-  format: string | null;
-  fonctionnalites: string | null;
-  utilisation: string | null;
-  ressources: string | null;
-  phases: number[];
-}
-
-/** Ce que l'editeur renvoie (`CorrectionsIn`) : seules les listes qu'il corrige. */
-export interface CorrectionsEnvoyees {
-  phases?: PhaseCorrigee[];
-  livrables?: LivrableCorrige[];
-  elements_client?: ElementClientCorrige[];
-}
+// Le corps de l'éditeur de corrections : défini par le modèle commun à la carte et à l'admin.
+export type {
+  CorrectionsEnvoyees,
+  ElementClientCorrige,
+  LivrableCorrige,
+  PhaseCorrigee,
+};
 
 /** Ce que l'onglet Contenu renvoie (`CorrectionsContenuIn`) : les listes de l'éditeur, ou la
  * synthèse. */

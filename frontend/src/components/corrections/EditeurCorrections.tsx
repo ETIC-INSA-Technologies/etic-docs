@@ -25,9 +25,11 @@ import {
   erreursLivrable,
   conseilPhase,
   erreursPhase,
+  nonRattache,
   nouveauLivrable,
   nouvelElementClient,
   nouvellePhase,
+  phaseDuLivrable,
   renumeroter,
   resteARepartir,
   saisiesInitiales,
@@ -198,7 +200,7 @@ export function EditeurCorrections({
                 key={phase.cle}
                 phase={phase}
                 intervenants={intervenants}
-                defautPrix={prixJeh?.defaut ?? null}
+                prix={prixJeh}
                 // Le numéro servi : celui de la phase telle que l'incohérence l'a lue.
                 aReprendre={phase.origine !== null && phasesAReprendre.includes(phase.origine)}
                 occupe={occupe}
@@ -219,7 +221,7 @@ export function EditeurCorrections({
                 setSaisiePhases((avant) =>
                   avant === null
                     ? avant
-                    : [...avant, nouvellePhase(avant.length + 1, intervenants, prixJeh)],
+                    : [...avant, nouvellePhase(avant.length + 1, intervenants)],
                 )
               }
             >
@@ -284,7 +286,13 @@ export function EditeurCorrections({
             enCours={occupe}
             onClick={() =>
               onEnregistrer(
-                corrections(saisiePhases, saisieLivrables, intervenants, saisieElements),
+                corrections(
+                  saisiePhases,
+                  saisieLivrables,
+                  intervenants,
+                  saisieElements,
+                  prixJeh !== null,
+                ),
               )
             }
           >
@@ -465,7 +473,7 @@ function CommandesOrdre({
 function EditeurPhase({
   phase,
   intervenants,
-  defautPrix,
+  prix,
   aReprendre,
   occupe,
   onModifier,
@@ -473,8 +481,9 @@ function EditeurPhase({
 }: {
   phase: PhaseSaisie;
   intervenants: readonly string[];
-  /** Le prix du JEH par défaut, montré dans un champ de prix vide. */
-  defautPrix: number | null;
+  /** Le prix du JEH se corrige ; son défaut est montré dans un champ de prix vide. `null` : pas
+   *  de champ de prix. */
+  prix: PrixJehCorrigeable | null;
   /** Une incohérence envoie reprendre sa répartition. */
   aReprendre: boolean;
   occupe: boolean;
@@ -488,7 +497,6 @@ function EditeurPhase({
   const reste =
     resteARepartir(phase, intervenants) ??
     (aReprendre ? "Répartition des JEH à reprendre." : null);
-  const prixJeh = phase.prixJeh;
 
   return (
     <Carte
@@ -545,7 +553,7 @@ function EditeurPhase({
           onChange={(e) => onModifier({ nbJeh: e.target.value })}
         />
       </FormField>
-      {prixJeh !== null && (
+      {prix !== null && (
         <FormField libelle="Prix du JEH (€)">
           <Input
             // Texte et non nombre : un nombre refusé par le navigateur (« 12,5 » selon la
@@ -554,9 +562,11 @@ function EditeurPhase({
             inputMode="decimal"
             className={CHIFFRE}
             placeholder={
-              defautPrix === null ? "Prix par défaut" : `Par défaut\xa0: ${formaterMontant(defautPrix)}`
+              prix.defaut === null
+                ? "Prix par défaut"
+                : `Par défaut\xa0: ${formaterMontant(prix.defaut)}`
             }
-            value={prixJeh}
+            value={phase.prixJeh}
             disabled={occupe}
             onChange={(e) => onModifier({ prixJeh: e.target.value })}
           />
@@ -655,6 +665,12 @@ function EditeurLivrable({
   onDeplacer: (sens: -1 | 1) => void;
   onRetirer: () => void;
 }) {
+  // Rattaché à aucune phase de l'étude (GEN-16) : signalé ; la génération attend qu'il le soit.
+  const numeroPhase = phaseDuLivrable(livrable);
+  const sansPhase = nonRattache(
+    numeroPhase === null ? [] : [numeroPhase],
+    phases.map((phase) => phase.numero),
+  );
   // « Aucune » est un vrai choix : il détache le livrable de sa phase.
   const optionsPhase = [
     { valeur: "", libelle: "Aucune" },
@@ -697,6 +713,11 @@ function EditeurLivrable({
         options={optionsPhase}
         valeur={livrable.phase}
         placeholder="Aucune"
+        description={
+          sansPhase ? (
+            <span className="text-warning">Rattachez-le à la phase qui le produit.</span>
+          ) : undefined
+        }
         desactive={occupe}
         onValeurChange={(phase) => onModifier({ phase })}
       />
@@ -789,7 +810,7 @@ function EditeurElementClient({
             );
           })}
         </div>
-        {element.phases.length === 0 && (
+        {nonRattache(element.phases, ordre) && (
           <p className="text-sm text-warning">Rattachez-le à au moins une phase.</p>
         )}
       </FieldSet>

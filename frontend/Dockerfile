@@ -12,6 +12,10 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
+# Les modules communs à la carte et à l'admin vivent dans la carte (ARCHITECTURE.md §9) : le
+# contexte nommé `carte-commun` (`hubspot-card/src/app/cards/commun`, `additional_contexts` de
+# docker-compose.yml) les pose où l'admin les importe, `../hubspot-card/…` depuis `/app`.
+COPY --from=carte-commun . /hubspot-card/src/app/cards/commun/
 
 # `npm run build` = `tsc -b && vite build` : un écart de types casse l'image,
 # il ne part pas en production.
