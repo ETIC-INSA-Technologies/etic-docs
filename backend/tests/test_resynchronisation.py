@@ -169,7 +169,7 @@ def test_met09_une_etude_sans_json_en_obtient_un(
 def test_nfr04_la_resynchronisation_est_journalisee(
     client, entetes_manage, make_etude, sources_externes, contacts_hubspot, db: Session
 ):
-    """NFR-04 : une entrée `json.resynchronisation` par opération, avec son acteur."""
+    """NFR-04 : une entrée `json.resynchronisation` par opération demandée, avec son acteur."""
     etude = _preparer(client, entetes_manage, make_etude)
     sources_externes()
     contacts_hubspot(CONTACTS)
@@ -489,6 +489,29 @@ async def test_transaction_et_contacts_sont_lus_en_parallele(make_etude, db: Ses
     )
 
     assert resynchronisation.ligne.sync_at is not None
+
+
+async def test_15_56_la_resynchronisation_d_un_geste_n_est_pas_journalisee(
+    make_etude, db: Session
+) -> None:
+    """§15.56 : celle qui précède ou suit un geste écrit le JSON sans entrée d'audit — le
+    geste a la sienne ; seule la resynchronisation demandée est journalisée."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    await etudes_json.resynchroniser(
+        db, etude_id=etude.id, principal=_PRINCIPAL, hubspot=_HubSpotSynchronise()
+    )
+    assert etudes_json.chercher(db, etude.id) is not None
+    assert evenements_audit(db, action="json.resynchronisation") == []
+
+    await etudes_json.resynchroniser(
+        db,
+        etude_id=etude.id,
+        principal=_PRINCIPAL,
+        hubspot=_HubSpotSynchronise(),
+        journaliser=True,
+    )
+    assert len(evenements_audit(db, action="json.resynchronisation")) == 1
 
 
 async def test_un_refus_de_coherence_abandonne_la_lecture_des_contacts(

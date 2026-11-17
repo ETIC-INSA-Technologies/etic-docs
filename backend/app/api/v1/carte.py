@@ -858,7 +858,7 @@ async def resynchroniser(
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
     with chronometrage.mesurer(request, "resynchronisation"):
         await etudes_json.resynchroniser(
-            db, etude_id=etude.id, principal=principal, request=request
+            db, etude_id=etude.id, principal=principal, journaliser=True, request=request
         )
     with chronometrage.mesurer(request, "lecture"):
         sortie = await run_in_threadpool(

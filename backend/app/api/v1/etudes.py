@@ -296,7 +296,7 @@ async def resynchroniser(
     (MET-15) ; HubSpot indisponible répond `502` sans écriture partielle (NFR-06).
     """
     resynchronisation = await etudes_json.resynchroniser(
-        db, etude_id=etude_id, principal=principal, request=request
+        db, etude_id=etude_id, principal=principal, journaliser=True, request=request
     )
     return await run_in_threadpool(
         etudes_json.sortie, resynchronisation.ligne, resynchronisation.modele

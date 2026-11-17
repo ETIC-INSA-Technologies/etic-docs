@@ -877,9 +877,16 @@ async def resynchroniser(
     transaction: dict[str, Any] | None = None,
     natures_levees: tuple[str, ...] = (),
     liaisons: Mapping[int, str] | None = None,
+    journaliser: bool = False,
     request: Any = None,
 ) -> Resynchronisation:
     """Resynchronise le JSON d'étude depuis HubSpot (MET-09, HUB-04, ADM-05, INT-01).
+
+    `journaliser` : vrai pour la seule resynchronisation **demandée** (« Rafraîchir la synchro »
+    de la carte ou de l'admin), qui produit son entrée `json.resynchronisation` (NFR-04). Celle
+    qui précède ou suit un geste (MET-10, écriture dans HubSpot, création) en fait partie et
+    n'en produit pas : le geste a la sienne. Les levées et détections d'incohérences, elles,
+    sont journalisées dans tous les cas.
 
     Périmètre écrit : identité de l'étude, **bloc Personnes** (§5.4.5), blocs `transaction`,
     `dates` (§5.4.4) et `lignes`, puis les champs des phases que portent leurs lignes
@@ -985,6 +992,7 @@ async def resynchroniser(
         liaisons=liaisons,
         natures_levees=natures_levees,
         principal=principal,
+        journaliser=journaliser,
         request=request,
     )
     return Resynchronisation(ligne=ligne, modele=modele)
@@ -1038,10 +1046,12 @@ def _ecrire_resynchronisation(
     liaisons: Mapping[int, str] | None,
     natures_levees: tuple[str, ...],
     principal: Principal,
+    journaliser: bool,
     request: Any,
 ) -> tuple[EtudeJson, EtudeJsonV7]:
     """Écriture d'une resynchronisation vérifiée sans écart : incohérences levées, identité,
-    JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`.
+    JSON d'étude et, si `journaliser`, audit. Synchrone — `resynchroniser` la passe par
+    `run_in_threadpool`.
 
     Les incohérences sont alignées **en une fois** : la vérification de l'étude a abouti sans
     écart (natures `NATURES_ETUDE_EXISTANTE` et `natures_levees` levées), et les natures du JSON
@@ -1091,6 +1101,8 @@ def _ecrire_resynchronisation(
         request=request,
     )
 
+    if not journaliser:
+        return ligne, modele
     audit.enregistrer_membre(
         db,
         principal,

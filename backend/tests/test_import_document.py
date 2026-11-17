@@ -144,8 +144,8 @@ def test_nfr04_l_import_est_journalise(
     corps = _importer(client, entetes_manage, etude, type_document).json()
 
     (entree,) = evenements_audit(db, action="document.import")
-    # L'import a d'abord resynchronisé le JSON d'étude (§5.1.1).
-    assert len(evenements_audit(db, action="json.resynchronisation")) == 1
+    # L'import a d'abord resynchronisé le JSON d'étude (§5.1.1), sans entrée à part (§15.56).
+    assert evenements_audit(db, action="json.resynchronisation") == []
     assert entree.cible_type == "document"
     assert entree.cible_id == str(corps["id"])
     assert entree.acteur_id == "membre-gestionnaire"

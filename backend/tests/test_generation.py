@@ -27,7 +27,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.models import Document
-from app.services import audit, types_document
+from app.services import audit, etudes_json, types_document
 from tests.aides import (
     appels,
     dossier_signature,
@@ -71,6 +71,13 @@ CHEMIN_CARTE_PDF = "/api/v1/carte/documents/pdf"
 @pytest.fixture
 def etude(make_etude):
     return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+
+def _resynchronisee(db: Session, etude) -> bool:
+    """Vrai si le JSON de l'étude, absent au départ, a été écrit par une resynchronisation —
+    qui, celle d'un geste, n'a pas d'entrée d'audit (§15.56)."""
+    ligne = etudes_json.chercher(db, etude.id)
+    return ligne is not None and ligne.sync_at is not None
 
 
 def _statut(reponse, statut: int) -> bool:
@@ -563,15 +570,15 @@ def test_une_cc_ne_se_genere_pas_sur_une_etude_ce(
 def test_met10_un_refus_apres_la_resynchronisation_la_conserve(
     client, entetes_manage, etude, type_ce, drive_simule, db: Session
 ):
-    """Le JSON rafraîchi et son entrée d'audit survivent à **tout** refus qui suit (MET-09) —
-    pas seulement aux données manquantes : ici, un template disparu du Drive."""
+    """Le JSON rafraîchi survit à **tout** refus qui suit (MET-09) — pas seulement aux données
+    manquantes : ici, un template disparu du Drive."""
     type_ce.template_drive_file_id = "TEMPLATE-INVENTE"
     db.commit()
 
     reponse = _generer(client, entetes_manage, etude, type_ce)
 
     assert _erreur(reponse, 409)["details"]["raison"] == "template_introuvable"
-    assert evenements_audit(db, action=audit.ACTION_JSON_RESYNCHRONISATION)
+    assert _resynchronisee(db, etude)
 
 
 def test_met10_hubspot_muet_apres_la_resynchronisation_refuse_en_502(
@@ -593,7 +600,7 @@ def test_met10_hubspot_muet_apres_la_resynchronisation_refuse_en_502(
 
     assert _erreur(reponse, 502)["details"]["service"] == "hubspot"
     assert drive_simule.parametres("copy") == []
-    assert evenements_audit(db, action=audit.ACTION_JSON_RESYNCHRONISATION)
+    assert _resynchronisee(db, etude)
 
 
 def test_met10_la_generation_resynchronise_le_json_avant_de_produire(
@@ -602,7 +609,9 @@ def test_met10_la_generation_resynchronise_le_json_avant_de_produire(
     """« une génération sur une transaction modifiée dans HubSpot produit un document à jour »."""
     _generer(client, entetes_manage, etude, type_ce)
 
-    assert evenements_audit(db, action=audit.ACTION_JSON_RESYNCHRONISATION)
+    assert _resynchronisee(db, etude)
+    # Partie du geste, la resynchronisation n'a pas d'entrée à elle (§15.56).
+    assert evenements_audit(db, action=audit.ACTION_JSON_RESYNCHRONISATION) == []
 
 
 def test_met10_la_generation_ne_lit_la_transaction_qu_une_fois(

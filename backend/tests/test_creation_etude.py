@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import HORS_JOURNAL_ERREURS
 from app.models import Etude
+from app.services import etudes_json
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_ETUDES
 
@@ -87,13 +88,14 @@ def test_l_etude_nait_avec_son_json_et_sa_fraicheur(
 
 
 def test_la_creation_est_journalisee(client, entetes_manage, transaction_hubspot, db: Session):
-    """NFR-04 : `etude.creation`, avec son acteur, puis la resynchronisation initiale."""
+    """NFR-04 : `etude.creation`, avec son acteur ; la resynchronisation initiale en fait partie
+    et n'a pas d'entrée à elle (§15.56)."""
     transaction_hubspot(transactions={"DEAL-1": ("3732 - Audit", "CE")})
 
     corps = _creer(client, entetes_manage, "DEAL-1").json()
 
     actions = [entree.action for entree in evenements_audit(db)]
-    assert actions == ["etude.creation", "json.resynchronisation"]
+    assert actions == ["etude.creation"]
     (creation,) = evenements_audit(db, action="etude.creation")
     assert creation.cible_id == str(corps["id"])
     assert creation.acteur_id == "membre-gestionnaire"
@@ -164,7 +166,8 @@ def test_bc_cree_sa_convention_cadre_depuis_hubspot(
     creations = evenements_audit(db, action="etude.creation")
     assert [entree.details["automatique"] for entree in creations] == [True, False]
     # Les deux études naissent avec leur JSON.
-    assert len(evenements_audit(db, action="json.resynchronisation")) == 2
+    assert etudes_json.chercher(db, convention.id) is not None
+    assert etudes_json.chercher(db, bon.id) is not None
 
 
 @pytest.mark.parametrize(

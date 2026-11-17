@@ -66,8 +66,8 @@ async def test_met10_l_action_travaille_sur_un_json_resynchronise(
     assert modele.dates.signature.isoformat() == "2026-01-07"
     assert [p.hubspot_contact_id for p in modele.personnes.intervenants] == ["C-2"]
     assert ligne.sync_at is not None
-    (entree,) = evenements_audit(db, action="json.resynchronisation")
-    assert entree.details["numero"] == "0421"
+    # Partie de l'action, qui a son entrée : pas de `json.resynchronisation` (§15.56).
+    assert evenements_audit(db, action="json.resynchronisation") == []
 
 
 async def test_met10_hubspot_indisponible_refuse_l_action_sans_ecriture(
