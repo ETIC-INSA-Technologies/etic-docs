@@ -154,11 +154,15 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
 
 ## Conduite
 
-- **Fin de tour** : dire ce qui est fait, ce qui ne l'est pas, et comment reprendre. Après une
-  interruption ou une reprise, relire `git status` et `git log` avant d'agir, et revérifier une
-  question ancienne plutôt que la reposer telle quelle. Sessions disparues après un redémarrage
-  (restées dans leur worktree) : `/methode:reprendre-sessions`, ou `scripts/reprendre-sessions.sh`
-  depuis un terminal, les rouvre, un onglet chacune.
+- **Fin de tour** : d'abord, en une ligne, ce qu'on attend de Lino — rien (terminé), un accord
+  (« Fusionner `<branche>` dans main ? »), une information, une décision (options et
+  recommandation), ou le feu vert pour continuer (ce qui reste). Ensuite, court : ce qui change
+  pour lui, ce qui n'est pas fait, comment reprendre. Ni récit du travail ni du circuit de
+  vérification ; un détail technique seulement s'il sert sa réponse.
+- **Reprise** : après une interruption, relire `git status` et `git log` avant d'agir, et
+  revérifier une question ancienne plutôt que la reposer telle quelle. Sessions disparues après
+  un redémarrage (restées dans leur worktree) : `/methode:reprendre-sessions`, ou
+  `scripts/reprendre-sessions.sh` depuis un terminal, les rouvre, un onglet chacune.
 - **Ne pas élargir la demande** : ne jamais assouplir une validation, retirer une explication ou un
   garde-fou existant sans l'avoir proposé à Lino.
 - **Modifier le code avec Edit/Write**, pas par script Python : le suivi des fichiers et `/rewind`
