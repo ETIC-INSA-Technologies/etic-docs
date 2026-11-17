@@ -17,10 +17,10 @@ Un bouton de l'onglet « Intervenants » de la carte. **Dans l'ordre** :
 
 4. **les invités** : le chef de projet (propriétaire HubSpot de `charge_de_qualite`, par son
    e-mail) et chaque intervenant du bloc Personnes (l'e-mail de sa fiche contact), retrouvés
-   dans Slack par `users.lookupByEmail`, puis invités par le compte administrateur du jeton
-   d'utilisateur s'il est configuré (`SLACK_USER_TOKEN`), sinon par le bot. Une personne sans
-   e-mail ou inconnue de Slack n'arrête rien : elle est rendue par son nom, comme celle dont
-   Slack refuse l'invitation. Personne n'est jamais retiré du canal ;
+   dans Slack par `users.lookupByEmail`, puis invités par le compte administrateur dont le
+   jeton d'utilisateur est enregistré (paramètre `slack.jeton_invitations`), sinon par le bot.
+   Une personne sans e-mail ou inconnue de Slack n'arrête rien : elle est rendue par son nom,
+   comme celle dont Slack refuse l'invitation. Personne n'est jamais retiré du canal ;
 5. journal d'audit (NFR-04) : le canal, créé ou repris, et des **nombres** de personnes.
 
 **Données personnelles** (MET-18, NFR-05) : noms et e-mails sont lus à l'instant, l'e-mail
@@ -48,7 +48,7 @@ from app.integrations import slack as integration_slack
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.integrations.hubspot import HubSpotClient
 from app.integrations.slack import CanalSlack, SlackClient
-from app.services import audit, etudes, synchronisation_action
+from app.services import audit, etudes, parametres, synchronisation_action
 from app.services.coherence_json import texte_hubspot
 from app.services.etudes import PROPRIETES_NOM_CONTACT, nom_contact
 
@@ -265,15 +265,18 @@ async def _invitation(slack: SlackClient, canal_id: str, utilisateur: str) -> bo
 
 
 async def _inviter(
-    slack: SlackClient, canal: CanalSlack, cree: bool, invites: Sequence[Invite]
+    slack: SlackClient,
+    compte: SlackClient | None,
+    canal: CanalSlack,
+    cree: bool,
+    invites: Sequence[Invite],
 ) -> ResultatCanal:
     """Retrouve chaque personne dans Slack, puis l'invite — chaque étape lancée pour toutes
     ensemble ; le bilan, par nom. Une personne citée deux fois (le chef de projet, aussi
     intervenant) n'est cherchée et invitée qu'une fois.
 
-    Avec un jeton d'utilisateur, c'est son compte qui invite — le bot ne peut pas inviter un
+    Avec un jeton d'utilisateur, c'est son `compte` qui invite — le bot ne peut pas inviter un
     compte invité de l'espace — après avoir rejoint le canal, comme Slack l'exige."""
-    compte = integration_slack.client_invitations()
     par_email: dict[object, Invite] = {}
     for invite in invites:
         # Une personne sans adresse reste à part : elle sera rapportée introuvable.
@@ -334,6 +337,9 @@ async def creer_ou_reprendre(
     )
     # Validée seule : un refus de Slack ou de HubSpot qui suit n'annule que le geste.
     await run_in_threadpool(db.commit)
+    # Lu avant tout appel à Slack : illisible, l'action est refusée sans rien avoir créé.
+    jeton = await run_in_threadpool(parametres.jeton_invitations_slack, db)
+    compte = None if jeton is None else integration_slack.client_invitations(jeton)
     modele = resynchronisation.modele
     deal_id = modele.etude.hubspot_deal_id
     # Déjà lue par la resynchronisation, sur ce même client : rien n'est relu.
@@ -383,7 +389,7 @@ async def creer_ou_reprendre(
         chef, intervenants = await ensemble(
             _chef_de_projet(hubspot, proprietes), _intervenants(hubspot, contact_ids)
         )
-        resultat = await _inviter(slack, canal, cree, [*chef, *intervenants])
+        resultat = await _inviter(slack, compte, canal, cree, [*chef, *intervenants])
     finally:
         if cree or resultat is not None:
             await run_in_threadpool(_journaliser)

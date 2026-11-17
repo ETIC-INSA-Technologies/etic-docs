@@ -15,10 +15,10 @@ import { useBlocker } from "react-router-dom";
 import {
   ChampAdressePresident,
   ChampCanal,
-  ChampCleApi,
   ChampEffort,
   ChampModele,
   ChampNombre,
+  ChampSecret,
   type ErreurReglage,
 } from "../components/parametres/ChampsReglages";
 import {
@@ -29,7 +29,10 @@ import {
   RAPPEL_SIGNATURE,
   RECETTE_FINALE,
   RECETTE_INTERMEDIAIRE,
+  CLES_SECRETES,
   REGLAGES_NOMBRE,
+  TEXTES_CLE_API,
+  TEXTES_JETON_SLACK,
   TAUX_NORMAL_MAX,
   TAUX_NORMAL_MIN,
   VALIDITE_PROPOSITION,
@@ -40,8 +43,8 @@ import {
   enVigueur,
   etatAdresse,
   etatCanal,
-  etatCleApi,
   etatEffort,
+  etatSecret,
   etatsIntervalleRetribution,
   ordonnerEnvois,
   valeurInexploitable,
@@ -70,6 +73,9 @@ import {
   CLE_IA_MODELE,
   CLE_SIGNATURE_ADRESSE_PRESIDENT,
   CLE_SLACK_CANAL_ALERTES,
+  CLE_SLACK_JETON_INVITATIONS,
+  cleApiValide,
+  jetonSlackValide,
   secretARessaisir,
 } from "../lib/parametres";
 import type { Parametre, ReglageParametre } from "../types/api";
@@ -168,6 +174,7 @@ function FormulaireParametres({
   const adresseCourante = adresse ?? saisieAdresse(lu(CLE_SIGNATURE_ADRESSE_PRESIDENT));
   const canal = texte(CLE_SLACK_CANAL_ALERTES, texteEnregistre(lu(CLE_SLACK_CANAL_ALERTES)));
   const cleApi = texte(CLE_IA_CLE_API, "");
+  const jetonSlack = texte(CLE_SLACK_JETON_INVITATIONS, "");
   const modele = texte(CLE_IA_MODELE, texteInitialModele(vigueur(CLE_IA_MODELE)));
   const effort = texte(CLE_IA_EFFORT, choixEffort(lu(CLE_IA_EFFORT), effortDefaut));
 
@@ -192,7 +199,19 @@ function FormulaireParametres({
       CLE_SLACK_CANAL_ALERTES,
       etatCanal(canal, lu(CLE_SLACK_CANAL_ALERTES), regle(CLE_SLACK_CANAL_ALERTES).refus),
     ],
-    [CLE_IA_CLE_API, etatCleApi(cleApi, regle(CLE_IA_CLE_API).refus)],
+    [
+      CLE_SLACK_JETON_INVITATIONS,
+      etatSecret(
+        CLE_SLACK_JETON_INVITATIONS,
+        jetonSlack,
+        regle(CLE_SLACK_JETON_INVITATIONS).refus,
+        jetonSlackValide,
+      ),
+    ],
+    [
+      CLE_IA_CLE_API,
+      etatSecret(CLE_IA_CLE_API, cleApi, regle(CLE_IA_CLE_API).refus, cleApiValide),
+    ],
     [CLE_IA_MODELE, etatModele(modele, vigueur(CLE_IA_MODELE), regle(CLE_IA_MODELE).refus)],
     [CLE_IA_EFFORT, etatEffort(effort, lu(CLE_IA_EFFORT), effortDefaut)],
   ]);
@@ -239,8 +258,8 @@ function FormulaireParametres({
       envois,
       async (envoi) => {
         await enregistrement.mutateAsync(envoi);
-        // Rien ne reste à l'écran de la clé qui vient d'être envoyée.
-        if (envoi.cle === CLE_IA_CLE_API) setTextes((avant) => ({ ...avant, [CLE_IA_CLE_API]: "" }));
+        // Rien ne reste à l'écran du secret qui vient d'être envoyé.
+        if (CLES_SECRETES.includes(envoi.cle)) setTextes((avant) => ({ ...avant, [envoi.cle]: "" }));
       },
       (erreur) => (saisieRefusee(erreur) ? erreur : null),
     );
@@ -361,7 +380,8 @@ function FormulaireParametres({
           <SectionCard titre="Analyse des documents">
             <div className="grid gap-5 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <ChampCleApi
+                <ChampSecret
+                  textes={TEXTES_CLE_API}
                   texte={cleApi}
                   parametre={lu(CLE_IA_CLE_API)}
                   erreur={erreur(CLE_IA_CLE_API)}
@@ -389,13 +409,23 @@ function FormulaireParametres({
           </SectionCard>
 
           <SectionCard
-            titre="Slack"
+            titre="Alertes Slack"
             description="Erreurs à corriger&nbsp;: accès refusé par un service, crédits de signature épuisés, notification non postée."
           >
             <ChampCanal
               texte={canal}
               erreur={erreur(CLE_SLACK_CANAL_ALERTES)}
               onChange={(valeur) => changer(CLE_SLACK_CANAL_ALERTES, valeur)}
+            />
+          </SectionCard>
+
+          <SectionCard titre="Canal Slack des intervenants">
+            <ChampSecret
+              textes={TEXTES_JETON_SLACK}
+              texte={jetonSlack}
+              parametre={lu(CLE_SLACK_JETON_INVITATIONS)}
+              erreur={erreur(CLE_SLACK_JETON_INVITATIONS)}
+              onChange={(valeur) => changer(CLE_SLACK_JETON_INVITATIONS, valeur)}
             />
           </SectionCard>
         </fieldset>

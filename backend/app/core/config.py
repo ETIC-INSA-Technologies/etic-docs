@@ -168,10 +168,6 @@ class Settings(BaseSettings):
     # Jeton de bot (`xoxb-…`) de l'app Slack « ETIC Docs », installee dans l'espace de travail.
     # Vide : le canal Slack des intervenants n'est pas propose sur la carte, et l'API le refuse.
     SLACK_BOT_TOKEN: str = ""
-    # Jeton d'utilisateur (`xoxp-…`) d'un compte administrateur de l'espace, qui a installe la
-    # meme app : il ne sert qu'aux invitations au canal des intervenants,
-    # le bot ne pouvant pas inviter un compte invite. Vide : le bot invite.
-    SLACK_USER_TOKEN: str = ""
 
     # --- Appels externes (NFR-07) ---------------------------------------------------------
     EXTERNAL_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)
@@ -275,8 +271,6 @@ class Settings(BaseSettings):
 
 #: Prefixe d'un jeton de bot Slack, le seul admis dans `SLACK_BOT_TOKEN`.
 PREFIXE_JETON_BOT_SLACK: Final[str] = "xoxb-"
-#: Prefixe d'un jeton d'utilisateur Slack, le seul admis dans `SLACK_USER_TOKEN`.
-PREFIXE_JETON_UTILISATEUR_SLACK: Final[str] = "xoxp-"
 
 
 def lire_cle_chiffrement(valeur: str) -> bytes:
@@ -509,38 +503,21 @@ def check_startup_configuration(settings: Settings) -> None:
             )
 
     # 10. Slack : facultatif, vide le desactive. Renseigne, ce doit etre un jeton de bot — un
-    # jeton d'utilisateur (`xoxp-`) n'a sa place que dans `SLACK_USER_TOKEN`, et une valeur
-    # d'exemple echouerait a chaque clic plutot qu'au demarrage. Le jeton d'utilisateur, lui
-    # aussi facultatif, ne sert qu'aux invitations et seulement avec le jeton de bot : un jeton
-    # de bot a sa place n'inviterait toujours pas les comptes invites.
+    # jeton d'utilisateur (`xoxp-`) agirait au nom d'une personne, et une valeur d'exemple
+    # echouerait a chaque clic plutot qu'au demarrage.
     jeton_slack = settings.SLACK_BOT_TOKEN.strip()
-    jeton_utilisateur = settings.SLACK_USER_TOKEN.strip()
-    for variable, jeton, prefixe, libelle in (
-        ("SLACK_BOT_TOKEN", jeton_slack, PREFIXE_JETON_BOT_SLACK, "Bot User OAuth Token"),
-        (
-            "SLACK_USER_TOKEN",
-            jeton_utilisateur,
-            PREFIXE_JETON_UTILISATEUR_SLACK,
-            "User OAuth Token",
-        ),
-    ):
-        if not jeton:
-            continue
-        if not settings.est_dev and _est_placeholder(jeton):
+    if jeton_slack:
+        if not settings.est_dev and _est_placeholder(jeton_slack):
             problemes.append(
-                f"{variable} : variable laissee a une valeur d'exemple. Renseigner le « {libelle} »"
-                " de l'app Slack, ou la laisser vide (EXPLOITATION.md §1)."
+                "SLACK_BOT_TOKEN : variable laissee a une valeur d'exemple. Renseigner le jeton "
+                "de bot de l'app Slack, ou la laisser vide pour desactiver le canal Slack des "
+                "intervenants (EXPLOITATION.md §1)."
             )
-        elif not jeton.startswith(prefixe):
+        elif not jeton_slack.startswith(PREFIXE_JETON_BOT_SLACK):
             problemes.append(
-                f"{variable} : ce n'est pas un jeton « {prefixe}… ». Renseigner le « {libelle} » "
-                "de l'app Slack (EXPLOITATION.md §1)."
+                f"SLACK_BOT_TOKEN : ce n'est pas un jeton de bot (« {PREFIXE_JETON_BOT_SLACK}… »). "
+                "Renseigner le « Bot User OAuth Token » de l'app Slack (EXPLOITATION.md §1)."
             )
-    if jeton_utilisateur and not jeton_slack:
-        problemes.append(
-            "SLACK_USER_TOKEN : renseigne sans SLACK_BOT_TOKEN. Renseigner aussi le jeton de bot "
-            "de l'app Slack, ou vider les deux (EXPLOITATION.md §1)."
-        )
 
     if problemes:
         details = "\n".join(f"  - {probleme}" for probleme in problemes)

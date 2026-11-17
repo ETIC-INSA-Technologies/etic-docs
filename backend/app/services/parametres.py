@@ -17,11 +17,12 @@ l'écriture** (`422`) ; une autre clé est refusée (`400`). Accepter une clé q
 un pourcentage de frais négatif — qui se retrancherait du devis au lieu de s'y ajouter —, c'est
 laisser croire à un réglage qui n'a pas l'effet attendu.
 
-Un **secret d'intégration** réglé par un administrateur (la clé API du fournisseur d'IA) est
-en **écriture seule** : chiffré au repos (`core/chiffrement.py`, NFR-02), il n'est jamais
-restitué en clair — ni par l'API, ni par le journal d'audit, ni par les logs. Seul son
-aperçu s'affiche, au format de la Console du fournisseur (`chiffrement.apercu`). Son clair
-ne se relit que par son accesseur (`cle_api_ia`), pour l'appel sortant qui en a besoin.
+Un **secret d'intégration** réglé par un administrateur (la clé API du fournisseur d'IA, le
+jeton Slack d'invitation) est en **écriture seule** : chiffré au repos (`core/chiffrement.py`,
+NFR-02), il n'est jamais restitué en clair — ni par l'API, ni par le journal d'audit, ni par
+les logs. Seul son aperçu s'affiche, au format de la Console du fournisseur
+(`chiffrement.apercu`). Son clair ne se relit que par son accesseur (`cle_api_ia`,
+`jeton_invitations_slack`), pour l'appel sortant qui en a besoin.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ from app.core.constants import (
     TAUX_RETRIBUTION_NORMAL_MIN_DEFAUT,
 )
 from app.core.db import conflit_si_doublon
-from app.core.errors import champ_refuse, invalid_request, not_found
+from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
 from app.core.nombres import est_un_entier, est_un_nombre
 from app.integrations.ia.base import ModeleDisponible
 from app.models import Parametre
@@ -167,6 +168,12 @@ SIGNATURE_RAPPEL_EXPIRATION_JOURS_MAX: Final[int] = 30
 CLE_SLACK_CANAL_ALERTES: Final[str] = "slack.canal_alertes"
 _MOTIF_CANAL_SLACK: Final[re.Pattern[str]] = re.compile(r"\A[CG][A-Z0-9]{6,20}\Z")
 
+#: Jeton d'utilisateur Slack (`xoxp-…`) du compte administrateur qui a installé l'app (INT-10,
+#: §15.49) : **secret**, comme la clé API. Il invite au canal des intervenants les comptes
+#: invités de l'espace, que le bot ne peut pas inviter. Lu par `jeton_invitations_slack`.
+CLE_SLACK_JETON_INVITATIONS: Final[str] = "slack.jeton_invitations"
+PREFIXE_JETON_UTILISATEUR_SLACK: Final[str] = "xoxp-"
+
 #: Forme d'une adresse e-mail, en ASCII : partie locale en lettres, chiffres et `._%+-`, puis un
 #: domaine d'au moins deux segments non vides. Le prestataire de signature fait foi ; ce contrôle
 #: écarte la faute de frappe qui ferait échouer chaque envoi.
@@ -181,12 +188,13 @@ _CONTEXTE_SECRETS: Final[bytes] = b"eticdocs/parametres/secrets/v1"
 _CHIFFREUR: Final[Chiffreur] = Chiffreur(contexte=_CONTEXTE_SECRETS, prefixe="v1.")
 
 #: Clés dont la valeur est un secret : chiffrée à l'écriture, liée à sa clé, jamais restituée.
-_CLES_SECRETES: Final[frozenset[str]] = frozenset({CLE_IA_CLE_API})
+_CLES_SECRETES: Final[frozenset[str]] = frozenset({CLE_IA_CLE_API, CLE_SLACK_JETON_INVITATIONS})
 
-#: Préfixe de type d'un secret (`sk-ant-api03-`, `sk-ant-admin01-`…), gardé tel quel dans
-#: son aperçu, comme le fait la Console du fournisseur (`chiffrement.apercu`).
+#: Préfixe de type d'un secret (`sk-ant-api03-`, `sk-ant-admin01-`, `xoxp-`…), gardé tel quel
+#: dans son aperçu, comme le fait la Console du fournisseur (`chiffrement.apercu`).
 _PREFIXES_TYPE: Final[dict[str, re.Pattern[str]]] = {
     CLE_IA_CLE_API: re.compile(r"\Ask-ant-[a-z]+\d*-"),
+    CLE_SLACK_JETON_INVITATIONS: re.compile(rf"\A{re.escape(PREFIXE_JETON_UTILISATEUR_SLACK)}"),
 }
 
 #: Préfixes réservés → message du refus `400` opposé aux routes génériques. Rempli à l'import
@@ -261,6 +269,12 @@ def _cle_api_valide(valeur: Any) -> bool:
         and _LONGUEUR_MIN_CLE_API <= len(valeur.strip()) <= _LONGUEUR_MAX_CLE_API
         and SUITE_APERCU not in valeur
     )
+
+
+def jeton_slack_utilisateur_valide(valeur: Any) -> bool:
+    """Un secret (`_cle_api_valide`) qui est un jeton d'utilisateur Slack : un jeton de bot
+    (`xoxb-`) n'inviterait pas davantage les comptes invités que le bot lui-même."""
+    return _cle_api_valide(valeur) and valeur.strip().startswith(PREFIXE_JETON_UTILISATEUR_SLACK)
 
 
 #: Forme d'un nom de modèle : celle des identifiants du fournisseur (`claude-opus-5`).
@@ -465,6 +479,11 @@ REGLAGES: Final[Mapping[str, Reglage]] = MappingProxyType(
             refus="L'identifiant d'un canal Slack commence par C ou G, suivi de lettres "
             "majuscules et de chiffres (C0123ABCD) - dans Slack, détails du canal, en bas. "
             "Vide : aucune alerte.",
+        ),
+        CLE_SLACK_JETON_INVITATIONS: Reglage(
+            admis=jeton_slack_utilisateur_valide,
+            refus="Le jeton d'invitation est le « User OAuth Token » de l'app Slack "
+            f"(« {PREFIXE_JETON_UTILISATEUR_SLACK}… »), saisi en entier.",
         ),
     }
 )
@@ -711,9 +730,8 @@ def modeles_ia_disponibles(db: Session) -> list[ModeleDisponible]:
 def cle_api_ia(db: Session) -> str:
     """Clé API du fournisseur d'IA **en clair**, pour l'appel sortant qui en a besoin (INT-09).
 
-    Le seul point du code qui déchiffre le secret. Absente ou illisible — secret
-    d'infrastructure changé, ligne altérée —, l'action est refusée avec le message qui dit
-    quoi faire : l'enregistrer de nouveau. Jamais de clé vide passée au fournisseur.
+    Absente ou illisible, l'action est refusée avec le message qui dit quoi faire : la
+    renseigner, ou l'enregistrer de nouveau. Jamais de clé vide passée au fournisseur.
     """
     parametre = obtenir(
         db,
@@ -721,14 +739,43 @@ def cle_api_ia(db: Session) -> str:
         message="La clé API du fournisseur d'IA n'est pas enregistrée : "
         "un administrateur doit la renseigner dans les paramètres.",
     )
-    clair = dechiffrer_enveloppe(parametre.valeur, chiffreur=_CHIFFREUR, lie_a=CLE_IA_CLE_API)
-    if clair is None:
-        logger.warning("clé API du fournisseur d'IA illisible", extra={"cle": CLE_IA_CLE_API})
-        raise not_found(
+    return _en_clair(
+        parametre,
+        illisible=not_found(
             "La clé API du fournisseur d'IA est illisible : "
             "un administrateur doit l'enregistrer de nouveau dans les paramètres.",
             cle=CLE_IA_CLE_API,
-        )
+        ),
+    )
+
+
+def jeton_invitations_slack(db: Session) -> str | None:
+    """Jeton d'utilisateur Slack **en clair**, pour les invitations au canal des intervenants
+    (INT-10), ou `None` s'il n'est pas enregistré : le bot invite alors lui-même.
+
+    Illisible, l'action est refusée avec le message qui dit quoi faire, plutôt que de laisser
+    le bot échouer sur les comptes invités.
+    """
+    parametre = chercher(db, CLE_SLACK_JETON_INVITATIONS)
+    if parametre is None:
+        return None
+    return _en_clair(
+        parametre,
+        illisible=conflict(
+            "Le jeton Slack d'invitation est illisible : un administrateur doit l'enregistrer "
+            "de nouveau dans les paramètres.",
+            cle=CLE_SLACK_JETON_INVITATIONS,
+        ),
+    )
+
+
+def _en_clair(parametre: Parametre, *, illisible: AppError) -> str:
+    """Le clair d'un secret enregistré — le **seul** point du code qui en déchiffre un. Illisible
+    (secret d'infrastructure changé, ligne altérée), `illisible` est levée."""
+    clair = dechiffrer_enveloppe(parametre.valeur, chiffreur=_CHIFFREUR, lie_a=parametre.cle)
+    if clair is None:
+        logger.warning("secret de paramètre illisible", extra={"cle": parametre.cle})
+        raise illisible
     return clair
 
 

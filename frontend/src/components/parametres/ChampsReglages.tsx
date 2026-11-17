@@ -36,6 +36,7 @@ import {
   texteEnregistre,
   type ReglageNombre,
   type SaisieAdresse,
+  type TextesSecret,
 } from "./reglages";
 
 /** L'erreur d'un champ : la saisie d'abord (tant qu'elle est fautive, rien n'est parti), puis
@@ -153,17 +154,19 @@ export function ChampCanal({
 }
 
 /**
- * Clé API du fournisseur d'IA — **écriture seule** (NFR-02). L'API n'en rend qu'un aperçu,
- * affiché comme un état ; le champ part toujours vide et ce qu'on y écrit REMPLACE la clé
- * enregistrée. Renvoyer l'aperçu effacerait la clé par sa propre représentation (le serveur
+ * Un secret — clé API, jeton Slack — en **écriture seule** (NFR-02). L'API n'en rend qu'un
+ * aperçu, affiché comme un état ; le champ part toujours vide et ce qu'on y écrit REMPLACE le
+ * secret enregistré. Renvoyer l'aperçu l'effacerait par sa propre représentation (le serveur
  * refuse d'ailleurs cette écriture, 422).
  */
-export function ChampCleApi({
+export function ChampSecret({
+  textes,
   texte,
   parametre,
   erreur,
   onChange,
 }: {
+  textes: TextesSecret;
   texte: string;
   parametre: Parametre | undefined;
   erreur: ErreurReglage;
@@ -174,19 +177,17 @@ export function ChampCleApi({
   const aRessaisir = !absente && secretARessaisir(parametre.valeur);
   return (
     <FormField
-      libelle={absente ? "Clé API" : "Remplacer la clé API"}
+      libelle={absente ? textes.libelle : textes.libelleRemplacer}
       description={
         <span className="flex flex-wrap items-center gap-2">
           {absente || aRessaisir ? (
             <>
-              <StatusBadge ton="warning">
-                {absente ? "Aucune clé enregistrée" : "Clé à ressaisir"}
-              </StatusBadge>
-              Sans clé, l'analyse ne peut pas être lancée.
+              <StatusBadge ton="warning">{absente ? textes.absent : textes.aRessaisir}</StatusBadge>
+              {textes.sansSecret}
             </>
           ) : (
             <>
-              <StatusBadge ton="success">Clé enregistrée</StatusBadge>
+              <StatusBadge ton="success">{textes.enregistre}</StatusBadge>
               {apercu && <code className="font-mono">{apercu}</code>}
             </>
           )}
@@ -202,7 +203,7 @@ export function ChampCleApi({
         maxLength={LONGUEUR_MAX_CLE_API}
         {...NO_AUTOFILL}
         spellCheck={false}
-        placeholder="Coller la clé API Claude"
+        placeholder={textes.placeholder}
         onChange={(e) => onChange(e.target.value)}
       />
     </FormField>
