@@ -348,6 +348,11 @@ export interface ContexteCarte {
    */
   phasage_attendu: boolean;
   /**
+   * Vrai tant qu'aucune analyse (phasage, document commercial, convention cadre) n'a ete
+   * appliquee a l'etude : la carte le signale et mene a l'onglet Analyse. Faux sans etude.
+   */
+  contexte_manquant: boolean;
+  /**
    * L'app Slack est configuree : l'onglet Intervenants lit le lien du canal des intervenants et
    * propose « Canal Slack » (HUB-14).
    */

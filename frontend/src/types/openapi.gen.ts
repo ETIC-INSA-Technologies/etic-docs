@@ -3724,6 +3724,11 @@ export interface components {
              * @default false
              */
             canal_slack_disponible: boolean;
+            /**
+             * Contexte Manquant
+             * @default false
+             */
+            contexte_manquant: boolean;
             correction: components["schemas"]["CorrectionOut"] | null;
             documents: components["schemas"]["CarteDocumentsOut"];
             etude: components["schemas"]["EtudeCarteOut"] | null;
@@ -5206,6 +5211,11 @@ export interface components {
          *     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
          */
         EtudeJsonOut: {
+            /**
+             * Contexte Manquant
+             * @default false
+             */
+            contexte_manquant: boolean;
             /** Etude Id */
             etude_id: number;
             fraicheur: components["schemas"]["FraicheurOut"];

@@ -43,7 +43,8 @@ function placerCorrections(
 /**
  * Le seul bloc de la fiche qui dit ce qui demande une action (R5) : incohérences
  * ouvertes avec la transaction (§5.1.1), montants que HubSpot ne permet pas de vérifier
- * (§15.37), analyse du phasage qui attend une décision. Rien à traiter : pas de bloc.
+ * (§15.37), analyse du phasage qui attend une décision, contexte jamais importé (aucune analyse
+ * appliquée). Rien à traiter : pas de bloc.
  *
  * Une incohérence se lève quand sa cause disparaît : correction dans HubSpot puis
  * synchronisation (MET-09), correction du JSON d'étude, ou la correction que le serveur propose
@@ -58,6 +59,7 @@ export function ATraiter({
   corrections,
   verificationMontants,
   analyse,
+  contexteManquant,
   onReussite,
   onReparer,
   onSynchroniser,
@@ -79,12 +81,18 @@ export function ATraiter({
   /** Message du serveur quand les montants n'ont pas pu être comparés, sinon `null`. */
   verificationMontants: string | null;
   analyse: AnalysePhasage | null | undefined;
+  /** `contexte_manquant` du JSON d'étude, faux sur l'onglet Analyse, qui importe le contexte. */
+  contexteManquant: boolean;
 }) {
   const nomContact = useNomContact();
   const [choisie, setChoisie] = useState<CorrectionPlacee | null>(null);
   const [ouverte, setOuverte] = useState(false);
   const analyseAttend = analyse != null && analyseAttendUneDecision(analyse.etat);
-  const vide = incoherences.length === 0 && verificationMontants === null && !analyseAttend;
+  // Une analyse ouverte dit déjà où en est l'import du contexte.
+  const sansContexte =
+    contexteManquant && !(analyse?.etat === "en_cours" || analyseAttend);
+  const vide =
+    incoherences.length === 0 && verificationMontants === null && !analyseAttend && !sansContexte;
   // La correction qui vide le bloc garde son dialogue le temps qu'il se ferme.
   const dialogue = choisie && (
     <DialogueCorrection
@@ -192,6 +200,21 @@ export function ATraiter({
                   </ButtonLink>
                 }
               />
+            )}
+            {sansContexte && (
+              <Ligne
+                titre="Contexte manquant"
+                action={
+                  <ButtonLink href={adresseOnglet(etude.id, "phasage")} variant="outline" size="sm">
+                    Importer le contexte
+                  </ButtonLink>
+                }
+              >
+                <p className="text-sm text-muted-foreground">
+                  Aucune analyse n'a encore été appliquée à cette étude&nbsp;: les documents
+                  générés auront de nombreuses données manquantes.
+                </p>
+              </Ligne>
             )}
           </ul>
         </SectionCard>

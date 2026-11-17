@@ -925,6 +925,44 @@ describe("incohérences sur la page d'une étude", () => {
     );
   });
 
+  it("dit dans « À traiter » un contexte manquant, avec le lien vers l'import", async () => {
+    simulerEtude({ lecture: () => ({ ...JSON_ETUDE, contexte_manquant: true }) });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    expect(within(aTraiter).getByText("Contexte manquant")).toBeDefined();
+    expect(within(aTraiter).getByRole("link", { name: "Importer le contexte" })).toHaveProperty(
+      "href",
+      expect.stringContaining("/etudes/42/phasage"),
+    );
+  });
+
+  it("tait le contexte manquant sur l'onglet Analyse, qui l'importe", async () => {
+    // Jamais synchronisé : son badge dit le JSON lu, sans quoi l'absence ne prouverait rien.
+    simulerEtude({
+      lecture: () => ({ ...JSON_ETUDE, fraicheur: { sync_at: null }, contexte_manquant: true }),
+    });
+    rendrePageEtude("/etudes/42/phasage");
+
+    expect(await screen.findByText("Jamais synchronisée")).toBeDefined();
+    expect(screen.queryByText("Contexte manquant")).toBeNull();
+  });
+
+  it("tait le contexte manquant quand une analyse attend une décision", async () => {
+    simulerEtude({
+      lecture: () => ({ ...JSON_ETUDE, contexte_manquant: true }),
+      phasage: {
+        ...ETAT_PHASAGE_VIDE,
+        analyse: { ...ANALYSE, etat: "en_attente", etat_libelle: "En attente" },
+      },
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    expect(within(aTraiter).getByText("Analyse : en attente")).toBeDefined();
+    expect(within(aTraiter).queryByText("Contexte manquant")).toBeNull();
+  });
+
   it("n'affiche pas de bloc « À traiter » quand rien n'attend", async () => {
     simulerEtude();
     rendrePageEtude();

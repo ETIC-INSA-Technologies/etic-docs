@@ -168,6 +168,8 @@ class EtudeJsonOut(BaseModel):
     #: Vérification des montants impossible faute de valeur dans HubSpot — `null` si rien ne
     #: manque, et pour une convention cadre. Affichée près des incohérences de l'étude.
     verification_montants: VerificationMontantsOut | None = None
+    #: `etudes_json.contexte_manquant`, comme le contexte de la carte : la fiche le signale.
+    contexte_manquant: bool = False
 
 
 class EtudeJsonIn(BaseModel):

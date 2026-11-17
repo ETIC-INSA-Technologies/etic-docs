@@ -84,6 +84,7 @@ export const JSON_ETUDE = {
   },
   fraicheur: { sync_at: "2026-09-01T10:00:00Z" },
   updated_at: "2026-09-01T10:00:00Z",
+  contexte_manquant: false,
 } satisfies EtudeJson;
 
 /**

@@ -25,7 +25,7 @@ from app.integrations import drive
 from app.integrations.drive import SOUS_DOSSIER_ETUDES, DriveClient
 from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspondance
 from app.models import AnalysePhasage, Document, EtudeJson
-from app.services import incoherences, noms_intervenants
+from app.services import etudes_json, incoherences, noms_intervenants
 from tests import VARIABLES
 from tests.aides import corps_carte, erreur, evenements_audit, requetes_sql
 from tests.conftest import (
@@ -1145,6 +1145,59 @@ def test_hub07_le_contexte_dit_si_un_phasage_est_attendu(
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["phasage_attendu"] is attendu
+
+
+def test_le_contexte_dit_si_aucune_analyse_n_a_ete_appliquee(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+) -> None:
+    """Une étude sans analyse appliquée (PHA-06) a son contexte manquant, JSON absent ou non ;
+    une application, qui date le bloc `phasage`, l'efface."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot()
+    contacts_hubspot()
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    def contexte_manquant() -> bool:
+        reponse = requete_carte(
+            CHEMIN_CARTE_CONTEXTE,
+            hubspot_deal_id=etude.hubspot_deal_id,
+            entetes_droits=entetes_read,
+        )
+        assert reponse.status_code == 200, reponse.text
+        return reponse.json()["contexte_manquant"]
+
+    assert contexte_manquant() is True
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {"phasage": {"analyse_id": "1", "applique_le": "2026-11-17T10:00:00Z"}},
+    )
+    assert contexte_manquant() is False
+    # L'admin lit la même règle dans le JSON d'étude.
+    json_admin = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    assert json_admin["contexte_manquant"] is False
+
+
+@pytest.mark.parametrize(
+    ("payload", "attendu"),
+    [
+        (None, True),
+        ({"synthese": {"description": "Refonte"}}, True),
+        ({"phasage": {"analyse_id": None, "applique_le": None}}, True),
+        ({"phasage": {"analyse_id": "1", "applique_le": "2026-11-17T10:00:00Z"}}, False),
+    ],
+)
+def test_contexte_manquant_tant_qu_aucune_application(payload, attendu) -> None:
+    """Seule une application d'analyse, qui date le bloc `phasage`, apporte le contexte."""
+    assert etudes_json.contexte_manquant(payload) is attendu
 
 
 # --- AUTH-06 : les droits sont ceux du compte lié ---------------------------------------------

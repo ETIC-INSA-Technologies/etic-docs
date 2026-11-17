@@ -38,6 +38,7 @@ export function contexteCarte(
     },
     types_generables: [],
     phasage_attendu: true,
+    contexte_manquant: false,
     canal_slack_disponible: false,
     verifie: true,
     avertissements: [],

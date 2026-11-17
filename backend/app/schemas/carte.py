@@ -348,6 +348,10 @@ class CarteContexteOut(BaseModel):
     #: synthèse. La carte ne lit `/carte/phasage` qu'au premier affichage de l'onglet.
     phasage_attendu: bool
 
+    #: `etudes_json.contexte_manquant` : la carte le signale et mène à l'onglet Analyse. Faux
+    #: sans étude.
+    contexte_manquant: bool = False
+
     #: Vrai si l'app Slack est configurée : l'onglet Intervenants lit alors le lien du canal
     #: des intervenants (`GET /carte/canal-slack`) et propose « Canal Slack » (HUB-14).
     canal_slack_disponible: bool = False

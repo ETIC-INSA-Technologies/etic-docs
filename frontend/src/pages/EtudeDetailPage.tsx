@@ -316,6 +316,7 @@ function FicheEtude({
         synchronisationEnCours={resync.isPending}
         verificationMontants={json.data?.verification_montants?.message ?? null}
         analyse={analyse}
+        contexteManquant={onglet !== "phasage" && (json.data?.contexte_manquant ?? false)}
       />
 
       <Tabs

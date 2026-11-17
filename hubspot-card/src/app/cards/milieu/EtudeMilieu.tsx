@@ -15,12 +15,12 @@
  * correction, relecture) restent au-dessus des onglets.
  */
 
-import { Alert, Flex, Tab, Tabs, Text } from '@hubspot/ui-extensions';
+import { Alert, Button, Flex, Tab, Tabs, Text } from '@hubspot/ui-extensions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ReactNode } from 'react';
 
-import type { ReparationContenu } from '../api/types.ts';
+import { ETATS_ANALYSE_OUVERTS, type ReparationContenu } from '../api/types.ts';
 import type { ContexteAvecEtude } from '../components/AiguillageCarte.tsx';
 import type { OuvrirReparation } from '../components/BandeauIncoherences.tsx';
 import { AlerteErreur } from '../components/erreurs.tsx';
@@ -351,6 +351,13 @@ export function EtudeMilieu({
     setReparation(null);
   }, []);
   const reparationOfferte = contexte.phasage_attendu && phasageOuvert;
+  // Contexte jamais importé : signalé hors de l'onglet Analyse, qui l'importe, et tu dès qu'une
+  // analyse est ouverte (état lu à la première visite de l'onglet) — elle dit où en est l'import.
+  const analyseOuverte =
+    phasage.analyse !== null &&
+    ETATS_ANALYSE_OUVERTS.includes(phasage.analyse.etat);
+  const sansContexte =
+    contexte.contexte_manquant && onglet !== 'phasage' && !analyseOuverte;
   // Un compte qui écrit, mais une autre incohérence ferme le phasage : le bouton reste, grisé,
   // pour que la consigne qui le cite ne renvoie pas à rien.
   const reparationBloquee =
@@ -385,6 +392,31 @@ export function EtudeMilieu({
               {contexte.avertissements.map((avertissement) => (
                 <Text key={avertissement.message}>{avertissement.message}</Text>
               ))}
+            </Alert>
+          ) : null}
+
+          {sansContexte ? (
+            <Alert title="Contexte manquant" variant="warning">
+              <Flex direction="column" gap="extra-small">
+                <Text>
+                  Aucune analyse n&apos;a encore été appliquée à cette étude :
+                  les documents générés auront de nombreuses données manquantes.
+                </Text>
+                {phasageOuvert ? (
+                  <Flex direction="row" gap="small" wrap="wrap">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      testId="importer-contexte"
+                      onClick={() => {
+                        choisirOnglet('phasage');
+                      }}
+                    >
+                      Importer le contexte
+                    </Button>
+                  </Flex>
+                ) : null}
+              </Flex>
             </Alert>
           ) : null}
 

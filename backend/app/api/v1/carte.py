@@ -490,6 +490,7 @@ class _LectureContexte:
     documents: CarteDocumentsOut = field(default_factory=_sans_document)
     types_generables: list[TypeGenerableOut] = field(default_factory=list)
     verification_montants: VerificationMontantsOut | None = None
+    contexte_manquant: bool = False
 
 
 def _lire_contexte(db: Session, hubspot_deal_id: str) -> _LectureContexte:
@@ -527,6 +528,7 @@ def _lire_contexte(db: Session, hubspot_deal_id: str) -> _LectureContexte:
         ),
         types_generables=generation.types_generables(db, etude.type_contrat),
         verification_montants=etudes_json.verification_montants(payload),
+        contexte_manquant=etudes_json.contexte_manquant(payload),
     )
 
 
@@ -562,6 +564,7 @@ def _contexte_out(
         documents=lecture.documents,
         types_generables=lecture.types_generables,
         phasage_attendu=etude is not None and analyse_phasage.attend_un_phasage(etude),
+        contexte_manquant=lecture.contexte_manquant,
         canal_slack_disponible=get_settings().slack_disponible,
         verifie=verifie,
     )

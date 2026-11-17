@@ -181,6 +181,7 @@ def sortie(ligne: EtudeJson, modele: EtudeJsonV7 | None = None) -> EtudeJsonOut:
         fraicheur=fraicheur(ligne),
         updated_at=ligne.updated_at,
         verification_montants=verification_montants(ligne.payload),
+        contexte_manquant=contexte_manquant(ligne.payload),
     )
 
 
@@ -193,6 +194,15 @@ def verification_montants(payload: Mapping[str, Any] | None) -> VerificationMont
     return redaction_incoherences.verification_montants(
         coherence_json.montants_non_renseignes(payload)
     )
+
+
+def contexte_manquant(payload: Mapping[str, Any] | None) -> bool:
+    """Vrai tant qu'aucune analyse n'a été appliquée à l'étude (PHA-06) — phasage, document
+    commercial ou convention cadre —, JSON absent compris : ses documents générés manqueraient
+    alors de l'essentiel de leurs données. Un nouveau dépôt n'y revient pas : le bloc `phasage`
+    de l'application précédente reste jusqu'à la suivante."""
+    phasage = (payload or {}).get("phasage")
+    return not (isinstance(phasage, Mapping) and phasage.get("applique_le"))
 
 
 # --- Écriture ---------------------------------------------------------------------------

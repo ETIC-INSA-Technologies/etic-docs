@@ -408,6 +408,11 @@ function choisirOnglet(rendu: RenduCarte, onglet: string) {
 
 const onglet = (rendu: RenduCarte, tabId: string) => rendu.find(Tab, { tabId });
 
+const alerteContexteManquant = (rendu: RenduCarte) =>
+  rendu
+    .findAll(Alert)
+    .find((alerte) => alerte.props.title === 'Contexte manquant');
+
 /*
  * `rendu.waitFor` attend un rendu ; un appel simulé s'attend par `vi.waitFor`, revérifié à
  * intervalle.
@@ -478,6 +483,52 @@ describe('carte d’étude', () => {
     expect(chargerContenu).not.toHaveBeenCalled();
     expect(lireFrais).not.toHaveBeenCalled();
     expect(lireRetribution).not.toHaveBeenCalled();
+    expect(alerteContexteManquant(rendu)).toBeUndefined();
+  });
+
+  it('signale le contexte manquant et mène à l’onglet Analyse', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ contexte_manquant: true }),
+    );
+
+    const rendu = await rendreEtude();
+
+    expect(alerteContexteManquant(rendu)).toBeDefined();
+    rendu.findByTestId(Button, 'importer-contexte').trigger('onClick');
+    await vi.waitFor(() => expect(appelsPour(chargerPhasage, rendu)).toBe(1));
+    expect(rendu.find(Tabs).props.selected).toBe('phasage');
+    // L'onglet Analyse, qui importe le contexte, ne le redit pas.
+    expect(alerteContexteManquant(rendu)).toBeUndefined();
+  });
+
+  it('signale le contexte manquant sans bouton à qui ne peut pas écrire', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ contexte_manquant: true, permissions: [] }),
+    );
+
+    const rendu = await rendreEtude();
+
+    expect(alerteContexteManquant(rendu)).toBeDefined();
+    expect(rendu.maybeFindByTestId(Button, 'importer-contexte')).toBeNull();
+  });
+
+  it('tait le contexte manquant pendant une analyse ouverte', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ contexte_manquant: true }),
+    );
+    vi.mocked(chargerPhasage).mockResolvedValue({
+      ...etatPhasageVide(),
+      analyse: ANALYSE_EN_COURS,
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'phasage');
+    await vi.waitFor(() => expect(appelsPour(chargerPhasage, rendu)).toBe(1));
+    choisirOnglet(rendu, 'documents');
+
+    await rendu.waitFor(() =>
+      expect(alerteContexteManquant(rendu)).toBeUndefined(),
+    );
   });
 
   it('ouvre le dossier Drive de l’étude depuis l’onglet Documents (INT-03)', async () => {
