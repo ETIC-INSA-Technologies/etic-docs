@@ -6,6 +6,7 @@
  * création demande l'essentiel, dont la place du type parmi les avenants.
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { inactif } from "@etic-insa/ui/test/controles";
 import { describe, expect, it } from "vitest";
 import { TypesDocumentPage } from "./TypesDocumentPage";
 import {
@@ -372,7 +373,7 @@ describe("création d'un type", () => {
     expect(grille.queryByText("RM")).toBeNull();
     // Sans parent coché, rien ne se crée.
     const creer = modale.getByRole("button", { name: "Créer" }) as HTMLButtonElement;
-    expect(creer.disabled || creer.getAttribute("aria-disabled") === "true").toBe(true);
+    expect(inactif(creer)).toBe(true);
     fireEvent.click(grille.getByRole("checkbox"));
     fireEvent.click(modale.getByRole("button", { name: "Créer" }));
 

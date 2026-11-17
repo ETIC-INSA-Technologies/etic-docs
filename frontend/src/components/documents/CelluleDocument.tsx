@@ -1,8 +1,7 @@
 /** Cellules d'une ligne de document, partagées par la liste des documents et l'onglet
  *  Documents de la fiche d'étude. */
-import { Badge, DataTableCellLink } from "@etic-insa/ui";
+import { Badge, DataTableCellLink, EmptyValue } from "@etic-insa/ui";
 import { libelleLivrableDesigne } from "../../lib/livrables";
-import { ValeurAbsente } from "../ValeurAbsente";
 import type { Document } from "../../types/api";
 import { codeTypeDocument, resumeSignature } from "./presentation";
 
@@ -39,7 +38,7 @@ export function CelluleAuteur({ document }: { document: Document }) {
   return document.cree_par_nom ? (
     <span className="whitespace-nowrap">{document.cree_par_nom}</span>
   ) : (
-    <ValeurAbsente />
+    <EmptyValue />
   );
 }
 

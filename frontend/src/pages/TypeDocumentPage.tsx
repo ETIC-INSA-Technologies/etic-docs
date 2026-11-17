@@ -15,6 +15,7 @@ import {
   StatusBadge,
   UnsavedChangesDialog,
   useDocumentTitle,
+  accorde,
 } from "@etic-insa/ui";
 import { TiroirBalise } from "../components/balises/TiroirBalise";
 import { useTiroirBalise } from "../components/balises/useTiroirBalise";
@@ -219,9 +220,9 @@ function FicheType({ type, types }: { type: TypeDocument; types: TypeDocument[] 
   // Ce qu'« Enregistrer » fera des balises, et ce qu'« Annuler » défera.
   const enAttente = [
     balises.ajoutees.length > 0 &&
-      `${nommer(balises.ajoutees)} ${balises.ajoutees.length > 1 ? "ajoutées" : "ajoutée"}`,
+      `${nommer(balises.ajoutees)} ${accorde(balises.ajoutees.length, "ajoutée")}`,
     balises.retirees.length > 0 &&
-      `${nommer(balises.retirees)} ${balises.retirees.length > 1 ? "retirées" : "retirée"}`,
+      `${nommer(balises.retirees)} ${accorde(balises.retirees.length, "retirée")}`,
   ].filter(Boolean);
   const annonceBalises =
     [enAttente.length > 0 && `Non enregistré : ${enAttente.join(", ")}.`, annonce]

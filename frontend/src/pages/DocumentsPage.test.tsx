@@ -8,7 +8,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { DocumentsPage } from "./DocumentsPage";
-import { chercher, choisir } from "@etic-insa/ui/test/controles";
+import { chercher, choisir, inactif } from "@etic-insa/ui/test/controles";
 import {
   INTERVENANTS_CONNUS,
   MEMBRE_MANAGE,
@@ -134,11 +134,6 @@ function entreesActives(menu: ReturnType<typeof within>): string[] {
   return entrees
     .filter((entree) => entree.getAttribute("aria-disabled") !== "true")
     .map((entree) => entree.textContent ?? "");
-}
-
-/** Bouton impossible : désactivé, ou verrouillé (focalisable, `aria-disabled`). */
-function estBloque(bouton: HTMLElement) {
-  return (bouton as HTMLButtonElement).disabled || bouton.getAttribute("aria-disabled") === "true";
 }
 
 function dialogue() {
@@ -362,7 +357,7 @@ describe("import d'un document (ADM-02)", () => {
     const modale = await ouvrirImport();
     await remplirCommun(modale);
     await choisirType(modale, /Convention d'étude/);
-    expect(estBloque(boutonImporter(modale))).toBe(false);
+    expect(inactif(boutonImporter(modale))).toBe(false);
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
@@ -390,7 +385,7 @@ describe("import d'un document (ADM-02)", () => {
     await choisirType(modale, /Convention d'étude/);
     await choisirStatut(modale, "Signé");
 
-    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(inactif(boutonImporter(modale))).toBe(true);
     expect(modale.getByText("Choisissez l'étude.")).toBeDefined();
     fireEvent.click(boutonImporter(modale));
     expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(false);
@@ -470,7 +465,7 @@ describe("import : le statut est choisi, jamais deviné (décision §15.3)", () 
       "Choisir un statut…",
     );
     expect(modale.getByText(/un document ne s'importe pas sans son statut/i)).toBeDefined();
-    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(inactif(boutonImporter(modale))).toBe(true);
     fireEvent.click(boutonImporter(modale));
     expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(false);
   });
@@ -526,11 +521,11 @@ describe("import d'un document signé : sa date de signature est demandée (§15
     await choisirType(modale, /Convention d'étude/);
     await choisirStatut(modale, "Signé");
 
-    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(inactif(boutonImporter(modale))).toBe(true);
     expect(modale.getByText("Indiquez la date de signature.")).toBeDefined();
 
     saisirDateSignature(modale, "02/03/2026");
-    await waitFor(() => expect(estBloque(boutonImporter(modale))).toBe(false));
+    await waitFor(() => expect(inactif(boutonImporter(modale))).toBe(false));
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
@@ -547,7 +542,7 @@ describe("import d'un document signé : sa date de signature est demandée (§15
     await choisirType(modale, /Convention d'étude/);
     saisirDateSignature(modale, `01/01/${new Date().getFullYear() + 1}`);
 
-    await waitFor(() => expect(estBloque(boutonImporter(modale))).toBe(true));
+    await waitFor(() => expect(inactif(boutonImporter(modale))).toBe(true));
     fireEvent.click(boutonImporter(modale));
     expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(false);
   });
@@ -1207,7 +1202,7 @@ describe("signature électronique d'un document (SIG-04, SIG-08, SIG-09)", () =>
     const modale = await demander("document-1.pdf", "Envoyer en signature");
     expect(await modale.findByText(refus)).toBeDefined();
     const envoyer = modale.getByRole("button", { name: "Envoyer" });
-    expect(estBloque(envoyer)).toBe(true);
+    expect(inactif(envoyer)).toBe(true);
     fireEvent.click(envoyer);
     expect(posts).toEqual([]);
   });
@@ -1336,10 +1331,10 @@ describe("import : l'intervenant est demandé selon la famille du type (MET-16)"
     // Le champ apparaît, et l'écran dit POURQUOI : c'est la famille du type.
     const champ = await modale.findByRole("combobox", { name: /Intervenant de l'étude/ });
     expect(modale.getByText(/Famille « Intervenant »/)).toBeDefined();
-    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(inactif(boutonImporter(modale))).toBe(true);
 
     await chercher(champ, "zo", "Zoé Martin");
-    await waitFor(() => expect(estBloque(boutonImporter(modale))).toBe(false));
+    await waitFor(() => expect(inactif(boutonImporter(modale))).toBe(false));
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));
@@ -1369,7 +1364,7 @@ describe("import : l'intervenant est demandé selon la famille du type (MET-16)"
     await choisirType(modale, /Récapitulatif de mission/);
     const champ = await modale.findByRole("combobox", { name: /Intervenant de l'étude/ });
     expect((champ as HTMLInputElement).value).toBe("");
-    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(inactif(boutonImporter(modale))).toBe(true);
 
     await choisirType(modale, /Convention d'étude/);
     fireEvent.click(boutonImporter(modale));
@@ -1578,7 +1573,7 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
       "0421_CE.pdf",
     ]);
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
-    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(inactif(boutonImporter(modale))).toBe(true);
 
     await choisirOrigine(modale, "0421_CE.pdf");
     fireEvent.click(boutonImporter(modale));
@@ -1756,7 +1751,7 @@ describe("documents de livrable (MET-20)", () => {
     await choisirType(modale, /Procès-verbal de fin de recette/);
 
     const champ = await modale.findByRole("combobox", { name: /Livrable/ });
-    expect(estBloque(boutonImporter(modale))).toBe(true);
+    expect(inactif(boutonImporter(modale))).toBe(true);
     await choisir(champ, "L2 · Site");
     fireEvent.click(boutonImporter(modale));
 
@@ -2039,7 +2034,7 @@ describe("renommage d'un document", () => {
     const { modale, champ } = await ouvrirRenommage();
     expect(champ.value).toBe("av1 rm1.pdf");
     fireEvent.change(champ, { target: { value: " " } });
-    expect(estBloque(modale.getByRole("button", { name: "Renommer" }))).toBe(true);
+    expect(inactif(modale.getByRole("button", { name: "Renommer" }))).toBe(true);
 
     fireEvent.click(modale.getByRole("button", { name: "Nom standard" }));
     expect(champ.value).toBe("0421 - CE - Convention d'étude.pdf");

@@ -2,13 +2,13 @@ import {
   CodeBlock,
   DetailItem,
   DetailList,
+  EmptyValue,
   StatusBadge,
   type StatusTon,
   SubSection,
   formaterDateHeure,
 } from "@etic-insa/ui";
 import type { ErreurJournal, NiveauErreur } from "../../types/api";
-import { ValeurAbsente } from "../ValeurAbsente";
 
 const TONS_NIVEAU: Record<NiveauErreur, StatusTon> = {
   warning: "warning",
@@ -35,7 +35,7 @@ export function DetailErreur({ erreur }: { erreur: ErreurJournal }) {
           <BadgeNiveau erreur={erreur} />
         </DetailItem>
         <DetailItem libelle="Domaine">{erreur.domaine_libelle}</DetailItem>
-        <DetailItem libelle="Service">{erreur.service_libelle ?? <ValeurAbsente />}</DetailItem>
+        <DetailItem libelle="Service">{erreur.service_libelle ?? <EmptyValue />}</DetailItem>
         <DetailItem libelle="Occurrences">
           <span className="tabular-nums">{erreur.occurrences}</span>
         </DetailItem>

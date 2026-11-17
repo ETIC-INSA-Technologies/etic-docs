@@ -66,7 +66,8 @@ Un fichier en itération : `npx vitest run src/pages/DocumentsPage.test.tsx` ; e
 | Droits d'ETIC Docs et leurs libellés | `src/auth/permissions.ts` |
 | Arborescence de routes (Root → public → ProtectedRoute → AccesAdmin → Layout, coquille et `ErrorBoundary`) | `src/router.tsx` |
 | Coquille, liens, thème, bandeaux d'erreur (`@etic-insa/ui`) | `src/app/Layout.tsx`, `src/app/Root.tsx` |
-| Liste paginée portée par l'URL ; tiroir piloté par l'URL | `src/hooks/useParametresListe.ts` (`useListUrlState` d'`@etic-insa/ui` branché sur le routeur, `useTiroirListe`) ; `useDetailSheet` et `DetailSheet` de `@etic-insa/ui` |
+| Liste paginée portée par l'URL ; tiroir piloté par l'URL | `src/hooks/useParametresListe.ts` (`creerEtatListeRouteur` d'`@etic-insa/ui`, tailles de page du contrat, `useTiroirListe`) ; `useDetailSheet` et `DetailSheet` de `@etic-insa/ui` |
+| Valeur absente, écrite « - » (`setEmptyValue`) : `EmptyValue`, `DetailItem` et repli des formateurs d'`@etic-insa/ui`, sans repli local | `src/valeurAbsente.ts`, importé en premier par `src/main.tsx` et `src/test/setup.ts` |
 | Garde de saisie (navigation, fermeture de l'onglet) | `useBlocker(useUnsavedChangesGuard(modifie))` (`@etic-insa/ui`) |
 | Composants métier des pages | `src/components/` |
 | Logos (ETIC, ETIC Docs) et leur emploi | `src/assets/*.svg`, `src/components/Logo.tsx` |

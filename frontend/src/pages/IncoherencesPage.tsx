@@ -10,6 +10,7 @@ import {
   DataTableToolbar,
   DataTableViewOptions,
   EmptyState,
+  EmptyValue,
   ErrorBanner,
   PageContainer,
   PageHeader,
@@ -28,7 +29,6 @@ import {
 } from "@etic-insa/ui";
 import { CircleCheckIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { Link } from "react-router-dom";
-import { ValeurAbsente } from "../components/ValeurAbsente";
 import {
   BadgeEtatIncoherence,
   TiroirIncoherence,
@@ -116,7 +116,7 @@ const COLONNES = aide.columns([
           {libelleEtude(row.original.etude_numero, row.original.etude_id)}
         </Link>
       ) : (
-        <ValeurAbsente />
+        <EmptyValue />
       ),
   }),
   // `w-full max-w-0` : la colonne prend la largeur libre, et la consigne s'y tronque au lieu
@@ -208,7 +208,7 @@ export function IncoherencesPage() {
   const liste = useParametresListe(CLES_TRI, {
     tri: "detectee_at",
     sens: "desc",
-    limit: 25,
+    limite: 25,
     tiroir: "incoherence",
   });
   const toutes = liste.params.get("toutes") === "1";
@@ -248,7 +248,7 @@ export function IncoherencesPage() {
   // Incohérence ouverte dans le tiroir : celle de la page affichée, ou la dernière ouverte (un
   // tri ou un filtre changé derrière le tiroir ne la fait pas disparaître) ; sinon introuvable
   // ici — aucune route ne lit une incohérence seule.
-  const tiroir = useTiroirListe(liste, incoherences);
+  const tiroir = useTiroirListe(liste.tiroir, incoherences);
   const { ouvrir } = tiroir;
 
   return (
@@ -293,7 +293,7 @@ export function IncoherencesPage() {
             table={table}
             libelle="Incohérences"
             requete={incoherences}
-            lignesChargement={Math.min(liste.limit, 6)}
+            lignesChargement={Math.min(liste.limite, 6)}
             vide={
               <EmptyState
                 icone={CircleCheckIcon}

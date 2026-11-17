@@ -189,7 +189,7 @@ export function DocumentsPage() {
   useDocumentTitle("Documents | ETIC Docs");
   const liste = useParametresListe(CLES_TRI, {
     ...TRI_DEFAUT,
-    limit: 25,
+    limite: 25,
     tiroir: PARAM_DOCUMENT,
   });
   const { params } = liste;
@@ -258,7 +258,7 @@ export function DocumentsPage() {
   // Document ouvert dans le tiroir (`?document=`) : celui de la page, ou le dernier vu — un
   // geste peut le faire sortir de la liste filtrée, un avenant ou un document importé n'y est
   // pas forcément. Le tiroir relit lui-même sa version à jour.
-  const tiroir = useTiroirListe(liste, documents);
+  const tiroir = useTiroirListe(liste.tiroir, documents);
   const { ouvrir, fermer, id: idOuvert } = tiroir;
   const { actions, contexte: contexteListe } = useGestesListeDocuments({
     idOuvert,
@@ -397,7 +397,7 @@ export function DocumentsPage() {
             table={table}
             libelle="Documents"
             requete={documents}
-            lignesChargement={Math.min(liste.limit, 10)}
+            lignesChargement={Math.min(liste.limite, 10)}
             vide={vide}
             unite={UNITE}
             onActiverLigne={ouvrir}

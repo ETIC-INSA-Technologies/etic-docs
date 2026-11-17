@@ -12,7 +12,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest";
 import { ParametresPage } from "./ParametresPage";
 import type { ReglageParametre } from "../types/api";
-import { choisir, optionsDe, valeurAffichee } from "@etic-insa/ui/test/controles";
+import { choisir, inactif, optionsDe, valeurAffichee } from "@etic-insa/ui/test/controles";
 import {
   MEMBRE_MANAGE,
   rendrePage,
@@ -145,11 +145,6 @@ const DEFAUTS_SERVIS: [string, () => Response] = [
 /** Le « Enregistrer » de la page, unique. */
 function boutonEnregistrer() {
   return screen.getByRole<HTMLButtonElement>("button", { name: "Enregistrer" });
-}
-
-/** Un bouton inactif reste focalisable : il le dit par `aria-disabled`. */
-function inactif(bouton: HTMLElement) {
-  return bouton.getAttribute("aria-disabled") === "true" || (bouton as HTMLButtonElement).disabled;
 }
 
 /** Rien ne part : la barre d'enregistrement est absente, ou son bouton inactif. */

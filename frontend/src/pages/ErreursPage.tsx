@@ -10,6 +10,7 @@ import {
   DataTableToolbar,
   DataTableViewOptions,
   EmptyState,
+  EmptyValue,
   ErrorBanner,
   FilteredEmptyState,
   PageContainer,
@@ -29,7 +30,6 @@ import {
 } from "@etic-insa/ui";
 import { CheckIcon } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import { ValeurAbsente } from "../components/ValeurAbsente";
 import { CopierErreurs } from "../components/erreurs/CopierErreurs";
 import { BadgeNiveau, DetailErreur } from "../components/erreurs/DetailErreur";
 import {
@@ -152,7 +152,7 @@ const COLONNES_DONNEES = aide.columns([
       row.original.service_libelle ? (
         <span className="whitespace-nowrap">{row.original.service_libelle}</span>
       ) : (
-        <ValeurAbsente />
+        <EmptyValue />
       ),
   }),
   aide.accessor("occurrences", {
@@ -244,7 +244,7 @@ export function ErreursPage() {
   const liste = useParametresListe(CLES_TRI, {
     tri: "derniere_occurrence",
     sens: "desc",
-    limit: 50,
+    limite: 50,
   });
   const { params } = liste;
   const [toutMarquer, setToutMarquer] = useState(false);
@@ -442,7 +442,7 @@ export function ErreursPage() {
             table={table}
             libelle="Erreurs"
             requete={erreurs}
-            lignesChargement={Math.min(liste.limit, 10)}
+            lignesChargement={Math.min(liste.limite, 10)}
             vide={vide}
             unite={UNITE}
             feminin

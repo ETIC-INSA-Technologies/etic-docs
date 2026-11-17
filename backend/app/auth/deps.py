@@ -32,8 +32,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated, Final, Literal
 
-from etic_auth import MembreInconnu
-from etic_auth.auth import developper
+from etic_auth import MembreInconnu, developper
 from fastapi import Depends
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request

@@ -7,6 +7,7 @@
  * formulaire est aussi éprouvé par `TypeDocumentPage.test.tsx`).
  */
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { appuyer, choisir } from "@etic-insa/ui/test/controles";
 import { describe, expect, it } from "vitest";
 import { BalisesPage } from "./BalisesPage";
 import {
@@ -146,22 +147,6 @@ async function tableau() {
 async function ligne(cle: string) {
   const table = await tableau();
   return within((await table.findByText(`{{${cle}}}`)).closest("tr")!);
-}
-
-/** Appuie comme un pointeur : les options des listes de la bibliothèque l'attendent. */
-function appuyer(element: HTMLElement) {
-  fireEvent.pointerDown(element);
-  fireEvent.mouseDown(element);
-  fireEvent.pointerUp(element);
-  fireEvent.mouseUp(element);
-  fireEvent.click(element);
-}
-
-/** Choisit une option d'un filtre (`Select`) : ouvrir, puis appuyer sur l'option. */
-async function choisir(liste: HTMLElement, option: string | RegExp) {
-  fireEvent.click(liste);
-  appuyer(await screen.findByRole("option", { name: option }));
-  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
 }
 
 describe("liste des balises", () => {

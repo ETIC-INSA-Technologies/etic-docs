@@ -12,6 +12,7 @@ import {
   DatePicker,
   DropdownMenuExternalLink,
   EmptyState,
+  EmptyValue,
   FilteredEmptyState,
   PageContainer,
   PageHeader,
@@ -32,7 +33,6 @@ import {
 } from "@etic-insa/ui";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { ValeurAbsente } from "../components/ValeurAbsente";
 import { DialogueCreationEtude } from "../components/etude/DialogueCreationEtude";
 import { FiltreIntervenant } from "../components/documents/FiltreIntervenant";
 import { useEtudes } from "../hooks/useEtudes";
@@ -91,7 +91,7 @@ const COLONNES = aide.columns([
   aide.accessor("titre", {
     header: "Titre",
     enableSorting: false,
-    cell: ({ row }) => row.original.titre ?? <ValeurAbsente />,
+    cell: ({ row }) => row.original.titre ?? <EmptyValue />,
   }),
   aide.accessor("type_contrat", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Type" />,
@@ -165,7 +165,7 @@ const MOBILE = ["titre"];
  */
 export function EtudesPage() {
   useDocumentTitle("Études | ETIC Docs");
-  const liste = useParametresListe(CLES_TRI, { tri: "numero", sens: "desc", limit: 25 });
+  const liste = useParametresListe(CLES_TRI, { tri: "numero", sens: "desc", limite: 25 });
   const { params } = liste;
   const naviguer = useNavigate();
   const creation = useFreshDialog();
@@ -337,7 +337,7 @@ export function EtudesPage() {
           table={table}
           libelle="Études"
           requete={etudes}
-          lignesChargement={Math.min(liste.limit, 10)}
+          lignesChargement={Math.min(liste.limite, 10)}
           vide={vide}
           unite={UNITE}
           onActiverLigne={(etude) => void naviguer(adresseEtude(etude.id))}

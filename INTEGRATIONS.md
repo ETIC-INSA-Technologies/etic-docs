@@ -30,9 +30,10 @@ parce qu'ils peuvent changer sans nous prévenir.
   plus un délai par appel lourd (copie, lot, export : §3.3).
 - **Retries bornés** (NFR-07) : `EXTERNAL_MAX_RETRIES`, défaut `2` tentatives supplémentaires,
   backoff exponentiel avec jitter, respect de `Retry-After`. On retente sur **timeout, erreur
-  réseau, 429 et 5xx** ; **jamais** sur un 4xx métier — retenter un 403 ne le transforme pas en 200,
+  réseau, 408, 425, 429 et 5xx** (`STATUTS_REESSAYABLES`, importés d'`etic_auth` pour tous les
+  services) ; **jamais** sur un 4xx métier — retenter un 403 ne le transforme pas en 200,
   cela ne fait qu'aggraver un éventuel rate limit — ni sur un 5xx `server_misconfigured` d'ETIC
-  Members (sa configuration ne guérit pas en la répétant ; même règle que dans `etic_auth`).
+  Members (sa configuration ne guérit pas en la répétant ; `CODES_DEFINITIFS` d'`etic_auth`).
 - **Budget d'un appel interactif** : un appel qui bloque une requête de l'admin ou de la carte
   (HubSpot, annuaire, LiveConsent, Slack) a un budget de **8 s**
   (`BUDGET_APPEL_INTERACTIF_SECONDES`) : aucune tentative n'est lancée si l'attente qui la précède

@@ -9,6 +9,7 @@
  * Aucune table de libellés d'état n'est recopiée ici : `etat` ne voyage jamais
  * sans `etat_libelle`.
  */
+import { compte } from "@etic-insa/ui";
 import { TAILLE_MAX_PHASAGE_LIBELLE, TAILLE_MAX_PHASAGE_OCTETS } from "../api/phasage";
 import type { StatusTon } from "@etic-insa/ui";
 import type { EtatAnalyse, ManquePhasage, NatureSource } from "../types/api";
@@ -31,9 +32,7 @@ export function separerManques(manques: readonly ManquePhasage[]): {
 export function compteManques(bloquants: number, facultatifs: number): string {
   const morceaux: string[] = [];
   if (bloquants > 0) morceaux.push(`${bloquants} pour appliquer`);
-  if (facultatifs > 0) {
-    morceaux.push(`${facultatifs} ${facultatifs === 1 ? "facultatif" : "facultatifs"}`);
-  }
+  if (facultatifs > 0) morceaux.push(compte(facultatifs, "facultatif"));
   return morceaux.join(" · ");
 }
 

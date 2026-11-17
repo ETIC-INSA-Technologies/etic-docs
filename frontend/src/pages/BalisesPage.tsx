@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   EmptyState,
+  EmptyValue,
   FilteredEmptyState,
   PageContainer,
   PageHeader,
@@ -19,7 +20,6 @@ import {
   useDataTable,
   useDocumentTitle,
 } from "@etic-insa/ui";
-import { ValeurAbsente } from "../components/ValeurAbsente";
 import { TitreEtCle } from "../components/balises/ListeBalises";
 import { ProvenanceSource } from "../components/balises/SourceBalise";
 import { TiroirBalise } from "../components/balises/TiroirBalise";
@@ -60,7 +60,7 @@ function CelluleTypes({ balise }: { balise: Balise }) {
   // Par les identifiants, servis avec la balise : le tiret ne paraît pas le temps que la liste
   // des types arrive.
   if (balise.types_document_ids.length === 0) {
-    return <ValeurAbsente />;
+    return <EmptyValue />;
   }
   return <BadgesTypes types={typesDe(balise, types)} />;
 }

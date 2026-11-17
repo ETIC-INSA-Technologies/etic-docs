@@ -1,5 +1,5 @@
+import { EmptyValue } from "@etic-insa/ui";
 import { useNomContact } from "../../hooks/useEtudes";
-import { ValeurAbsente } from "../ValeurAbsente";
 
 /**
  * Intervenant désigné par un document (MET-16), nommé depuis HubSpot.
@@ -17,6 +17,6 @@ export function CelluleIntervenant({
   hubspotContactId: string | null | undefined;
 }) {
   const nomContact = useNomContact();
-  if (!hubspotContactId) return <ValeurAbsente />;
+  if (!hubspotContactId) return <EmptyValue />;
   return <>{nomContact(hubspotContactId)}</>;
 }

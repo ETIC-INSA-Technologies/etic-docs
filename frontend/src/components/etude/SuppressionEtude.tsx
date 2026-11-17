@@ -8,6 +8,7 @@ import {
   FieldContent,
   FieldDescription,
   FieldLabel,
+  compte,
 } from "@etic-insa/ui";
 import { useSupprimerEtude } from "../../hooks/useEtudes";
 import { confirmationRequise } from "../../lib/erreurs";
@@ -80,7 +81,7 @@ export function SuppressionEtude({
         documents !== null ? (
           <>
             L'étude {nomEtude(etude)} référence{" "}
-            {documents === 1 ? "1 document" : `${documents} documents`}.{" "}
+            {compte(documents, "document")}.{" "}
             {corbeilleDrive
               ? "Leurs fichiers partiront à la corbeille du Drive avec le dossier de l'étude."
               : "Leurs fichiers restent sur le Drive, mais ETIC Docs ne les suivra plus."}

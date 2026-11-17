@@ -3,6 +3,7 @@
  *  `unstubGlobals`), pas ici. */
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach } from "vitest";
+import "../valeurAbsente";
 import { installMatchMedia, setMobileViewport, setSearchDelay } from "@etic-insa/ui/test";
 
 // Les attentes (`findBy…`, `waitFor`) attendent un état, jamais une durée : 1 s par défaut

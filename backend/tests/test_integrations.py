@@ -167,13 +167,6 @@ async def test_nfr07_une_configuration_cassee_n_est_pas_rejouee(route, regler_re
     assert route.call_count == 4
 
 
-def test_les_codes_definitifs_sont_ceux_d_etic_auth() -> None:
-    """Copie d'une liste qu'`etic_auth` ne publie pas : une divergence se voit ici."""
-    from etic_auth import transport
-
-    assert base._CODES_DEFINITIFS == transport._CODES_DEFINITIFS
-
-
 async def test_nfr07_appel_non_idempotent_jamais_rejoue(route, regler_rejeu) -> None:
     """NFR-07 : `rejouable=False` ⇒ une seule tentative, même sur un `5xx` rejouable.
 

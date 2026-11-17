@@ -11,6 +11,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   EmptyState,
+  EmptyValue,
   ErrorBanner,
   PageContainer,
   PageHeader,
@@ -28,7 +29,6 @@ import {
 } from "@etic-insa/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { ValeurAbsente } from "../components/ValeurAbsente";
 import { CelluleTemplate } from "../components/typesDocument/CelluleTemplate";
 import { DialogueCreationType } from "../components/typesDocument/DialogueCreationType";
 import { LienDossierTemplates } from "../components/typesDocument/LienDossierTemplates";
@@ -61,7 +61,7 @@ function CelluleAvenants({ type }: { type: TypeDocument }) {
   const { codeParId } = useContexteListe();
   const role = roleAvenants(type);
   if (role === "recoit") return <span>Reçoit</span>;
-  if (role === "aucun") return <ValeurAbsente />;
+  if (role === "aucun") return <EmptyValue />;
   return (
     <span>
       Avenant de {type.types_parents_ids.map((id) => codeParId.get(id) ?? "?").join(", ")}
@@ -142,7 +142,7 @@ const COLONNES = aide.columns([
       row.original.balises_ids.length > 0 ? (
         <span className="tabular-nums">{row.original.balises_ids.length}</span>
       ) : (
-        <ValeurAbsente />
+        <EmptyValue />
       ),
   }),
   aide.display({

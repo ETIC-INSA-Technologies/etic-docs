@@ -7,6 +7,7 @@ import {
   DataTableToolbar,
   DataTableViewOptions,
   EmptyState,
+  EmptyValue,
   FilteredEmptyState,
   FormField,
   Input,
@@ -25,7 +26,6 @@ import {
   useServerSorting,
 } from "@etic-insa/ui";
 import type { ReactNode } from "react";
-import { ValeurAbsente } from "../components/ValeurAbsente";
 import { Acteur, Cible } from "../components/journal/presentation";
 import { TiroirEvenement } from "../components/journal/TiroirEvenement";
 import { useAudit } from "../hooks/useAudit";
@@ -107,7 +107,7 @@ const COLONNES = aide.columns([
       row.original.correlation_id ? (
         <span className="font-mono text-xs">{row.original.correlation_id}</span>
       ) : (
-        <ValeurAbsente />
+        <EmptyValue />
       ),
   }),
 ]);
@@ -164,7 +164,7 @@ export function AuditPage() {
   const liste = useParametresListe(CLES_TRI, {
     tri: "horodatage",
     sens: "desc",
-    limit: 50,
+    limite: 50,
     tiroir: "evenement",
   });
   const { params } = liste;
@@ -213,7 +213,7 @@ export function AuditPage() {
   // Événement ouvert : celui de la page, ou le dernier ouvert — un changement de tri ou de
   // page derrière le tiroir ne le fait pas disparaître. Un lien vers un événement hors de la
   // page affichée le dit introuvable (aucune route ne lit un événement seul).
-  const tiroir = useTiroirListe(liste, evenements);
+  const tiroir = useTiroirListe(liste.tiroir, evenements);
   const { ouvrir } = tiroir;
 
   let vide: ReactNode;

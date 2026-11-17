@@ -33,6 +33,7 @@ from typing import Any, Final
 
 import certifi
 import httpx
+from etic_auth import CODES_DEFINITIFS, STATUTS_REESSAYABLES
 from tenacity import (
     AsyncRetrying,
     RetryCallState,
@@ -94,16 +95,12 @@ CACHE_TAILLE_MAX: Final = 10_000
 
 _USER_AGENT: Final[str] = "ETIC-Docs/1.0 (+https://docs.etic-insa.com)"
 
-#: Statuts qui méritent une nouvelle tentative : surcharge, panne transitoire, redémarrage.
-_STATUTS_REESSAYABLES: Final[frozenset[int]] = frozenset({408, 425, 429, 500, 502, 503, 504})
-
-#: `error.code` d'un `5xx` d'ETIC Members (service `annuaire`, seul à le lire ainsi) qui ne
-#: guérit pas en le répétant : sa configuration
-#: (`AUTHENTICATION.md`, `PATCH /me`). Le rejouer userait le budget de la requête avant le même
-#: `502`. Même liste que le transport d'`etic_auth`, qui ne la publie pas (un test les compare).
-#: Ses constantes publiques de budget, de plafond et de keep-alive ne sont pas importées : ici
-#: elles règlent aussi HubSpot, Drive, la signature et Slack, pas le seul ETIC Members.
-_CODES_DEFINITIFS: Final[frozenset[str]] = frozenset({"server_misconfigured"})
+# Statuts rejoués (`STATUTS_REESSAYABLES`, surcharge, panne transitoire, redémarrage) et
+# `error.code` d'un `5xx` d'ETIC Members jamais rejoués (`CODES_DEFINITIFS`, sa configuration,
+# `AUTHENTICATION.md`, `PATCH /me`) : ceux du transport d'`etic_auth`, pour décider comme lui.
+# Le second ne vaut que pour l'annuaire, seul service à lire ainsi l'`error.code`. Les
+# constantes de budget, de plafond et de keep-alive d'`etic_auth` ne sont pas importées : ici
+# elles règlent aussi HubSpot, Drive, la signature et Slack, pas le seul ETIC Members.
 
 
 class IntegrationError(Exception):
@@ -562,7 +559,7 @@ async def _appel_unique(
         ) from exc
 
     status = reponse.status_code
-    if status in _STATUTS_REESSAYABLES or status >= 500:
+    if status in STATUTS_REESSAYABLES or status >= 500:
         code_amont, message_amont, details_amont = lire_enveloppe_erreur(_corps(reponse), service)
         erreur = IntegrationError(
             service,
@@ -572,7 +569,7 @@ async def _appel_unique(
             details_amont,
             message_amont,
         )
-        if service == SERVICE_ANNUAIRE and code_amont in _CODES_DEFINITIFS:
+        if service == SERVICE_ANNUAIRE and code_amont in CODES_DEFINITIFS:
             _journaliser_echec(erreur, methode, chemin)
             raise erreur
         raise _ErreurReessayable(erreur, retry_after=_retry_after_secondes(reponse))
@@ -631,7 +628,7 @@ async def appeler_json(
 
     Rejoue les timeouts, erreurs réseau, `429` et `5xx` (`EXTERNAL_MAX_RETRIES` tentatives
     supplémentaires, backoff exponentiel + jitter, `Retry-After` respecté), sauf un `5xx` dont
-    l'`error.code` dit une panne qui ne guérit pas (`_CODES_DEFINITIFS`). Ne rejoue **jamais**
+    l'`error.code` dit une panne qui ne guérit pas (`CODES_DEFINITIFS`). Ne rejoue **jamais**
     un `4xx` métier. Toute défaillance sort en `IntegrationError(service=…)`.
 
     `rejouable=False` désactive le rejeu pour un appel **non idempotent**, c'est-à-dire dont la
