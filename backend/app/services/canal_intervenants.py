@@ -17,9 +17,10 @@ Un bouton de l'onglet « Intervenants » de la carte. **Dans l'ordre** :
 
 4. **les invités** : le chef de projet (propriétaire HubSpot de `charge_de_qualite`, par son
    e-mail) et chaque intervenant du bloc Personnes (l'e-mail de sa fiche contact), retrouvés
-   dans Slack par `users.lookupByEmail`. Une personne sans e-mail ou inconnue de Slack n'arrête
-   rien : elle est rendue par son nom, comme celle dont Slack refuse l'invitation. Personne
-   n'est jamais retiré du canal ;
+   dans Slack par `users.lookupByEmail`, puis invités par le compte administrateur du jeton
+   d'utilisateur s'il est configuré (`SLACK_USER_TOKEN`), sinon par le bot. Une personne sans
+   e-mail ou inconnue de Slack n'arrête rien : elle est rendue par son nom, comme celle dont
+   Slack refuse l'invitation. Personne n'est jamais retiré du canal ;
 5. journal d'audit (NFR-04) : le canal, créé ou repris, et des **nombres** de personnes.
 
 **Données personnelles** (MET-18, NFR-05) : noms et e-mails sont lus à l'instant, l'e-mail
@@ -268,7 +269,11 @@ async def _inviter(
 ) -> ResultatCanal:
     """Retrouve chaque personne dans Slack, puis l'invite — chaque étape lancée pour toutes
     ensemble ; le bilan, par nom. Une personne citée deux fois (le chef de projet, aussi
-    intervenant) n'est cherchée et invitée qu'une fois."""
+    intervenant) n'est cherchée et invitée qu'une fois.
+
+    Avec un jeton d'utilisateur, c'est son compte qui invite — le bot ne peut pas inviter un
+    compte invité de l'espace — après avoir rejoint le canal, comme Slack l'exige."""
+    compte = integration_slack.client_invitations()
     par_email: dict[object, Invite] = {}
     for invite in invites:
         # Une personne sans adresse reste à part : elle sera rapportée introuvable.
@@ -285,7 +290,12 @@ async def _inviter(
         for invite, utilisateur in zip(uniques, identifiants, strict=True)
         if utilisateur is not None
     }
-    issues = await ensemble(*(_invitation(slack, canal.id, utilisateur) for utilisateur in trouves))
+    if trouves and compte is not None:
+        await compte.rejoindre(canal.id)
+    inviteur = compte or slack
+    issues = await ensemble(
+        *(_invitation(inviteur, canal.id, utilisateur) for utilisateur in trouves)
+    )
     return ResultatCanal(
         canal=canal,
         cree=cree,

@@ -11,6 +11,9 @@ Sert deux usages :
 **Authentification** : le jeton de bot de l'app (`SLACK_BOT_TOKEN`, `xoxb-…`), porté par chaque
 appel dans `Authorization: Bearer` et jamais par le client partagé, ni journalisé (NFR-02,
 NFR-08). Absent, `client_slack` lève `SlackDesactiveError` : l'action n'est pas proposée.
+Un bot ne peut pas inviter un compte invité de l'espace : les invitations passent, s'il est
+configuré, par le jeton d'utilisateur d'un compte administrateur (`SLACK_USER_TOKEN`, `xoxp-…`,
+`client_invitations`), qui rejoint le canal avant d'y inviter.
 
 **Erreurs.** Slack répond `200` même quand il refuse : `{"ok": false, "error": "<code>"}`. Ce
 refus devient une `IntegrationError(service="slack", code=<code>)`, non rejouée — un refus de
@@ -82,6 +85,12 @@ MESSAGE_ACCES_REFUSE: Final[str] = (
     "un droit. Un administrateur vérifie son installation dans l'espace de travail."
 )
 
+MESSAGE_ACCES_REFUSE_INVITATIONS: Final[str] = (
+    "Slack refuse l'accès au compte qui invite au canal pour l'app « ETIC Docs » : son jeton "
+    "n'est plus valide, ou il lui manque un droit. Un administrateur réinstalle l'app depuis ce "
+    "compte."
+)
+
 
 def echapper(texte: str) -> str:
     """Échappe `&`, `<` et `>` d'un texte inséré dans un message : Slack les lirait comme une
@@ -122,8 +131,9 @@ class SlackClient:
     voyage avec chaque appel. Une instance ne détient donc rien à libérer.
     """
 
-    def __init__(self, *, token: str) -> None:
+    def __init__(self, *, token: str, message_acces_refuse: str = MESSAGE_ACCES_REFUSE) -> None:
         self._token = token
+        self._message_acces_refuse = message_acces_refuse
 
     def _entetes(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._token}"}
@@ -179,7 +189,7 @@ class SlackClient:
         )
         if acces_refuse:
             erreur.refus = external_service_unavailable(
-                MESSAGE_ACCES_REFUSE, service=SERVICE_SLACK, raison=code
+                self._message_acces_refuse, service=SERVICE_SLACK, raison=code
             )
             signaler_acces_refuse(erreur)
         raise erreur
@@ -193,7 +203,8 @@ class SlackClient:
         return _canal(reponse.get("channel"))
 
     async def rejoindre(self, canal_id: str) -> None:
-        """`conversations.join` — le bot entre dans un canal **public** (sans effet s'il y est)."""
+        """`conversations.join` — le titulaire du jeton (le bot, ou le compte qui invite) entre
+        dans un canal **public**, sans effet s'il y est."""
         await self._appeler("POST", "conversations.join", json={"channel": canal_id})
 
     async def creer_canal(self, nom: str) -> CanalSlack:
@@ -287,3 +298,12 @@ def client_slack() -> SlackClient:
     if not settings.slack_disponible:
         raise SlackDesactiveError("Canal Slack désactivé : SLACK_BOT_TOKEN n'est pas configuré.")
     return SlackClient(token=settings.SLACK_BOT_TOKEN.strip())
+
+
+def client_invitations() -> SlackClient | None:
+    """Le client du compte qui invite au canal des intervenants (`SLACK_USER_TOKEN`), ou `None`
+    sans jeton d'utilisateur : le bot invite alors lui-même."""
+    jeton = get_settings().SLACK_USER_TOKEN.strip()
+    if not jeton:
+        return None
+    return SlackClient(token=jeton, message_acces_refuse=MESSAGE_ACCES_REFUSE_INVITATIONS)

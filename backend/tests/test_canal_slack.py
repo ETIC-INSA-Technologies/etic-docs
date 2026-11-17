@@ -46,6 +46,9 @@ CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
 #: Membres de l'espace Slack, par e-mail.
 MEMBRES = {"chef@exemple.fr": "U-CHEF", "jeanne@exemple.fr": "U-JEANNE"}
 
+#: Qui appelle, selon son jeton : le bot de l'app, ou le compte administrateur qui l'a installée.
+JETONS = {"Bearer xoxb-test": "BOT", "Bearer xoxp-test": "ADMIN"}
+
 
 class EspaceSlack:
     """Espace de travail Slack simulé : canaux, membres, et les appels reçus.
@@ -59,6 +62,11 @@ class EspaceSlack:
         self.appels: list[tuple[str, dict[str, Any]]] = []
         self.refus: dict[str, str | int] = {}
         self.refus_invitation: dict[str, str] = {}
+        #: Comptes invités de l'espace : le bot ne peut pas les inviter (`user_is_restricted`).
+        self.comptes_invites: set[str] = set()
+        #: Qui a fait chaque appel, dans l'ordre : `BOT`, ou `ADMIN` (jeton d'utilisateur).
+        self.acteurs: list[tuple[str, str]] = []
+        self._acteur = "BOT"
 
     def ajouter_canal(
         self, canal_id: str, nom: str, *, prive=False, archive=False, membres=(), bot=False
@@ -79,11 +87,12 @@ class EspaceSlack:
 
     def repondre(self, requete: httpx.Request) -> httpx.Response:
         methode = requete.url.path.rsplit("/", 1)[-1]
-        assert requete.headers["Authorization"] == "Bearer xoxb-test"
+        self._acteur = JETONS[requete.headers["Authorization"]]
         arguments = dict(requete.url.params)
         if requete.content:
             arguments.update(json.loads(requete.content))
         self.appels.append((methode, arguments))
+        self.acteurs.append((methode, self._acteur))
         if methode in self.refus:
             refus = self.refus[methode]
             if isinstance(refus, int):
@@ -108,7 +117,7 @@ class EspaceSlack:
         return {"channel": self._canal(canal_id)}
 
     def _conversations_join(self, arguments):
-        self.membres_canal[arguments["channel"]].add("BOT")
+        self.membres_canal[arguments["channel"]].add(self._acteur)
         return {"channel": self._canal(arguments["channel"])}
 
     def _conversations_list(self, arguments):
@@ -126,6 +135,10 @@ class EspaceSlack:
         utilisateur = arguments["users"]
         if utilisateur in self.refus_invitation:
             raise _Refus(self.refus_invitation[utilisateur])
+        if self._acteur not in self.membres_canal[arguments["channel"]]:
+            raise _Refus("not_in_channel")
+        if self._acteur == "BOT" and utilisateur in self.comptes_invites:
+            raise _Refus("user_is_restricted")
         if utilisateur in self.membres_canal[arguments["channel"]]:
             raise _Refus("already_in_channel")
         self.membres_canal[arguments["channel"]].add(utilisateur)
@@ -449,6 +462,57 @@ def test_hub14_une_invitation_refusee_est_rapportee_par_nom(
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["non_invites"] == ["Jeanne Martin"]
     assert reponse.json()["invites"] == 1
+
+
+def test_hub14_le_bot_ne_peut_pas_inviter_un_compte_invite(
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack
+):
+    hubspot()
+    slack.comptes_invites.add("U-JEANNE")
+
+    reponse = _agir(requete_carte, entetes_write, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["non_invites"] == ["Jeanne Martin"]
+
+
+@pytest.fixture
+def jeton_utilisateur(monkeypatch) -> None:
+    """Le compte administrateur qui a installé l'app invite au canal (`SLACK_USER_TOKEN`)."""
+    monkeypatch.setenv("SLACK_USER_TOKEN", "xoxp-test")
+    get_settings.cache_clear()
+
+
+def test_hub14_avec_un_jeton_d_utilisateur_son_compte_rejoint_et_invite(
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack, jeton_utilisateur
+):
+    """Le compte administrateur invite aussi les comptes invités de l'espace ; le bot crée
+    le canal et cherche les personnes, comme sans jeton d'utilisateur."""
+    hubspot()
+    slack.comptes_invites.add("U-JEANNE")
+
+    reponse = _agir(requete_carte, entetes_write, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["invites"] == 2
+    assert reponse.json()["non_invites"] == []
+    assert slack.membres_canal["C0001"] == {"BOT", "ADMIN", "U-CHEF", "U-JEANNE"}
+    par_admin = [methode for methode, acteur in slack.acteurs if acteur == "ADMIN"]
+    assert par_admin == ["conversations.join", "conversations.invite", "conversations.invite"]
+
+
+def test_hub14_jeton_d_utilisateur_refuse_502_qui_le_dit(
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack, jeton_utilisateur
+):
+    hubspot()
+    slack.refus["conversations.join"] = "token_revoked"
+
+    reponse = _agir(requete_carte, entetes_write, etude)
+
+    assert reponse.status_code == 502, reponse.text
+    assert "compte qui invite" in erreur(reponse)["message"]
+    assert "xoxp-test" not in reponse.text
+    assert "conversations.invite" not in slack.methodes()
 
 
 def test_hub14_jeton_refuse_par_slack_502_qui_le_dit(
