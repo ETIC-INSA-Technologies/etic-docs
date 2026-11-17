@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ErreurApi } from "@etic-insa/auth";
 import {
   enregistrerParametre,
+  essayerCanalAlertes,
   listerReglagesParametres,
   listerModelesIa,
   listerParametres,
@@ -45,6 +46,11 @@ export function useParametres() {
     queryKey: clesParametres.liste(),
     queryFn: ({ signal }) => listerParametres(signal),
   });
+}
+
+/** Message d'essai dans le canal Slack des alertes : rien à relire ensuite. */
+export function useEssayerCanalAlertes() {
+  return useMutation<null, ErreurApi, string>({ mutationFn: essayerCanalAlertes });
 }
 
 /** ADM-04 — `manage` requis côté serveur. */

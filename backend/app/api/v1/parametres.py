@@ -4,18 +4,19 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Request
+from fastapi import APIRouter, Path, Request, status
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
 from app.schemas.parametre import (
     BornesOut,
+    EssaiCanalAlertesIn,
     ModeleIAOut,
     ParametreMajIn,
     ParametreOut,
     ReglageOut,
 )
-from app.services import parametres
+from app.services import notifications_slack, parametres
 
 router = APIRouter(prefix="/parametres", tags=["parametres"])
 
@@ -48,6 +49,17 @@ def lister_modeles_ia(db: SessionDb, principal: Gestion) -> list[ModeleIAOut]:
     que l'analyse du phasage sait employer. Sans clé : 404 ; clé refusée ou fournisseur
     injoignable : 502."""
     return [ModeleIAOut.model_validate(modele) for modele in parametres.modeles_ia_disponibles(db)]
+
+
+@router.post(
+    "/slack/essai-alertes",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Poste un message d'essai dans un canal Slack des alertes (INT-13)",
+)
+async def essayer_canal_alertes(principal: Gestion, donnees: EssaiCanalAlertesIn) -> None:
+    """Le canal saisi, même pas encore enregistré : on l'essaie avant de l'enregistrer. Sans
+    app Slack, ou canal privé sans l'app, archivé ou inconnu : `409` ; Slack en panne : `502`."""
+    await notifications_slack.essayer_canal_alertes(donnees.canal)
 
 
 @router.put("/{cle}", summary="Règle un paramètre du registre (ADM-04)")

@@ -1,5 +1,6 @@
 /** Paramètres applicatifs persistés (ADM-04, DATABASE.md §4.8). */
 import type {
+  EssaiCanalAlertes,
   ModeleIA,
   Parametre,
   ParametreEcriture,
@@ -16,6 +17,13 @@ export function listerReglagesParametres(signal?: AbortSignal) {
  *  enregistrée, les plus récents d'abord. Sans clé : `404` ; clé refusée : `502`. */
 export function listerModelesIa(signal?: AbortSignal) {
   return api.get<ModeleIA[]>("/api/v1/parametres/ia/modeles", { signal });
+}
+
+/** Poste un message d'essai dans le canal Slack des alertes saisi, même non enregistré.
+ *  Sans app Slack ou canal inaccessible : `409` qui dit quoi faire ; Slack en panne : `502`. */
+export function essayerCanalAlertes(canal: string) {
+  const corps: EssaiCanalAlertes = { canal };
+  return api.post<null>("/api/v1/parametres/slack/essai-alertes", corps);
 }
 
 /** ⚠️ Non paginé au contrat : `GET /api/v1/parametres` renvoie un tableau nu et

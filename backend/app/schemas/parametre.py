@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.chiffrement import vue_publique
+from app.services import parametres
 
 
 class ParametreOut(BaseModel):
@@ -77,3 +78,20 @@ class ParametreMajIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     valeur: Any = Field(default=None)
+
+
+class EssaiCanalAlertesIn(BaseModel):
+    """Essai du canal Slack des alertes : son identifiant, enregistré ou seulement saisi —
+    la forme du réglage `slack.canal_alertes`, sans le vide."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    canal: str = Field(description="Identifiant du canal (`C0123ABCD`).")
+
+    @field_validator("canal")
+    @classmethod
+    def _forme_du_reglage(cls, canal: str) -> str:
+        reglage = parametres.REGLAGES[parametres.CLE_SLACK_CANAL_ALERTES]
+        if canal == "" or not reglage.admis(canal):
+            raise ValueError(reglage.refus)
+        return canal

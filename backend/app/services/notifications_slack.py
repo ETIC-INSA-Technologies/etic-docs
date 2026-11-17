@@ -17,7 +17,8 @@ clients, `integrations.base.observer_acces_refuse`, abonnement posé par `main.c
 signature que le balayage ne parvient pas à traiter, notification de canal d'étude qui ne part
 pas. Une même alerte (même `cle`) part **au plus une fois par `DELAI_ENTRE_ALERTES`** : le balayage
 la reverrait à chaque passage. Ce délai est tenu en mémoire du processus — un redémarrage le
-remet à zéro, et l'alerte repart une fois. Sans canal réglé, rien n'est posté.
+remet à zéro, et l'alerte repart une fois. Sans canal réglé, rien n'est posté. Un **essai** du
+canal (`essayer_canal_alertes`, page Paramètres) attend Slack et rend son refus.
 
 **Au mieux, jamais bloquant** : chaque envoi est une **tâche détachée** — ni la carte, ni le
 rappel du prestataire, ni le balayage n'attendent la base, HubSpot ou Slack. Tout échec est
@@ -47,6 +48,7 @@ from app.core import libelles
 from app.core.config import get_settings
 from app.core.constants import PROPRIETE_SLACK_CANAL_ETUDE
 from app.core.db import SessionLocal
+from app.core.errors import conflict
 from app.core.horloge import date_a_paris, maintenant
 from app.core.typographie import date_courte
 from app.integrations import base as integrations_base
@@ -57,6 +59,7 @@ from app.integrations.hubspot import HubSpotClient
 from app.integrations.signature.base import StatutSignature
 from app.models import Document, DossierSignature, Etude
 from app.services import etudes, parametres
+from app.services.canal_intervenants import RAISON_SLACK_DESACTIVE
 from app.services.coherence_json import texte_hubspot
 
 logger = logging.getLogger(__name__)
@@ -78,6 +81,15 @@ TITRES: Final[dict[str, str]] = {
 CODES_CANAL_INACCESSIBLE: Final[frozenset[str]] = frozenset(
     {"channel_not_found", "is_archived", "not_in_channel"}
 )
+
+
+def _canal_inaccessible(erreur: IntegrationError) -> bool:
+    """Slack refuse le canal lui-même (`CODES_CANAL_INACCESSIBLE`) : à corriger, pas une panne."""
+    return (
+        erreur.service == integrations_base.SERVICE_SLACK
+        and erreur.code in CODES_CANAL_INACCESSIBLE
+    )
+
 
 #: Une même alerte part au plus une fois par période (en mémoire du processus).
 DELAI_ENTRE_ALERTES: Final[timedelta] = timedelta(hours=24)
@@ -243,10 +255,7 @@ async def notifier(notification: Notification) -> bool:
         )
         # Seul un canal inaccessible, archivé ou mal désigné : un refus d'accès a déjà son
         # alerte (`observer_acces_refuse`), une panne passagère n'a rien à corriger.
-        if (
-            erreur.service == integrations_base.SERVICE_SLACK
-            and erreur.code in CODES_CANAL_INACCESSIBLE
-        ):
+        if _canal_inaccessible(erreur):
             alerter(
                 f"canal_etude:{notification.hubspot_deal_id}:{erreur.code}",
                 f"Notification non postée dans le canal d'étude de "
@@ -304,6 +313,41 @@ async def _poster_alerte(cle: str, texte: str) -> bool:
         return False
     logger.info("alerte Slack envoyée", extra=contexte)
     return True
+
+
+#: Message d'essai du canal des alertes, posté depuis la page Paramètres.
+MESSAGE_ESSAI_ALERTES: Final[str] = (
+    ":rotating_light: Message d'essai : les alertes d'ETIC Docs arriveront dans ce canal."
+)
+
+#: `details.raison` d'un canal des alertes refusé, chaîne machine stable ; sans app Slack, celle
+#: du canal des intervenants (`RAISON_SLACK_DESACTIVE`).
+RAISON_CANAL_ALERTES_INACCESSIBLE: Final[str] = "canal_alertes_inaccessible"
+
+
+async def essayer_canal_alertes(canal_id: str) -> None:
+    """Poste un message d'essai dans `canal_id`, enregistré ou seulement saisi, et **attend**
+    Slack : l'administrateur voit le résultat. Ni délai entre deux essais, ni tâche détachée.
+
+    Sans app Slack, ou canal que l'app ne peut atteindre : `409` qui dit quoi faire ; tout autre
+    échec de Slack reste une `IntegrationError` (`502`, refus d'accès alerté comme ailleurs)."""
+    try:
+        await _poster(canal_id, MESSAGE_ESSAI_ALERTES)
+    except integration_slack.SlackDesactiveError as exc:
+        raise conflict(
+            "L'app Slack n'est pas configurée sur ETIC Docs : aucune alerte ne peut partir.",
+            raison=RAISON_SLACK_DESACTIVE,
+        ) from exc
+    except IntegrationError as erreur:
+        if not _canal_inaccessible(erreur):
+            raise
+        raise conflict(
+            "Slack refuse de poster dans ce canal : s'il est privé, invitez-y @ETIC Docs ; "
+            "sinon, vérifiez son identifiant et qu'il n'est pas archivé.",
+            raison=RAISON_CANAL_ALERTES_INACCESSIBLE,
+            code=erreur.code,
+        ) from erreur
+    logger.info("essai du canal des alertes Slack envoyé", extra={"canal": canal_id})
 
 
 def _canal_alertes() -> str | None:

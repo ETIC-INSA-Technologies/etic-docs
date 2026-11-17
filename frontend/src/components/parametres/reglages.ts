@@ -20,6 +20,7 @@ import {
   adressePresidentDepuisValeur,
   arrondiAuCentieme,
   canalSlackValide,
+  normaliserCanalSlack,
   cleApiValide,
   emailValide,
   formeCanonique,
@@ -339,7 +340,7 @@ export function etatCanal(
   parametre: Parametre | undefined,
   refus: string,
 ): EtatReglage {
-  const saisie = texte.trim().toUpperCase();
+  const saisie = normaliserCanalSlack(texte);
   if (!canalSlackValide(saisie)) return aCorriger(refus);
   if (saisie === texteEnregistre(parametre)) return INCHANGE;
   return aEnvoyer(CLE_SLACK_CANAL_ALERTES, saisie);

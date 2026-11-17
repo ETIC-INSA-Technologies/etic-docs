@@ -2442,6 +2442,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/parametres/slack/essai-alertes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Poste un message d'essai dans un canal Slack des alertes (INT-13)
+         * @description Le canal saisi, même pas encore enregistré : on l'essaie avant de l'enregistrer. Sans
+         *     app Slack, ou canal privé sans l'app, archivé ou inconnu : `409` ; Slack en panne : `502`.
+         */
+        post: operations["essayer_canal_alertes_api_v1_parametres_slack_essai_alertes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parametres/{cle}": {
         parameters: {
             query?: never;
@@ -5098,6 +5119,18 @@ export interface components {
          */
         ErrorEnvelope: {
             error: components["schemas"]["ErrorBody"];
+        };
+        /**
+         * EssaiCanalAlertesIn
+         * @description Essai du canal Slack des alertes : son identifiant, enregistré ou seulement saisi —
+         *     la forme du réglage `slack.canal_alertes`, sans le vide.
+         */
+        EssaiCanalAlertesIn: {
+            /**
+             * Canal
+             * @description Identifiant du canal (`C0123ABCD`).
+             */
+            canal: string;
         };
         /**
          * EtatPhasageCarteOut
@@ -16308,6 +16341,91 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReglageOut"][];
                 };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    essayer_canal_alertes_api_v1_parametres_slack_essai_alertes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EssaiCanalAlertesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
             401: {

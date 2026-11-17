@@ -1441,7 +1441,10 @@ Un scope ajouté impose de réinstaller l'app (`EXPLOITATION.md` §1).
    quota : raisons `rateLimitExceeded`, `dailyLimitExceeded`, `quotaExceeded`…), le fournisseur
    d'IA ; jamais un appel fait au nom d'un membre (`PATCH /me`). Le canal des alertes
    se rejoint comme un canal d'étude : public, l'app y entre d'elle-même (`not_in_channel` →
-   `conversations.join`) ; privé, il faut l'y inviter.
+   `conversations.join`) ; privé, il faut l'y inviter. La page Paramètres l'**essaie**
+   (`POST /parametres/slack/essai-alertes`, canal saisi, même non enregistré) : un message
+   d'essai posté en attendant Slack, sans délai entre deux essais ; app non configurée ou canal
+   inaccessible (mêmes trois codes) : `409` qui dit quoi faire.
 
 ### 8.4 Erreurs, rejeu, journalisation
 

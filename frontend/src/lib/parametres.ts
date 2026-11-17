@@ -71,6 +71,11 @@ export function nombreAdmis(regle: ReglageParametre, nombre: number): boolean {
 /** Copie de `_MOTIF_CANAL_SLACK` : identifiant de canal (`C0123ABCD`) ; vide, les alertes sont coupées. */
 const MOTIF_CANAL_SLACK = /^[CG][A-Z0-9]{6,20}$/;
 
+/** La forme qu'enregistre la saisie d'un canal : collé en minuscules, c'est le même canal. */
+export function normaliserCanalSlack(texte: string): string {
+  return texte.trim().toUpperCase();
+}
+
 export function canalSlackValide(texte: string): boolean {
   return texte === "" || MOTIF_CANAL_SLACK.test(texte);
 }

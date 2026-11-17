@@ -32,7 +32,7 @@ from app.main import create_app
 from app.models import Parametre
 from app.services import notifications_slack, parametres
 from app.services.notifications_slack import Notification
-from tests.aides import dossier_signature
+from tests.aides import dossier_signature, erreur
 
 CANAL = "C-ETUDE"
 NOM = "0421 - CE - Convention d'étude"
@@ -501,3 +501,94 @@ async def test_un_dossier_bloque_est_alerte_avec_sa_cause(slack, canal_alertes) 
 
     (texte,) = _alertes(appels)
     assert "dossier de signature n° 12 échoue (Google Drive : http_500)" in texte
+
+
+# --- L'essai du canal des alertes (page Paramètres) ----------------------------------------
+
+
+def _essayer(client, entetes: dict[str, str], canal: str = CANAL_ALERTES):
+    return client.post(
+        "/api/v1/parametres/slack/essai-alertes", json={"canal": canal}, headers=entetes
+    )
+
+
+def test_l_essai_poste_dans_le_canal_saisi_meme_non_enregistre(
+    slack, client, entetes_manage
+) -> None:
+    appels, _ = slack
+
+    for _ in range(2):
+        reponse = _essayer(client, entetes_manage)
+        assert reponse.status_code == 204, reponse.text
+
+    # Pas de délai entre deux essais : chacun part.
+    assert _alertes(appels) == [notifications_slack.MESSAGE_ESSAI_ALERTES] * 2
+
+
+def test_l_essai_rejoint_un_canal_public(slack, client, entetes_manage) -> None:
+    appels, refus = slack
+    refus["chat.postMessage"] = ["not_in_channel"]
+
+    reponse = _essayer(client, entetes_manage)
+
+    assert reponse.status_code == 204, reponse.text
+    assert [methode for methode, _ in appels] == [
+        "chat.postMessage",
+        "conversations.join",
+        "chat.postMessage",
+    ]
+
+
+@pytest.mark.parametrize("code", sorted(notifications_slack.CODES_CANAL_INACCESSIBLE))
+def test_l_essai_dit_quoi_faire_d_un_canal_inaccessible(
+    slack, client, entetes_manage, code: str
+) -> None:
+    _, refus = slack
+    # `not_in_channel` : le bot n'a pas pu rejoindre le canal.
+    refus["chat.postMessage"] = [code, code]
+    refus["conversations.join"] = [code]
+
+    reponse = _essayer(client, entetes_manage)
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert "invitez-y @ETIC Docs" in corps["message"]
+    assert corps["details"]["raison"] == notifications_slack.RAISON_CANAL_ALERTES_INACCESSIBLE
+
+
+def test_l_essai_sans_app_slack_est_refuse(client, entetes_manage, monkeypatch) -> None:
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "")
+    get_settings.cache_clear()
+
+    reponse = _essayer(client, entetes_manage)
+
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["details"]["raison"] == notifications_slack.RAISON_SLACK_DESACTIVE
+
+
+def test_l_essai_d_une_panne_de_slack_est_un_502(slack, client, entetes_manage) -> None:
+    _, refus = slack
+    refus["chat.postMessage"] = [503]
+
+    reponse = _essayer(client, entetes_manage)
+
+    assert reponse.status_code == 502, reponse.text
+
+
+@pytest.mark.parametrize("canal", ["", "#alertes", "c0alertes", "C0A"])
+def test_l_essai_refuse_un_identifiant_mal_forme(slack, client, entetes_manage, canal) -> None:
+    appels, _ = slack
+
+    reponse = _essayer(client, entetes_manage, canal)
+
+    assert reponse.status_code == 422, reponse.text
+    assert appels == []
+
+
+def test_l_essai_est_reserve_a_un_manage(slack, client, entetes_read) -> None:
+    appels, _ = slack
+
+    reponse = _essayer(client, entetes_read)
+
+    assert reponse.status_code == 403, reponse.text
+    assert appels == []

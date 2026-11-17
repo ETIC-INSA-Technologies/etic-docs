@@ -626,6 +626,56 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(ecritures[1]).toEqual({ cle: "slack.canal_alertes", valeur: "" });
   });
 
+  it("essaie le canal Slack des alertes saisi, même non enregistré", async () => {
+    const essais: unknown[] = [];
+    let refus = false;
+    simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
+      DEFAUTS_SERVIS,
+      [
+        "/api/v1/parametres/slack/essai-alertes",
+        (_url, init) => {
+          essais.push(JSON.parse(String(init?.body)));
+          return refus
+            ? reponseJson(
+                { error: { code: "conflict", message: "Slack refuse : invitez-y @ETIC Docs.", details: {} } },
+                409,
+              )
+            : new Response(null, { status: 204 });
+        },
+      ],
+      [
+        "/api/v1/parametres",
+        () => reponseJson([{ cle: "slack.canal_alertes", valeur: "C0123ABCD", updated_at: "2026-09-01T10:00:00Z" }]),
+      ],
+    ]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const canal = await screen.findByLabelText<HTMLInputElement>("Canal des alertes");
+    const essayer = () => screen.getByRole("button", { name: "Envoyer un message d'essai" });
+    await waitFor(() => expect(canal.value).toBe("C0123ABCD"));
+    expect(inactif(essayer())).toBe(false);
+
+    fireEvent.change(canal, { target: { value: "#alertes" } });
+    expect(inactif(essayer())).toBe(true);
+    fireEvent.change(canal, { target: { value: "" } });
+    expect(inactif(essayer())).toBe(true);
+
+    fireEvent.change(canal, { target: { value: "  g0456efgh " } });
+    fireEvent.click(essayer());
+    expect(await screen.findByText("Message envoyé")).toBeDefined();
+    expect(essais).toEqual([{ canal: "G0456EFGH" }]);
+    // L'essai n'enregistre rien.
+    expect(screen.getByRole("button", { name: "Enregistrer" })).toBeDefined();
+
+    // Le résultat ne vaut que pour le canal essayé.
+    refus = true;
+    fireEvent.change(canal, { target: { value: "G0456EFGHI" } });
+    expect(screen.queryByText("Message envoyé")).toBeNull();
+    fireEvent.click(essayer());
+    expect(await screen.findByText("Slack refuse : invitez-y @ETIC Docs.")).toBeDefined();
+  });
+
   it("règle le prix du JEH par défaut, en euros entiers (PHA-04)", async () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");

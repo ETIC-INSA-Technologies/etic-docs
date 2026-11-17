@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import {
+  Button,
   Field,
   FieldContent,
   FieldDescription,
@@ -10,13 +11,17 @@ import {
   NO_AUTOFILL,
   ResetButton,
   SelectField,
+  Spinner,
   StatusBadge,
   Switch,
   UnitInput,
 } from "@etic-insa/ui";
-import { useModelesIa } from "../../hooks/useParametres";
+import { useEssayerCanalAlertes, useModelesIa } from "../../hooks/useParametres";
+import { messageErreur } from "../../lib/erreurs";
 import {
   EFFORTS_IA,
+  canalSlackValide,
+  normaliserCanalSlack,
   LONGUEUR_MAX_CLE_API,
   adressePresidentDepuisValeur,
   apercuSecret,
@@ -89,7 +94,8 @@ export function ChampNombre({
   );
 }
 
-/** Canal Slack des alertes : son identifiant, vide pour couper les alertes. */
+/** Canal Slack des alertes : son identifiant, vide pour couper les alertes. Le bouton d'essai
+ *  poste un message dans le canal saisi, même pas encore enregistré. */
 export function ChampCanal({
   texte,
   erreur,
@@ -99,19 +105,45 @@ export function ChampCanal({
   erreur: ErreurReglage;
   onChange: (texte: string) => void;
 }) {
+  const essai = useEssayerCanalAlertes();
+  const canal = normaliserCanalSlack(texte);
+  // Le résultat d'un essai ne vaut que pour le canal essayé ; un essai en cours se laisse finir.
+  const issue = essai.variables === canal ? essai : undefined;
   return (
-    <FormField
-      libelle="Canal des alertes"
-      description="Identifiant du canal (C0123ABCD…), dans ses détails sur Slack. Vide&nbsp;: aucune alerte."
-      erreur={erreur}
-    >
-      <Input
-        value={texte}
-        {...NO_AUTOFILL}
-        spellCheck={false}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </FormField>
+    <div className="flex flex-col gap-3">
+      <FormField
+        libelle="Canal des alertes"
+        description="Identifiant du canal (C0123ABCD…), dans ses détails sur Slack. Vide&nbsp;: aucune alerte."
+        erreur={erreur}
+      >
+        <Input
+          value={texte}
+          {...NO_AUTOFILL}
+          spellCheck={false}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </FormField>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={canal === "" || !canalSlackValide(canal) || essai.isPending}
+          onClick={() => essai.mutate(canal)}
+        >
+          {essai.isPending && <Spinner />}
+          Envoyer un message d'essai
+        </Button>
+        <span role="status" className="text-sm">
+          {issue?.isSuccess && <StatusBadge ton="success">Message envoyé</StatusBadge>}
+        </span>
+      </div>
+      {issue?.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {messageErreur(issue.error)}
+        </p>
+      )}
+    </div>
   );
 }
 
