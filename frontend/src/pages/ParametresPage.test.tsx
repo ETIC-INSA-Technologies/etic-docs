@@ -652,7 +652,7 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     rendrePage(<ParametresPage />, "/parametres");
 
     const canal = await screen.findByLabelText<HTMLInputElement>("Canal des alertes");
-    const essayer = () => screen.getByRole("button", { name: "Envoyer un message d'essai" });
+    const essayer = () => screen.getByRole("button", { name: "Tester" });
     await waitFor(() => expect(canal.value).toBe("C0123ABCD"));
     expect(inactif(essayer())).toBe(false);
 

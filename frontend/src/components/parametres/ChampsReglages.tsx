@@ -115,29 +115,34 @@ export function ChampCanal({
         libelle="Canal des alertes"
         description="Identifiant du canal (C0123ABCD…), dans ses détails sur Slack. Vide&nbsp;: aucune alerte."
         erreur={erreur}
+        // Le bouton d'essai sur la ligne du champ, toujours rendu : l'ajouter pendant la frappe
+        // ferait perdre le focus au champ.
+        action={
+          <div className="flex flex-wrap items-center gap-2 pl-1">
+            <Button
+              type="button"
+              variant="outline"
+              title="Envoyer un message d'essai dans ce canal"
+              disabled={canal === "" || !canalSlackValide(canal) || essai.isPending}
+              onClick={() => essai.mutate(canal)}
+            >
+              {essai.isPending && <Spinner />}
+              Tester
+            </Button>
+            <span role="status" className="text-sm">
+              {issue?.isSuccess && <StatusBadge ton="success">Message envoyé</StatusBadge>}
+            </span>
+          </div>
+        }
       >
         <Input
+          className="max-w-44"
           value={texte}
           {...NO_AUTOFILL}
           spellCheck={false}
           onChange={(e) => onChange(e.target.value)}
         />
       </FormField>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={canal === "" || !canalSlackValide(canal) || essai.isPending}
-          onClick={() => essai.mutate(canal)}
-        >
-          {essai.isPending && <Spinner />}
-          Envoyer un message d'essai
-        </Button>
-        <span role="status" className="text-sm">
-          {issue?.isSuccess && <StatusBadge ton="success">Message envoyé</StatusBadge>}
-        </span>
-      </div>
       {issue?.isError && (
         <p role="alert" className="text-sm text-destructive">
           {messageErreur(issue.error)}
