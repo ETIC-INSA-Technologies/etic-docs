@@ -61,7 +61,7 @@ def installateur_hubspot(
     """Déclare la transaction et ses contacts associés — le CRM que l'analyse confronte.
 
     Les quatre arguments sont les fixtures de `conftest.py` du même nom ; la fixture `hubspot`
-    de chaque fichier de test les lui passe.
+    de `conftest.py` les lui passe.
     """
 
     def _installer(

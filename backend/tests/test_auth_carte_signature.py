@@ -23,7 +23,6 @@ from urllib.parse import urlencode
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
-from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from sqlalchemy.orm import Session
 from starlette.requests import Request
@@ -44,7 +43,7 @@ from app.core.errors import AppError
 from app.core.horloge import en_utc
 from app.models import EmpreinteRequeteCarte, JetonLiage, LiaisonCompte
 from tests import BASE_TEST, PORTAIL_HUBSPOT, SECRET_HUBSPOT, SECRET_HUBSPOT_ETRANGER
-from tests.aides import chemin_avec_params, erreur, evenements_audit, signer_v3
+from tests.aides import chemin_avec_params, erreur, evenements_audit, gardes_de, signer_v3
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
 
 #: `details.raison` d'un refus pour rejeu — le front et la carte n'en voient que le message.
@@ -58,15 +57,6 @@ METHODES_ECRITURE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 #: éprouvent les contrôles structurels ci-dessous (résolues par nom de module, d'où le niveau).
 PrincipalCarteFactice = Annotated[Principal, Depends(get_principal_carte)]
 PrincipalActionFactice = Annotated[Principal, Depends(get_principal_carte_action)]
-
-
-def _gardes(dependant: Dependant) -> set[str]:
-    """Noms des dépendances d'une route, à toute profondeur."""
-    noms: set[str] = set()
-    for dependance in dependant.dependencies:
-        noms.add(getattr(dependance.call, "__name__", ""))
-        noms |= _gardes(dependance)
-    return noms
 
 
 # --- Signature valide : le traitement normal a lieu ---------------------------------------
@@ -868,7 +858,7 @@ def _ecarts_anti_rejeu(application: FastAPI) -> list[str]:
         f"{sorted(route.methods)} {chemin} : action de carte sans anti-rejeu"
         for chemin, route in routes_carte
         if route.methods & METHODES_ECRITURE
-        and "get_principal_carte_action" not in _gardes(route.dependant)
+        and "get_principal_carte_action" not in gardes_de(route.dependant)
     ]
 
 

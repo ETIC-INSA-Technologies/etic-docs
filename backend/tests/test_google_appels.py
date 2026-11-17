@@ -36,13 +36,12 @@ from app.integrations.drive import (
     DriveClient,
 )
 from app.models import Document
-from tests.aides import rattacher_balise
 from tests.aides_generation import (
-    RACINE_DRIVE,
     _a_la_corbeille,
     _erreur,
     _generer,
     installer_sources,
+    type_ce_simple,
 )
 from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive, erreur_http
 
@@ -50,21 +49,8 @@ RACINE = "RACINE"
 
 
 @pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-@pytest.fixture
 def type_ce(db: Session, type_reference, drive_simule):
-    """Une convention d'étude, template Google Docs à une balise résoluble."""
-    type_document = type_reference(
-        "CE",
-        template_drive_file_id=drive_simule.deposer_template(
-            "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{numero}}."
-        ),
-    )
-    rattacher_balise(db, type_document, "numero", "etude.numero")
-    return type_document
+    return type_ce_simple(db, type_reference, drive_simule)
 
 
 @pytest.fixture

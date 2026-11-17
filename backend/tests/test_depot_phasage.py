@@ -35,7 +35,6 @@ from tests.phasage_exemples import (
     PDF_PHASAGE,
     REPARTITION_JEANNE_PAUL,
     extraction_complete,
-    installateur_hubspot,
 )
 
 CHEMIN_LIEN = "/api/v1/carte/phasage/lien-depot"
@@ -58,18 +57,6 @@ def _droits_au_depot(droits_carte):
     `/authz/permissions` ni son cache : la relecture du dépôt voit ce que le test déclare.
     """
     return droits_carte("M-1", permissions=(PERMISSION_READ, PERMISSION_WRITE))
-
-
-@pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-@pytest.fixture
-def hubspot(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire):
-    return installateur_hubspot(
-        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
-    )
 
 
 def _demander_lien(requete_carte, entetes_droits, etude) -> Any:

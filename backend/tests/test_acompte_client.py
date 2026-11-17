@@ -29,11 +29,6 @@ def _sources(transaction_hubspot, contacts_hubspot, officiers_annuaire) -> None:
 
 
 @pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-@pytest.fixture
 def sans_entreprise(entreprise_hubspot, definitions_hubspot) -> None:
     entreprise_hubspot()
     definitions_hubspot("companies", {"name": "siret"})

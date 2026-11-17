@@ -35,11 +35,6 @@ CHEMIN_ADMIN_FIXATION = "/api/v1/etudes/{}/frais"
 
 
 @pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-@pytest.fixture
 def hubspot(transaction_hubspot_modifiable, contacts_hubspot):
     """Transaction de 1000 € sans frais, sans frais renseignés. Rend les écritures reçues."""
 

@@ -183,6 +183,32 @@ def test_nfr05_le_masquage_vaut_pour_la_trace_et_les_extra() -> None:
     assert charge["url"] == "https://annuaire.test/members?search=***&limit=***"
 
 
+def test_nfr08_un_jeton_bearer_cite_en_texte_libre_est_masque() -> None:
+    """Un en-tête `Authorization` recopié dans un message, une trace ou un `extra` textuel."""
+    try:
+        raise RuntimeError("refus avec Authorization: Bearer eyJhbGc.charge-trace_secret")
+    except RuntimeError:
+        import sys
+
+        enregistrement = logging.LogRecord(
+            "eticdocs.essai",
+            logging.ERROR,
+            __file__,
+            1,
+            "en-tete %s",
+            ("bearer jeton+/=",),
+            sys.exc_info(),
+        )
+    enregistrement.detail = "appel avec Bearer abc.def-ghi~1 refusé"
+    charge = json.loads(JsonFormatter().format(enregistrement))
+
+    serialisee = json.dumps(charge, ensure_ascii=False)
+    for secret in ("charge-trace_secret", "jeton+/=", "abc.def-ghi~1"):
+        assert secret not in serialisee
+    assert charge["message"] == "en-tete Bearer ***"
+    assert charge["detail"] == "appel avec Bearer *** refusé"
+
+
 def test_nfr05_la_configuration_route_le_log_d_acces_d_uvicorn_vers_le_masquage(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

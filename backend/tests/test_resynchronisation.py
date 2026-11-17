@@ -18,7 +18,6 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy.orm import Session
-from starlette.testclient import TestClient
 
 from app.auth.deps import Principal
 from app.core.errors import AppError
@@ -26,7 +25,7 @@ from app.integrations.base import IntegrationError
 from app.models import Incoherence
 from app.services import etudes_json, incoherences, synchronisation_action
 from app.services.redaction_incoherences import rediger
-from tests.aides import erreur, evenements_audit
+from tests.aides import erreur, evenements_audit, version_json_lue
 from tests.conftest import CHEMIN_CARTE_RESYNC
 from tests.phasage_exemples import MONTANTS_CONCORDANTS
 
@@ -56,13 +55,6 @@ def _hubspot_par_defaut(transaction_hubspot, contacts_hubspot) -> None:
     contacts_hubspot()
 
 
-def _version_lue(client: TestClient, entetes: dict[str, str], etude_id: int) -> str | None:
-    """`updated_at` servi par `GET /etudes/{id}/json`, `None` sans JSON : le verrou optimiste de
-    l'édition, renvoyé tel quel comme le fait l'admin."""
-    lu = client.get(f"/api/v1/etudes/{etude_id}/json", headers=entetes)
-    return lu.json()["updated_at"] if lu.status_code == 200 else None
-
-
 def _editer(client, entetes_manage, etude_id: int, payload: dict):
     """Édition confirmée (MET-17) — la confirmation est exigée par le serveur."""
     return client.put(
@@ -71,7 +63,7 @@ def _editer(client, entetes_manage, etude_id: int, payload: dict):
         json={
             "payload": payload,
             "confirmation": True,
-            "updated_at_lu": _version_lue(client, entetes_manage, etude_id),
+            "updated_at_lu": version_json_lue(client, entetes_manage, etude_id),
         },
     )
 

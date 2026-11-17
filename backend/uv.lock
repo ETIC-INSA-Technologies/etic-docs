@@ -505,7 +505,7 @@ requires-dist = [
     { name = "respx", marker = "extra == 'dev'", specifier = ">=0.22,<1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.14,<1" },
     { name = "sqlalchemy", specifier = ">=2.0.43,<3" },
-    { name = "tenacity", specifier = ">=9.1,<10" },
+    { name = "tenacity", specifier = ">=9.2,<10" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.38,<1.0" },
 ]
 provides-extras = ["dev"]

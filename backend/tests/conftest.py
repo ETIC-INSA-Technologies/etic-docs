@@ -73,6 +73,7 @@ from seeds.seed import semer_types_reference
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
 from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive
+from tests.phasage_exemples import installateur_hubspot
 
 # --------------------------------------------------------------------------------------
 # États globaux (`ARCHITECTURE.md` §11)
@@ -1216,6 +1217,29 @@ def make_etude(db: Session) -> Callable[..., Etude]:
         return etude
 
     return _make
+
+
+# --- Étude et CRM communs : un module qui veut les siens redéclare la fixture du même nom ---
+
+
+@pytest.fixture
+def etude(make_etude: Callable[..., Etude]) -> Etude:
+    """L'étude 0421, de la transaction `DEAL-0421` que sert `transaction_hubspot`. Une CE : les
+    suites de phasage en dépendent, c'est le type de contrat qui a un phasage technique (§5.6)."""
+    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+
+@pytest.fixture
+def hubspot(
+    transaction_hubspot: Callable[..., Any],
+    contacts_hubspot: Callable[..., Any],
+    entreprise_hubspot: Callable[..., Any],
+    officiers_annuaire: Callable[..., Any],
+) -> Callable[..., None]:
+    """Déclare la transaction et ses contacts associés (`installateur_hubspot`)."""
+    return installateur_hubspot(
+        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
+    )
 
 
 @pytest.fixture

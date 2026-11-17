@@ -27,7 +27,7 @@ from app.schemas.etude_json import (
     payload_normalise,
     valider_payload,
 )
-from tests.aides import erreur, evenements_audit
+from tests.aides import erreur, evenements_audit, version_json_lue
 
 #: Bloc `etude` complet, pour les tests qui valident le schéma directement (sans le serveur, qui
 #: le réécrit depuis la base).
@@ -46,13 +46,6 @@ def _hubspot_coherent(transaction_hubspot, contacts_hubspot) -> None:
     contacts_hubspot()
 
 
-def _version_lue(client: TestClient, entetes: dict[str, str], etude_id: int) -> str | None:
-    """`updated_at` servi par `GET /etudes/{id}/json`, `None` sans JSON : le verrou optimiste de
-    l'édition, renvoyé tel quel comme le fait l'admin."""
-    lu = client.get(f"/api/v1/etudes/{etude_id}/json", headers=entetes)
-    return lu.json()["updated_at"] if lu.status_code == 200 else None
-
-
 def _mettre(
     client: TestClient,
     entetes: dict[str, str],
@@ -67,7 +60,7 @@ def _mettre(
         json={
             "payload": payload,
             "confirmation": confirmation,
-            "updated_at_lu": _version_lue(client, entetes, etude_id),
+            "updated_at_lu": version_json_lue(client, entetes, etude_id),
         },
         headers=entetes,
     )

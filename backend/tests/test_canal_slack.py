@@ -169,11 +169,6 @@ def slack(respx_router, monkeypatch) -> EspaceSlack:
 
 
 @pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-@pytest.fixture
 def hubspot(respx_router, transaction_hubspot_modifiable, contacts_hubspot):
     """Transaction de l'étude, son chef de projet et ses intervenants. Rend les écritures."""
 

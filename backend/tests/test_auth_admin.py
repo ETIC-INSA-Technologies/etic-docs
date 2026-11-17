@@ -16,7 +16,6 @@ from typing import Annotated, Any
 import httpx
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
-from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
@@ -28,7 +27,7 @@ from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WR
 from app.models.etude import Etude
 from app.models.etude_json import EtudeJson
 from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
-from tests.aides import erreur
+from tests.aides import erreur, gardes_de
 from tests.conftest import SSOSimule
 
 #: Toutes les routes de données de l'admin (`ARCHITECTURE.md` §7), hors `/auth` (ouvert à
@@ -291,15 +290,6 @@ ROUTES_HORS_ADMIN = (
 )
 
 
-def _gardes(dependant: Dependant) -> set[str]:
-    """Noms des dépendances d'une route, à toute profondeur."""
-    noms: set[str] = set()
-    for dependance in dependant.dependencies:
-        noms.add(getattr(dependance.call, "__name__", ""))
-        noms |= _gardes(dependance)
-    return noms
-
-
 def test_auth08_aucune_route_admin_sans_garde_manage(application: FastAPI) -> None:
     """AUTH-08, **structurel** : toute route de données de l'admin dépend de la garde `manage`.
 
@@ -321,7 +311,7 @@ def test_auth08_aucune_route_admin_sans_garde_manage(application: FastAPI) -> No
     sans_garde = [
         f"{sorted(route.methods)} {chemin}"
         for chemin, route in routes_admin
-        if "require_permission_eticdocs_manage" not in _gardes(route.dependant)
+        if "require_permission_eticdocs_manage" not in gardes_de(route.dependant)
     ]
     assert sans_garde == []
 
@@ -384,7 +374,7 @@ def _ecarts_carte(application: FastAPI) -> list[str]:
         if chemin in CARTE_SANS_PRINCIPAL:
             continue
         libelle = f"{sorted(route.methods)} {chemin}"
-        gardes = _gardes(route.dependant)
+        gardes = gardes_de(route.dependant)
         if "get_principal_carte" not in gardes:
             ecarts.append(f"{libelle} : principal non résolu par la garde de la carte")
             continue

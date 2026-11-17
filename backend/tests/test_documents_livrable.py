@@ -28,6 +28,7 @@ from app.services import (
 from app.services.resolution_balises import ContexteLivrable
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, rattacher_balise
+from tests.aides_generation import _simuler
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESUME
 from tests.reglages_generation import contexte_generation
 
@@ -319,14 +320,6 @@ def test_met20_un_pvfr_importe_pendant_l_import_d_un_autre_est_refuse_au_referen
 
 
 # --- Génération (GEN-03, GEN-06) ------------------------------------------------------------
-
-
-def _simuler(client, entetes, etude, type_document, **champs):
-    return client.post(
-        f"{GENERATION}/simulation",
-        json={"etude_id": etude.id, "type_document_id": type_document.id, **champs},
-        headers=entetes,
-    )
 
 
 def test_met20_l_apercu_demande_le_livrable_puis_annonce_le_pvfr_de_ce_livrable(

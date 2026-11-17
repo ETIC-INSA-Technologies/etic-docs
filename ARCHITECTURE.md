@@ -343,7 +343,8 @@ Les erreurs d'intégration portent le nom du service externe (`service="hubspot"
 **Jamais** de jeton ni de secret journalisé.
 
 Le formatter masque les `extra` à clé sensible **et les valeurs de toute query string** citée dans
-une ligne (message, trace, `extra` textuel) : `?code=***&state=***`. C'est ce qui rend sûr le log
+une ligne (message, trace, `extra` textuel) : `?code=***&state=***`, ainsi que tout jeton
+`Bearer` qui y serait recopié (`Bearer ***`, comme ETIC Members). C'est ce qui rend sûr le log
 d'accès d'uvicorn, conservé faute de log de requête applicatif — il écrirait sinon le `code` et le
 `state` du retour SSO et le `userEmail` de chaque appel de la carte (NFR-05). `configure_logging`
 y fait passer `uvicorn.access` dans tous les modes de lancement, et ramène `httpx`/`httpcore` à
@@ -695,10 +696,10 @@ pose toujours un timeout (NFR-07) et un contexte TLS construit une fois par proc
 chargement du magasin de certificats coûte, et httpx le repaierait à chaque client).
 `appeler_json` applique la politique commune de rejeu et de traduction des pannes
 (`INTEGRATIONS.md` §0 : jamais de rejeu sur un 4xx métier, `IntegrationError` rendue `502` au
-bord). `rejouable=False` marque un appel **non idempotent**, une seule tentative : l'échange du code SSO,
-qu'ETIC Members brûle dès la première tentative — un rejeu après timeout ne rendrait qu'un
-`invalid_grant` masquant la vraie panne ; la création d'une ligne HubSpot, qu'un rejeu doublerait
-(`INTEGRATIONS.md` §1.6) ; la création d'un canal Slack et un message Slack (`INTEGRATIONS.md` §8).
+bord). `rejouable=False` marque un appel **non idempotent**, une seule tentative : la création
+d'une ligne HubSpot, qu'un rejeu doublerait
+(`INTEGRATIONS.md` §1.6) ; les écritures de LiveConsent, dont l'envoi en signature
+(`INTEGRATIONS.md` §4) ; la création d'un canal Slack et un message Slack (`INTEGRATIONS.md` §8).
 Un refus d'accès définitif (`401`, `403`) est remis aux observateurs (`observer_acces_refuse`,
 `signaler_acces_refuse`) par le client qui le constate — `appeler_json` par défaut,
 `signaler_refus=False` pour l'appel fait au nom d'un membre (`PATCH /me`, son jeton) et pour
@@ -1064,8 +1065,10 @@ Des **fabriques** en fixtures (`make_etude`, `make_document`, `make_type_documen
 seulement, il refuse un code de nature —, `type_reference` — un type de référence semé, modifié par
 attribut —, `principal_manage`, `principal_write`, `principal_read`, `entetes_carte`) : un test
 lisible ne construit pas ses lignes à la main. La suite, sans seed (`create_all`), sème les types
-de référence par la fixture `types_reference`. `tests/aides.py` porte les aides partagées entre
-suites, `tests/aides_generation.py` celles des suites de génération.
+de référence par la fixture `types_reference`. L'étude et le CRM de test communs (`etude`,
+`hubspot`) sont des fixtures de `conftest.py` qu'un module redéclare s'il lui en faut d'autres.
+Une aide utile à plusieurs modules vit dans `tests/aides.py` (ou `tests/aides_generation.py` pour
+les suites de génération), jamais recopiée d'un module à l'autre.
 
 Les appels externes sont mockés avec `respx` — **aucun test ne sort sur le réseau** ; le SDK
 Anthropic, hors de ce filet, est simulé au niveau de son client (§6). Les routes HubSpot simulées

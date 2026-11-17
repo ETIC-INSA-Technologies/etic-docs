@@ -38,11 +38,6 @@ from tests.faux_elements import FauxElements
 NOM_COPIE = "0421 - PVF - Procès-verbal de fin d'étude"
 
 
-@pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
 def _template_pvf(*, condition: str = "livrables not empty") -> dict:
     return document(
         paragraphe("Procès-verbal de fin de l'étude {{numero}}"),

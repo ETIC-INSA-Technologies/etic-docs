@@ -47,6 +47,7 @@ from tests.aides import (
     rattacher_balise,
     requetes_sql,
 )
+from tests.aides_generation import simulation_reussie
 from tests.reglages_generation import contexte_generation
 from tests.test_resolution_balises import Balise, _payload, contexte
 
@@ -329,11 +330,6 @@ def _sources(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officier
 
 
 @pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-@pytest.fixture
 def type_ce(db: Session, type_reference, drive_simule, docs_slides_simule):
     """Une CE dont le template imprime l'acompte et le solde."""
     type_document = type_reference(
@@ -431,18 +427,8 @@ def test_gen18_la_ce_propose_le_defaut_tant_que_rien_n_est_enregistre(
     assert {m["origine"] for m in apercu["donnees_manquantes"]} == {ORIGINE_DONNEE_ACOMPTE}
 
 
-def _simuler(client, entetes, etude, type_document) -> dict[str, Any]:
-    reponse = client.post(
-        SIMULATION,
-        headers=entetes,
-        json={"etude_id": etude.id, "type_document_id": type_document.id},
-    )
-    assert reponse.status_code == 200, reponse.text
-    return reponse.json()
-
-
 def test_gen18_un_nda_ne_demande_pas_d_acompte(client, entetes_manage, etude, type_nda):
-    apercu = _simuler(client, entetes_manage, etude, type_nda)
+    apercu = simulation_reussie(client, entetes_manage, etude, type_nda)
 
     assert all(demande["sorte"] != "acompte" for demande in apercu["demandes"])
 
@@ -460,7 +446,7 @@ def test_gen18_la_pc_demande_l_acompte_sans_date_de_signature(
         }
     )
 
-    apercu = _simuler(client, entetes_manage, etude, type_pc)
+    apercu = simulation_reussie(client, entetes_manage, etude, type_pc)
 
     demande = _demande_acompte(apercu)
     assert (demande["actif"], demande["pourcentage"], demande["enregistre"]) == (True, 30.0, False)
@@ -514,7 +500,7 @@ def test_gen18_l_acompte_de_la_pc_pre_remplit_la_ce(
     """Un seul bloc `acompte` du JSON pour la PC, la CE et le BC (§15.25)."""
     _enregistrer(client, entetes_manage, etude, type_pc, actif=True, pourcentage=40)
 
-    demande = _demande_acompte(_simuler(client, entetes_manage, etude, type_ce))
+    demande = _demande_acompte(simulation_reussie(client, entetes_manage, etude, type_ce))
 
     assert (demande["actif"], demande["pourcentage"], demande["enregistre"]) == (True, 40.0, True)
 
@@ -524,7 +510,7 @@ def test_gen18_l_acompte_de_la_ce_pre_remplit_la_pc(
 ):
     _enregistrer(client, entetes_manage, etude, type_ce, actif=False, pourcentage=20)
 
-    demande = _demande_acompte(_simuler(client, entetes_manage, etude, type_pc))
+    demande = _demande_acompte(simulation_reussie(client, entetes_manage, etude, type_pc))
 
     assert (demande["actif"], demande["pourcentage"], demande["enregistre"]) == (False, 20.0, True)
 

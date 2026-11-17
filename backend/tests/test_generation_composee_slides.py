@@ -38,11 +38,6 @@ NOM_COPIE = "0421 - PC - Proposition commerciale"
 H = 300_000
 
 
-@pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
 def _template_pc(*, notes_phase: str = "{{#repeat phases}}") -> dict[str, Any]:
     budget = tableau(
         "budget_tableau",

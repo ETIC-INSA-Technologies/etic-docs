@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from tests import VARIABLES
-from tests.aides import erreur
+from tests.aides import erreur, rattacher_balise
+from tests.faux_drive import MIME_PRESENTATION
 
 RACINE_GENERATION = "/api/v1/generation"
 SIMULATION = f"{RACINE_GENERATION}/simulation"
@@ -101,6 +102,41 @@ def _generer(client, entetes, etude, type_document, **champs):
 def _simuler(client, entetes, etude, type_document, **champs):
     corps = {"etude_id": etude.id, "type_document_id": type_document.id, **champs}
     return client.post(SIMULATION, headers=entetes, json=corps)
+
+
+def simulation_reussie(client, entetes, etude, type_document) -> dict[str, Any]:
+    """Le corps d'une simulation qui doit aboutir."""
+    reponse = _simuler(client, entetes, etude, type_document)
+    assert reponse.status_code == 200, reponse.text
+    return reponse.json()
+
+
+def type_ce_simple(db, type_reference, drive_simule):
+    """Une convention d'étude, template Google Docs à une balise résoluble."""
+    type_document = type_reference(
+        "CE",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{numero}}."
+        ),
+    )
+    rattacher_balise(db, type_document, "numero", "etude.numero")
+    return type_document
+
+
+def type_pc_simple(db, type_reference, drive_simule):
+    """Une proposition commerciale (famille commerciale), template Google Slides à une balise
+    résoluble."""
+    type_document = type_reference(
+        "PC",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle PC",
+            racine=RACINE_DRIVE,
+            texte="Proposition {{numero}}",
+            mime_type=MIME_PRESENTATION,
+        ),
+    )
+    rattacher_balise(db, type_document, "numero", "etude.numero")
+    return type_document
 
 
 def _a_la_corbeille(drive_simule, file_id: str) -> bool:

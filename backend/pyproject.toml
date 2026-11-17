@@ -27,7 +27,7 @@ dependencies = [
   # Magasin de certificats du contexte TLS partagé par les clients sortants
   # (`integrations/base.py`) — dependance de httpx, declaree parce que nous l'importons.
   "certifi>=2024.2",
-  "tenacity>=9.1,<10",
+  "tenacity>=9.2,<10",
   # Connexion de l'admin a ETIC Members (SSO, session serveur, droits) : bibliotheque partagee
   # des applications ETIC (`etic-packages`, AUTH-01). Version exacte : chaque correctif
   # d'authentification est une montee relue, et le front (`@etic-insa/auth`) suit le meme

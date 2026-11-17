@@ -23,12 +23,22 @@ from types import ModuleType
 from typing import Any
 from urllib.parse import urlencode
 
+from fastapi.dependencies.models import Dependant
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 import app as paquet_application
 from app.core.db import engine
-from app.models import Balise, Base, Document, DossierSignature, Etude, EtudeJson, EvenementAudit
+from app.models import (
+    AnalysePhasage,
+    Balise,
+    Base,
+    Document,
+    DossierSignature,
+    Etude,
+    EtudeJson,
+    EvenementAudit,
+)
 from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
 from app.services import etudes_json
 
@@ -341,6 +351,43 @@ def resynchronisation_de(db: Session, etude: Etude) -> etudes_json.Resynchronisa
         db.add(ligne)
         db.commit()
     return etudes_json.Resynchronisation(ligne=ligne, modele=etudes_json.modele_valide(ligne))
+
+
+def analyse_de(db: Session, etude: Etude) -> AnalysePhasage:
+    """L'analyse de phasage de l'étude, relue en base (la session a pu la voir avant)."""
+    db.expire_all()
+    return db.query(AnalysePhasage).filter(AnalysePhasage.etude_id == etude.id).one()
+
+
+def json_etude_de(db: Session, etude: Etude) -> dict[str, Any]:
+    """Le JSON d'étude tel qu'il est en base."""
+    db.expire_all()
+    return dict(db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one().payload)
+
+
+def version_json_lue(client: Any, entetes: dict[str, str], etude_id: int) -> str | None:
+    """`updated_at` servi par `GET /etudes/{id}/json`, `None` sans JSON : le verrou optimiste de
+    l'édition, renvoyé tel quel comme le fait l'admin."""
+    lu = client.get(f"/api/v1/etudes/{etude_id}/json", headers=entetes)
+    return lu.json()["updated_at"] if lu.status_code == 200 else None
+
+
+def fichiers_crees(drive_simule: Any) -> list[str]:
+    """Noms des fichiers (pas des dossiers) créés dans le Drive simulé."""
+    return [
+        appel["body"]["name"]
+        for appel in drive_simule.parametres("create")
+        if not appel["body"].get("mimeType", "").endswith("folder")
+    ]
+
+
+def gardes_de(dependant: Dependant) -> set[str]:
+    """Noms des dépendances d'une route, à toute profondeur."""
+    noms: set[str] = set()
+    for dependance in dependant.dependencies:
+        noms.add(getattr(dependance.call, "__name__", ""))
+        noms |= gardes_de(dependance)
+    return noms
 
 
 # --- Confort ----------------------------------------------------------------------------

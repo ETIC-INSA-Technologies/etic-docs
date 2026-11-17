@@ -40,11 +40,6 @@ CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
 SURFACES = ("carte", "admin")
 
 
-@pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
 @pytest.fixture(autouse=True)
 def _hubspot(transaction_hubspot, contacts_hubspot) -> None:
     """Deux intervenants et un signataire associés à la transaction : la resynchronisation qui

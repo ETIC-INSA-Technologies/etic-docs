@@ -17,34 +17,21 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app.models import AnalysePhasage, EtudeJson, Parametre
+from app.models import Parametre
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import audit, incoherences, parametres
-from tests.aides import erreur, evenements_audit
+from tests.aides import analyse_de, erreur, evenements_audit, json_etude_de
 from tests.phasage_exemples import (
     JEANNE,
     PAUL,
     PDF_PHASAGE,
     REPARTITION_JEANNE_PAUL,
     extraction_complete,
-    installateur_hubspot,
 )
 
 RACINE = "/api/v1/phasage"
 CHEMIN_CARTE_CORRIGER = "/api/v1/carte/phasage/corriger"
 LOU = ("C-3", ("Intervenant.e",), {"firstname": "Lou", "lastname": "Garnier"})
-
-
-@pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-@pytest.fixture
-def hubspot(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire):
-    return installateur_hubspot(
-        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
-    )
 
 
 def _deposer(client, entetes, etude):
@@ -63,16 +50,6 @@ def prete(client, entetes_manage, etude, hubspot, drive_simule, ia_factice):
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     assert _deposer(client, entetes_manage, etude).status_code == 200
     return etude
-
-
-def _analyse(db: Session, etude) -> AnalysePhasage:
-    db.expire_all()
-    return db.query(AnalysePhasage).filter(AnalysePhasage.etude_id == etude.id).one()
-
-
-def _json_etude(db: Session, etude) -> dict[str, Any]:
-    db.expire_all()
-    return dict(db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one().payload)
 
 
 def _apercu(client, entetes, etude) -> dict[str, Any]:
@@ -226,14 +203,14 @@ def test_pha06_l_apercu_corrige_puis_confirme_ecrit_la_correction(
     ]
     assert corrige["totaux"]["nb_jeh_total"] == 20
     # Rien n'est écrit au JSON avant la confirmation.
-    assert _json_etude(db, prete)["phases"] == []
+    assert json_etude_de(db, prete)["phases"] == []
     (entree,) = evenements_audit(db, action=audit.ACTION_PHASAGE_CORRECTION)
     assert entree.details["listes"] == ["phases", "livrables"]
 
     applique = client.post(f"{RACINE}/{prete.id}/appliquer", headers=entetes_manage)
 
     assert applique.status_code == 200, applique.text
-    payload = _json_etude(db, prete)
+    payload = json_etude_de(db, prete)
     assert [(p["titre"], p["nb_jeh"]) for p in payload["phases"]] == [
         ("Cadrage", 10),
         ("Intégration et recette", 10),
@@ -290,7 +267,7 @@ def test_pha06_les_elements_client_se_corrigent_avec_leurs_phases(
     applique = client.post(f"{RACINE}/{prete.id}/appliquer", headers=entetes_manage)
 
     assert applique.status_code == 200, applique.text
-    elements = _json_etude(db, prete)["elements_client"]
+    elements = json_etude_de(db, prete)["elements_client"]
     assert [e["phases"] for e in elements] == [[1, 2], [2]]
     assert incoherences.ouvertes_pour_transaction(db, prete.hubspot_deal_id) == []
 
@@ -431,7 +408,7 @@ def test_pha06_une_phase_s_ajoute_a_l_apercu_et_s_applique(
     applique = client.post(f"{RACINE}/{prete.id}/appliquer", headers=entetes_manage)
 
     assert applique.status_code == 200, applique.text
-    payload = _json_etude(db, prete)
+    payload = json_etude_de(db, prete)
     assert [(p["numero"], p["semaine_debut"]) for p in payload["phases"]] == [
         (1, 1),
         (2, 5),
@@ -469,7 +446,7 @@ def test_pha06_une_phase_se_retire_de_l_apercu_et_les_suivantes_sont_renumerotee
     ]
     assert [liv["phase"] for liv in corrige["livrables"]] == [1]
     assert [e["phases"] for e in corrige["elements_client"]] == [[1]]
-    assert _analyse(db, prete).etat == "prete"
+    assert analyse_de(db, prete).etat == "prete"
 
 
 def test_pha06_des_phases_toutes_ajoutees_ne_reprennent_rien_des_phases_retirees(
@@ -510,7 +487,7 @@ def test_pha06_des_phases_toutes_ajoutees_ne_reprennent_rien_des_phases_retirees
 def test_pha06_une_origine_qui_ne_designe_pas_une_phase_en_place_est_refusee(
     client, entetes_manage, prete, db: Session, origines
 ):
-    avant = _analyse(db, prete).resultat
+    avant = analyse_de(db, prete).resultat
     phases = _apercu(client, entetes_manage, prete)["phases"]
 
     reponse = _corriger(
@@ -524,7 +501,7 @@ def test_pha06_une_origine_qui_ne_designe_pas_une_phase_en_place_est_refusee(
 
     assert reponse.status_code == 422
     assert erreur(reponse)["details"]["errors"][0]["type"] == "nombre_de_phases"
-    assert _analyse(db, prete).resultat == avant
+    assert analyse_de(db, prete).resultat == avant
 
 
 def test_pha06_une_phase_ajoutee_sans_semaines_est_refusee(
@@ -577,7 +554,7 @@ def test_pha06_des_phases_modulables_mal_formees_sont_refusees(
     """Toutes refusées sans rien écrire : aucune phase ; une origine sur une phase et pas sur
     l'autre, qui ferait prendre la seconde pour une phase ajoutée ; des rattachements omis,
     qui garderaient leurs numéros d'avant la renumérotation."""
-    avant = _analyse(db, prete).resultat
+    avant = analyse_de(db, prete).resultat
     cadrage, integration = _apercu(client, entetes_manage, prete)["phases"]
     phases = {
         "aucune": [],
@@ -591,7 +568,7 @@ def test_pha06_des_phases_modulables_mal_formees_sont_refusees(
 
     assert reponse.status_code == 422
     assert message in erreur(reponse)["message"]
-    assert _analyse(db, prete).resultat == avant
+    assert analyse_de(db, prete).resultat == avant
 
 
 def test_15_40_une_correction_des_jeh_vendus_n_est_pas_contredite_par_la_transaction(
@@ -662,7 +639,7 @@ def test_pha05_avec_deux_intervenants_la_correction_porte_la_repartition(
         {"hubspot_contact_id": "C-1", "nb_jeh": 2},
         {"hubspot_contact_id": "C-2", "nb_jeh": 6},
     ]
-    assert _analyse(db, etude).repartition[0] == [
+    assert analyse_de(db, etude).repartition[0] == [
         {"hubspot_contact_id": "C-1", "nb_jeh": 2},
         {"hubspot_contact_id": "C-2", "nb_jeh": 6},
     ]
@@ -690,7 +667,7 @@ def test_pha05_un_intervenant_ajoute_dans_hubspot_apres_l_analyse_compte_a_la_co
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["apercu"]["json_etude"]["phases"][0]["intervenants"] == repartition
-    assert _analyse(db, prete).repartition[0] == repartition
+    assert analyse_de(db, prete).repartition[0] == repartition
 
 
 def test_pha05_un_intervenant_retire_dans_hubspot_apres_l_analyse_ne_demande_plus_de_repartition(
@@ -708,7 +685,7 @@ def test_pha05_un_intervenant_retire_dans_hubspot_apres_l_analyse_ne_demande_plu
         json={"phases": REPARTITION_JEANNE_PAUL},
     )
     assert repartie.json()["etat"] == "prete", repartie.text
-    avant = _analyse(db, etude).repartition
+    avant = analyse_de(db, etude).repartition
     cadrage, integration = _apercu(client, entetes_manage, etude)["phases"]
     hubspot(contacts=(JEANNE,))
 
@@ -727,7 +704,7 @@ def test_pha05_un_intervenant_retire_dans_hubspot_apres_l_analyse_ne_demande_plu
     assert [p["intervenants"] for p in phases] == [
         [{"hubspot_contact_id": "C-1", "nb_jeh": phase["nb_jeh"]}] for phase in phases
     ]
-    assert _analyse(db, etude).repartition == avant
+    assert analyse_de(db, etude).repartition == avant
 
 
 def _refus_repartition(reponse) -> None:
@@ -743,7 +720,7 @@ def test_pha05_une_correction_qui_oublie_l_intervenant_ajoute_dans_hubspot_est_r
 ):
     """Jeanne seule à l'analyse, Paul associé ensuite : la saisie d'avant, Jeanne seule, tombe
     juste mais oublie Paul — refus `409`, sans rien garder."""
-    avant = _analyse(db, prete).resultat
+    avant = analyse_de(db, prete).resultat
     cadrage, integration = _apercu(client, entetes_manage, prete)["phases"]
     hubspot(contacts=(JEANNE, PAUL))
 
@@ -752,7 +729,7 @@ def test_pha05_une_correction_qui_oublie_l_intervenant_ajoute_dans_hubspot_est_r
     )
 
     _refus_repartition(reponse)
-    analyse = _analyse(db, prete)
+    analyse = analyse_de(db, prete)
     assert (analyse.etat, analyse.resultat, analyse.repartition) == ("prete", avant, None)
     assert evenements_audit(db, action=audit.ACTION_PHASAGE_CORRECTION) == []
 
@@ -788,7 +765,7 @@ def test_pha05_tout_a_jeanne_avec_paul_cite_a_zero_est_accepte(
         [{"hubspot_contact_id": "C-1", "nb_jeh": phase["nb_jeh"]}]
         for phase in (cadrage, integration)
     ]
-    assert _analyse(db, prete).repartition == repartition
+    assert analyse_de(db, prete).repartition == repartition
 
 
 def test_pha05_une_correction_qui_cite_a_zero_un_contact_hors_transaction_est_acceptee(
@@ -819,7 +796,7 @@ def test_pha05_une_correction_qui_cite_a_zero_un_contact_hors_transaction_est_ac
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert _analyse(db, prete).repartition == [
+    assert analyse_de(db, prete).repartition == [
         [
             {"hubspot_contact_id": "C-1", "nb_jeh": phase["nb_jeh"]},
             {"hubspot_contact_id": "C-3", "nb_jeh": 0},
@@ -831,7 +808,7 @@ def test_pha05_une_correction_qui_cite_a_zero_un_contact_hors_transaction_est_ac
     reponse = client.post(f"{RACINE}/{prete.id}/appliquer", headers=entetes_manage)
 
     assert reponse.status_code == 409, reponse.text
-    analyse = _analyse(db, prete)
+    analyse = analyse_de(db, prete)
     assert analyse.etat == "en_attente"
     assert [ecart["valeurs"]["etic_docs"] for ecart in analyse.ecarts] == ["intervenant_omis"]
 
@@ -866,7 +843,7 @@ def test_pha05_une_phase_fausse_est_refusee_sur_le_champ_avant_la_couverture(
 
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["loc"][-1] == "phases"
-    assert _analyse(db, prete).repartition is None
+    assert analyse_de(db, prete).repartition is None
 
 
 def test_pha05_une_correction_qui_cite_l_intervenant_retire_dans_hubspot_est_refusee(
@@ -883,7 +860,7 @@ def test_pha05_une_correction_qui_cite_l_intervenant_retire_dans_hubspot_est_ref
         json={"phases": REPARTITION_JEANNE_PAUL},
     )
     assert repartie.json()["etat"] == "prete", repartie.text
-    avant = _analyse(db, etude).repartition
+    avant = analyse_de(db, etude).repartition
     cadrage, integration = _apercu(client, entetes_manage, etude)["phases"]
     hubspot(contacts=(JEANNE,))
 
@@ -892,7 +869,7 @@ def test_pha05_une_correction_qui_cite_l_intervenant_retire_dans_hubspot_est_ref
     )
 
     _refus_repartition(reponse)
-    assert _analyse(db, etude).repartition == avant
+    assert analyse_de(db, etude).repartition == avant
     assert evenements_audit(db, action=audit.ACTION_PHASAGE_CORRECTION) == []
 
 
@@ -902,7 +879,7 @@ def test_pha06_une_analyse_en_attente_ne_se_corrige_pas(
     hubspot(contacts=())
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     assert _deposer(client, entetes_manage, etude).status_code == 200
-    assert _analyse(db, etude).etat == "en_attente"
+    assert analyse_de(db, etude).etat == "en_attente"
 
     reponse = _corriger(client, entetes_manage, etude, livrables=[])
 

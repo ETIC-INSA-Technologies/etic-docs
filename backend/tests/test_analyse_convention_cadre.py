@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.integrations.ia import prompt
-from app.models import AnalysePhasage, Document, Etude, EtudeJson
+from app.models import AnalysePhasage, Document, Etude
 from app.schemas.etude_json.v7 import LONGUEUR_MAX_TEXTE
 from app.schemas.extraction_convention_cadre import (
     LONGUEUR_MAX_OBJECTIF,
@@ -31,10 +31,10 @@ from app.schemas.extraction_convention_cadre import (
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import analyse_phasage, audit, convention_cadre, etudes_json
 from tests import HOTE_HUBSPOT
-from tests.aides import erreur, evenements_audit
+from tests.aides import analyse_de, erreur, evenements_audit, fichiers_crees, json_etude_de
 from tests.conftest import MOTIF_TRANSACTION_HUBSPOT
 from tests.faux_drive import MIME_PRESENTATION
-from tests.phasage_exemples import PDF_PHASAGE, extraction_complete, installateur_hubspot
+from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
 
 RACINE = "/api/v1/phasage"
 
@@ -109,16 +109,6 @@ def _deposer(client, entetes, etude, nature="CC", **champs):
     )
 
 
-def _analyse(db: Session, etude) -> AnalysePhasage:
-    db.expire_all()
-    return db.query(AnalysePhasage).filter(AnalysePhasage.etude_id == etude.id).one()
-
-
-def _json(db: Session, etude) -> dict[str, Any]:
-    db.expire_all()
-    return dict(db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one().payload)
-
-
 def _etat(client, entetes, etude) -> dict[str, Any]:
     return client.get(f"{RACINE}/{etude.id}", headers=entetes).json()
 
@@ -139,14 +129,6 @@ def _document(db: Session, etude, type_reference, drive_simule, *, code="CC") ->
     db.commit()
     db.refresh(document)
     return document
-
-
-def _fichiers_crees(drive_simule) -> list[str]:
-    return [
-        appel["body"]["name"]
-        for appel in drive_simule.parametres("create")
-        if not appel["body"].get("mimeType", "").endswith("folder")
-    ]
 
 
 def _correction(**champs: Any) -> dict[str, Any]:
@@ -324,12 +306,12 @@ def test_un_depot_de_cc_est_nomme_et_lu_par_l_analyse_de_la_cc(
     reponse = _deposer(client, entetes_manage, cc)
 
     assert reponse.status_code == 200, reponse.text
-    assert _fichiers_crees(drive_simule) == ["4117 - CC (source) - Transaction.pdf"]
+    assert fichiers_crees(drive_simule) == ["4117 - CC (source) - Transaction.pdf"]
     (demande,) = ia_factice.appels
     assert demande.nature == "CC"
     assert demande.schema is ExtractionConventionCadre
     assert demande.consignes.systeme == prompt.PROMPT_SYSTEME_CONVENTION_CADRE
-    ligne = _analyse(db, cc)
+    ligne = analyse_de(db, cc)
     assert (ligne.source, ligne.etat) == ("CC", "prete")
 
 
@@ -344,7 +326,7 @@ def test_sous_une_cc_aucune_autre_source_n_est_admise(
     assert reponse.status_code == 422
     (champ,) = erreur(reponse)["details"]["errors"]
     assert (champ["loc"][-1], champ["type"]) == ("nature", "nature_non_admise")
-    assert _fichiers_crees(drive_simule) == []
+    assert fichiers_crees(drive_simule) == []
     assert db.query(AnalysePhasage).count() == 0
 
 
@@ -352,18 +334,13 @@ def test_une_cc_ne_se_lit_pas_sous_une_ce(
     client,
     entetes_manage,
     etude_ce,
-    transaction_hubspot,
-    contacts_hubspot,
-    entreprise_hubspot,
-    officiers_annuaire,
+    hubspot,
     drive_simule,
     ia_factice,
     type_reference,
     db,
 ):
-    installateur_hubspot(
-        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
-    )()
+    hubspot()
     document = _document(db, etude_ce, type_reference, drive_simule)
 
     depose = _deposer(client, entetes_manage, etude_ce)
@@ -404,7 +381,7 @@ def test_la_cc_de_l_etude_est_proposee_et_s_analyse_sans_fichier_depose(
     assert "seule la convention cadre" in erreur(refuse)["message"]
     assert lance.status_code == 200, lance.text
     assert (lance.json()["source"], lance.json()["document_id"]) == ("CC", document.id)
-    assert _fichiers_crees(drive_simule) == []
+    assert fichiers_crees(drive_simule) == []
 
 
 # --- Aperçu, manques, correction ------------------------------------------------------------
@@ -475,7 +452,7 @@ def test_les_manques_d_une_cc_sont_facultatifs(
     assert ecritures
     # Une synthèse vide s'écrit absente, comme la fenêtre de GEN-20 la lit : ni chaîne vide, ni
     # ligne vide — l'aperçu de ce qui change ne la dirait pas ajoutée.
-    synthese = _json(db, cc)["synthese"]
+    synthese = json_etude_de(db, cc)["synthese"]
     assert (synthese["description"], synthese["objectifs"]) == (None, None)
 
 
@@ -514,7 +491,7 @@ def test_ce_que_la_cc_ne_dit_pas_garde_la_valeur_de_l_etude(
     _programmer(ia_factice)
     _deposer(client, entetes_manage, cc)
     client.post(f"{RACINE}/{cc.id}/appliquer", headers=entetes_manage)
-    avant = _json(db, cc)
+    avant = json_etude_de(db, cc)
     _deposer(client, entetes_manage, cc)
 
     # Le résultat vidé de sa synthèse et de son type de client — sans passer par la fiche,
@@ -528,12 +505,12 @@ def test_ce_que_la_cc_ne_dit_pas_garde_la_valeur_de_l_etude(
     reponse = client.post(f"{RACINE}/{cc.id}/appliquer", headers=entetes_manage)
 
     assert corrigee.status_code == 200, corrigee.text
-    assert _analyse(db, cc).resultat["synthese"] == {"description": None, "objectifs": []}
+    assert analyse_de(db, cc).resultat["synthese"] == {"description": None, "objectifs": []}
 
     for bloc in changements["differences"]:
         assert (bloc["ajoutes"], bloc["modifies"], bloc["retires"]) == ([], [], []), bloc
     assert reponse.status_code == 200, reponse.text
-    apres = _json(db, cc)
+    apres = json_etude_de(db, cc)
     assert apres["synthese"] == avant["synthese"]
     assert apres["type_client"] == "entreprise"
 
@@ -616,29 +593,24 @@ def test_une_correction_hors_forme_est_refusee(
     transaction_cc()
     _programmer(ia_factice)
     _deposer(client, entetes_manage, cc)
-    avant = _analyse(db, cc).resultat
+    avant = analyse_de(db, cc).resultat
 
     reponse = client.post(f"{RACINE}/{cc.id}/corriger", headers=entetes_manage, json=corps)
 
     assert reponse.status_code == statut, reponse.text
-    assert _analyse(db, cc).resultat == avant
+    assert analyse_de(db, cc).resultat == avant
 
 
 def test_la_correction_d_une_cc_est_refusee_sur_un_phasage(
     client,
     entetes_manage,
     etude_ce,
-    transaction_hubspot,
-    contacts_hubspot,
-    entreprise_hubspot,
-    officiers_annuaire,
+    hubspot,
     drive_simule,
     ia_factice,
     db,
 ):
-    installateur_hubspot(
-        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
-    )()
+    hubspot()
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     _deposer(client, entetes_manage, etude_ce, nature="phasage")
 
@@ -658,7 +630,7 @@ def test_la_synthese_d_une_cc_ne_se_corrige_que_par_convention_cadre(
     transaction_cc()
     _programmer(ia_factice)
     _deposer(client, entetes_manage, cc)
-    avant = _analyse(db, cc).resultat
+    avant = analyse_de(db, cc).resultat
 
     reponse = client.post(
         f"{RACINE}/{cc.id}/corriger",
@@ -669,7 +641,7 @@ def test_la_synthese_d_une_cc_ne_se_corrige_que_par_convention_cadre(
     assert reponse.status_code == 422
     assert erreur(reponse)["details"]["errors"][0]["loc"][-1] == "synthese"
     db.expire_all()
-    assert _analyse(db, cc).resultat == avant
+    assert analyse_de(db, cc).resultat == avant
 
 
 def test_rien_ne_se_repartit_sur_une_cc(
@@ -705,7 +677,7 @@ def test_completer_renvoie_la_fiche_de_la_cc(
     assert isinstance(second.resultat_precedent, ExtractionConventionCadre)
     assert second.fiche_etude is None
     assert second.consignes.systeme == prompt.PROMPT_SYSTEME_CONVENTION_CADRE
-    assert _analyse(db, cc).resultat["type_client"] == "particulier"
+    assert analyse_de(db, cc).resultat["type_client"] == "particulier"
 
 
 # --- Application ----------------------------------------------------------------------------
@@ -726,7 +698,7 @@ def test_l_application_ecrit_la_synthese_et_les_seules_dates_dans_hubspot(
     assert reponse.json()["etat"] == "appliquee"
     assert ecritures == [{"date_signature": "2026-04-13", "date_de_fin": "2028-04-13"}]
     assert lignes_hubspot.get(cc.hubspot_deal_id, {}) == {}
-    payload = _json(db, cc)
+    payload = json_etude_de(db, cc)
     assert payload["synthese"]["description"] == (
         "Accompagnement de Terre & Cie dans ses projets numériques."
     )
@@ -761,7 +733,7 @@ def test_sans_date_lue_hubspot_garde_les_siennes(
     assert apercu["changements"]["proprietes_hubspot"] == []
     assert reponse.status_code == 200, reponse.text
     assert ecritures == []
-    assert _json(db, cc)["dates"]["signature"] == "2026-04-07"
+    assert json_etude_de(db, cc)["dates"]["signature"] == "2026-04-07"
 
 
 def test_un_refus_de_hubspot_n_applique_rien(
@@ -786,13 +758,13 @@ def test_un_refus_de_hubspot_n_applique_rien(
     ).mock(return_value=httpx.Response(403, json={"status": "error", "category": "MISSING_SCOPES"}))
     _programmer(ia_factice)
     _deposer(client, entetes_manage, cc)
-    avant = _json(db, cc)
+    avant = json_etude_de(db, cc)
 
     reponse = client.post(f"{RACINE}/{cc.id}/appliquer", headers=entetes_manage)
 
     assert reponse.status_code == 502, reponse.text
-    assert _json(db, cc)["synthese"] == avant["synthese"]
-    assert _analyse(db, cc).etat == "prete"
+    assert json_etude_de(db, cc)["synthese"] == avant["synthese"]
+    assert analyse_de(db, cc).etat == "prete"
 
 
 def test_une_nouvelle_analyse_recoit_la_fiche_de_la_cc(

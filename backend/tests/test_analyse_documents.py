@@ -22,13 +22,13 @@ from sqlalchemy.orm import Session
 from app.core import constants, natures
 from app.core.constants import ORIGINE_DOCUMENT_GENERE
 from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
-from app.models import AnalysePhasage, Document, Etude, EtudeJson
+from app.models import AnalysePhasage, Document, Etude
 from app.schemas.etude_json.v7 import SourceAnalyse
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.schemas.generation import CorrectionGenerationIn
 from app.services import audit, nommage
 from tests import HOTE_HUBSPOT
-from tests.aides import erreur, evenements_audit
+from tests.aides import analyse_de, erreur, evenements_audit, fichiers_crees, json_etude_de
 from tests.conftest import MOTIF_TRANSACTION_HUBSPOT
 from tests.faux_drive import MIME_PRESENTATION
 from tests.phasage_exemples import (
@@ -37,25 +37,12 @@ from tests.phasage_exemples import (
     PDF_PHASAGE,
     PROPRIETES_CONCORDANTES,
     extraction_complete,
-    installateur_hubspot,
 )
 
 RACINE = "/api/v1/phasage"
 
 #: Dates de la transaction : la signature, et une fin d'étude que la CE va repousser.
 DATES_HUBSPOT = {"date_signature": "2026-11-02", "date_de_fin": "2027-02-28"}
-
-
-@pytest.fixture
-def etude(make_etude) -> Etude:
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
-@pytest.fixture
-def hubspot(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire):
-    return installateur_hubspot(
-        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
-    )
 
 
 @pytest.fixture
@@ -118,26 +105,8 @@ def _lancer(client, entetes, etude, document, **champs):
     )
 
 
-def _analyse(db: Session, etude) -> AnalysePhasage:
-    db.expire_all()
-    return db.query(AnalysePhasage).filter(AnalysePhasage.etude_id == etude.id).one()
-
-
-def _json(db: Session, etude) -> dict[str, Any]:
-    db.expire_all()
-    return dict(db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one().payload)
-
-
 def _etat(client, entetes, etude) -> dict[str, Any]:
     return client.get(f"{RACINE}/{etude.id}", headers=entetes).json()
-
-
-def _fichiers_crees(drive_simule) -> list[str]:
-    return [
-        appel["body"]["name"]
-        for appel in drive_simule.parametres("create")
-        if not appel["body"].get("mimeType", "").endswith("folder")
-    ]
 
 
 def _mis_a_la_corbeille(drive_simule) -> set[str]:
@@ -216,14 +185,14 @@ def test_pha08_une_ce_en_slides_s_analyse_sans_creer_de_fichier(
     assert (reponse.json()["source"], reponse.json()["document_id"]) == ("CE", ce.id)
     assert reponse.json()["fichier"] == ce.nom_fichier
     assert reponse.json()["lien_drive"].endswith(ce.drive_file_id)
-    assert _fichiers_crees(drive_simule) == []
+    assert fichiers_crees(drive_simule) == []
     assert [appel["fileId"] for appel in drive_simule.parametres("export_media")] == [
         ce.drive_file_id
     ]
     (demande,) = ia_factice.appels
     assert demande.nature == "CE"
     assert demande.document.contenu.startswith(b"%PDF")
-    ligne = _analyse(db, etude)
+    ligne = analyse_de(db, etude)
     assert (ligne.source, ligne.document_id, ligne.drive_file_id) == ("CE", ce.id, ce.drive_file_id)
     assert ligne.etat == "prete"
     (depot,) = evenements_audit(db, action=audit.ACTION_PHASAGE_DEPOT)
@@ -248,7 +217,7 @@ def test_pha08_une_analyse_suivante_laisse_le_document_intact(
     assert reponse.status_code == 200, reponse.text
     assert ce.drive_file_id not in _mis_a_la_corbeille(drive_simule)
     assert db.get(Document, ce.id) is not None
-    assert _analyse(db, etude).source == "phasage"
+    assert analyse_de(db, etude).source == "phasage"
 
 
 def test_pha08_l_analyse_d_un_document_supprime_ne_jette_pas_son_fichier(
@@ -263,7 +232,7 @@ def test_pha08_l_analyse_d_un_document_supprime_ne_jette_pas_son_fichier(
         ExtractionPhasage.model_validate(extraction_complete()),
     )
     _lancer(client, entetes_manage, etude, ce)
-    analyse = _analyse(db, etude)
+    analyse = analyse_de(db, etude)
     analyse.document_id = None
     db.delete(db.get(Document, ce.id))
     db.commit()
@@ -336,7 +305,7 @@ def test_pha08_un_depot_sans_nature_est_refuse(
 
     assert reponse.status_code == 422
     assert db.query(AnalysePhasage).count() == 0
-    assert _fichiers_crees(drive_simule) == []
+    assert fichiers_crees(drive_simule) == []
 
 
 def test_pha08_un_pdf_depose_comme_pc_est_nomme_comme_tel(
@@ -348,7 +317,7 @@ def test_pha08_un_pdf_depose_comme_pc_est_nomme_comme_tel(
     reponse = _deposer(client, entetes_manage, etude, nature="PC")
 
     assert reponse.status_code == 200, reponse.text
-    assert _fichiers_crees(drive_simule) == ["0421 - PC (source) - Transaction.pdf"]
+    assert fichiers_crees(drive_simule) == ["0421 - PC (source) - Transaction.pdf"]
     assert (reponse.json()["source"], reponse.json()["document_id"]) == ("PC", None)
     assert ia_factice.appels[0].nature == "PC"
 
@@ -437,7 +406,7 @@ def test_pha08_la_carte_lance_l_analyse_d_un_document(
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["source"] == "CE"
-    assert _fichiers_crees(drive_simule) == []
+    assert fichiers_crees(drive_simule) == []
 
 
 # --- PHA-09 : mise à jour plutôt que remplacement -------------------------------------------
@@ -485,7 +454,7 @@ def test_pha09_une_ce_retouchee_met_a_jour_l_etude_appliquee(
     la garantie : HubSpot garde les siennes."""
     ecritures = ecrivable(garantie="2")
     _appliquer_un_phasage(client, entetes_manage, etude, ia_factice)
-    avant = _json(db, etude)
+    avant = json_etude_de(db, etude)
     ce = _document(db, etude, type_reference, drive_simule)
     ia_factice.programmer(ExtractionPhasage.model_validate(_ce_retouchee()))
 
@@ -531,7 +500,7 @@ def test_pha09_une_ce_retouchee_met_a_jour_l_etude_appliquee(
     reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
-    payload = _json(db, etude)
+    payload = json_etude_de(db, etude)
     assert len(payload["phases"]) == 3
     assert payload["phases"][0]["description"] == avant["phases"][0]["description"]
     assert payload["synthese"] == avant["synthese"]
@@ -578,7 +547,7 @@ def test_pha09_une_date_de_fin_de_la_ce_est_annoncee_puis_ecrite_dans_hubspot(
     (ecrite,) = ecritures
     assert ecrite["date_de_fin"] == "2027-03-31"
     assert "date_signature" not in ecrite
-    assert _json(db, etude)["dates"]["fin_etude"] == "2027-03-31"
+    assert json_etude_de(db, etude)["dates"]["fin_etude"] == "2027-03-31"
     (montants,) = [
         e
         for e in evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
@@ -621,7 +590,7 @@ def test_pha09_une_garantie_de_la_ce_est_annoncee_puis_ecrite_dans_hubspot(
     assert reponse.status_code == 200, reponse.text
     (ecrite,) = ecritures
     assert ecrite == {"garantie": "3"}  # les montants concordent déjà : seule elle part
-    assert _json(db, etude)["transaction"]["garantie_mois"] == 3.0
+    assert json_etude_de(db, etude)["transaction"]["garantie_mois"] == 3.0
     (montants,) = [
         e
         for e in evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
@@ -715,7 +684,7 @@ def test_pha09_une_panne_de_hubspot_n_applique_ni_montants_ni_dates(
     fiche["garantie_mois"] = 3
     ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
     _lancer(client, entetes_manage, etude, ce)
-    avant = _json(db, etude)
+    avant = json_etude_de(db, etude)
 
     reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
 
@@ -723,10 +692,10 @@ def test_pha09_une_panne_de_hubspot_n_applique_ni_montants_ni_dates(
     assert envoyees
     assert envoyees[0]["date_de_fin"] == "2027-03-31"
     assert envoyees[0]["garantie"] == "3"
-    assert _json(db, etude)["phases"] == avant["phases"]
-    assert _json(db, etude)["dates"] == avant["dates"]
-    assert _json(db, etude)["transaction"] == avant["transaction"]
-    assert _analyse(db, etude).etat == "prete"
+    assert json_etude_de(db, etude)["phases"] == avant["phases"]
+    assert json_etude_de(db, etude)["dates"] == avant["dates"]
+    assert json_etude_de(db, etude)["transaction"] == avant["transaction"]
+    assert analyse_de(db, etude).etat == "prete"
     assert lignes_hubspot.get(etude.hubspot_deal_id, {}) == {}  # lignes créées défaites
 
 
@@ -1002,7 +971,7 @@ def test_pha10_une_analyse_dont_seuls_des_textes_manquent_s_applique(
     ]
     assert analyse["manques"][1]["cible"] == {"type": "livrable", "rang": 0}
     assert reponse.status_code == 200, reponse.text
-    assert _json(db, etude)["synthese"]["limites"] is None
+    assert json_etude_de(db, etude)["synthese"]["limites"] is None
 
 
 def test_pha10_une_analyse_incomplete_conservee_sans_bloquant_se_reverifie(
@@ -1016,7 +985,7 @@ def test_pha10_une_analyse_incomplete_conservee_sans_bloquant_se_reverifie(
     fiche["manques"] = [{"champ": "synthese.limites", "raison": "Pas de limites."}]
     ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
     _deposer(client, entetes_manage, etude, nature="phasage")
-    ligne = _analyse(db, etude)
+    ligne = analyse_de(db, etude)
     ligne.etat = "incomplete"
     db.commit()
 

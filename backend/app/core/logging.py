@@ -148,13 +148,20 @@ def _masquer_parametres(correspondance: re.Match[str]) -> str:
     return "?" + "&".join(parametres)
 
 
+# Jeton `Bearer` cite dans un texte libre (en-tete recopie dans un message ou une trace), masque
+# comme ETIC Members le fait dans ses journaux.
+_MOTIF_BEARER: Final[re.Pattern[str]] = re.compile(r"(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]+")
+
+
 def masquer_query_strings(texte: str) -> str:
-    """Masque la valeur de chaque parametre de query string cite dans `texte` (NFR-05, NFR-08).
+    """Masque la valeur de chaque parametre de query string cite dans `texte` (NFR-05, NFR-08),
+    et tout jeton `Bearer`.
 
     Toutes les valeurs, et non une liste de parametres sensibles : une liste se perime des
     qu'une route ou un service externe ajoute le sien (`search=<email>` de l'annuaire, `q=` d'une
     recherche par nom), alors que le nom des parametres suffit au diagnostic.
     """
+    texte = _MOTIF_BEARER.sub(f"Bearer {_MASQUE}", texte)
     if "?" not in texte:
         return texte
     return _MOTIF_QUERY_STRING.sub(_masquer_parametres, texte)

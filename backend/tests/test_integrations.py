@@ -148,6 +148,32 @@ async def test_nfr07_rejeu_borne_par_la_configuration(route, regler_rejeu) -> No
     assert capture.value.service == SERVICE
 
 
+async def test_nfr07_une_configuration_cassee_n_est_pas_rejouee(route, regler_rejeu) -> None:
+    """Un `5xx` `server_misconfigured` d'ETIC Members ne guérit pas en le répétant : une seule
+    tentative, comme le transport d'`etic_auth`, plutôt que le budget usé avant le même `502`."""
+    regler_rejeu(2)
+    enveloppe = {"error": {"code": "server_misconfigured", "message": "Secret absent."}}
+    route.mock(return_value=httpx.Response(500, json=enveloppe))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler(base.SERVICE_ANNUAIRE)
+
+    assert route.call_count == 1
+    assert (capture.value.code, capture.value.status) == ("server_misconfigured", 500)
+
+    # Ailleurs, ce code n'a pas ce sens : le `5xx` reste rejoué.
+    with pytest.raises(IntegrationError):
+        await _appeler()
+    assert route.call_count == 4
+
+
+def test_les_codes_definitifs_sont_ceux_d_etic_auth() -> None:
+    """Copie d'une liste qu'`etic_auth` ne publie pas : une divergence se voit ici."""
+    from etic_auth import transport
+
+    assert base._CODES_DEFINITIFS == transport._CODES_DEFINITIFS
+
+
 async def test_nfr07_appel_non_idempotent_jamais_rejoue(route, regler_rejeu) -> None:
     """NFR-07 : `rejouable=False` ⇒ une seule tentative, même sur un `5xx` rejouable.
 

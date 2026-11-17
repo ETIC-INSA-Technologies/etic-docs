@@ -47,6 +47,8 @@ from tests.aides_generation import (
     _generer,
     _simuler,
     _sources,  # noqa: F401 - sources de la génération (autouse)
+    type_ce_simple,
+    type_pc_simple,
 )
 from tests.conftest import (
     CHEMIN_BATCH_CONTACTS,
@@ -68,11 +70,6 @@ CHEMIN_CARTE_RETRIBUTION = "/api/v1/carte/retribution"
 CHEMIN_CARTE_PDF = "/api/v1/carte/documents/pdf"
 
 
-@pytest.fixture
-def etude(make_etude):
-    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-
 def _resynchronisee(db: Session, etude) -> bool:
     """Vrai si le JSON de l'étude, absent au départ, a été écrit par une resynchronisation —
     qui, celle d'un geste, n'a pas d'entrée d'audit (§15.56)."""
@@ -88,32 +85,14 @@ def _statut(reponse, statut: int) -> bool:
 
 @pytest.fixture
 def type_ce(db: Session, type_reference, drive_simule):
-    """Une convention d'étude, template Google Docs à une balise résoluble."""
-    type_document = type_reference(
-        "CE",
-        template_drive_file_id=drive_simule.deposer_template(
-            "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{numero}}."
-        ),
-    )
-    rattacher_balise(db, type_document, "numero", "etude.numero")
-    return type_document
+    return type_ce_simple(db, type_reference, drive_simule)
 
 
 @pytest.fixture
 def type_pc(db: Session, type_reference, drive_simule):
     """Une proposition commerciale (famille commerciale) : document client, sans taux de
     rétribution."""
-    type_document = type_reference(
-        "PC",
-        template_drive_file_id=drive_simule.deposer_template(
-            "Modèle PC",
-            racine=RACINE_DRIVE,
-            texte="Proposition {{numero}}",
-            mime_type=MIME_PRESENTATION,
-        ),
-    )
-    rattacher_balise(db, type_document, "numero", "etude.numero")
-    return type_document
+    return type_pc_simple(db, type_reference, drive_simule)
 
 
 @pytest.fixture

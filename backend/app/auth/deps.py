@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import Annotated, Final, Literal
 
 from etic_auth import MembreInconnu
+from etic_auth.auth import developper
 from fastapi import Depends
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -141,14 +142,10 @@ class Principal:
 
         C'est cette liste — et non `permissions` brute — qui est servie aux interfaces :
         leur masquage doit refléter ce que le serveur autorisera, sinon la carte masque un
-        bouton qui fonctionnerait.
+        bouton qui fonctionnerait. L'expansion, récursive, est celle d'`etic_auth` : la même
+        que pour la session de l'admin, dont les permissions arrivent déjà développées.
         """
-        implicites = (
-            implique
-            for code in self.permissions
-            for implique in IMPLICATIONS_PERMISSIONS.get(code, frozenset())
-        )
-        return self.permissions.union(implicites)
+        return developper(self.permissions, IMPLICATIONS_PERMISSIONS)
 
 
 # --------------------------------------------------------------------------------------

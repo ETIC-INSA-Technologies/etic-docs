@@ -37,9 +37,8 @@ from tests.aides import (
     rattacher_balise,
     requetes_sql,
 )
-from tests.aides_generation import RACINE_DRIVE
+from tests.aides_generation import RACINE_DRIVE, simulation_reussie, type_pc_simple
 from tests.conftest import CHEMIN_CARTE_CONTENU, CHEMIN_CARTE_CONTEXTE, CHEMIN_LIGNES
-from tests.faux_drive import MIME_PRESENTATION
 from tests.test_generation_composee import _template_pvf
 
 CORRECTION = "/api/v1/generation/correction"
@@ -113,17 +112,7 @@ def _sources(
 @pytest.fixture
 def type_pc(db: Session, type_reference, drive_simule):
     """La proposition commerciale de référence : elle corrige phases et livrables."""
-    type_document = type_reference(
-        "PC",
-        template_drive_file_id=drive_simule.deposer_template(
-            "Modèle PC",
-            racine=RACINE_DRIVE,
-            texte="Proposition {{numero}}",
-            mime_type=MIME_PRESENTATION,
-        ),
-    )
-    rattacher_balise(db, type_document, "numero", "etude.numero")
-    return type_document
+    return type_pc_simple(db, type_reference, drive_simule)
 
 
 @pytest.fixture
@@ -164,16 +153,6 @@ def etude(client, entetes_manage, make_etude):
     )
     assert reponse.status_code == 200, reponse.text
     return etude
-
-
-def _simuler(client, entetes, etude, type_document) -> dict[str, Any]:
-    reponse = client.post(
-        SIMULATION,
-        headers=entetes,
-        json={"etude_id": etude.id, "type_document_id": type_document.id},
-    )
-    assert reponse.status_code == 200, reponse.text
-    return reponse.json()
 
 
 def _demande(apercu: dict[str, Any], sorte: str) -> dict[str, Any]:
@@ -238,7 +217,7 @@ def test_gen17_les_listes_corrigees_suivent_la_nature(nature, listes) -> None:
 def test_gen17_l_apercu_d_une_pc_sert_les_phases_et_les_livrables_pre_remplis(
     client, entetes_manage, etude, type_pc
 ):
-    apercu = _simuler(client, entetes_manage, etude, type_pc)
+    apercu = simulation_reussie(client, entetes_manage, etude, type_pc)
 
     # L'acompte d'abord (GEN-18, §15.25), puis les listes corrigées.
     assert [d["sorte"] for d in apercu["demandes"]] == [
@@ -266,7 +245,7 @@ def test_gen17_l_apercu_d_une_pc_sert_les_phases_et_les_livrables_pre_remplis(
 
 
 def test_gen17_un_pvf_ne_fait_corriger_que_les_livrables(client, entetes_manage, etude, type_pvf):
-    apercu = _simuler(client, entetes_manage, etude, type_pvf)
+    apercu = simulation_reussie(client, entetes_manage, etude, type_pvf)
 
     assert [d["sorte"] for d in apercu["demandes"]] == ["livrables"]
 
@@ -275,7 +254,7 @@ def test_gen17_sans_phasage_une_pc_n_a_rien_a_corriger(client, entetes_manage, m
     """Les phases viennent du phasage (PHA-06) : la fenêtre ne les crée pas."""
     nue = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
 
-    apercu = _simuler(client, entetes_manage, nue, type_pc)
+    apercu = simulation_reussie(client, entetes_manage, nue, type_pc)
 
     # Reste la fenêtre d'acompte, que la PC pose toujours (GEN-18, §15.25).
     assert [d["sorte"] for d in apercu["demandes"]] == ["acompte"]
@@ -309,7 +288,7 @@ def test_gen17_ca_un_pvf_au_livrable_renomme_et_ajoute_les_porte_dans_le_json_et
     client, entetes_manage, etude, type_pvf, docs_slides_simule, db: Session
 ):
     type_document = type_pvf
-    avant = _demande(_simuler(client, entetes_manage, etude, type_document), "livrables")
+    avant = _demande(simulation_reussie(client, entetes_manage, etude, type_document), "livrables")
     maquettes, site = avant["livrables"]
 
     reponse = _corriger(
@@ -467,7 +446,7 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
     assert erreur(refus)["details"]["raison"] == "etude_incoherente"
     assert erreur(refus)["details"]["natures"] == ["phasage_incoherent"]
     # L'aperçu, lui, se rouvre sur l'incohérence : la page ouverte ne change rien à la règle.
-    rouvert = _simuler(client, entetes_manage, etude, type_pc)
+    rouvert = simulation_reussie(client, entetes_manage, etude, type_pc)
     assert rouvert["generation_possible"] is False
     assert _discordance(rouvert) == discordance
 
@@ -747,7 +726,7 @@ def test_gen17_chaque_intervenant_cite_dont_un_a_zero_est_enregistre(
     """Paul ajouté, l'aperçu relancé le sert à l'éditeur : « tout à Jeanne » s'écrit Paul cité à
     0, accepté, et le JSON n'écrit pas son zéro."""
     contacts_hubspot(CONTACTS_AVEC_PAUL)
-    demande = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")
+    demande = _demande(simulation_reussie(client, entetes_manage, etude, type_pc), "phases")
     assert set(demande["intervenants"]) == {INTERVENANT, PAUL}
     phase = demande["phases"][0]
     realisee = {"hubspot_contact_id": INTERVENANT, "nb_jeh": phase["nb_jeh"]}
@@ -872,7 +851,7 @@ def test_gen16_un_livrable_sans_phase_refuse_toute_generation_puis_la_fenetre_le
     site = {"nom": "Site", "format": "Web", "phase": None}
     _ecrire_json(client, entetes_manage, etude, livrables=[LIVRABLES[0], site])
 
-    apercu = _simuler(client, entetes_manage, etude, type_pvf)
+    apercu = simulation_reussie(client, entetes_manage, etude, type_pvf)
     assert apercu["generation_possible"] is False
     discordance = _discordance(apercu)
     assert "Le livrable L2 « Site » n'est rattaché à aucune phase de l'étude." in _texte(
@@ -910,9 +889,9 @@ def test_gen16_hubspot_illisible_n_empeche_pas_les_controles_de_rattachement(
         return None
 
     monkeypatch.setattr(etudes_json, "_lire_pour_coherence", illisible)
-    maquettes, site = _demande(_simuler(client, entetes_manage, etude, type_pvf), "livrables")[
-        "livrables"
-    ]
+    maquettes, site = _demande(
+        simulation_reussie(client, entetes_manage, etude, type_pvf), "livrables"
+    )["livrables"]
 
     reponse = _corriger(
         client, entetes_manage, etude, type_pvf, livrables=[maquettes, {**site, "phase": None}]
@@ -943,7 +922,7 @@ def test_gen16_un_element_client_sans_phase_se_rattache_dans_la_fenetre_d_une_pc
         client, entetes_manage, etude, elements_client=[{"nom": "Charte", "format": "PDF"}]
     )
 
-    apercu = _simuler(client, entetes_manage, etude, type_pc)
+    apercu = simulation_reussie(client, entetes_manage, etude, type_pc)
     assert apercu["generation_possible"] is False
     assert "« Charte »" in _discordance(apercu)["message"]
     (servi,) = _demande(apercu, "elements_client")["elements_client"]
@@ -1009,7 +988,7 @@ def test_gen17_l_apercu_s_ouvre_sur_un_phasage_incoherent_que_hubspot_a_contredi
         proprietes={**TRANSACTION, "amount": "15840", "montant_total_sans_frais": "14350"}
     )
 
-    apercu = _simuler(client, entetes_manage, etude, type_pc)
+    apercu = simulation_reussie(client, entetes_manage, etude, type_pc)
 
     assert [d["sorte"] for d in apercu["demandes"]] == [
         "acompte",
@@ -1075,7 +1054,7 @@ def test_gen17_une_repartition_qui_ne_tombe_plus_juste_est_enregistree_puis_bloq
 
 
 def test_met20_un_livrable_deplace_garde_son_identifiant(client, entetes_manage, etude, type_pc):
-    livrables = _demande(_simuler(client, entetes_manage, etude, type_pc), "livrables")
+    livrables = _demande(simulation_reussie(client, entetes_manage, etude, type_pc), "livrables")
     maquettes, site = livrables["livrables"]
 
     reponse = _corriger(client, entetes_manage, etude, type_pc, livrables=[site, maquettes])
@@ -1090,7 +1069,9 @@ def test_met20_un_livrable_deplace_garde_son_identifiant(client, entetes_manage,
 
 def test_gen17_un_livrable_retire_disparait_du_json(client, entetes_manage, etude, type_pvf):
     type_document = type_pvf
-    livrables = _demande(_simuler(client, entetes_manage, etude, type_document), "livrables")
+    livrables = _demande(
+        simulation_reussie(client, entetes_manage, etude, type_document), "livrables"
+    )
 
     reponse = _corriger(
         client, entetes_manage, etude, type_document, livrables=livrables["livrables"][1:]

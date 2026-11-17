@@ -78,7 +78,7 @@ EN_TETE_CODE_APPLICATION: Final = "X-Application-Code"
 EN_TETE_SECRET_APPLICATION: Final = "X-Application-Secret"
 
 #: Budget d'un appel, tentatives et attentes comprises, qui **bloque une requête
-#: utilisateur** (introspection, droits, annuaire, lectures HubSpot de la carte). Au-delà, un
+#: utilisateur** (annuaire et liage, lectures HubSpot de la carte). Au-delà, un
 #: `502` lisible vaut mieux qu'une requête que le navigateur — ou la carte, qui abandonne au bout
 #: de 15 s — abandonnera de lui-même (`appeler_json`, paramètre `budget_secondes`).
 BUDGET_APPEL_INTERACTIF_SECONDES: Final = 8.0
@@ -96,6 +96,14 @@ _USER_AGENT: Final[str] = "ETIC-Docs/1.0 (+https://docs.etic-insa.com)"
 
 #: Statuts qui méritent une nouvelle tentative : surcharge, panne transitoire, redémarrage.
 _STATUTS_REESSAYABLES: Final[frozenset[int]] = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+#: `error.code` d'un `5xx` d'ETIC Members (service `annuaire`, seul à le lire ainsi) qui ne
+#: guérit pas en le répétant : sa configuration
+#: (`AUTHENTICATION.md`, `PATCH /me`). Le rejouer userait le budget de la requête avant le même
+#: `502`. Même liste que le transport d'`etic_auth`, qui ne la publie pas (un test les compare).
+#: Ses constantes publiques de budget, de plafond et de keep-alive ne sont pas importées : ici
+#: elles règlent aussi HubSpot, Drive, la signature et Slack, pas le seul ETIC Members.
+_CODES_DEFINITIFS: Final[frozenset[str]] = frozenset({"server_misconfigured"})
 
 
 class IntegrationError(Exception):
@@ -199,7 +207,7 @@ def signaler_acces_refuse(erreur: IntegrationError) -> None:
     Seul échec d'un client inscrit au journal des erreurs, et ici : un réglage à corriger, que
     l'appelant rattrape parfois sans rien en dire (sources partielles). Ce qui suit ne l'y
     réinscrit pas (`journalisee`). Un client qui précise lui-même le refus (annuaire,
-    signature électronique, SSO) passe `signaler_refus=False` à `appeler_json` et signale
+    signature électronique) passe `signaler_refus=False` à `appeler_json` et signale
     l'erreur précisée : son diagnostic est celui qu'on lit au journal."""
     if not erreur.journalisee:
         logger.warning(
@@ -309,7 +317,7 @@ def client_http_partage(base_url: str) -> httpx.AsyncClient:
 
     `client_http` ouvre un pool neuf à chaque appel, donc une connexion TCP + une poignée de main
     TLS par appel sortant. C'est acceptable pour un appel ponctuel, pas pour ETIC Members
-    (introspection, droits, annuaire) ni pour HubSpot, sollicités à chaque requête de l'admin ou
+    (annuaire et liage) ni pour HubSpot, sollicités à chaque requête de l'admin ou
     à chaque ouverture de la carte : ce client réutilise ses connexions (keep-alive) d'un appel à
     l'autre. Drive, qui ne passe pas par `httpx`, n'est pas concerné.
 
@@ -345,8 +353,8 @@ class CacheCourt[V]:
     """Cache mémoire à durée de vie par entrée, **borné** à `CACHE_TAILLE_MAX` entrées.
 
     Instancié au niveau du **module** appelant et non de l'instance du client : les clients
-    sont reconstruits à chaque requête, un cache d'instance ne servirait jamais — et le délai de
-    révocation (introspection, droits) ne doit pas dépendre du nombre d'instances.
+    sont reconstruits à chaque requête, un cache d'instance ne servirait jamais — et la fraîcheur
+    d'une donnée (annuaire, définitions HubSpot) ne doit pas dépendre du nombre d'instances.
     """
 
     def __init__(self, taille_max: int = CACHE_TAILLE_MAX) -> None:
@@ -398,7 +406,7 @@ class _ErreurReessayable(Exception):  # noqa: N818 — nommage métier en franç
         self.retry_after = retry_after
 
 
-_ATTENTE_BASE = wait_exponential_jitter(initial=0.5, max=8.0, jitter=0.5)
+_ATTENTE_BASE = wait_exponential_jitter(multiplier=0.5, max=8.0, jitter=0.5)
 
 
 def _attente(retry_state: RetryCallState) -> float:
@@ -510,6 +518,23 @@ def _journaliser(niveau: int, evenement: str, service: str, **champs: Any) -> No
     )
 
 
+def _journaliser_echec(erreur: IntegrationError, methode: str, chemin: str, **champs: Any) -> None:
+    """Échec définitif d'un appel : rejeux épuisés, ou erreur qui ne se rejoue pas."""
+    _journaliser(
+        logging.ERROR,
+        "integration.echec",
+        erreur.service,
+        methode=methode,
+        chemin=chemin,
+        code=erreur.code,
+        status=erreur.status,
+        # Notre message, jamais `message_amont` : le texte du tiers peut citer des données
+        # personnelles (NFR-05). Clé `detail` : `message` est réservée par `LogRecord`.
+        detail=erreur.message,
+        **champs,
+    )
+
+
 async def _appel_unique(
     client: httpx.AsyncClient,
     methode: str,
@@ -539,17 +564,18 @@ async def _appel_unique(
     status = reponse.status_code
     if status in _STATUTS_REESSAYABLES or status >= 500:
         code_amont, message_amont, details_amont = lire_enveloppe_erreur(_corps(reponse), service)
-        raise _ErreurReessayable(
-            IntegrationError(
-                service,
-                code_amont or f"http_{status}",
-                f"Réponse {status} sur {methode} {chemin}.",
-                status,
-                details_amont,
-                message_amont,
-            ),
-            retry_after=_retry_after_secondes(reponse),
+        erreur = IntegrationError(
+            service,
+            code_amont or f"http_{status}",
+            f"Réponse {status} sur {methode} {chemin}.",
+            status,
+            details_amont,
+            message_amont,
         )
+        if service == SERVICE_ANNUAIRE and code_amont in _CODES_DEFINITIFS:
+            _journaliser_echec(erreur, methode, chemin)
+            raise erreur
+        raise _ErreurReessayable(erreur, retry_after=_retry_after_secondes(reponse))
     if status >= 400:
         # 4xx métier : erreur de contrat (scope, champ inconnu, ressource absente). La rejouer
         # ne peut pas la corriger et masquerait le vrai défaut.
@@ -601,18 +627,17 @@ async def appeler_json(
 
     Un refus d'accès (`401`, `403`) est signalé aux observateurs (`signaler_acces_refuse`), sauf
     `signaler_refus=False` : l'appelant le guérit lui-même (jeton renouvelé) ou le refus tient à
-    l'utilisateur, pas à ETIC Docs (SSO).
+    l'utilisateur, pas à ETIC Docs (liage, au nom du membre).
 
     Rejoue les timeouts, erreurs réseau, `429` et `5xx` (`EXTERNAL_MAX_RETRIES` tentatives
-    supplémentaires, backoff exponentiel + jitter, `Retry-After` respecté). Ne rejoue **jamais**
+    supplémentaires, backoff exponentiel + jitter, `Retry-After` respecté), sauf un `5xx` dont
+    l'`error.code` dit une panne qui ne guérit pas (`_CODES_DEFINITIFS`). Ne rejoue **jamais**
     un `4xx` métier. Toute défaillance sort en `IntegrationError(service=…)`.
 
     `rejouable=False` désactive le rejeu pour un appel **non idempotent**, c'est-à-dire dont la
-    première tentative a déjà consommé quelque chose côté serveur — typiquement l'échange d'un
-    code SSO à usage unique : ETIC Members brûle le code avant même de vérifier le reste, donc
-    un timeout après consommation suivi d'un rejeu ne peut produire qu'un `invalid_grant`, en
-    masquant la vraie cause et en gaspillant une seconde chance. Un tel appel échoue une fois,
-    proprement, et c'est l'utilisateur qui relance le flux.
+    première tentative a déjà consommé quelque chose côté serveur — une création de canal Slack,
+    un envoi en signature : un timeout survenu après que le serveur a agi, suivi d'un rejeu,
+    créerait un doublon ou échouerait autrement, en masquant la vraie cause.
 
     `budget_secondes` borne l'appel, tentatives et attentes comprises : aucune tentative n'est
     lancée si l'attente qui la précède dépasserait le budget, et, sauf `timeout` imposé par
@@ -620,7 +645,7 @@ async def appeler_json(
     externe et du budget restant. httpx applique ce délai à chaque attente du transport
     (connexion, envoi, lecture), pas à leur somme : un serveur très lent déborde un peu, jamais
     d'un délai externe entier. C'est ce qu'il faut à un appel qui bloque
-    une requête utilisateur (introspection, droits, lectures HubSpot) : sans budget, un `429`
+    une requête utilisateur (annuaire et liage, lectures HubSpot) : sans budget, un `429`
     porteur de `Retry-After: 60` immobilisait la requête une minute par tentative, et une
     tentative lancée en fin de budget durait encore tout le délai externe, bien au-delà du délai
     après lequel le navigateur ou la carte abandonne. Mieux vaut un `502` lisible tout de suite.
@@ -670,18 +695,6 @@ async def appeler_json(
                     **_delai_de_la_tentative(),
                 )
     except _ErreurReessayable as exc:
-        _journaliser(
-            logging.ERROR,
-            "integration.echec",
-            service,
-            methode=methode,
-            chemin=chemin,
-            code=exc.cause.code,
-            status=exc.cause.status,
-            tentatives=tentatives,
-            # Notre message, jamais `message_amont` : le texte du tiers peut citer des données
-            # personnelles (NFR-05). Clé `detail` : `message` est réservée par `LogRecord`.
-            detail=exc.cause.message,
-        )
+        _journaliser_echec(exc.cause, methode, chemin, tentatives=tentatives)
         raise exc.cause from exc
     raise AssertionError("appeler_json : sortie de boucle inatteignable")  # pragma: no cover
