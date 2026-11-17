@@ -1,23 +1,25 @@
 import {
   Button,
   ConfirmDialog,
+  CopyButton,
   DataTable,
-  DataTableCellLink,
+  DataTableBulkActions,
   DataTableColumnHeader,
   DataTablePagination,
-  DataTableRowActions,
   DataTableSelectFilter,
   DataTableToolbar,
   DataTableViewOptions,
-  DropdownMenuItem,
   EmptyState,
   ErrorBanner,
   FilteredEmptyState,
   PageContainer,
   PageHeader,
   StatusBadge,
+  type RowSelectionState,
   createDataTableColumnHelper,
   dataTableActionsColumn,
+  dataTableExpandColumn,
+  dataTableSelectionColumn,
   formaterDateHeure,
   useColumnPrefs,
   useDataTable,
@@ -25,13 +27,19 @@ import {
   useServerPagination,
   useServerSorting,
 } from "@etic-insa/ui";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { CheckIcon } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ValeurAbsente } from "../components/ValeurAbsente";
 import { CopierErreurs } from "../components/erreurs/CopierErreurs";
-import { BadgeNiveau, TiroirErreur } from "../components/erreurs/TiroirErreur";
-import { useErreurs, useMarquerErreursTraitees } from "../hooks/useErreurs";
-import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
+import { BadgeNiveau, DetailErreur } from "../components/erreurs/DetailErreur";
+import {
+  useErreurEnMarquage,
+  useErreurs,
+  useMarquerErreursTraitees,
+} from "../hooks/useErreurs";
+import { idTexte, useParametresListe } from "../hooks/useParametresListe";
 import { creerContexteCellules } from "../lib/contexteCellules";
+import { texteBrutErreur } from "../lib/journalErreurs";
 import {
   DOMAINES_ERREUR,
   NIVEAUX_ERREUR,
@@ -75,41 +83,55 @@ const OPTIONS_ETAT = [
 const UNITE = { singulier: "erreur", pluriel: "erreurs" };
 const AUCUNE: ErreurJournal[] = [];
 
-/** Ouvrir le détail et marquer traitée : les cellules les lisent par le contexte. */
+/** Marquer traitée : les boutons des lignes le lisent par le contexte. */
 const [FournisseurListe, useContexteListe] = creerContexteCellules<{
-  ouvrir: (erreur: ErreurJournal) => void;
   marquer: (erreur: ErreurJournal) => void;
 }>("la liste des erreurs");
 
-function TitreLigne({ erreur }: { erreur: ErreurJournal }) {
+/** « Marquer traitée » d'une ligne : seule la ligne visée attend la réponse. Il lit lui-même
+ *  l'état du marquage, pour que les colonnes n'en dépendent pas. */
+function BoutonMarquer({ erreur }: { erreur: ErreurJournal }) {
   const liste = useContexteListe();
+  const enCours = useErreurEnMarquage(erreur.id);
   return (
-    <DataTableCellLink onClick={() => liste.ouvrir(erreur)}>
-      <span className="block max-w-md truncate" title={erreur.message}>
-        {erreur.message}
-      </span>
-    </DataTableCellLink>
-  );
-}
-
-function ActionsLigne({ erreur }: { erreur: ErreurJournal }) {
-  const liste = useContexteListe();
-  if (erreur.traitee_le) return null;
-  return (
-    <DataTableRowActions libelle={`Actions pour « ${erreur.message} »`}>
-      <DropdownMenuItem onClick={() => liste.marquer(erreur)}>Marquer traitée</DropdownMenuItem>
-    </DataTableRowActions>
+    <Button variant="outline" size="sm" enCours={enCours} onClick={() => liste.marquer(erreur)}>
+      Marquer traitée
+    </Button>
   );
 }
 
 const aide = createDataTableColumnHelper<ErreurJournal>();
 
-const COLONNES = aide.columns([
+// Une erreur déjà traitée ne se coche ni ne se marque : l'action ne vaut que pour les ouvertes.
+const ouverte = (erreur: ErreurJournal) => !erreur.traitee_le;
+
+/** Le message n'a pas de borne : un nom de case ou de bouton n'en garde que le début. */
+const LONGUEUR_LIBELLE = 60;
+const libelleErreur = ({ message, derniere_occurrence }: ErreurJournal) =>
+  `l'erreur « ${
+    message.length > LONGUEUR_LIBELLE ? `${message.slice(0, LONGUEUR_LIBELLE)}…` : message
+  } » du ${formaterDateHeure(derniere_occurrence)}`;
+
+const COLONNE_SELECTION = dataTableSelectionColumn<ErreurJournal>({
+  libelleLigne: (erreur) => `Sélectionner ${libelleErreur(erreur)}`,
+  libelleTout: "Sélectionner les erreurs de la page",
+});
+
+const COLONNES_DONNEES = aide.columns([
+  dataTableExpandColumn<ErreurJournal>({
+    libelleLigne: (erreur) => `Détail de ${libelleErreur(erreur)}`,
+  }),
   aide.accessor("message", {
     header: "Message",
     enableSorting: false,
     enableHiding: false,
-    cell: ({ row }) => <TitreLigne erreur={row.original} />,
+    meta: { className: "min-w-48 whitespace-normal break-words" },
+    // Trois lignes au plus, en entier une fois la ligne dépliée.
+    cell: ({ row }) => (
+      <span className={row.getIsExpanded() ? undefined : "line-clamp-3"}>
+        {row.original.message}
+      </span>
+    ),
   }),
   aide.accessor("niveau", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Gravité" />,
@@ -164,11 +186,24 @@ const COLONNES = aide.columns([
         <StatusBadge ton="warning">Ouverte</StatusBadge>
       ),
   }),
+  // Pas de bouton « Détail » : cliquer la ligne la déplie déjà. La copie est à portée sans
+  // déplier la ligne.
   dataTableActionsColumn<ErreurJournal>({
     toujoursVisibles: true,
-    actions: (erreur) => <ActionsLigne erreur={erreur} />,
+    actions: (erreur) => (
+      <>
+        <CopyButton valeur={texteBrutErreur(erreur)} libelle="Copier l'erreur" />
+        {ouverte(erreur) && <BoutonMarquer erreur={erreur} />}
+      </>
+    ),
   }),
 ]);
+
+/** Avec les cases ; la vue des seules traitées, où rien ne se coche, s'en passe. */
+const COLONNES = [COLONNE_SELECTION, ...COLONNES_DONNEES];
+
+// Hors du composant : une fonction neuve à chaque rendu redessinerait la ligne dépliée.
+const rendreDetail = (erreur: ErreurJournal) => <DetailErreur erreur={erreur} />;
 
 const COLONNES_REGLABLES = [
   "niveau",
@@ -190,14 +225,15 @@ const VISIBLES_PAR_DEFAUT = [
 ];
 // Sans les traitées, toutes les lignes sont ouvertes : la colonne État ne dirait rien.
 const SANS_ETAT = COLONNES_REGLABLES.filter((colonne) => colonne !== "traitee_le");
-// Sur téléphone, le message et sa gravité suffisent à choisir la ligne : le tiroir dit le reste.
+// Sur téléphone, le message et sa gravité suffisent à choisir la ligne : le détail dit le reste.
 const MOBILE = ["niveau"];
 
 /**
  * Journal des erreurs (ADM-07) : tout avertissement ou erreur du serveur, regroupé tant qu'il
  * n'est pas traité, avec deux étiquettes — le domaine qui l'a émis et le service externe en
- * cause — qui servent de filtres. Distinct du journal, réservé aux actions. Une erreur s'ouvre
- * dans un tiroir (`?erreur=`) : contexte et trace de sa dernière occurrence.
+ * cause — qui servent de filtres. Distinct du journal, réservé aux actions. Une ligne se déplie
+ * sur le contexte et la trace de sa dernière occurrence ; les cases cochées se marquent
+ * traitées ensemble.
  *
  * Aucune suppression : le serveur purge une erreur 90 jours après sa dernière occurrence.
  */
@@ -207,7 +243,6 @@ export function ErreursPage() {
     tri: "derniere_occurrence",
     sens: "desc",
     limit: 50,
-    tiroir: "erreur",
   });
   const { params } = liste;
   const [toutMarquer, setToutMarquer] = useState(false);
@@ -243,7 +278,21 @@ export function ErreursPage() {
     feminin: true,
   });
   const items = erreurs.data?.items ?? AUCUNE;
+  // Une ligne ou « Tout marquer traité » ; les cases cochées ont le leur, que seul leur bouton
+  // attend et qui seul vide la sélection.
   const marquage = useMarquerErreursTraitees();
+  const marquageCoches = useMarquerErreursTraitees();
+
+  // La sélection ne garde que des erreurs ouvertes et affichées : une erreur traitée depuis sa
+  // ligne, encore affichée parmi « Toutes », n'y reste pas sans case pour la décocher.
+  const [selection, setSelection] = useState<RowSelectionState>({});
+  const selectionOuverte = useMemo(() => {
+    const retenue: RowSelectionState = {};
+    for (const erreur of items) {
+      if (ouverte(erreur) && selection[idTexte(erreur)]) retenue[idTexte(erreur)] = true;
+    }
+    return retenue;
+  }, [items, selection]);
 
   // « Tout marquer traité » vaut pour les erreurs ouvertes des filtres affichés.
   const ouvertesAffichees = etat === "" ? (erreurs.data?.total ?? 0) : 0;
@@ -253,42 +302,29 @@ export function ErreursPage() {
     colonnes: COLONNES_REGLABLES,
     visiblesParDefaut: VISIBLES_PAR_DEFAUT,
     disponibles: etat === "" ? SANS_ETAT : COLONNES_REGLABLES,
-    fixesEnTete: ["message"],
+    fixesEnTete: ["select", "expand", "message"],
     mobile: MOBILE,
   });
   const table = useDataTable({
     donnees: items,
-    colonnes: COLONNES,
+    colonnes: etat === "traitees" ? COLONNES_DONNEES : COLONNES,
     idLigne: idTexte,
+    selection: selectionOuverte,
+    onSelectionChange: setSelection,
+    ligneSelectionnable: ouverte,
+    uneSeuleLigneDepliee: true,
     ...useServerSorting(liste),
     ...prefs.optionsTableau,
   });
 
-  // Erreur ouverte dans le tiroir : celle de la page, ou la dernière ouverte — un tri ou un
-  // filtre changé derrière le tiroir ne la fait pas disparaître. Aucune route ne lit une erreur
-  // seule : hors de la page, elle est introuvable ici.
-  const tiroir = useTiroirListe(liste, erreurs);
-  const { ouvrir, id: idOuvert } = tiroir;
-  // Une erreur marquée ici l'est aussitôt dans le tiroir, sans attendre la liste relue, et le
-  // reste quand la liste des ouvertes, relue, ne la contient plus.
-  const [marquee, setMarquee] = useState<ErreurJournal | null>(null);
-  const ouverte = marquee !== null && idTexte(marquee) === idOuvert ? marquee : tiroir.element;
   const { mutate: marquerTraitees } = marquage;
-  const marquer = useCallback(
-    (erreur: ErreurJournal) =>
-      marquerTraitees(
-        { ids: [erreur.id] },
-        { onSuccess: () => setMarquee({ ...erreur, traitee_le: new Date().toISOString() }) },
-      ),
+  const contexteListe = useMemo(
+    () => ({ marquer: (erreur: ErreurJournal) => marquerTraitees({ ids: [erreur.id] }) }),
     [marquerTraitees],
   );
-  const contexteListe = useMemo(() => ({ ouvrir, marquer }), [ouvrir, marquer]);
-
-  const idMarque =
-    marquage.variables?.ids?.length === 1 ? String(marquage.variables.ids[0]) : null;
-  const marquageOuverte = {
-    enCours: marquage.isPending && idMarque === idOuvert,
-    erreur: marquage.isError && idMarque === idOuvert ? marquage.error : null,
+  const marquerCoches = () => {
+    const ids = items.filter((erreur) => selectionOuverte[idTexte(erreur)]).map(({ id }) => id);
+    marquageCoches.mutate({ ids }, { onSuccess: () => setSelection({}) });
   };
 
   let vide: ReactNode;
@@ -332,11 +368,10 @@ export function ErreursPage() {
       />
 
       <div className="flex flex-col gap-4">
-        {/* Le refus d'un marquage depuis une ligne ; celui du tiroir s'affiche dans le tiroir,
-            celui du marquage en masse dans sa confirmation. */}
-        {marquage.isError && !toutMarquer && idMarque !== idOuvert ? (
-          <ErrorBanner erreur={marquage.error} />
-        ) : null}
+        {/* Le refus d'un marquage depuis une ligne ou la sélection ; celui du marquage en masse
+            s'affiche dans sa confirmation. */}
+        <ErrorBanner erreur={marquage.isError && !toutMarquer ? marquage.error : null} />
+        <ErrorBanner erreur={marquageCoches.error} />
 
         <DataTableToolbar
           recherche={{
@@ -408,20 +443,24 @@ export function ErreursPage() {
             lignesChargement={Math.min(liste.limit, 10)}
             vide={vide}
             unite={UNITE}
-            onActiverLigne={ouvrir}
+            feminin
+            rendreDetail={rendreDetail}
           />
         </FournisseurListe>
 
         {page.pagination && <DataTablePagination {...page.pagination} />}
-      </div>
 
-      <TiroirErreur
-        erreur={ouverte}
-        ouvert={tiroir.ouvert}
-        onOuvertChange={tiroir.onOuvertChange}
-        marquage={marquageOuverte}
-        onMarquer={marquer}
-      />
+        <DataTableBulkActions table={table} unite={UNITE} feminin>
+          <Button
+            size="sm"
+            enCours={marquageCoches.isPending}
+            onClick={marquerCoches}
+          >
+            <CheckIcon data-icon="inline-start" />
+            Marquer traitées
+          </Button>
+        </DataTableBulkActions>
+      </div>
 
       <ConfirmDialog
         ouvert={toutMarquer}

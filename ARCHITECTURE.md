@@ -942,7 +942,9 @@ d'interface** (R1 à R20, que suit toute page) : `frontend/README.md`.
   (`DetailSheet` de `@etic-insa/ui`), adressé par un paramètre (`?document=12`, `useDetailSheet`) ;
   un lien rouvre la même vue, et un objet introuvable ouvre le tiroir sur cet état au lieu d'être
   ignoré. Sur une liste paginée, le paramètre se déclare dans `useParametresListe` et
-  `useTiroirListe` l'ouvre : « Réinitialiser les filtres » ne ferme pas le tiroir.
+  `useTiroirListe` l'ouvre : « Réinitialiser les filtres » ne ferme pas le tiroir. Exception, le
+  journal des erreurs, sur le modèle de celui d'ETIC Members : une erreur se déplie sous sa ligne
+  (`dataTableExpandColumn`), sans paramètre d'URL, et les erreurs cochées se traitent ensemble.
 - **Garde de saisie** : une page dont le formulaire est modifié retient la navigation qui le
   quitterait (`useUnsavedChangesGuard` d'`@etic-insa/ui` passé à `useBlocker`, qui n'existe que
   dans le data router, et `UnsavedChangesDialog`) et la fermeture de l'onglet ; tiroirs et

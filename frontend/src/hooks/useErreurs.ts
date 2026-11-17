@@ -1,5 +1,5 @@
 import type { ErreurApi } from "@etic-insa/auth";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listerErreurs, marquerErreursTraitees } from "../api/erreurs";
 import { invaliderCles } from "../lib/queryClient";
 import type {
@@ -40,9 +40,25 @@ export function useNombreErreursOuvertes() {
   });
 }
 
+/** Clé des marquages : `useErreurEnMarquage` y lit si le marquage en cours vise une erreur. */
+const CLE_MARQUAGE_ERREURS = ["erreurs", "traitement"] as const;
+
+/** Vrai tant qu'un marquage qui nomme cette erreur est en vol (le marquage en masse, sans
+ *  identifiants, n'en nomme aucune). */
+export function useErreurEnMarquage(id: number): boolean {
+  return (
+    useIsMutating({
+      mutationKey: CLE_MARQUAGE_ERREURS,
+      predicate: (m) =>
+        (m.state.variables as TraitementErreurs | undefined)?.ids?.includes(id) ?? false,
+    }) > 0
+  );
+}
+
 export function useMarquerErreursTraitees() {
   const queryClient = useQueryClient();
   return useMutation<BilanTraitementErreurs, ErreurApi, TraitementErreurs>({
+    mutationKey: CLE_MARQUAGE_ERREURS,
     mutationFn: marquerErreursTraitees,
     onSettled: () => invaliderCles(queryClient, clesErreurs.tout()),
   });

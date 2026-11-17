@@ -1,11 +1,12 @@
 /**
  * Journal des erreurs : les ouvertes par défaut, étiquetées par domaine et service,
- * filtrables, détaillées dans un tiroir, marquées traitées une à une ou en masse.
+ * filtrables, détaillées sous leur ligne dépliée, marquées traitées une à une, cochées ou en
+ * masse.
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ErreursPage } from "./ErreursPage";
-import { appuyer, choisir } from "@etic-insa/ui/test/controles";
+import { choisir } from "@etic-insa/ui/test/controles";
 import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 
 const ERREUR_SLACK = {
@@ -49,18 +50,30 @@ const ERREUR_SERVEUR = {
 
 const PAGE = { items: [ERREUR_SLACK, ERREUR_SERVEUR], total: 2, limit: 50, offset: 0 };
 
-/** L'API simulée, et les corps des marquages envoyés. */
-function simuler() {
-  const traitements: unknown[] = [];
+/** L'API simulée, et les corps des marquages envoyés. Une erreur marquée par identifiant revient
+ *  traitée dans la page relue ; `refus` fait répondre les marquages par une erreur. */
+function simuler({ refus = false } = {}) {
+  const traitements: { ids?: number[] }[] = [];
   const simulation = simulerApi(MEMBRE_MANAGE, [
     [
       "/api/v1/erreurs/traitement",
       (_url, init) => {
         traitements.push(JSON.parse(String(init?.body)));
-        return reponseJson({ traitees: 1 });
+        return refus
+          ? reponseJson({ error: { code: "conflict", message: "Marquage refusé." } }, 409)
+          : reponseJson({ traitees: 1 });
       },
     ],
-    ["/api/v1/erreurs", () => reponseJson(PAGE)],
+    [
+      "/api/v1/erreurs",
+      () => {
+        const traitees = new Set(refus ? [] : traitements.flatMap((corps) => corps.ids ?? []));
+        const items = PAGE.items.map((erreur) =>
+          traitees.has(erreur.id) ? { ...erreur, traitee_le: "2026-11-05T08:00:00Z" } : erreur,
+        );
+        return reponseJson({ ...PAGE, items });
+      },
+    ],
   ]);
   return { ...simulation, traitements };
 }
@@ -79,19 +92,21 @@ describe("journal des erreurs", () => {
     expect(screen.queryByRole("columnheader", { name: "État" })).toBeNull();
   });
 
-  it("ouvre le contexte et la trace de la dernière occurrence dans un tiroir", async () => {
+  it("déplie le contexte et la trace de la dernière occurrence sous la ligne", async () => {
     simuler();
-    const { router } = rendrePage(<ErreursPage />, "/erreurs");
+    rendrePage(<ErreursPage />, "/erreurs");
 
     fireEvent.click((await screen.findByText("unhandled_exception")).closest("tr")!);
-    await waitFor(() => expect(router.state.location.search).toBe("?erreur=8"));
-    const tiroir = within(await screen.findByRole("dialog"));
-    expect(tiroir.getByText(/ValueError: x/)).toBeDefined();
-    expect(tiroir.getByText("Aucun contexte.")).toBeDefined();
-    // L'origine dans le code, sous « Détails techniques », est dépliée d'emblée.
-    const repli = tiroir.getByRole("button", { name: "Détails techniques" });
-    expect(repli.getAttribute("aria-expanded")).toBe("true");
-    expect(tiroir.getByText(/app\.core\.errors/)).toBeDefined();
+    expect(await screen.findByText(/ValueError: x/)).toBeDefined();
+    expect(screen.getByText("Aucun contexte.")).toBeDefined();
+    expect(screen.getByText(/app\.core\.errors/)).toBeDefined();
+    const bouton = screen.getByRole("button", { name: /^Détail de l'erreur « unhandled_exception/ });
+    expect(bouton.getAttribute("aria-expanded")).toBe("true");
+
+    // Une seule ligne dépliée : ouvrir l'autre replie la première.
+    fireEvent.click(screen.getByRole("button", { name: /^Détail de l'erreur « notification/ }));
+    await waitFor(() => expect(screen.queryByText(/ValueError: x/)).toBeNull());
+    expect(await screen.findByText(/dossier_id/)).toBeDefined();
   });
 
   it("copie l'erreur entière en brut, comme un journal de conteneur", async () => {
@@ -101,10 +116,11 @@ describe("journal des erreurs", () => {
       configurable: true,
       value: { writeText: async (texte: string) => void copies.push(texte) },
     });
-    rendrePage(<ErreursPage />, "/erreurs?erreur=7");
+    rendrePage(<ErreursPage />, "/erreurs");
 
-    const tiroir = within(await screen.findByRole("dialog"));
-    fireEvent.click(await tiroir.findByRole("button", { name: "Copier l'erreur" }));
+    // Sans déplier la ligne.
+    const ligne = (await screen.findByText("notification Slack non envoyée")).closest("tr")!;
+    fireEvent.click(within(ligne).getByRole("button", { name: "Copier l'erreur" }));
 
     await waitFor(() => expect(copies).toHaveLength(1));
     expect(copies[0]).toBe(
@@ -164,30 +180,70 @@ describe("journal des erreurs", () => {
     expect(await screen.findByRole("columnheader", { name: "État" })).toBeDefined();
   });
 
-  it("marque une erreur traitée depuis le menu de sa ligne", async () => {
+  it("marque une erreur traitée depuis sa ligne", async () => {
     const simulation = simuler();
     rendrePage(<ErreursPage />, "/erreurs");
 
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Actions pour « notification Slack non envoyée »",
-      }),
-    );
-    appuyer(await screen.findByRole("menuitem", { name: "Marquer traitée" }));
+    const ligne = (await screen.findByText("notification Slack non envoyée")).closest("tr")!;
+    fireEvent.click(within(ligne).getByRole("button", { name: "Marquer traitée" }));
 
     await waitFor(() => expect(simulation.traitements).toEqual([{ ids: [7] }]));
   });
 
-  it("marque une erreur traitée depuis son tiroir", async () => {
+  it("marque traitées les erreurs cochées", async () => {
     const simulation = simuler();
-    rendrePage(<ErreursPage />, "/erreurs?erreur=7");
+    rendrePage(<ErreursPage />, "/erreurs");
 
-    const tiroir = within(await screen.findByRole("dialog"));
-    fireEvent.click(await tiroir.findByRole("button", { name: "Marquer traitée" }));
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: /^Sélectionner l'erreur « notification/ }),
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Sélectionner l'erreur « unhandled/ }));
+    expect(await screen.findByText(/2 erreurs sélectionnées/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Marquer traitées" }));
 
-    await waitFor(() => expect(simulation.traitements).toEqual([{ ids: [7] }]));
-    // Traitée : le bouton quitte le tiroir.
-    await waitFor(() => expect(tiroir.queryByRole("button", { name: "Marquer traitée" })).toBeNull());
+    await waitFor(() => expect(simulation.traitements).toEqual([{ ids: [7, 8] }]));
+    // Fait : la sélection est vidée, la barre disparaît.
+    await waitFor(() => expect(screen.queryByText(/erreurs? sélectionnées?/)).toBeNull());
+  });
+
+  it("garde la sélection et dit le refus quand le marquage des cochées échoue", async () => {
+    simuler({ refus: true });
+    rendrePage(<ErreursPage />, "/erreurs");
+
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: /^Sélectionner l'erreur « notification/ }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Marquer traitées" }));
+
+    expect(await screen.findByText("Marquage refusé.")).toBeDefined();
+    expect(screen.getByText(/1 erreur sélectionnée/)).toBeDefined();
+  });
+
+  it("retire de la sélection une erreur cochée puis traitée depuis sa ligne", async () => {
+    simuler();
+    rendrePage(<ErreursPage />, "/erreurs?etat=toutes");
+
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: /^Sélectionner l'erreur « notification/ }),
+    );
+    expect(await screen.findByText(/1 erreur sélectionnée/)).toBeDefined();
+    const ligne = screen.getByText("notification Slack non envoyée").closest("tr")!;
+    fireEvent.click(within(ligne).getByRole("button", { name: "Marquer traitée" }));
+
+    // Relue traitée, elle reste affichée parmi « Toutes », sans bouton ni place dans la sélection.
+    await waitFor(() =>
+      expect(within(ligne).queryByRole("button", { name: "Marquer traitée" })).toBeNull(),
+    );
+    expect(within(ligne).getByText("Traitée")).toBeDefined();
+    await waitFor(() => expect(screen.queryByText(/erreurs? sélectionnées?/)).toBeNull());
+  });
+
+  it("ne propose pas de cases parmi les seules traitées", async () => {
+    simuler();
+    rendrePage(<ErreursPage />, "/erreurs?etat=traitees");
+    await screen.findByText("notification Slack non envoyée");
+
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
   });
 
   it("marque toutes les ouvertes du filtre après confirmation", async () => {
