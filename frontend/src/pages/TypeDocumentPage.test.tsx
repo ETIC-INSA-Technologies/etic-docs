@@ -1025,9 +1025,13 @@ describe("état du type : comparaison avec le template", () => {
       }),
     ).toBeDefined();
     expect(screen.getByRole("heading", { name: "Template pour : Bon de commande" })).toBeDefined();
-    expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
-    expect(screen.getAllByText(/concordent/)).toHaveLength(1);
-    // {{numero}} sert au template du type : la retirer depuis le bloc BC l'ôterait aux deux.
+    // {{numero}} sert au template du type : l'état normal d'un type à plusieurs templates, une
+    // information sans alerte ni « Retirer » (la retirer l'ôterait aux deux).
+    const propres = await ligneEtat("Servent seulement à un autre template du type (1)");
+    expect(propres.getByText("{{numero}}")).toBeDefined();
+    expect(screen.getByText(/^Information :/)).toBeDefined();
+    expect(screen.getAllByText(/concordent/)).toHaveLength(2);
+    expect(screen.queryByText(/Employées, absentes du template/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Retirer/ })).toBeNull();
     expect(lus.some((url) => url.includes("type_contrat=BC"))).toBe(true);
     expect(lus.some((url) => !url.includes("type_contrat"))).toBe(true);
@@ -1045,6 +1049,9 @@ describe("état du type : comparaison avec le template", () => {
     rendre();
 
     const ligne = await ligneEtat("Employées par aucun template (1)");
+    // Dite une fois, en tête : pas répétée dans le bloc de chaque template.
+    expect(screen.queryByText(/Employées, absentes du template/)).toBeNull();
+    expect(screen.queryByText(/Servent seulement à un autre template/)).toBeNull();
     const retirer = ligne.getByRole("button", { name: "Retirer {{numero}}" });
     await waitFor(() => expect((retirer as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(retirer);
@@ -1068,7 +1075,9 @@ describe("état du type : comparaison avec le template", () => {
     ]);
     rendre();
 
-    expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
+    expect(
+      await screen.findByText("Servent seulement à un autre template du type (1)"),
+    ).toBeDefined();
     expect(screen.queryByText(/Employées par aucun template/)).toBeNull();
   });
 

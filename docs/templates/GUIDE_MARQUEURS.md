@@ -300,6 +300,9 @@ Dans la ligne modèle d'un tableau des intervenants, `{{intervenant.civilite}}` 
 
 Exemple : `{{president.civilite}} {{president.nom_complet}}` → « Mme Noa PETIT ».
 
+Devant un nom, employez la forme abrégée, pour toutes les personnes d'un même document. La forme
+en toutes lettres ne s'emploie que sans nom après elle (« Madame, », en formule d'appel).
+
 **Noms de famille.** Le nom de famille d'une personne s'imprime en majuscules, accents compris :
 `<personne>.nom` → « BÉRARD », `<personne>.nom_complet` → « Élodie BÉRARD », quelle que soit
 la saisie dans HubSpot ou ETIC Members. Le prénom garde la sienne. Un membre d'ETIC dont la
@@ -321,8 +324,8 @@ ou employez une balise qui suit la civilité.
   `{{intervenants_civilite_nom}}` → « M. Paul ROY et Mme Léa MARTIN ». Un intervenant sans
   civilité refuse la génération, comme les autres balises de civilité.
 - La fonction d'un contact HubSpot n'a pas de balise accordée : pas d'article devant, posez-la
-  après le nom, `{{signataire.civilite_longue}} {{signataire.prenom}} {{signataire.nom}},
-  {{signataire.fonction}}` → « Madame Léa MARTIN, Cheffe d'entreprise », et dans un bloc de
+  après le nom, `{{signataire.civilite}} {{signataire.prenom}} {{signataire.nom}},
+  {{signataire.fonction}}` → « Mme Léa MARTIN, Cheffe d'entreprise », et dans un bloc de
   signature, seule sur sa ligne. Elle s'imprime telle que HubSpot la tient, majuscule comprise.
 
 ### 1.6 Citer le contrat modifié

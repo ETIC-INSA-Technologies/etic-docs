@@ -487,14 +487,10 @@
     "source": "signataire.civilite",
     "format": "texte",
     "titre": "Signataire des documents légaux - civilité",
-    "types": ["CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "RM", "RMAV"]
-  },
-  {
-    "cle": "signataire.civilite_longue",
-    "source": "signataire.civilite_longue",
-    "format": "texte",
-    "titre": "Signataire des documents légaux - civilité en toutes lettres",
-    "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
+    "types": [
+      "NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "RM", "RMAV",
+      "PVFR", "PVF"
+    ]
   },
   {
     "cle": "signataire.email",

@@ -130,6 +130,7 @@ function ComparaisonTemplate({
   onRetirer,
   onCreer,
   erreurDrive,
+  ecritesParLesTemplates,
 }: ActionsBalises & {
   typeId: number;
   /** `null` : le template du type ; sinon celui d'une étude sous ce contrat. */
@@ -138,6 +139,9 @@ function ComparaisonTemplate({
   titre: string | null;
   /** L'échec de la liste du Drive, que la ligne du template dit déjà ; `null` sans échec. */
   erreurDrive: unknown;
+  /** Clés écrites par l'un au moins des templates du type, quand le type en a plusieurs et
+   *  que toutes les lectures ont abouti ; `undefined` sinon. */
+  ecritesParLesTemplates: Set<string> | undefined;
 }) {
   const lecture = useBalisesTemplate(typeId, typeContrat);
   // Muette pour la même raison que la liste : la ligne du template l'a dit, une fois.
@@ -147,7 +151,15 @@ function ComparaisonTemplate({
   const aAjouter = cles.filter((cle) => cle.balise_id !== null && !employees.has(cle.balise_id));
   const inconnues = cles.filter((cle) => cle.balise_id === null);
   const ecrites = new Set(cles.map((cle) => cle.cle));
-  const absentes = lecture.data ? balisesType.filter((balise) => !ecrites.has(balise.cle)) : [];
+  const nonEcrites = lecture.data ? balisesType.filter((balise) => !ecrites.has(balise.cle)) : [];
+  // Avec plusieurs templates, une balise que celui-ci n'écrit pas mais qu'un autre écrit est
+  // l'état normal (une variable propre au BC, par exemple) : une information, pas une alerte.
+  // Celles qu'aucun n'écrit sont dites une fois, en tête de l'état, avec leur « Retirer ».
+  // Tant que l'ensemble n'est pas connu (lecture en cours ou en échec), toutes restent à revoir.
+  const propresAUnAutre = ecritesParLesTemplates
+    ? nonEcrites.filter((balise) => ecritesParLesTemplates.has(balise.cle))
+    : [];
+  const absentes = ecritesParLesTemplates ? [] : nonEcrites;
   const constats = lecture.data?.constats ?? [];
   // Directives de signature absentes d'un type signable : la génération passe, l'envoi en
   // signature sera refusé. Non bloquant, donc dit à part, sans compter dans la concordance.
@@ -267,6 +279,18 @@ function ComparaisonTemplate({
             ton="success"
             titre={`Le template et les balises du type concordent (${compte(cles.length, "balise")}).`}
           />
+        )}
+        {propresAUnAutre.length > 0 && (
+          <LigneEtat
+            ton="neutral"
+            titre={`Servent seulement à un autre template du type (${propresAUnAutre.length})`}
+          >
+            <p className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+              {propresAUnAutre.map((balise) => (
+                <Cle key={balise.id} cle={balise.cle} />
+              ))}
+            </p>
+          </LigneEtat>
         )}
       </>
     );
@@ -520,6 +544,7 @@ export function EtatType({
             typeContrat={template.duType ? null : template.contrats[0]}
             titre={plusieurs ? titreTemplate(type, template) : null}
             erreurDrive={erreurDrive}
+            ecritesParLesTemplates={plusieurs ? lectures.ecrites : undefined}
             {...actions}
           />
         ))}
