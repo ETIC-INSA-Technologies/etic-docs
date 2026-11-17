@@ -19,7 +19,7 @@ FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
 
 # Majeure.mineure de Python alignee sur `backend/.python-version`, celle de la CI, dans les deux
 # etages (exige par le job 6 : `.github/scripts/python-image.sh`).
-FROM python:3.12-slim AS export
+FROM python:3.15-slim AS export
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /src
 # Versions et hashes de `uv.lock`, sans l'extra `dev`. `--locked` : un lock en retard sur
@@ -34,7 +34,7 @@ RUN uv export --locked --no-emit-project --format requirements-txt --quiet --no-
 # Correctifs Debian publies depuis la derniere reconstruction de `python:3.12-slim` : sans eux, le
 # scan Trivy du job 6 reste rouge tant que l'amont n'a pas republie. Etage a part, pour qu'un
 # build local le rejoue seul (`--no-cache-filter systeme`, scripts/tester-images.sh).
-FROM python:3.12-slim AS systeme
+FROM python:3.15-slim AS systeme
 RUN apt-get update \
     && apt-get upgrade --yes --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
