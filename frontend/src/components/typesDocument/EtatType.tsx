@@ -80,7 +80,7 @@ function LigneEchec({ titre, erreur }: { titre: string; erreur: unknown }) {
   );
 }
 
-/** Des clés à revoir, chacune avec son geste éventuel (« Créer », « Retirer »). */
+/** Des clés en tableau, chacune avec son geste éventuel (« Créer », « Retirer »). */
 function ListeCles({ children }: { children: ReactNode }) {
   return <ul className="flex flex-col divide-y rounded-lg border">{children}</ul>;
 }
@@ -296,11 +296,11 @@ function ComparaisonTemplate({
             ton="neutral"
             titre={`Servent seulement à un autre template du type (${propresAUnAutre.length})`}
           >
-            <p className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+            <ListeCles>
               {propresAUnAutre.map((balise) => (
-                <Cle key={balise.id} cle={balise.cle} />
+                <LigneCle key={balise.id} cle={balise.cle} />
               ))}
-            </p>
+            </ListeCles>
           </LigneEtat>
         </ul>
       )}
