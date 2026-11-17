@@ -503,7 +503,11 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
             solde_ht: 13000 - acompteHt,
             acompte_ttc: acompteHt * 1.2,
             solde_ttc: (13000 - acompteHt) * 1.2,
+            pourcentage_reel: actif ? 41.54 : 0,
+            frais_ht: actif ? 1000 : 0,
+            jeh: actif ? [{ nb_jeh: 11, prix_jeh: 400 }] : [],
           },
+          sans_montants: null,
         },
       ],
     });
@@ -527,7 +531,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
 
     const interrupteur = (await screen.findByRole("switch", { name: "Acompte" })) as HTMLInputElement;
     expect(coche(interrupteur)).toBe(true);
-    const champ = screen.getByLabelText("Pourcentage du montant total HT") as HTMLInputElement;
+    const champ = screen.getByLabelText("Pourcentage visé du montant total HT") as HTMLInputElement;
     expect(champ.value).toBe("30");
     expect(
       inactif(screen.getByRole("button", { name: "Générer le document" })),
@@ -548,7 +552,12 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
     });
     // L'aperçu rendu par l'enregistrement remplace l'affiché, sans seconde vérification.
     expect(await screen.findByText("Enregistré")).toBeDefined();
-    expect(screen.getByText(/Acompte : 5\s200\s€ HT/)).toBeDefined();
+    // Le pourcentage réel et la composition : les frais, puis un nombre entier de JEH.
+    expect(
+      screen.getByText(
+        /Acompte : 5\s200\s€ HT.*soit 41,54\s%\s: 1\s000\s€ de frais \+ 11 JEH à 400\s€/,
+      ),
+    ).toBeDefined();
     await waitFor(() =>
       expect(
         inactif(screen.getByRole("button", { name: "Générer le document" })),
@@ -570,7 +579,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
     await verifier(TYPE_CE);
 
     fireEvent.click(await screen.findByRole("switch", { name: "Acompte" }));
-    expect(screen.queryByLabelText("Pourcentage du montant total HT")).toBeNull();
+    expect(screen.queryByLabelText("Pourcentage visé du montant total HT")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(corps).toHaveLength(1));
@@ -596,7 +605,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
     );
     await verifier(TYPE_CE);
 
-    fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
+    fireEvent.change(await screen.findByLabelText("Pourcentage visé du montant total HT"), {
       target: { value: String(pourcentage) },
     });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
@@ -621,7 +630,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
       await verifier(TYPE_CE);
 
       const champ = (await screen.findByLabelText(
-        "Pourcentage du montant total HT",
+        "Pourcentage visé du montant total HT",
       )) as HTMLInputElement;
       const saisies: Record<string, string> = { vidé: "", "à 12,345": "12.345", "à 0": "0" };
       fireEvent.change(champ, { target: { value: saisies[cas] } });
@@ -646,7 +655,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
     );
     await verifier(TYPE_CE);
 
-    fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
+    fireEvent.change(await screen.findByLabelText("Pourcentage visé du montant total HT"), {
       target: { value: "25" },
     });
     fireEvent.click(screen.getByRole("switch", { name: "Acompte" }));
@@ -1732,7 +1741,16 @@ describe("saisies non enregistrées et actions en vol", () => {
 
   const apercuAcompte = (pourcentage: number) =>
     apercu({
-      demandes: [{ sorte: "acompte", actif: true, pourcentage, enregistre: true, montants: null }],
+      demandes: [
+        {
+          sorte: "acompte",
+          actif: true,
+          pourcentage,
+          enregistre: true,
+          montants: null,
+          sans_montants: null,
+        },
+      ],
     });
 
   const apercuLivrables = () =>
@@ -1781,7 +1799,7 @@ describe("saisies non enregistrées et actions en vol", () => {
     rendre(routes({ simulation: () => reponseJson(apercuAcompte(30)), acompte: tenue.route }));
     await verifier(TYPE_CE);
 
-    fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
+    fireEvent.change(await screen.findByLabelText("Pourcentage visé du montant total HT"), {
       target: { value: "40" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
@@ -1816,7 +1834,7 @@ describe("saisies non enregistrées et actions en vol", () => {
     await verifier(TYPE_CE);
     await waitFor(() => expect(inactif(boutonGenerer())).toBe(false));
 
-    const champ = screen.getByLabelText("Pourcentage du montant total HT");
+    const champ = screen.getByLabelText("Pourcentage visé du montant total HT");
     fireEvent.change(champ, { target: { value: "40" } });
     expect(inactif(boutonGenerer())).toBe(true);
     expect(screen.getByText("Enregistrez d'abord vos modifications.")).toBeDefined();

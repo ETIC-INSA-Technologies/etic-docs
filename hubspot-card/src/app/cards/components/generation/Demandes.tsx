@@ -63,7 +63,11 @@ import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
 import { libelleOptionDemande } from '../../livrables.ts';
 import { Correction } from './Correction.tsx';
-import { formaterMontant, nomIntervenant } from '../../format.ts';
+import {
+  formaterMontant,
+  formaterPourcentage,
+  nomIntervenant,
+} from '../../format.ts';
 import { OPTIONS_TYPE_CLIENT } from '../BlocsContenu.tsx';
 import { LienDocument, StatutDocument } from '../CellulesDocument.tsx';
 import {
@@ -412,7 +416,7 @@ function acompteValide(valeur: number): boolean {
 }
 
 /**
- * GEN-18 — l'acompte d'une PC, CE ou BC : activé ou non, et son pourcentage, de 1 % à 99 %, au
+ * GEN-18 — l'acompte d'une PC, CE ou BC : activé ou non, et son pourcentage visé, de 1 % à 99 %, au
  * centième, réglé par pas de 1 (le SDK n'a pas de curseur : un `StepperInput`). « Enregistrer » l'écrit et remplace l'aperçu par celui
  * que le serveur recalcule ; les montants affichés sont toujours ceux du serveur, jamais recalculés
  * ici. Partagé avec l'onglet Trésorerie.
@@ -450,7 +454,7 @@ export function DemandeAcompte({
       />
       {actif ? (
         <StepperInput
-          label="Pourcentage du montant total HT (%)"
+          label="Pourcentage visé du montant total HT (%)"
           name="acompte-pourcentage"
           value={pourcentage}
           min={ACOMPTE_MINIMUM}
@@ -467,10 +471,12 @@ export function DemandeAcompte({
           }}
         />
       ) : null}
-      {montants !== null && !modifie ? (
+      {modifie ? null : montants !== null ? (
         <Text variant="microcopy">
           {resumeMontants(demande.actif, montants)}
         </Text>
+      ) : demande.sans_montants ? (
+        <Text variant="microcopy">{demande.sans_montants}</Text>
       ) : null}
       <Flex direction="row" gap="small" align="center">
         <LoadingButton
@@ -494,12 +500,23 @@ export function DemandeAcompte({
   );
 }
 
-/** « Acompte : 3 900 € HT (4 680 € TTC) · Solde : 9 100 € HT (10 920 € TTC) sur 13 000 € HT ». */
+/**
+ * « Acompte : 4 200 € HT (5 040 € TTC), soit 32,31 % : 1 000 € de frais + 8 JEH à 400 € ·
+ * Solde : 8 800 € HT (10 560 € TTC) sur 13 000 € HT ». L'acompte facture les frais, puis un
+ * nombre entier de JEH : son pourcentage réel atteint ou dépasse de peu celui visé.
+ */
 function resumeMontants(actif: boolean, montants: MontantsAcompte): string {
   const solde = `Solde : ${formaterMontant(montants.solde_ht)} HT (${formaterMontant(montants.solde_ttc)} TTC) sur ${formaterMontant(montants.total_ht)} HT`;
-  return actif
-    ? `Acompte : ${formaterMontant(montants.acompte_ht)} HT (${formaterMontant(montants.acompte_ttc)} TTC) · ${solde}`
-    : solde;
+  if (!actif) return solde;
+  const composition = [
+    ...(montants.frais_ht > 0
+      ? [`${formaterMontant(montants.frais_ht)} de frais`]
+      : []),
+    ...montants.jeh.map(
+      (lot) => `${lot.nb_jeh} JEH à ${formaterMontant(lot.prix_jeh)}`,
+    ),
+  ].join(' + ');
+  return `Acompte : ${formaterMontant(montants.acompte_ht)} HT (${formaterMontant(montants.acompte_ttc)} TTC), soit ${formaterPourcentage(montants.pourcentage_reel)} : ${composition} · ${solde}`;
 }
 
 /**

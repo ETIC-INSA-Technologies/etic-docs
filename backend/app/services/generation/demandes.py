@@ -40,8 +40,10 @@ Ce module est pur : il lit ce que la préparation a déjà établi, sans base ni
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final
 
 from app.core import natures
 from app.core.constants import TYPES_AVEC_PHASAGE
@@ -49,7 +51,7 @@ from app.models import Balise, TypeDocument
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.etude_json.v7 import ElementClient, Livrable, Phase
 from app.services import acompte, etudes_json, type_client
-from app.services.acompte import MontantsAcompte
+from app.services.acompte import MontantsAcompte, SansMontants
 from app.services.rendus.marqueurs import AnalyseDocs, AnalysePresentation
 from app.services.resolution_balises import (
     SOURCE_TYPE_CLIENT,
@@ -115,8 +117,10 @@ class DemandeAcompte:
     pourcentage: float
     #: Vrai si le choix affiché est celui du JSON ; faux s'il n'est que proposé.
     enregistre: bool
-    #: Montants du choix affiché ; `None` si le total de l'étude n'est pas connu.
+    #: Montants du choix affiché ; `None` s'il n'en a pas (`acompte.SansMontants`).
     montants: MontantsAcompte | None
+    #: La phrase qui dit pourquoi le choix n'a pas de montants ; `None` quand il en a.
+    sans_montants: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +318,23 @@ def demande_acompte(
     return (acompte_propose(modele, pourcentage_defaut=pourcentage_defaut),)
 
 
+#: Ce que la fenêtre et l'onglet Trésorerie affichent à la place des montants d'un acompte qui
+#: n'en a pas.
+_PHRASES_SANS_MONTANTS: Final[Mapping[SansMontants, str]] = MappingProxyType(
+    {
+        SansMontants.SANS_TOTAL: (
+            "Montant total de l'étude inconnu : appliquez l'analyse d'un document, ou fixez "
+            "les frais."
+        ),
+        SansMontants.SANS_JEH: (
+            "L'acompte facture les frais, puis un nombre entier de JEH : l'étude n'en a pas "
+            "encore assez. Appliquez l'analyse d'un document."
+        ),
+        SansMontants.DEMESURE: "Trop de JEH pour composer l'acompte : corrigez les phases.",
+    }
+)
+
+
 def acompte_propose(modele: EtudeJsonV7 | None, *, pourcentage_defaut: float) -> DemandeAcompte:
     """L'acompte que la fenêtre propose (GEN-18) : le choix enregistré, sinon actif au
     pourcentage par défaut. Partagé avec l'onglet Trésorerie de la carte (`acompte_client`) ;
@@ -323,15 +344,19 @@ def acompte_propose(modele: EtudeJsonV7 | None, *, pourcentage_defaut: float) ->
         actif, pourcentage = True, pourcentage_defaut
     else:
         actif, pourcentage = choix.actif, choix.pourcentage
+    calcul = (
+        SansMontants.SANS_TOTAL
+        if modele is None
+        else acompte.montants(modele, actif=actif, pourcentage=pourcentage)
+    )
+    sans_montants = isinstance(calcul, SansMontants)
     return DemandeAcompte(
         actif=actif,
         pourcentage=pourcentage,
         enregistre=choix is not None,
-        montants=(
-            None
-            if modele is None
-            else acompte.montants(modele, actif=actif, pourcentage=pourcentage)
-        ),
+        montants=None if sans_montants else calcul,
+        # Désactivé, l'acompte n'a pas besoin de montants : rien à expliquer.
+        sans_montants=_PHRASES_SANS_MONTANTS[calcul] if sans_montants and actif else None,
     )
 
 

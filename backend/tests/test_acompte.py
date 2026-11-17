@@ -20,6 +20,9 @@ frais, 800 € de frais de gestion, 200 € d'éco-participation.
 
 from __future__ import annotations
 
+import itertools
+import operator
+import random
 from typing import Any
 
 import pytest
@@ -31,12 +34,14 @@ from app.core.constants import (
     FORMAT_BALISE_MONTANT_LETTRES,
     ORIGINE_DONNEE_ACOMPTE,
     ORIGINE_DONNEE_HUBSPOT,
+    ORIGINE_DONNEE_PHASAGE,
 )
 from app.core.errors import AppError
 from app.core.typographie import INSECABLE, montant_document
 from app.models import EtudeJson
 from app.schemas.etude_json import valider_payload
 from app.services import acompte, audit, resolution_balises
+from app.services.generation import demandes
 from tests import VARIABLES
 from tests.aides import (
     erreur,
@@ -61,41 +66,226 @@ CHEMIN_CARTE_ACOMPTE = "/api/v1/carte/generation/acompte"
 # --- Le calcul -----------------------------------------------------------------------------
 
 
-def test_gen18_le_critere_d_acceptation_sur_13_000_euros() -> None:
-    calcul = acompte.calculer(13000.0, actif=True, pourcentage=30)
+def _jeh(*lots: tuple[int, float]) -> tuple[acompte.JehAcompte, ...]:
+    return tuple(acompte.JehAcompte(nb_jeh=nb, prix_jeh=prix) for nb, prix in lots)
 
-    assert (calcul.acompte_ht, calcul.solde_ht) == (3900.0, 9100.0)
+
+def _calculer(
+    frais: float, *lots: tuple[int, float], pourcentage: float, actif: bool = True
+) -> acompte.MontantsAcompte | acompte.SansMontants:
+    """L'acompte d'une étude faite de `frais` et de `lots` de JEH (nombre, prix)."""
+    total = frais + sum(nb * prix for nb, prix in lots)
+    return acompte.calculer(
+        round(total, 2), frais=frais, jeh=_jeh(*lots), actif=actif, pourcentage=pourcentage
+    )
+
+
+def test_gen18_le_critere_d_acceptation_sur_13_000_euros() -> None:
+    """1 000 € de frais et 30 JEH à 400 € : atteindre 30 % (3 900 €), c'est les frais et 8 JEH
+    — 7 n'y suffisent pas (3 800 €)."""
+    calcul = _calculer(1000.0, (30, 400.0), pourcentage=30)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.acompte_ht, calcul.solde_ht) == (4200.0, 8800.0)
+    assert (calcul.frais_ht, calcul.jeh) == (1000.0, _jeh((8, 400.0)))
+    assert calcul.pourcentage_reel == 32.31
     # TTC indicatif, TVA à 20 % : le solde est le reste, acompte et solde font le total.
-    assert (calcul.acompte_ttc, calcul.solde_ttc) == (4680.0, 10920.0)
+    assert (calcul.acompte_ttc, calcul.solde_ttc) == (5040.0, 10560.0)
+
+
+def test_gen18_un_acompte_qui_tombe_juste_vaut_le_pourcentage_demande() -> None:
+    calcul = _calculer(1000.0, (30, 400.0), pourcentage=40)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    # 5 200 € : 10 JEH s'arrêtent à 5 000 €, il en faut 11.
+    assert (calcul.acompte_ht, calcul.pourcentage_reel) == (5400.0, 41.54)
+    juste = _calculer(1000.0, (30, 400.0), pourcentage=20)
+    assert isinstance(juste, acompte.MontantsAcompte)
+    assert (juste.acompte_ht, juste.pourcentage_reel, juste.jeh) == (2600.0, 20.0, _jeh((4, 400.0)))
 
 
 def test_gen18_sans_acompte_le_solde_porte_le_total() -> None:
-    calcul = acompte.calculer(13000.0, actif=False, pourcentage=30)
+    calcul = _calculer(1000.0, (30, 400.0), pourcentage=30, actif=False)
 
+    assert isinstance(calcul, acompte.MontantsAcompte)
     assert (calcul.acompte_ht, calcul.solde_ht, calcul.solde_ttc) == (0.0, 13000.0, 15600.0)
+    assert (calcul.pourcentage_reel, calcul.frais_ht, calcul.jeh) == (0.0, 0.0, ())
 
 
-def test_gen18_l_arrondi_laisse_le_reste_au_solde() -> None:
-    """Un tiers de 100,00 € : l'acompte est arrondi au centime, le solde en est le reste."""
-    calcul = acompte.calculer(100.0, actif=True, pourcentage=100 / 3)
+def test_gen18_plusieurs_prix_l_acompte_est_le_plus_petit_qui_atteint_la_cible() -> None:
+    """Cible : 3 882 €. Les JEH d'un seul prix ne l'atteignent qu'à 4 040 € (9 JEH à 400 €,
+    ou 8 à 450 €) ; le mélange des deux s'arrête à 3 890 €."""
+    calcul = _calculer(440.0, (20, 400.0), (10, 450.0), pourcentage=30)
 
-    assert calcul.acompte_ht == 33.33
-    assert calcul.solde_ht == 66.67
-    assert calcul.acompte_ttc + calcul.solde_ttc == pytest.approx(120.0)
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert calcul.jeh == _jeh((3, 400.0), (5, 450.0))
+    assert (calcul.acompte_ht, calcul.solde_ht) == (3890.0, 9050.0)
+    assert calcul.pourcentage_reel == 30.06
 
 
-@pytest.mark.parametrize(
-    ("total", "pourcentage", "acompte_ht", "solde_ht"),
-    [(2468.25, 50, 1234.13, 1234.12), (1000.50, 25, 250.13, 750.37)],
-)
-def test_gen18_un_demi_centime_s_arrondit_vers_le_haut(
-    total: float, pourcentage: float, acompte_ht: float, solde_ht: float
-) -> None:
-    """Comme tous les montants imprimés (`typographie.nombre_francais`) : demi vers le haut, et
-    non au pair — 1 234,125 € donne 1 234,13 €."""
-    calcul = acompte.calculer(total, actif=True, pourcentage=pourcentage)
-    assert (calcul.acompte_ht, calcul.solde_ht) == (acompte_ht, solde_ht)
-    assert calcul.acompte_ht + calcul.solde_ht == pytest.approx(total)
+def test_gen18_l_acompte_n_est_pas_sous_la_cible_meme_d_un_euro() -> None:
+    """201 € visés, des JEH à 100 € : 200 € en est tout près, mais en dessous — 300 €."""
+    calcul = _calculer(0.0, (10, 100.0), pourcentage=20.1)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.acompte_ht, calcul.pourcentage_reel) == (300.0, 30.0)
+
+
+def test_gen18_a_montant_egal_les_jeh_des_premiers_prix() -> None:
+    """600 € se font de deux JEH à 300 € ou d'un seul à 600 € : ceux du premier prix."""
+    calcul = _calculer(0.0, (2, 300.0), (1, 600.0), pourcentage=50)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert calcul.jeh == _jeh((2, 300.0))
+
+
+def test_gen18_l_acompte_laisse_toujours_un_jeh_au_solde() -> None:
+    """L'exception : atteindre 99 % demanderait les deux JEH ; l'acompte reste en dessous."""
+    calcul = _calculer(100.0, (2, 500.0), pourcentage=99)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.acompte_ht, calcul.solde_ht, calcul.jeh) == (600.0, 500.0, _jeh((1, 500.0)))
+
+
+def test_gen18_des_frais_au_dela_de_la_cible_font_tout_l_acompte() -> None:
+    calcul = _calculer(500.0, (5, 100.0), pourcentage=30)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.acompte_ht, calcul.frais_ht, calcul.jeh) == (500.0, 500.0, ())
+    assert calcul.pourcentage_reel == 50.0
+
+
+def test_gen18_sans_frais_l_acompte_facture_au_moins_un_jeh() -> None:
+    """1 % de 3 000 € : rien serait plus près que 1 000 €, mais un acompte n'est pas nul."""
+    calcul = _calculer(0.0, (3, 1000.0), pourcentage=1)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.acompte_ht, calcul.jeh) == (1000.0, _jeh((1, 1000.0)))
+
+
+@pytest.mark.parametrize("lots", [(), ((1, 400.0),)])
+def test_gen18_sans_jeh_a_retenir_l_acompte_actif_n_a_pas_de_montants(lots) -> None:
+    """Sans JEH facturé, ou avec un seul et sans frais : rien à mettre dans l'acompte sans
+    facturer toute l'étude. Désactivé, il n'a besoin d'aucun JEH."""
+    assert _calculer(0.0, *lots, pourcentage=30) is acompte.SansMontants.SANS_JEH
+    sans = _calculer(0.0, *lots, pourcentage=30, actif=False)
+    assert isinstance(sans, acompte.MontantsAcompte)
+
+
+def test_gen18_un_prix_nul_n_entre_pas_dans_la_composition() -> None:
+    assert _calculer(0.0, (3, 0.0), pourcentage=30) is acompte.SansMontants.SANS_JEH
+    calcul = _calculer(100.0, (3, 0.0), (4, 100.0), pourcentage=50)
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.jeh, calcul.nb_jeh_acompte, calcul.nb_jeh_solde) == (_jeh((2, 100.0)), 2, 2)
+
+
+def test_gen18_le_pourcentage_reel_n_est_ni_0_ni_100_pour_un_acompte_partiel() -> None:
+    """Des frais écrasants : 99,998 % du total s'arrondirait à 100 %, et le solde à 0 %."""
+    calcul = _calculer(1_000_000.0, (2, 10.0), pourcentage=50)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.solde_ht, calcul.pourcentage_reel) == (20.0, 99.99)
+
+
+def test_gen18_chaque_motif_sans_montants_a_sa_phrase_et_sa_consigne() -> None:
+    assert set(demandes._PHRASES_SANS_MONTANTS) == set(acompte.SansMontants)
+    assert set(resolution_balises._ACOMPTE_SANS_MONTANTS) == set(acompte.SansMontants)
+
+
+def test_gen18_un_acompte_desactive_sans_total_n_explique_rien() -> None:
+    """Désactivé, il n'a pas besoin de montants : la fenêtre n'invite à aucune action."""
+    payload = _payload(transaction={"montant_total_sans_frais": 1800.0})
+    actif = demandes.acompte_propose(valider_payload(payload), pourcentage_defaut=30)
+    payload["acompte"] = {"actif": False, "pourcentage": 30}
+    inactif = demandes.acompte_propose(valider_payload(payload), pourcentage_defaut=30)
+
+    assert (actif.montants, inactif.montants) == (None, None)
+    assert actif.sans_montants is not None
+    assert inactif.sans_montants is None
+
+
+def test_gen18_au_centime_acompte_et_solde_font_le_total() -> None:
+    calcul = _calculer(12.34, (3, 333.33), pourcentage=30)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.acompte_ht, calcul.solde_ht) == (345.67, 666.66)
+    assert calcul.acompte_ttc + calcul.solde_ttc == pytest.approx(1214.80)
+
+
+@pytest.mark.parametrize("lots", [((10**9, 400.01), (10**9, 399.99)), ((10**6, 1.0),)])
+def test_gen18_une_etude_demesuree_n_a_pas_de_composition(lots) -> None:
+    """Un JSON édité à la main, trop de montants ou trop de JEH : le calcul renonce plutôt que
+    de tourner sans borne de mémoire ni de temps."""
+    assert _calculer(0.0, *lots, pourcentage=30) is acompte.SansMontants.DEMESURE
+
+
+def test_gen18_l_acompte_est_celui_d_une_enumeration_exhaustive() -> None:
+    """Sur des études tirées au hasard, à plusieurs prix : le montant retenu est, parmi toutes
+    les compositions, le plus petit qui atteint la cible, à défaut le plus grand en dessous."""
+    hasard = random.Random(18)
+    for _ in range(300):
+        lots = [
+            (hasard.randint(1, 7), hasard.choice([300.0, 320.0, 350.0, 400.0, 450.5, 380.33]))
+            for _ in range(hasard.randint(1, 4))
+        ]
+        lots = list({prix: (nb, prix) for nb, prix in lots}.values())
+        frais = hasard.choice([0.0, 50.0, 123.45, 900.0, 4000.0])
+        centiemes = hasard.randint(100, 9900)
+        total = round((frais + sum(nb * prix for nb, prix in lots)) * 100)
+        centimes = [round(prix * 100) for _, prix in lots]
+        candidats = [
+            round(frais * 100) + sum(map(operator.mul, pris, centimes))
+            for pris in itertools.product(*(range(nb + 1) for nb, _ in lots))
+        ]
+        candidats = [m for m in candidats if 0 < m < total]
+        calcul = _calculer(frais, *lots, pourcentage=centiemes / 100)
+        if not candidats:
+            assert calcul is acompte.SansMontants.SANS_JEH
+            continue
+        atteignent = [m for m in candidats if 10_000 * m >= centiemes * total]
+        attendu = min(atteignent) if atteignent else max(candidats)
+        assert isinstance(calcul, acompte.MontantsAcompte)
+        assert round(calcul.acompte_ht * 100) == attendu, (frais, lots, centiemes)
+        assert calcul.acompte_ht == pytest.approx(
+            calcul.frais_ht + sum(lot.nb_jeh * lot.prix_jeh for lot in calcul.jeh)
+        )
+
+
+def test_gen18_les_jeh_factures_se_comptent_par_prix() -> None:
+    """Ni les phases offertes ni les optionnelles, ni un prix nul ; l'ordre est celui du
+    phasage."""
+    phases = [
+        {"numero": 1, "titre": "A", "nb_jeh": 4, "prix_jeh": 400.0},
+        {"numero": 2, "titre": "B", "nb_jeh": 3, "prix_jeh": 450.0},
+        {"numero": 3, "titre": "C", "nb_jeh": 6, "prix_jeh": 400.0},
+        {"numero": 4, "titre": "D", "nb_jeh": 2, "prix_jeh": 400.0, "offerte": True},
+        {"numero": 5, "titre": "E", "nb_jeh": 5, "prix_jeh": 400.0, "optionnelle": True},
+        {"numero": 6, "titre": "F", "nb_jeh": 1, "prix_jeh": 0.0},
+    ]
+    modele = valider_payload(_payload(phases=phases, livrables=[], elements_client=[]))
+
+    assert acompte.jeh_factures(modele) == _jeh((10, 400.0), (3, 450.0))
+
+
+def test_gen18_les_montants_de_l_etude_partent_de_ses_frais_et_de_ses_phases() -> None:
+    """205 € de frais, 10 JEH à 400 € : viser 30 % de 4 205 €, c'est les frais et 3 JEH."""
+    calcul = acompte.montants(valider_payload(_payload()), actif=True, pourcentage=30)
+
+    assert isinstance(calcul, acompte.MontantsAcompte)
+    assert (calcul.acompte_ht, calcul.solde_ht) == (1405.0, 2800.0)
+    assert (calcul.frais_ht, calcul.jeh) == (205.0, _jeh((3, 400.0)))
+    assert calcul.pourcentage_reel == 33.41
+
+
+def test_gen18_avant_le_phasage_un_acompte_actif_n_a_pas_de_montants() -> None:
+    """Le total est connu, mais aucun JEH : seul un acompte désactivé a des montants."""
+    modele = valider_payload(_payload(phases=[], livrables=[], elements_client=[]))
+
+    avec = acompte.montants(modele, actif=True, pourcentage=30)
+    assert avec is acompte.SansMontants.SANS_JEH
+    sans = acompte.montants(modele, actif=False, pourcentage=30)
+    assert isinstance(sans, acompte.MontantsAcompte)
+    assert sans.solde_ht == 2005.0
 
 
 def test_gen18_la_base_est_le_prix_des_phases_frais_compris() -> None:
@@ -179,21 +369,23 @@ def test_gen18_un_frais_inconnu_rend_la_base_inconnue() -> None:
     modele = valider_payload(_payload(transaction=transaction))
 
     assert acompte.total_ht(modele) is None
-    assert acompte.montants(modele, actif=True, pourcentage=30) is None
+    sans = acompte.montants(modele, actif=True, pourcentage=30)
+    assert sans is acompte.SansMontants.SANS_TOTAL
 
 
 # --- Les balises ---------------------------------------------------------------------------
 
 
 def _treize_mille(choix: dict[str, Any] | None) -> dict[str, object]:
-    """Payload à 13 000 € HT frais compris, avant le phasage, avec le choix d'acompte donné."""
+    """Payload à 13 000 € HT frais compris — 30 JEH à 400 €, 1 000 € de frais —, avec le choix
+    d'acompte donné."""
     return _payload(
         transaction={
             "montant_total_sans_frais": 12000.0,
             "montant_frais_gestion": 800.0,
             "montant_eco_participation": 200.0,
         },
-        phases=[],
+        phases=[{"numero": 1, "titre": "Développement", "nb_jeh": 30, "prix_jeh": 400.0}],
         livrables=[],
         elements_client=[],
         acompte=choix,
@@ -217,18 +409,24 @@ def test_gen18_les_balises_d_acompte_en_chiffres_et_en_lettres() -> None:
         Balise("p", "acompte.pourcentage"),
         Balise("sp", "solde.pourcentage"),
         Balise("n", "acompte.nombre_factures"),
+        Balise("aj", "acompte.nb_jeh"),
+        Balise("sj", "solde.nb_jeh"),
     )
 
     assert resolution.manquantes == ()
     valeurs = resolution.valeurs
-    assert valeurs["a"] == montant_document(3900)
-    assert valeurs["a_lettres"] == "trois mille neuf cents euros"
-    assert valeurs["a_ttc"] == montant_document(4680)
-    assert valeurs["s"] == montant_document(9100)
-    assert valeurs["s_ttc"] == montant_document(10920)
-    assert valeurs["p"] == f"30{INSECABLE}%"
-    # Modalités de paiement d'une PC (§15.25) : « 2 factures », « … HT - 70 % ».
-    assert valeurs["sp"] == f"70{INSECABLE}%"
+    # Les 30 JEH facturés se partagent entre l'acompte et le solde.
+    assert (valeurs["aj"], valeurs["sj"]) == ("8", "22")
+    # 30 % demandés : les 1 000 € de frais et 8 JEH à 400 €.
+    assert valeurs["a"] == montant_document(4200)
+    assert valeurs["a_lettres"] == "quatre mille deux cents euros"
+    assert valeurs["a_ttc"] == montant_document(5040)
+    assert valeurs["s"] == montant_document(8800)
+    assert valeurs["s_ttc"] == montant_document(10560)
+    # Le pourcentage imprimé est celui de l'acompte obtenu, pas la cible.
+    assert valeurs["p"] == f"32,31{INSECABLE}%"
+    # Modalités de paiement d'une PC (§15.25) : « 2 factures », « … HT - 67,69 % ».
+    assert valeurs["sp"] == f"67,69{INSECABLE}%"
     assert valeurs["n"] == "2 factures"
 
 
@@ -256,7 +454,29 @@ def test_gen18_le_pourcentage_du_solde_complete_celui_de_l_acompte() -> None:
         _treize_mille({"actif": True, "pourcentage": 12.5}), Balise("sp", "solde.pourcentage")
     )
 
-    assert resolution.valeurs == {"sp": f"87,5{INSECABLE}%"}
+    # 12,5 % visés : 1 000 € de frais et 2 JEH à 400 €, soit 13,85 % de 13 000 €.
+    assert resolution.valeurs == {"sp": f"86,15{INSECABLE}%"}
+
+
+def test_gen18_un_acompte_actif_sans_jeh_renvoie_a_l_analyse() -> None:
+    """Avant le phasage, le total est connu mais l'acompte n'a aucun JEH à retenir."""
+    payload = _payload(
+        phases=[], livrables=[], elements_client=[], acompte={"actif": True, "pourcentage": 30}
+    )
+
+    balise = Balise("a", "acompte.montant_ht", FORMAT_BALISE_MONTANT)
+    (manquante,) = _resoudre(payload, balise).manquantes
+    assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+    assert "nombre entier de JEH" in manquante.message
+
+
+def test_gen18_un_acompte_desactive_s_imprime_avant_le_phasage() -> None:
+    payload = _payload(
+        phases=[], livrables=[], elements_client=[], acompte={"actif": False, "pourcentage": 30}
+    )
+
+    resolution = _resoudre(payload, Balise("s", "solde.montant_ht", FORMAT_BALISE_MONTANT))
+    assert resolution.valeurs == {"s": montant_document(2005)}
 
 
 @pytest.mark.parametrize(
@@ -313,8 +533,23 @@ def test_gen18_seuls_la_pc_la_ce_le_bc_et_le_bc_rectificatif_demandent_l_acompte
 
 
 @pytest.fixture(autouse=True)
-def _sources(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire) -> None:
-    """Une transaction à 13 000 € HT frais compris."""
+def _sources(
+    transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire, lignes_hubspot
+) -> None:
+    """Une transaction à 13 000 € HT frais compris : 30 JEH à 400 €, 1 000 € de frais."""
+    creation = {"createdate": "2026-06-04T19:17:20.000Z", "quantity": "1"}
+    lignes_hubspot["DEAL-0421"] = {
+        "P1": {
+            **creation,
+            "name": "Développement",
+            "numero_de_phase": "1",
+            "quantity": "30",
+            "price": "400",
+            "amount": "12000",
+        },
+        "F1": {**creation, "name": "Frais de gestion", "price": "800", "amount": "800"},
+        "F2": {**creation, "name": "Éco-participation", "price": "200", "amount": "200"},
+    }
     transaction_hubspot(
         proprietes={
             "date_de_signature": "2026-09-01",
@@ -416,15 +651,32 @@ def test_gen18_la_ce_propose_le_defaut_tant_que_rien_n_est_enregistre(
         "enregistre": False,
         "montants": {
             "total_ht": 13000.0,
-            "acompte_ht": 3900.0,
-            "solde_ht": 9100.0,
-            "acompte_ttc": 4680.0,
-            "solde_ttc": 10920.0,
+            "acompte_ht": 4200.0,
+            "solde_ht": 8800.0,
+            "acompte_ttc": 5040.0,
+            "solde_ttc": 10560.0,
+            "pourcentage_reel": 32.31,
+            "frais_ht": 1000.0,
+            "jeh": [{"nb_jeh": 8, "prix_jeh": 400.0}],
         },
+        "sans_montants": None,
     }
     # Le choix n'est pas enregistré : le document ne l'imprimerait pas.
     assert apercu["generation_possible"] is False
     assert {m["origine"] for m in apercu["donnees_manquantes"]} == {ORIGINE_DONNEE_ACOMPTE}
+
+
+def test_gen18_avant_le_phasage_la_fenetre_dit_pourquoi_l_acompte_n_a_pas_de_montants(
+    client, entetes_manage, etude, type_ce, lignes_hubspot
+):
+    """Sans ligne de phase, l'étude n'a aucun JEH : l'acompte, proposé actif, n'a pas de
+    montants, et la fenêtre en reçoit la raison à afficher."""
+    lignes_hubspot.clear()
+
+    demande = _demande_acompte(simulation_reussie(client, entetes_manage, etude, type_ce))
+
+    assert demande["montants"] is None
+    assert "nombre entier de JEH" in demande["sans_montants"]
 
 
 def test_gen18_un_nda_ne_demande_pas_d_acompte(client, entetes_manage, etude, type_nda):
@@ -451,8 +703,8 @@ def test_gen18_la_pc_demande_l_acompte_sans_date_de_signature(
     demande = _demande_acompte(apercu)
     assert (demande["actif"], demande["pourcentage"], demande["enregistre"]) == (True, 30.0, False)
     assert (demande["montants"]["acompte_ht"], demande["montants"]["solde_ht"]) == (
-        3900.0,
-        9100.0,
+        4200.0,
+        8800.0,
     )
     # Comme la CE : un choix non enregistré n'est pas imprimé.
     assert {m["origine"] for m in apercu["donnees_manquantes"]} == {ORIGINE_DONNEE_ACOMPTE}
@@ -463,8 +715,8 @@ def test_gen18_la_pc_demande_l_acompte_sans_date_de_signature(
     [
         (
             True,
-            f"2 factures : acompte {montant_document(3900)} HT - 30{INSECABLE}%, "
-            f"solde {montant_document(9100)} HT - 70{INSECABLE}%.",
+            f"2 factures : acompte {montant_document(4200)} HT - 32,31{INSECABLE}%, "
+            f"solde {montant_document(8800)} HT - 67,69{INSECABLE}%.",
         ),
         (
             False,
@@ -581,8 +833,8 @@ def test_gen18_la_generation_imprime_les_montants(
 
     assert reponse.status_code == 201, reponse.text
     assert docs_slides_simule.texte(reponse.json()["drive_file_id"]) == (
-        f"Acompte {montant_document(3900)} (trois mille neuf cents euros), "
-        f"solde {montant_document(9100)}."
+        f"Acompte {montant_document(4200)} (quatre mille deux cents euros), "
+        f"solde {montant_document(8800)}."
     )
 
 
@@ -710,4 +962,5 @@ def test_gen18_la_carte_enregistre_et_recoit_l_apercu_recalcule(
     assert reponse.status_code == 200, reponse.text
     demande = _demande_acompte(reponse.json())
     assert (demande["pourcentage"], demande["enregistre"]) == (40.0, True)
-    assert demande["montants"]["acompte_ht"] == 5200.0
+    # 40 % demandés, 5 200 € : 10 JEH s'arrêtent à 5 000 €, il en faut 11.
+    assert demande["montants"]["acompte_ht"] == 5400.0

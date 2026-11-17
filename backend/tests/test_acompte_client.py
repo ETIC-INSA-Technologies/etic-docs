@@ -62,6 +62,10 @@ def test_gen18_la_tresorerie_propose_l_acompte_par_defaut_et_le_type_deduit(
         "pourcentage": parametres.pourcentage_acompte_defaut(db),
         "enregistre": False,
         "montants": None,
+        "sans_montants": (
+            "Montant total de l'étude inconnu : appliquez l'analyse d'un document, ou fixez "
+            "les frais."
+        ),
     }
     assert corps["type_client"] == {
         "sorte": "type_client",

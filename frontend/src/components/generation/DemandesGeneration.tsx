@@ -20,6 +20,7 @@ import {
   Textarea,
   UnitInput,
   formaterMontant,
+  formaterPourcentage,
 } from "@etic-insa/ui";
 import { useIntervenants, useNomContact } from "../../hooks/useEtudes";
 import {
@@ -432,8 +433,17 @@ function acompteValide(valeur: number): boolean {
   );
 }
 
+/** « 1 000 € de frais + 8 JEH à 400 € » : ce que l'acompte facture — les frais, puis un nombre
+ *  entier de JEH, d'où un pourcentage réel qui atteint ou dépasse de peu celui visé. */
+function compositionAcompte(montants: NonNullable<Acompte["montants"]>): string {
+  return [
+    ...(montants.frais_ht > 0 ? [`${formaterMontant(montants.frais_ht)} de frais`] : []),
+    ...montants.jeh.map((lot) => `${lot.nb_jeh} JEH à ${formaterMontant(lot.prix_jeh)}`),
+  ].join(" + ");
+}
+
 /**
- * GEN-18 — l'acompte d'une PC, CE ou BC : activé ou non, et son pourcentage du montant total
+ * GEN-18 — l'acompte d'une PC, CE ou BC : activé ou non, et le pourcentage visé du montant total
  * HT, de 1 % à 99 %, au centième. « Enregistrer » l'écrit et remplace l'aperçu par celui que le serveur
  * recalcule : les montants affichés sont toujours les siens, jamais recalculés ici — d'où leur
  * absence tant qu'un changement n'est pas enregistré.
@@ -477,7 +487,7 @@ function DemandeAcompte({
       </Field>
       {actif && (
         <FormField
-          libelle="Pourcentage du montant total HT"
+          libelle="Pourcentage visé du montant total HT"
           className="max-w-56"
           erreur={valide ? undefined : "De 1 % à 99 %, au centième."}
         >
@@ -496,10 +506,13 @@ function DemandeAcompte({
       {montants && !modifie && (
         <p className="text-sm text-muted-foreground">
           {demande.actif &&
-            `Acompte\xa0: ${formaterMontant(montants.acompte_ht)} HT (${formaterMontant(montants.acompte_ttc)} TTC) · `}
+            `Acompte\xa0: ${formaterMontant(montants.acompte_ht)} HT (${formaterMontant(montants.acompte_ttc)} TTC), soit ${formaterPourcentage(montants.pourcentage_reel / 100, { decimales: 2 })}\xa0: ${compositionAcompte(montants)} · `}
           Solde : {formaterMontant(montants.solde_ht)} HT ({formaterMontant(montants.solde_ttc)} TTC)
           sur {formaterMontant(montants.total_ht)} HT
         </p>
+      )}
+      {!montants && !modifie && demande.sans_montants && (
+        <p className="text-sm text-muted-foreground">{demande.sans_montants}</p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button

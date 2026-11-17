@@ -898,7 +898,7 @@ export interface SyntheseCcSaisie {
   objectifs: string[];
 }
 
-/** Le choix de la fenetre d'acompte (GEN-18) : un pourcentage du montant total HT, par pas de 1. */
+/** Le choix de la fenetre d'acompte (GEN-18) : un pourcentage vise du montant total HT, par pas de 1. */
 export interface ChoixAcompte {
   actif: boolean;
   pourcentage: number;

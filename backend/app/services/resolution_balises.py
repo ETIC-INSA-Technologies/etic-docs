@@ -165,7 +165,7 @@ from app.schemas.contexte import ContactHubSpot, ContexteEtude, ContexteInterven
 from app.schemas.etude_json import ElementClient, EtudeJsonV7, Livrable, Phase
 from app.schemas.incoherence import DestinationOut
 from app.services import roles_hubspot, type_client
-from app.services.acompte import MontantsAcompte, MontantsEtude, montants_etude
+from app.services.acompte import MontantsAcompte, MontantsEtude, SansMontants, montants_etude
 from app.services.acompte import montants as montants_acompte
 from app.services.rendus.echeancier import (  # pur : pas de cycle
     PhaseEcheancier,
@@ -1265,6 +1265,33 @@ _ACOMPTE_SANS_TOTAL: Final[_Absence] = _Absence(
     _OUVRIR_ANALYSE,
 )
 
+#: Un solde sans JEH facturé : l'étude n'a pas encore de phases, et l'acompte est désactivé.
+_SOLDE_SANS_JEH: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_PHASAGE, libelles.ACTIONS_ORIGINE_DONNEE["phasage"]
+)
+
+#: Pourquoi l'acompte enregistré n'a pas de montants (`services/acompte.py::SansMontants`), et
+#: où le corriger.
+_ACOMPTE_SANS_MONTANTS: Final[Mapping[SansMontants, _Absence]] = MappingProxyType(
+    {
+        SansMontants.SANS_TOTAL: _ACOMPTE_SANS_TOTAL,
+        SansMontants.SANS_JEH: _Absence(
+            ORIGINE_DONNEE_PHASAGE,
+            "L'acompte se compose des frais et d'un nombre entier de JEH facturés, et l'étude "
+            "n'en a pas assez pour en laisser au solde : complétez ses phases depuis l'onglet "
+            "« Analyse » de la carte, ou désactivez l'acompte, puis relancez la génération.",
+            _OUVRIR_ANALYSE,
+        ),
+        SansMontants.DEMESURE: _Absence(
+            ORIGINE_DONNEE_PHASAGE,
+            "L'étude compte trop de JEH pour que son acompte soit composé : corrigez ses phases "
+            "depuis l'onglet « Analyse » de la carte, ou désactivez l'acompte, puis relancez la "
+            "génération.",
+            _OUVRIR_ANALYSE,
+        ),
+    }
+)
+
 #: Un montant que la transaction ne porte pas (§15.39) : ETIC Docs les y écrit à l'import du
 #: phasage et à la fixation des frais — la consigne y renvoie, plutôt qu'à une saisie dans
 #: HubSpot.
@@ -1297,8 +1324,9 @@ def _montant_transaction(champ: str, absence: _Absence) -> Callable[[_Vue], Any]
     return extraire
 
 
-def _acompte(lecture: Callable[[MontantsAcompte, float], Any]) -> Callable[[_Vue], Any]:
-    """Lit un montant de l'acompte enregistré (`lecture(montants, pourcentage appliqué)`).
+def _acompte(lecture: Callable[[MontantsAcompte], Any]) -> Callable[[_Vue], Any]:
+    """Lit un montant de l'acompte enregistré, ou son pourcentage **réel** : le choix n'en
+    porte que la cible (`services/acompte.py`).
 
     Sans choix enregistré, la donnée manque (origine `acompte`, la fenêtre de génération) : un
     document contractuel n'imprime pas un pourcentage qu'on n'a pas confirmé.
@@ -1309,17 +1337,15 @@ def _acompte(lecture: Callable[[MontantsAcompte, float], Any]) -> Callable[[_Vue
         if choix is None:
             return None
         calcul = montants_acompte(vue.payload, actif=choix.actif, pourcentage=choix.pourcentage)
-        if calcul is None:
-            return _ACOMPTE_SANS_TOTAL
-        return lecture(calcul, choix.pourcentage if choix.actif else 0.0)
+        if isinstance(calcul, SansMontants):
+            return _ACOMPTE_SANS_MONTANTS[calcul]
+        return lecture(calcul)
 
     return extraire
 
 
 def _montant_acompte(libelle_champ: str, lecture: Callable[[MontantsAcompte], float]) -> _Champ:
-    return _montant_champ(
-        libelle_champ, ORIGINE_DONNEE_ACOMPTE, _acompte(lambda calcul, _: lecture(calcul))
-    )
+    return _montant_champ(libelle_champ, ORIGINE_DONNEE_ACOMPTE, _acompte(lecture))
 
 
 #: Le type de client de l'étude (GEN-14), « Particulier » ou « Entreprise » : ce que
@@ -1359,19 +1385,28 @@ _CHAMPS_ACOMPTE: Final[dict[str, _Champ]] = {
     "acompte.pourcentage": _Champ(
         "Acompte - pourcentage",
         ORIGINE_DONNEE_ACOMPTE,
-        _acompte(lambda _, pourcentage: pourcentage_francais(pourcentage)),
+        _acompte(lambda calcul: pourcentage_francais(calcul.pourcentage_reel)),
     ),
     "acompte.nombre_factures": _Champ(
         "Acompte - nombre de factures (« 2 factures », « 1 facture »)",
         ORIGINE_DONNEE_ACOMPTE,
         _nombre_factures,
     ),
+    # Les JEH que l'acompte et le solde facturent (« correspondant à la réalisation de N JEH »).
+    "acompte.nb_jeh": _Champ(
+        "Acompte - nombre de JEH", ORIGINE_DONNEE_ACOMPTE, _acompte(lambda m: m.nb_jeh_acompte)
+    ),
+    "solde.nb_jeh": _Champ(
+        "Solde - nombre de JEH",
+        ORIGINE_DONNEE_ACOMPTE,
+        _acompte(lambda m: m.nb_jeh_solde or _SOLDE_SANS_JEH),
+    ),
     "acompte.montant_ht": _montant_acompte("Acompte - montant HT", lambda m: m.acompte_ht),
     "acompte.montant_ttc": _montant_acompte("Acompte - montant TTC", lambda m: m.acompte_ttc),
     "solde.pourcentage": _Champ(
         "Solde - pourcentage (100 % sans acompte)",
         ORIGINE_DONNEE_ACOMPTE,
-        _acompte(lambda _, pourcentage: pourcentage_francais(round(100 - pourcentage, 2))),
+        _acompte(lambda calcul: pourcentage_francais(round(100 - calcul.pourcentage_reel, 2))),
     ),
     "solde.montant_ht": _montant_acompte("Solde - montant HT", lambda m: m.solde_ht),
     "solde.montant_ttc": _montant_acompte("Solde - montant TTC", lambda m: m.solde_ttc),
@@ -1660,8 +1695,8 @@ CHAMPS: Final[dict[str, _Champ]] = {
     "totaux.nb_jeh_total": _Champ(
         "Nombre total de JEH", ORIGINE_DONNEE_PHASAGE, _total("nb_jeh_total")
     ),
-    # Les JEH des phases facturées, ni offertes ni optionnelles : ceux que le solde d'une CE ou
-    # d'un BC rémunère (« correspondant à la réalisation de N JEH »).
+    # Les JEH des phases facturées, ni offertes ni optionnelles : ceux que l'acompte et le solde
+    # d'une CE ou d'un BC se partagent (`acompte.nb_jeh`, `solde.nb_jeh`).
     "totaux.nb_jeh_factures": _Champ(
         "Nombre de JEH facturés",
         ORIGINE_DONNEE_PHASAGE,

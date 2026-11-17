@@ -4284,8 +4284,8 @@ export interface components {
         };
         /**
          * DemandeAcompteOut
-         * @description Acompte de la PC, CE ou BC (GEN-18) : activé ou non, et son pourcentage du montant total
-         *     hors taxe de l'étude, frais compris.
+         * @description Acompte de la PC, CE ou BC (GEN-18) : activé ou non, et le pourcentage **visé** du
+         *     montant total hors taxe de l'étude, frais compris.
          *
          *     Pré-remplie avec le dernier choix enregistré, sinon active au pourcentage par défaut des
          *     Paramètres. Elle **s'enregistre** par sa route (`/generation/acompte`, et `/carte/generation/
@@ -4300,6 +4300,8 @@ export interface components {
             montants: components["schemas"]["MontantsAcompteOut"] | null;
             /** Pourcentage */
             pourcentage: number;
+            /** Sans Montants */
+            sans_montants: string | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -5962,6 +5964,16 @@ export interface components {
             sources_indisponibles?: string[];
         };
         /**
+         * JehAcompteOut
+         * @description Des JEH d'un même prix que l'acompte facture (GEN-18).
+         */
+        JehAcompteOut: {
+            /** Nb Jeh */
+            nb_jeh: number;
+            /** Prix Jeh */
+            prix_jeh: number;
+        };
+        /**
          * JehIntervenant
          * @description JEH **calculés** d'un intervenant, toutes phases confondues (MET-06, §5.4.1).
          *
@@ -6299,14 +6311,21 @@ export interface components {
          * MontantsAcompteOut
          * @description Acompte et solde du choix affiché, en euros (GEN-18) : ceux que le document imprimera.
          *
-         *     Base : le montant total hors taxe de l'étude, frais compris. Sans acompte, l'acompte vaut
-         *     zéro et le solde porte le total. Les montants TTC (TVA à 20 %) sont indicatifs.
+         *     Base : le montant total hors taxe de l'étude, frais compris. L'acompte facture tous les
+         *     frais, puis le nombre entier de JEH qui atteint le pourcentage demandé. Sans acompte, il
+         *     vaut zéro et le solde porte le total. Les montants TTC (TVA à 20 %) sont indicatifs.
          */
         MontantsAcompteOut: {
             /** Acompte Ht */
             acompte_ht: number;
             /** Acompte Ttc */
             acompte_ttc: number;
+            /** Frais Ht */
+            frais_ht: number;
+            /** Jeh */
+            jeh: components["schemas"]["JehAcompteOut"][];
+            /** Pourcentage Reel */
+            pourcentage_reel: number;
             /** Solde Ht */
             solde_ht: number;
             /** Solde Ttc */

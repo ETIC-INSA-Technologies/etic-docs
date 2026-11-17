@@ -603,7 +603,7 @@ def pourcentage_eco_participation_defaut(db: Session, *, lus: Lus = None) -> flo
 
 
 def pourcentage_acompte_defaut(db: Session, *, lus: Lus = None) -> float:
-    """Acompte proposé par défaut, en % du montant total HT de l'étude (30.0 = 30 %) — GEN-18 :
+    """Acompte proposé par défaut, en % visé du montant total HT de l'étude (30.0 = 30 %) — GEN-18 :
     de 1 à 99, au centième (`pourcentage_acompte_valide`)."""
     return float(_lire(db, CLE_POURCENTAGE_ACOMPTE_DEFAUT, lus))
 

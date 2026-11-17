@@ -668,8 +668,10 @@ def _verifier_pourcentage_acompte(pourcentage: float) -> float:
     return pourcentage
 
 
-#: Pourcentage d'acompte : part du montant total hors taxe de l'étude, frais compris (30 pour
-#: 30 %), dans la plage unique. Le type du bloc `acompte` et des entrées de la fenêtre.
+#: Pourcentage d'acompte : part **visée** du montant total hors taxe de l'étude, frais compris
+#: (30 pour 30 %) — l'acompte, fait des frais et d'un nombre entier de JEH, l'atteint ou le
+#: dépasse de peu (`services/acompte.py`) —, dans la plage unique. Le type du bloc `acompte` et des
+#: entrées de la fenêtre.
 PourcentageAcompte = Annotated[
     float,
     AfterValidator(_verifier_pourcentage_acompte),

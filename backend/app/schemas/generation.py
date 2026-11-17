@@ -155,11 +155,22 @@ class DemandeLivrableOut(BaseModel):
     options: list[OptionLivrableOut] = Field(default_factory=list)
 
 
+class JehAcompteOut(BaseModel):
+    """Des JEH d'un même prix que l'acompte facture (GEN-18)."""
+
+    model_config = ConfigDict(**SORTIE_COMPLETE, from_attributes=True)
+
+    nb_jeh: int
+    #: Prix facturé du JEH, en euros.
+    prix_jeh: float
+
+
 class MontantsAcompteOut(BaseModel):
     """Acompte et solde du choix affiché, en euros (GEN-18) : ceux que le document imprimera.
 
-    Base : le montant total hors taxe de l'étude, frais compris. Sans acompte, l'acompte vaut
-    zéro et le solde porte le total. Les montants TTC (TVA à 20 %) sont indicatifs.
+    Base : le montant total hors taxe de l'étude, frais compris. L'acompte facture tous les
+    frais, puis le nombre entier de JEH qui atteint le pourcentage demandé. Sans acompte, il
+    vaut zéro et le solde porte le total. Les montants TTC (TVA à 20 %) sont indicatifs.
     """
 
     model_config = ConfigDict(**SORTIE_COMPLETE, from_attributes=True)
@@ -169,11 +180,17 @@ class MontantsAcompteOut(BaseModel):
     solde_ht: float
     acompte_ttc: float
     solde_ttc: float
+    #: Ce que l'acompte représente du total, au centième : 30.06 pour 30,06 %. 0 sans acompte.
+    pourcentage_reel: float
+    #: Frais de gestion et éco-participation, facturés en entier par l'acompte. 0 sans acompte.
+    frais_ht: float
+    #: Les JEH que l'acompte facture, par prix. Vide sans acompte.
+    jeh: list[JehAcompteOut]
 
 
 class DemandeAcompteOut(BaseModel):
-    """Acompte de la PC, CE ou BC (GEN-18) : activé ou non, et son pourcentage du montant total
-    hors taxe de l'étude, frais compris.
+    """Acompte de la PC, CE ou BC (GEN-18) : activé ou non, et le pourcentage **visé** du
+    montant total hors taxe de l'étude, frais compris.
 
     Pré-remplie avec le dernier choix enregistré, sinon active au pourcentage par défaut des
     Paramètres. Elle **s'enregistre** par sa route (`/generation/acompte`, et `/carte/generation/
@@ -185,12 +202,16 @@ class DemandeAcompteOut(BaseModel):
 
     sorte: Literal["acompte"] = "acompte"
     actif: bool
-    #: Part du montant total hors taxe : 30 pour 30 %. Conservée même désactivée.
+    #: Part visée du montant total hors taxe : 30 pour 30 %. Conservée même désactivée.
     pourcentage: float
     #: Vrai si ce choix est celui du JSON d'étude ; faux s'il n'est encore que proposé.
     enregistre: bool
-    #: `null` quand le montant total de l'étude n'est pas connu.
+    #: `null` quand le montant total de l'étude n'est pas connu, ou quand l'acompte, actif,
+    #: n'a aucun JEH facturé à retenir.
     montants: MontantsAcompteOut | None = None
+    #: La phrase à afficher à la place des montants d'un acompte actif qui n'en a pas ; `null`
+    #: sinon.
+    sans_montants: str | None = None
 
 
 class DemandeTypeClientOut(BaseModel):

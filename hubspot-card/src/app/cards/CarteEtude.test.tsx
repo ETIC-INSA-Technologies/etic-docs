@@ -204,6 +204,7 @@ const ACOMPTE_CLIENT: AcompteClient = {
     pourcentage: 30,
     enregistre: false,
     montants: null,
+    sans_montants: 'Montant total de l’étude inconnu.',
   },
   type_client: {
     sorte: 'type_client',
