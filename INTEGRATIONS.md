@@ -1362,8 +1362,8 @@ d'utilisateur (`xoxp-…`) y est refusé au démarrage.
 **compte invité** de l'espace (invité multicanal : `user_is_restricted`) ; or les intervenants le
 sont, pour ne pas voir les canaux d'étude. La variable facultative `SLACK_USER_TOKEN` porte le
 jeton d'utilisateur (`xoxp-…`) donné par la même app au compte **administrateur** de l'espace qui
-l'a installée — un compte de fonction transmis d'un mandat à l'autre (à ETIC, celui du
-responsable DSI), pour que le jeton survive aux passations. Il ne sert qu'à `conversations.join`
+l'a installée — un compte de fonction transmis d'un mandat à l'autre, pour que le jeton survive
+aux passations. Il ne sert qu'à `conversations.join`
 et `conversations.invite` du canal des intervenants (§8.3, point 3) : ce compte devient donc
 membre de chaque canal des intervenants. Tout le reste passe par le bot. Vide, le bot invite, et
 un compte invité est rapporté sous son nom. Mêmes règles que le jeton de bot (jamais en base ni
