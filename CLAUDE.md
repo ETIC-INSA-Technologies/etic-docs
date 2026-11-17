@@ -98,7 +98,7 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   - **sinon** — route, schéma exposé ou contrat d'API, migration, action destructrice ou
     irréversible, intégration externe (HubSpot, Drive, IA), auth et droits, ou diff plus gros →
     `/simplify` puis `/code-review medium` ;
-  - dans le doute, le circuit complet ; le niveau retenu est dit dans la question de fusion.
+  - dans le doute, le circuit complet. Les réponses ne disent ni le niveau retenu ni pourquoi.
 
   Corrections appliquées et revérifiées, commit sur sa branche (`git add <ses fichiers>`). Puis
   **demander à Lino : « Fusionner `<branche>` dans main ? »**, avec le résumé et la dernière ligne
