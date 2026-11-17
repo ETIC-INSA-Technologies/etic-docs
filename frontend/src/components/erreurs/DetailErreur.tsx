@@ -22,12 +22,14 @@ export function BadgeNiveau({ erreur }: { erreur: ErreurJournal }) {
 }
 
 /**
- * Détail d'une erreur du journal, sous sa ligne dépliée : où, combien de fois, puis le contexte
- * et la trace de sa dernière occurrence, et son origine dans le code.
+ * Détail d'une erreur du journal, sous sa ligne dépliée : son message entier, où, combien de
+ * fois, puis le contexte et la trace de sa dernière occurrence, et son origine dans le code.
  */
 export function DetailErreur({ erreur }: { erreur: ErreurJournal }) {
   return (
     <div className="flex flex-col gap-6 py-2">
+      {/* Tronqué dans la ligne : ici en entier, coupé n'importe où (une URL n'a pas d'espace). */}
+      <p className="text-sm font-medium [overflow-wrap:anywhere]">{erreur.message}</p>
       <DetailList>
         <DetailItem libelle="Gravité">
           <BadgeNiveau erreur={erreur} />

@@ -125,10 +125,12 @@ const COLONNES_DONNEES = aide.columns([
     header: "Message",
     enableSorting: false,
     enableHiding: false,
-    meta: { className: "min-w-48 whitespace-normal break-words" },
-    // Trois lignes au plus, en entier une fois la ligne dépliée.
+    // Une ligne, dans la place que laissent les autres colonnes (`w-full max-w-0`, plancher
+    // `min-w-48`) : un message long, surtout sans espace (une URL), élargirait sinon le tableau à
+    // sa mesure. Le détail déplié le donne en entier.
+    meta: { className: "w-full max-w-0 min-w-48" },
     cell: ({ row }) => (
-      <span className={row.getIsExpanded() ? undefined : "line-clamp-3"}>
+      <span className="block truncate" title={row.original.message}>
         {row.original.message}
       </span>
     ),

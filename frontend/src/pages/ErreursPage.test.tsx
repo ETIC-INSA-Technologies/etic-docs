@@ -98,6 +98,8 @@ describe("journal des erreurs", () => {
 
     fireEvent.click((await screen.findByText("unhandled_exception")).closest("tr")!);
     expect(await screen.findByText(/ValueError: x/)).toBeDefined();
+    // Tronqué dans la ligne, le message revient en entier dans le détail.
+    expect(screen.getAllByText("unhandled_exception")).toHaveLength(2);
     expect(screen.getByText("Aucun contexte.")).toBeDefined();
     expect(screen.getByText(/app\.core\.errors/)).toBeDefined();
     const bouton = screen.getByRole("button", { name: /^Détail de l'erreur « unhandled_exception/ });
