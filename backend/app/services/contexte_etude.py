@@ -30,6 +30,7 @@ nomme une source indisponible plutôt que d'échouer (NFR-06).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -417,6 +418,7 @@ def _membre_etic(brut: dict[str, Any]) -> resolution_balises.MembreEtic:
         poste=_texte(poste.get("name")) if isinstance(poste, dict) else None,
         email=_texte(brut.get("email")),
         telephone=_texte(brut.get("phone")),
+        id=_texte(brut.get("id")),
     )
 
 
@@ -501,6 +503,52 @@ async def lire_contacts_etic(
 
 async def _rien() -> None:
     return None
+
+
+async def lire_photos(
+    contacts: resolution_balises.ContactsEtic,
+    proprietaires: set[str],
+    *,
+    annuaire: AnnuaireClient | None = None,
+) -> resolution_balises.ContactsEtic:
+    """Les contacts ETIC, chacun des `proprietaires` (rôles, `COORDONNEES_PRESIDENT`) complété de
+    `a_photo` (GEN-19) : lu par son identifiant (`has_photo`, scope `directory.photo`), en
+    parallèle, et seulement pour les membres dont le **template** porte la photo — un template
+    sans photo n'exige pas ce scope.
+
+    Un refus ou une panne de l'annuaire fait du membre un manque (`MOTIF_ANNUAIRE_REFUSE`,
+    `MOTIF_ANNUAIRE_INDISPONIBLE`) : le template attend sa photo, la génération dit pourquoi elle
+    ne l'a pas. Ni identifiant ni valeur au journal (NFR-05).
+    """
+    lus = {
+        cle: membre
+        for cle, membre in contacts.membres.items()
+        if cle in proprietaires and membre.id is not None
+    }
+    if not lus:
+        return contacts
+    client = annuaire or AnnuaireClient()
+    reponses = await asyncio.gather(
+        *(client.a_une_photo(membre.id or "") for membre in lus.values()), return_exceptions=True
+    )
+    membres, manques = dict(contacts.membres), dict(contacts.manques)
+    for (cle, membre), reponse in zip(lus.items(), reponses, strict=True):
+        if isinstance(reponse, IntegrationError):
+            logger.warning(
+                "photo de contact ETIC non lue : annuaire ETIC Members en échec",
+                extra={**reponse.contexte_journal, "status": reponse.status},
+            )
+            del membres[cle]
+            manques[cle] = (
+                resolution_balises.MOTIF_ANNUAIRE_REFUSE
+                if reponse.acces_refuse
+                else resolution_balises.MOTIF_ANNUAIRE_INDISPONIBLE
+            )
+        elif isinstance(reponse, BaseException):
+            raise reponse
+        else:
+            membres[cle] = dataclasses.replace(membre, a_photo=reponse)
+    return resolution_balises.ContactsEtic(membres=membres, manques=manques)
 
 
 def lire_contexte_generation(

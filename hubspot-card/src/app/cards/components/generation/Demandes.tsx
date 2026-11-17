@@ -17,6 +17,8 @@
  *   génération — l'aperçu recalculé par le serveur remplace alors le précédent ;
  * - `phases`, `livrables` et `elements_client` (GEN-17) : un seul éditeur pour les trois
  *   (`Correction.tsx`), enregistré de même avant la génération ;
+ * - `sans_photo` (GEN-19) : les photos ETIC Members absentes, puis la case qui assume de générer
+ *   avec l'image du template à leur place ;
  * - `confirmation` (GEN-06) : la suggestion d'avenant **d'abord**, puis la case qui assume la
  *   régénération d'un document envoyé ou signé.
  *
@@ -48,6 +50,7 @@ import type {
   DemandeLivrable as Livrable,
   DemandeLivrables,
   DemandePhases,
+  DemandeSansPhoto as SansPhoto,
   DemandeSyntheseCc as SyntheseCc,
   DemandeTypeClient as TypeClientDemande,
   MontantsAcompte,
@@ -191,6 +194,15 @@ function UneDemande({
           demande={demande}
           onEnregistrer={generation.enregistrerAcompte}
           enregistrement={generation.actionEnCours === 'acompte'}
+          occupe={occupe}
+        />
+      );
+    case 'sans_photo':
+      return (
+        <DemandeSansPhoto
+          demande={demande}
+          accepte={generation.sansPhotoAccepte}
+          onAccepter={generation.accepterSansPhoto}
           occupe={occupe}
         />
       );
@@ -488,6 +500,47 @@ function resumeMontants(actif: boolean, montants: MontantsAcompte): string {
   return actif
     ? `Acompte : ${formaterMontant(montants.acompte_ht)} HT (${formaterMontant(montants.acompte_ttc)} TTC) · ${solde}`
     : solde;
+}
+
+/**
+ * GEN-19 — un contact ETIC du document n'a pas de photo dans ETIC Members : le document peut être
+ * généré, mais seulement après un accord explicite, l'image du template restant à sa place. Les
+ * messages sont rédigés par le serveur, un par photo.
+ */
+function DemandeSansPhoto({
+  demande,
+  accepte,
+  onAccepter,
+  occupe,
+}: {
+  demande: SansPhoto;
+  accepte: boolean;
+  onAccepter: (accepte: boolean) => void;
+  occupe: boolean;
+}) {
+  return (
+    <Alert
+      title={
+        demande.photos.length > 1 ? 'Photos manquantes' : 'Photo manquante'
+      }
+      variant="warning"
+    >
+      <Flex direction="column" gap="extra-small">
+        {demande.photos.map((photo) => (
+          <Text key={photo.cle}>{photo.message}</Text>
+        ))}
+        <Checkbox
+          name="generation-sans-photo"
+          checked={accepte}
+          onChange={onAccepter}
+          readOnly={occupe}
+        >
+          Générer quand même : l&apos;image du modèle reste à la place de la
+          photo.
+        </Checkbox>
+      </Flex>
+    </Alert>
+  );
 }
 
 /**

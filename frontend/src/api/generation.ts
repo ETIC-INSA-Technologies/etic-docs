@@ -84,6 +84,8 @@ export function enregistrerSyntheseCc(corps: SyntheseCcGeneration) {
  * `confirmation: true` ne sert qu'à **un** cas : régénérer un document envoyé ou signé
  * (GEN-06). Le remplacement d'un brouillon généré n'en demande pas, et la poser sans
  * qu'elle soit due ne change rien — l'écran ne la pose donc que lorsque l'aperçu l'annonce.
+ * `sans_photo: true` de même, envoyé seulement quand l'aperçu porte la demande `sans_photo`
+ * (GEN-19).
  */
 export function genererDocument(corps: GenerationEcriture) {
   return api.post<DocumentGenere>("/api/v1/generation", corps, DELAI_LONG);

@@ -533,9 +533,10 @@ async def _appel_unique(
     *,
     service: str,
     signaler_refus: bool,
+    lecture: Callable[[httpx.Response], Any] | None = None,
     **kw: Any,
 ) -> Any:
-    """Une tentative : exécute, classe le résultat, décode le JSON."""
+    """Une tentative : exécute, classe le résultat, décode le JSON — ou le lit par `lecture`."""
     try:
         reponse = await client.request(methode, chemin, **kw)
     except httpx.TimeoutException as exc:
@@ -595,6 +596,8 @@ async def _appel_unique(
             signaler_acces_refuse(erreur)
         raise erreur
 
+    if lecture is not None:
+        return lecture(reponse)
     if status == 204 or not reponse.content:
         return None
     try:
@@ -612,9 +615,13 @@ async def appeler_json(
     rejouable: bool = True,
     budget_secondes: float | None = None,
     signaler_refus: bool = True,
+    lecture: Callable[[httpx.Response], Any] | None = None,
     **kw: Any,
 ) -> Any:
     """Appel JSON sortant avec retries bornés — point de passage unique (NFR-06, NFR-07).
+
+    `lecture` : ce qu'une réponse `2xx` rend, au lieu de son JSON — un fichier binaire (la photo
+    d'un membre, `integrations/annuaire.py`). Les échecs se classent et se rejouent pareil.
 
     Un refus d'accès (`401`, `403`) est signalé aux observateurs (`signaler_acces_refuse`), sauf
     `signaler_refus=False` : l'appelant le guérit lui-même (jeton renouvelé) ou le refus tient à
@@ -683,6 +690,7 @@ async def appeler_json(
                     chemin,
                     service=service,
                     signaler_refus=signaler_refus,
+                    lecture=lecture,
                     **_delai_de_la_tentative(),
                 )
     except _ErreurReessayable as exc:

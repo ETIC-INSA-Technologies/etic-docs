@@ -1175,12 +1175,18 @@ def _examiner_lecture(fichier: FichierDrive, cible: str, lu: LectureEntiere) -> 
         return TemplateExamine(
             fichier=fichier, formes=formes, rendus=None, constats=(), signatures=signatures
         )
-    analyse = _analyser(lu.structure(), cible)
+    structure = lu.structure()
+    analyse = _analyser(structure, cible)
     ordinaires = {
         cle: valeur for cle, valeur in formes.items() if cle not in analyse.cles_composition
     }
     for cle in analyse.cles_conditions:
         ordinaires.setdefault(cle, ())
+    if isinstance(structure, StructurePresentation):
+        # Balises du texte alternatif d'une image : la photo d'un membre (GEN-19). Rien à
+        # remplacer dans le texte ; la génération pose la photo à la place de l'image.
+        for cle in marqueurs.balises_des_images(structure):
+            ordinaires.setdefault(cle, ())
     return TemplateExamine(
         fichier=fichier,
         formes=ordinaires,

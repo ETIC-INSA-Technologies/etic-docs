@@ -23,6 +23,7 @@ from app.schemas.generation import (
     DemandeIntervenantOut,
     DemandeLivrableOut,
     DemandeOut,
+    DemandeSansPhotoOut,
     DemandeSyntheseCcOut,
     DemandeTypeClientOut,
     DocumentConcerneOut,
@@ -39,6 +40,7 @@ from app.services.generation.demandes import (
     DemandeLivrable,
     DemandeLivrables,
     DemandePhases,
+    DemandeSansPhoto,
     DemandeSyntheseCc,
     DemandeTypeClient,
 )
@@ -75,6 +77,7 @@ _SORTIES_DEMANDES: dict[type, type[BaseModel]] = {
     DemandePhases: DemandePhasesOut,
     DemandeLivrables: DemandeLivrablesOut,
     DemandeElementsClient: DemandeElementsClientOut,
+    DemandeSansPhoto: DemandeSansPhotoOut,
     DemandeConfirmation: DemandeConfirmationOut,
 }
 

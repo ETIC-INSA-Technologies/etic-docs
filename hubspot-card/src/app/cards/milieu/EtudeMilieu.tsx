@@ -463,7 +463,8 @@ export function EtudeMilieu({
             <AlerteErreur erreur={carte.erreurRafraichissement} />
           ) : null}
 
-          {/* GEN-12 — le document est généré, une diapositive reste à reprendre à la main. */}
+          {/* GEN-12, GEN-19 — le document est généré, une diapositive ou une photo reste à
+              reprendre à la main. */}
           {contexte.avertissements.length > 0 ? (
             <Alert title="Document généré, à reprendre" variant="warning">
               {contexte.avertissements.map((avertissement) => (

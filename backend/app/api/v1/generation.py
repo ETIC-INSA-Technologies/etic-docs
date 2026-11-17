@@ -236,7 +236,9 @@ async def generer_document(
     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ; `422` sur
     `livrable_id` (MET-20 : `livrable_obligatoire`, `livrable_non_attendu`, `livrable_inconnu`,
     `livrable_disparu` — la régénération d'un document dont le livrable a quitté le JSON) ;
-    `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur
+    `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur `sans_photo`
+    (`confirmation_requise`, `details.photos`) quand une photo que le template attend manque sur
+    une fiche ETIC Members (GEN-19) ; `422` sur
     `confirmation` (`details.errors[0].type = "confirmation_requise"`) pour la régénération d'un
     document envoyé ou signé (GEN-06).
 
@@ -257,13 +259,15 @@ async def generer_document(
     corbeille du Drive et annule l'écriture (NFR-06).
 
     `avertissements` : ce qu'une génération aboutie laisse à reprendre à la main — une
-    diapositive dont le texte déborde de son cadre (GEN-12) ; vide le plus souvent.
+    diapositive dont le texte déborde de son cadre (GEN-12), une photo que Google n'a pas pu
+    lire (GEN-19) ; vide le plus souvent.
     """
     generee = await generation.generer(
         db,
         etude_id=donnees.etude_id,
         **donnees.cible,
         confirmation=donnees.confirmation,
+        sans_photo=donnees.sans_photo,
         principal=principal,
         request=request,
     )

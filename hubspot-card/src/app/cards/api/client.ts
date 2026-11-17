@@ -129,9 +129,10 @@ export function refusPourIncoherence(erreur: ErreurApi): boolean {
  * Vrai si le refus d'une generation dit que l'etude a bouge depuis l'apercu : le brouillon a
  * remplacer a change, une generation concurrente (meme document, avenant, numero
  * d'intervenant), l'etude est devenue incoherente, ou le document est passe a « envoye » ou
- * « signe » (confirmation requise, GEN-06). La fenetre resimule alors, pour montrer l'apercu a
- * jour — sa demande de confirmation comprise. Un autre refus garde l'apercu : il ne dit rien de
- * plus que lui.
+ * « signe » (confirmation requise, GEN-06), ou une photo de contact ETIC a disparu (meme type de
+ * refus sur `sans_photo`, GEN-19). La fenetre resimule alors, pour montrer l'apercu a jour — ses
+ * demandes de confirmation et de photo comprises. Un autre refus garde l'apercu : il ne dit rien
+ * de plus que lui.
  */
 export function refusARevoir(erreur: ErreurApi): boolean {
   const raison = erreur.details?.raison;
@@ -908,20 +909,23 @@ export interface ChoixAcompte {
  * `brouillon`. La reponse est le **contexte complet** de la carte, appliquee telle quelle : la
  * nouvelle entree apparait dans sa section — ou sous son intervenant — sans second aller-retour.
  *
- * `confirmation` ne sert qu'a la regeneration d'un document envoye ou signe (GEN-06) : le
- * remplacement d'un brouillon n'en demande pas.
+ * Les accords ne valent que pour les demandes de l'apercu : `confirmation`, la regeneration d'un
+ * document envoye ou signe (GEN-06) — le remplacement d'un brouillon n'en demande pas ;
+ * `sansPhoto`, la generation sans la photo ETIC Members d'un contact ETIC (GEN-19), l'image du
+ * template restant a sa place.
  */
 export function genererDocument(
   hubspotDealId: string,
   cible: CibleGeneration,
-  confirmation: boolean,
+  accords: { confirmation: boolean; sansPhoto: boolean },
 ): Promise<ContexteCarte> {
   return appeler<ContexteCarte>('/generation', {
     methode: 'POST',
     timeout: TIMEOUT_GENERATION_MS,
     corps: {
       ...corpsCible(hubspotDealId, cible),
-      confirmation,
+      confirmation: accords.confirmation,
+      sans_photo: accords.sansPhoto,
     },
   });
 }

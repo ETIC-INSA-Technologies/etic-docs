@@ -29,6 +29,7 @@ from app.api.v1 import (
     incoherences,
     parametres,
     phasage,
+    photos,
     prompts_ia,
     signature,
     types_document,
@@ -45,6 +46,7 @@ api_v1.include_router(incoherences.router)
 api_v1.include_router(documents.router)
 api_v1.include_router(phasage.router)
 api_v1.include_router(generation.router)
+api_v1.include_router(photos.router)
 api_v1.include_router(types_document.router)
 api_v1.include_router(balises.router)
 api_v1.include_router(parametres.router)

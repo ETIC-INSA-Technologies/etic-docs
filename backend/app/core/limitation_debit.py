@@ -114,6 +114,10 @@ REGLES_DEBIT: Final[dict[str, RegleDebit]] = {
     # Il ne compte que les jetons connus : des jetons au hasard, depuis quelques IP, le
     # saturaient et rendaient `429` aux vrais rappels, que le prestataire abandonne après cinq
     # essais. Un jeton inconnu tombe, lui, sous un plafond par IP serré (`par_ip_echec`).
+    # Photo d'un membre lue par Google pendant une génération (GEN-19) : anonyme, une lecture
+    # par photo posée — trois au plus par document. Chaque appel coûte une lecture de l'annuaire,
+    # dont le global protège le quota ; l'IP vue est celle des serveurs de Google.
+    "/api/v1/photos/": RegleDebit(par_ip=30, par_chemin=120),
     "/api/v1/signature/retour/": RegleDebit(
         par_ip=30, par_chemin=120, global_apres_verification=True, par_ip_echec=5
     ),

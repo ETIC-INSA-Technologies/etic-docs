@@ -85,7 +85,7 @@ describe('appel de l’API (AUTH-03)', () => {
         livrable_id: null,
         document_parent_id: null,
       },
-      false,
+      { confirmation: false, sansPhoto: true },
     );
 
     expect(fetchSimule).toHaveBeenCalledWith(`${BASE_API_CARTE}/generation`, {
@@ -98,6 +98,7 @@ describe('appel de l’API (AUTH-03)', () => {
         livrable_id: null,
         document_parent_id: null,
         confirmation: false,
+        sans_photo: true,
       },
     });
   });

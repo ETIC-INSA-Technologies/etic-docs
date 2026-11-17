@@ -90,7 +90,12 @@ export interface EtatGeneration {
    * suggestion d'avenant. La confirmation ne part qu'avec cet accord explicite.
    */
   outrepasserConfirmation: boolean;
-  /** Vrai quand « Générer » peut aboutir : aperçu obtenu, rien qui manque, accord donné. */
+  /**
+   * GEN-19 — l'utilisateur a accepté de générer sans la photo ETIC Members d'un contact ETIC :
+   * l'image du template reste à sa place. `sans_photo` ne part qu'avec cet accord explicite.
+   */
+  sansPhotoAccepte: boolean;
+  /** Vrai quand « Générer » peut aboutir : aperçu obtenu, rien qui manque, accords donnés. */
   generable: boolean;
   /** Remet la fenêtre dans son état initial : à l'ouverture comme à la fermeture. */
   reinitialiser: () => void;
@@ -139,6 +144,7 @@ export interface EtatGeneration {
    */
   manquantesDuRefus: DonneeManquante[];
   accepterRegeneration: (accepte: boolean) => void;
+  accepterSansPhoto: (accepte: boolean) => void;
   /**
    * Génère (GEN-03). Rend `true` si le document a été créé — c'est ce qui referme la fenêtre ; un
    * refus la laisse ouverte, avec son message et un aperçu rafraîchi.
@@ -189,6 +195,7 @@ export function useGeneration(
     useState<ActionGenerationEnCours | null>(null);
   const [erreur, setErreur] = useState<ErreurApi | null>(null);
   const [outrepasserConfirmation, setOutrepasserConfirmation] = useState(false);
+  const [sansPhotoAccepte, setSansPhotoAccepte] = useState(false);
 
   const [incoherencesCreees, setIncoherencesCreees] = useState<
     IncoherencePrevue[] | null
@@ -202,6 +209,7 @@ export function useGeneration(
     setApercu(servi);
     setManquantesDuRefus([]);
     setOutrepasserConfirmation(false);
+    setSansPhotoAccepte(false);
   }, []);
 
   /**
@@ -220,6 +228,7 @@ export function useGeneration(
     setActionEnCours(null);
     setErreur(null);
     setOutrepasserConfirmation(false);
+    setSansPhotoAccepte(false);
     setIncoherencesCreees(null);
     setManquantesDuRefus([]);
   }, []);
@@ -438,6 +447,10 @@ export function useGeneration(
     setOutrepasserConfirmation(accepte);
   }, []);
 
+  const accepterSansPhoto = useCallback((accepte: boolean) => {
+    setSansPhotoAccepte(accepte);
+  }, []);
+
   const designationFixee = useCallback(
     (sorte: DemandeGeneration['sorte']) =>
       (sorte === 'intervenant' && intervenantDeLInstance !== null) ||
@@ -448,16 +461,19 @@ export function useGeneration(
   const confirmationDue =
     apercu?.demandes.some((demande) => demande.sorte === 'confirmation') ===
     true;
+  const sansPhotoDue =
+    apercu?.demandes.some((demande) => demande.sorte === 'sans_photo') === true;
 
   /**
    * GEN-03 — génère, et rend `true` si le document a été créé.
    *
    * Le corps envoyé est **la cible de l'aperçu**, servie par le serveur : la génération porte sur
-   * ce qui a été montré. `confirmation` ne part que si l'aperçu la demande et que l'utilisateur
-   * l'a explicitement acceptée (GEN-06).
+   * ce qui a été montré. `confirmation` (GEN-06) et `sans_photo` (GEN-19) ne partent que si
+   * l'aperçu les demande et que l'utilisateur les a explicitement acceptés.
    *
    * Un refus qui dit que l'étude a bougé depuis l'aperçu (`refusARevoir` : brouillon modifié,
-   * avenant concurrent, étude devenue incohérente, document passé à `signé`) resimule : la
+   * avenant concurrent, étude devenue incohérente, document passé à `signé`, photo de contact
+   * disparue) resimule : la
    * fenêtre montre l'aperçu à jour plutôt que de garder un aperçu périmé. Des données manquantes
    * se lisent dans le refus lui-même, qui les porte comme l'aperçu.
    *
@@ -474,11 +490,10 @@ export function useGeneration(
     // `executer` ne lève jamais : un refus est rendu, et le verrou toujours relâché.
     const refus = await executer('generation', async () => {
       onContexte(
-        await genererDocument(
-          hubspotDealId,
-          aGenerer,
-          confirmationDue && outrepasserConfirmation,
-        ),
+        await genererDocument(hubspotDealId, aGenerer, {
+          confirmation: confirmationDue && outrepasserConfirmation,
+          sansPhoto: sansPhotoDue && sansPhotoAccepte,
+        }),
       );
     });
     generationEnVol.current = false;
@@ -501,6 +516,8 @@ export function useGeneration(
     hubspotDealId,
     onContexte,
     outrepasserConfirmation,
+    sansPhotoAccepte,
+    sansPhotoDue,
     simuler,
   ]);
 
@@ -512,11 +529,13 @@ export function useGeneration(
     refusIncoherence: erreur !== null && refusPourIncoherence(erreur),
     designationFixee,
     outrepasserConfirmation,
+    sansPhotoAccepte,
     generable:
       apercu !== null &&
       apercu.generation_possible &&
       manquantesDuRefus.length === 0 &&
       (!confirmationDue || outrepasserConfirmation) &&
+      (!sansPhotoDue || sansPhotoAccepte) &&
       actionEnCours === null,
     reinitialiser,
     choisirType,
@@ -530,6 +549,7 @@ export function useGeneration(
     incoherencesCreees,
     manquantesDuRefus,
     accepterRegeneration,
+    accepterSansPhoto,
     generer,
   };
 }

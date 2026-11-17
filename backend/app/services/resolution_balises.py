@@ -309,6 +309,13 @@ class Resolution:
     valeurs: dict[str, str] = field(default_factory=dict)
     manquantes: tuple[DonneeManquante, ...] = ()
     vue: _Vue | None = None
+    #: Balises de photo résolues (GEN-19) : clé → identifiant ETIC Members du membre. Hors de
+    #: `valeurs`, qui ne porte que du texte à imprimer : une photo se pose à la place d'une image.
+    photos: dict[str, str] = field(default_factory=dict)
+    #: Photos que le template attend et dont le membre n'a pas de photo sur sa fiche (GEN-19) :
+    #: ni valeur ni manque — la génération les tolère sur confirmation (`sans_photo`) et garde
+    #: l'image du template.
+    photos_absentes: tuple[DonneeManquante, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -692,6 +699,10 @@ class MembreEtic:
     poste: str | None = None
     email: str | None = None
     telephone: str | None = None
+    #: Identifiant ETIC Members : la photo se lit par lui (`integrations/annuaire.photo`).
+    id: str | None = None
+    #: `has_photo` de l'annuaire, lu seulement quand une balise de photo est employée.
+    a_photo: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -879,12 +890,23 @@ _CHAMPS_MEMBRE: Final[Mapping[str, tuple[str, Callable[[MembreEtic], str | None]
     )
 )
 
-#: … et ceux qu'un contact ETIC a en plus : ses coordonnées (GEN-19).
+#: Nom du champ de photo d'un membre (`contacts.<rôle>.photo`, `president.photo`, GEN-19).
+CHAMP_PHOTO: Final[str] = "photo"
+
+
+def _photo(membre: MembreEtic) -> str | None:
+    """La valeur d'une balise de photo : l'identifiant du membre, par lequel la génération lit
+    sa photo et la pose (`generation/photos.py`) — jamais imprimée comme texte."""
+    return membre.id if membre.a_photo else None
+
+
+#: … et ceux qu'un contact ETIC a en plus : ses coordonnées et sa photo (GEN-19).
 _COORDONNEES_MEMBRE: Final[Mapping[str, tuple[str, Callable[[MembreEtic], str | None], str]]] = (
     MappingProxyType(
         {
             "email": ("E-mail", lambda m: m.email, "L'e-mail"),
             "telephone": ("Téléphone", lambda m: m.telephone, "Le téléphone"),
+            CHAMP_PHOTO: ("Photo", _photo, "La photo"),
         }
     )
 )
@@ -948,10 +970,11 @@ INTITULES_CONTACT_ETIC: Final[Mapping[str, str]] = MappingProxyType(
 
 _REESSAYER: Final[str] = "puis relancez la génération."
 
-#: L'annuaire refuse le scope contact (`403`) : un réglage d'ETIC Members, pas une panne.
+#: L'annuaire refuse le scope contact ou photo (`403`) : un réglage d'ETIC Members, pas une
+#: panne.
 _ANNUAIRE_REFUSE: Final[str] = (
-    "ETIC Members refuse à ETIC Docs la lecture des coordonnées des membres : prévenez un "
-    "administrateur d'ETIC Docs."
+    "ETIC Members refuse à ETIC Docs la lecture des coordonnées ou de la photo des membres : "
+    "prévenez un administrateur d'ETIC Docs."
 )
 
 
@@ -1046,10 +1069,8 @@ def _champs_fiche_membre(
 
 
 def _champs_contact_etic(role: str) -> dict[str, _Champ]:
-    """Les champs d'un contact ETIC : nom, poste, e-mail et téléphone de sa fiche ETIC Members.
-
-    Pas de photo : aucune API HubSpot ne sert l'avatar d'un utilisateur (GEN-19).
-    """
+    """Les champs d'un contact ETIC : nom, poste, e-mail, téléphone et photo de sa fiche ETIC
+    Members (GEN-19)."""
     intitule = INTITULES_CONTACT_ETIC[role]
     return _champs_fiche_membre(
         f"{RACINE_CONTACTS_ETIC}.{role}",
@@ -1062,10 +1083,11 @@ def _champs_contact_etic(role: str) -> dict[str, _Champ]:
 
 # --- Coordonnées du président (décision du 2026-10-20) ----------------------------------
 #
-# `president.email` et `president.telephone` : les coordonnées du président en poste, lues dans
-# l'annuaire avec le scope contact des contacts ETIC (GEN-19), à la génération et seulement
-# quand une balise les emploie (`contacts_etic_requis`). Elles voyagent dans `ContactsEtic`, sous
-# la clé `COORDONNEES_PRESIDENT`, et jamais dans le contexte d'étude, qu'une route sert.
+# `president.email`, `president.telephone` et `president.photo` : les coordonnées et la photo du
+# président en poste, lues dans l'annuaire avec les scopes des contacts ETIC (GEN-19), à la
+# génération et seulement quand une balise les emploie (`contacts_etic_requis`). Elles voyagent
+# dans `ContactsEtic`, sous la clé `COORDONNEES_PRESIDENT`, et jamais dans le contexte d'étude,
+# qu'une route sert.
 
 #: Clé de `ContactsEtic` qui porte le président lu avec ses coordonnées.
 COORDONNEES_PRESIDENT: Final[str] = "president"
@@ -2905,7 +2927,8 @@ def proprietes_requises(balises: Iterable[DefinitionBalise]) -> dict[str, set[st
 def contacts_etic_requis(balises: Iterable[DefinitionBalise]) -> set[str]:
     """Contacts ETIC (`CONTACT_ETIC_*`) que ces balises emploient — ceux que la génération lit
     dans HubSpot puis dans l'annuaire, et aucun autre (GEN-19, NFR-05) —, et
-    `COORDONNEES_PRESIDENT` si elles impriment l'e-mail ou le téléphone du président."""
+    `COORDONNEES_PRESIDENT` si elles impriment l'e-mail, le téléphone ou la photo du
+    président."""
     prefixe = f"{RACINE_CONTACTS_ETIC}."
     coordonnees = {f"{COORDONNEES_PRESIDENT}.{nom}" for nom in _COORDONNEES_MEMBRE}
     requis: set[str] = set()
@@ -2918,6 +2941,39 @@ def contacts_etic_requis(balises: Iterable[DefinitionBalise]) -> set[str]:
             if role in PROPRIETES_CONTACTS_ETIC:
                 requis.add(role)
     return requis
+
+
+#: Les sources de photo : ces balises ne s'impriment pas, elles désignent l'image du template à
+#: remplacer par la photo du membre (texte alternatif de l'image, `generation/photos.py`).
+SOURCES_PHOTO: Final[frozenset[str]] = frozenset(
+    {f"{RACINE_CONTACTS_ETIC}.{role}.{CHAMP_PHOTO}" for role in PROPRIETES_CONTACTS_ETIC}
+    | {f"{COORDONNEES_PRESIDENT}.{CHAMP_PHOTO}"}
+)
+
+
+def est_source_photo(source: str | None) -> bool:
+    """La source désigne-t-elle la photo d'un membre (`SOURCES_PHOTO`) ?"""
+    return (source or "").strip() in SOURCES_PHOTO
+
+
+def proprietaire_photo(source: str) -> str:
+    """La clé de `ContactsEtic` d'une source de photo : un rôle, ou `COORDONNEES_PRESIDENT`."""
+    return source.strip().removesuffix(f".{CHAMP_PHOTO}").removeprefix(f"{RACINE_CONTACTS_ETIC}.")
+
+
+def titulaire_photo(source: str) -> str:
+    """Qui une source de photo désigne, pour un message : « chef de projet », « président »."""
+    return INTITULES_CONTACT_ETIC.get(proprietaire_photo(source), "Président").lower()
+
+
+def _sans_photo(vue: _Vue, manquante: DonneeManquante) -> bool:
+    """Le membre d'une source de photo a été lu, et sa fiche n'a pas de photo : un manque que
+    la génération tolère sur confirmation, en gardant l'image du template (GEN-19). Un défaut
+    de configuration de la balise (format) reste un manque."""
+    if manquante.source not in SOURCES_PHOTO or manquante.origine != ORIGINE_DONNEE_ANNUAIRE:
+        return False
+    membre = vue.contacts_etic.membres.get(proprietaire_photo(manquante.source))
+    return membre is not None and not membre.a_photo
 
 
 #: Provenance de chaque racine du catalogue (`etude.numero` → `etude`) : l'écran range les
@@ -3463,6 +3519,8 @@ def resoudre(
     )
     valeurs: dict[str, str] = {}
     manquantes: list[DonneeManquante] = []
+    photos: dict[str, str] = {}
+    photos_absentes: list[DonneeManquante] = []
     definies: set[str] = set()
     exigees = None if cles_template is None else frozenset(cles_template)
 
@@ -3470,8 +3528,15 @@ def resoudre(
         definies.add(definition.cle)
         resultat = _resoudre_une(vue, definition)
         if not isinstance(resultat, DonneeManquante):
-            valeurs[definition.cle] = resultat
-        elif exigees is None or definition.cle in exigees:
+            if est_source_photo(definition.source):
+                photos[definition.cle] = resultat
+            else:
+                valeurs[definition.cle] = resultat
+        elif exigees is not None and definition.cle not in exigees:
+            continue
+        elif _sans_photo(vue, resultat):
+            photos_absentes.append(resultat)
+        else:
             manquantes.append(resultat)
 
     for cle in cles_template or ():
@@ -3489,7 +3554,13 @@ def resoudre(
             )
         )
 
-    return Resolution(valeurs=valeurs, manquantes=tuple(manquantes), vue=vue)
+    return Resolution(
+        valeurs=valeurs,
+        manquantes=tuple(manquantes),
+        vue=vue,
+        photos=photos,
+        photos_absentes=tuple(photos_absentes),
+    )
 
 
 # --------------------------------------------------------------------------------------

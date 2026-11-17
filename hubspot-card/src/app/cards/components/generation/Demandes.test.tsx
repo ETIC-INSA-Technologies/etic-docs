@@ -1,10 +1,13 @@
 /**
  * `Demandes` — la synthèse d'une convention cadre (GEN-20) : les consignes du serveur, un champ par
- * objectif qu'on ajoute ou retire, et « Enregistrer » qui n'envoie qu'une saisie complète.
+ * objectif qu'on ajoute ou retire, et « Enregistrer » qui n'envoie qu'une saisie complète ; les
+ * photos ETIC Members absentes (GEN-19), et la case qui assume de générer sans elles.
  */
 
 import {
+  Alert,
   Button,
+  Checkbox,
   Input,
   LoadingButton,
   StatusTag,
@@ -14,7 +17,11 @@ import {
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ApercuGeneration, DemandeSyntheseCc } from '../../api/types.ts';
+import type {
+  ApercuGeneration,
+  DemandeGeneration,
+  DemandeSansPhoto,
+} from '../../api/types.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { Demandes } from './Demandes.tsx';
 
@@ -23,11 +30,15 @@ const CONSIGNES = [
   'Ne détaille pas le BC, décris uniquement l’objectif de la CC.',
 ];
 
-function generation(demande: DemandeSyntheseCc): EtatGeneration {
+function generation(
+  demande: DemandeGeneration,
+  surcharges: Partial<EtatGeneration> = {},
+): EtatGeneration {
   return {
     apercu: { demandes: [demande] } as unknown as ApercuGeneration,
     actionEnCours: null,
     enregistrerSyntheseCc: vi.fn(),
+    ...surcharges,
   } as unknown as EtatGeneration;
 }
 
@@ -131,5 +142,74 @@ describe('synthèse d’une convention cadre (GEN-20)', () => {
       description: 'Moderniser les outils',
       objectifs: ['Prototyper'],
     });
+  });
+});
+
+const SANS_PHOTO: DemandeSansPhoto = {
+  sorte: 'sans_photo',
+  photos: [
+    {
+      cle: 'photo_president',
+      libelle: 'Photo du président',
+      message:
+        'Alice Martin n’a pas de photo : ajoutez-la sur sa fiche ETIC Members.',
+      origine: 'members',
+      origine_libelle: 'ETIC Members',
+      source: null,
+      destination: null,
+    },
+    {
+      cle: 'photo_chef_projet',
+      libelle: 'Photo du chef de projet',
+      message:
+        'Bruno Petit n’a pas de photo : ajoutez-la sur sa fiche ETIC Members.',
+      origine: 'members',
+      origine_libelle: 'ETIC Members',
+      source: null,
+      destination: null,
+    },
+  ],
+};
+
+describe('photos ETIC Members absentes (GEN-19)', () => {
+  it('liste chaque photo et ne coche l’accord que sur le clic de l’utilisateur', () => {
+    const etat = generation(SANS_PHOTO, {
+      sansPhotoAccepte: false,
+      accepterSansPhoto: vi.fn(),
+    });
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <Demandes
+        generation={etat}
+        nomsIntervenants={new Map()}
+        occupe={false}
+      />,
+    );
+
+    expect(rendu.find(Alert).props.variant).toBe('warning');
+    for (const photo of SANS_PHOTO.photos) {
+      rendu.find(Text, avecTexte(photo.message));
+    }
+    const accord = rendu.find(Checkbox, { name: 'generation-sans-photo' });
+    expect(accord.props.checked).toBe(false);
+
+    accord.trigger('onChange', true as never);
+
+    expect(etat.accepterSansPhoto).toHaveBeenCalledWith(true);
+  });
+
+  it('montre l’accord donné, en lecture seule pendant une écriture', () => {
+    const etat = generation(SANS_PHOTO, {
+      sansPhotoAccepte: true,
+      accepterSansPhoto: vi.fn(),
+    });
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <Demandes generation={etat} nomsIntervenants={new Map()} occupe />,
+    );
+
+    const accord = rendu.find(Checkbox, { name: 'generation-sans-photo' });
+    expect(accord.props.checked).toBe(true);
+    expect(accord.props.readOnly).toBe(true);
   });
 });

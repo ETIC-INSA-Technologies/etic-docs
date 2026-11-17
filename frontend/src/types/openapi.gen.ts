@@ -866,8 +866,8 @@ export interface paths {
          *     `avertissements` disent ce qui reste à reprendre à la main (GEN-12).
          *
          *     Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
-         *     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `confirmation`
-         *     (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
+         *     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `sans_photo`
+         *     (GEN-19), `422` sur `confirmation` (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
          */
         post: operations["generation_document_api_v1_carte_generation_post"];
         delete?: never;
@@ -2136,7 +2136,9 @@ export interface paths {
          *     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ; `422` sur
          *     `livrable_id` (MET-20 : `livrable_obligatoire`, `livrable_non_attendu`, `livrable_inconnu`,
          *     `livrable_disparu` — la régénération d'un document dont le livrable a quitté le JSON) ;
-         *     `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur
+         *     `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur `sans_photo`
+         *     (`confirmation_requise`, `details.photos`) quand une photo que le template attend manque sur
+         *     une fiche ETIC Members (GEN-19) ; `422` sur
          *     `confirmation` (`details.errors[0].type = "confirmation_requise"`) pour la régénération d'un
          *     document envoyé ou signé (GEN-06).
          *
@@ -2157,7 +2159,8 @@ export interface paths {
          *     corbeille du Drive et annule l'écriture (NFR-06).
          *
          *     `avertissements` : ce qu'une génération aboutie laisse à reprendre à la main — une
-         *     diapositive dont le texte déborde de son cadre (GEN-12) ; vide le plus souvent.
+         *     diapositive dont le texte déborde de son cadre (GEN-12), une photo que Google n'a pas pu
+         *     lire (GEN-19) ; vide le plus souvent.
          */
         post: operations["generer_document_api_v1_generation_post"];
         delete?: never;
@@ -2800,6 +2803,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/photos/{jeton}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Photo d'un membre lue par Google pendant une génération (GEN-19)
+         * @description La photo du membre du jeton, en JPEG ; `404` si le jeton ne vaut rien ou s'il n'a pas de
+         *     photo.
+         */
+        get: operations["photo_api_v1_photos__jeton__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prompts-ia": {
         parameters: {
             query?: never;
@@ -3359,7 +3383,7 @@ export interface components {
         ApercuGenerationOut: {
             cible: components["schemas"]["CibleGenerationOut"];
             /** Demandes */
-            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeConfirmationOut"])[];
+            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeSansPhotoOut"] | components["schemas"]["DemandeConfirmationOut"])[];
             /** Donnees Manquantes */
             donnees_manquantes: components["schemas"]["DonneeManquanteOut"][];
             /** Etude Id */
@@ -4376,6 +4400,21 @@ export interface components {
              * @enum {string}
              */
             sorte: "phases";
+        };
+        /**
+         * DemandeSansPhotoOut
+         * @description Accord explicite avant de générer sans la photo d'un membre (GEN-19) : le template
+         *     attend sa photo, sa fiche ETIC Members n'en a pas. La génération est refusée tant que
+         *     `sans_photo` ne l'accompagne pas ; confirmée, elle garde l'image du template.
+         */
+        DemandeSansPhotoOut: {
+            /** Photos */
+            photos: components["schemas"]["DonneeManquanteOut"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "sans_photo";
         };
         /**
          * DemandeSyntheseCcOut
@@ -5621,7 +5660,7 @@ export interface components {
         };
         /**
          * GenerationCarteIn
-         * @description Génération depuis la carte (HUB-08, HUB-09).
+         * @description Génération depuis la carte (HUB-08, HUB-09) : mêmes accords que `GenerationConfirmeeIn`.
          */
         GenerationCarteIn: {
             /**
@@ -5640,6 +5679,11 @@ export interface components {
             hubspot_deal_id: string;
             /** Livrable Id */
             livrable_id?: string | null;
+            /**
+             * Sans Photo
+             * @default false
+             */
+            sans_photo: boolean;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -5649,6 +5693,9 @@ export interface components {
          *
          *     `confirmation` ne sert **qu'**à ce cas (GEN-06) : le remplacement d'un brouillon généré
          *     n'en demande pas, et la poser sans qu'elle soit due ne change rien.
+         *
+         *     `sans_photo` : l'accord de la demande `sans_photo` (GEN-19), générer en gardant l'image du
+         *     template à la place des photos absentes. Posé sans être dû, il ne change rien.
          */
         GenerationConfirmeeIn: {
             /**
@@ -5667,6 +5714,11 @@ export interface components {
             hubspot_contact_id?: string | null;
             /** Livrable Id */
             livrable_id?: string | null;
+            /**
+             * Sans Photo
+             * @default false
+             */
+            sans_photo: boolean;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -17497,6 +17549,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    photo_api_v1_photos__jeton__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jeton: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

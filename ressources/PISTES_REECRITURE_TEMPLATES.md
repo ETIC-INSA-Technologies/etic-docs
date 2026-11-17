@@ -278,8 +278,10 @@ templates du dossier Drive `ETIC Docs APP/Templates`, s'il ne l'est pas déjà :
 
 - **PC (Slides), diapositives 16 et 17** : poser le texte alternatif `option` sur les groupes
   `pc27_option` et `pc16_option` (l'API refuse le texte alternatif d'un groupe).
-- **Photos de « Vos contacts »** : remplacer la photo de démonstration (deux photos du président
-  empilées dans la PC).
+- **Photos de « Vos contacts »** : la génération pose la photo ETIC Members de chaque membre à la
+  place de l'image dont le texte alternatif porte sa balise (`docs/templates/GUIDE_MARQUEURS.md`
+  §3.7). Préférer une image neutre aux photos de démonstration, qui restent quand un membre n'a
+  pas de photo.
 - **Styles nommés des templates Docs** : sur un paragraphe de corps, Format › Styles de paragraphe
   › Texte normal › « Mettre à jour Texte normal pour qu'il corresponde » ; de même pour Titre 1 sur
   un titre d'article.

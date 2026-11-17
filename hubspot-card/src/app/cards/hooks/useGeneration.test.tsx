@@ -1,5 +1,6 @@
 /**
- * `useGeneration` — la correction de la fenêtre de génération (GEN-17).
+ * `useGeneration` — la correction de la fenêtre de génération (GEN-17), et l'accord de générer
+ * sans la photo ETIC Members d'un contact ETIC (GEN-19).
  *
  * Décision du 2026-10-21 : une correction dont la répartition omet un intervenant ajouté dans
  * HubSpot pendant que la fenêtre était ouverte est refusée sans rien écrire
@@ -11,20 +12,32 @@ import { Text } from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
 
-import { corrigerAvantGeneration, simulerGeneration } from '../api/client.ts';
+import {
+  corrigerAvantGeneration,
+  genererDocument,
+  simulerGeneration,
+} from '../api/client.ts';
 import {
   CODE_CONFLICT,
+  CODE_VALIDATION_ERROR,
   RAISON_CORRECTION_INCOHERENTE,
   RAISON_ETUDE_INCOHERENTE,
+  TYPE_CONFIRMATION_REQUISE,
   type ApercuGeneration,
+  type DemandeSansPhoto,
 } from '../api/types.ts';
-import { apercuGeneration, erreurApi } from '../test-utils/fabriques.ts';
+import {
+  apercuGeneration,
+  contexteCarte,
+  erreurApi,
+} from '../test-utils/fabriques.ts';
 import { useGeneration, type EtatGeneration } from './useGeneration.ts';
 
 vi.mock('../api/client.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/client.ts')>()),
   simulerGeneration: vi.fn(),
   corrigerAvantGeneration: vi.fn(),
+  genererDocument: vi.fn(),
 }));
 
 const PHASE = {
@@ -142,5 +155,119 @@ describe('correction de la fenêtre de génération (GEN-17)', () => {
     expect(simulerGeneration).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(etat().erreur).toBe(refus));
     expect(etat().apercu).toEqual(servi);
+  });
+});
+
+const SANS_PHOTO: DemandeSansPhoto = {
+  sorte: 'sans_photo',
+  photos: [
+    {
+      cle: 'photo_president',
+      libelle: 'Photo du président',
+      message:
+        'Alice Martin n’a pas de photo : ajoutez-la sur sa fiche ETIC Members.',
+      origine: 'members',
+      origine_libelle: 'ETIC Members',
+      source: null,
+      destination: null,
+    },
+  ],
+};
+
+function apercuSansPhoto(): ApercuGeneration {
+  return apercuGeneration({ demandes: [SANS_PHOTO] });
+}
+
+describe('génération sans photo ETIC Members (GEN-19)', () => {
+  it('ne génère qu’après l’accord, et n’envoie sans_photo qu’avec lui', async () => {
+    vi.mocked(simulerGeneration)
+      .mockReset()
+      .mockResolvedValue(apercuSansPhoto());
+    vi.mocked(genererDocument).mockReset().mockResolvedValue(contexteCarte());
+    const { etat } = rendreHook();
+
+    etat().choisirType(5);
+    await vi.waitFor(() => expect(etat().apercu).not.toBeNull());
+    expect(etat().generable).toBe(false);
+
+    etat().accepterSansPhoto(true);
+    await vi.waitFor(() => expect(etat().generable).toBe(true));
+    expect(await etat().generer()).toBe(true);
+
+    expect(genererDocument).toHaveBeenCalledWith(
+      'DEAL-1',
+      apercuSansPhoto().cible,
+      { confirmation: false, sansPhoto: true },
+    );
+  });
+
+  it('oublie l’accord quand l’aperçu change', async () => {
+    vi.mocked(simulerGeneration)
+      .mockReset()
+      .mockResolvedValue(apercuSansPhoto());
+    const { etat } = rendreHook();
+
+    etat().choisirType(5);
+    await vi.waitFor(() => expect(etat().apercu).not.toBeNull());
+    etat().accepterSansPhoto(true);
+    await vi.waitFor(() => expect(etat().sansPhotoAccepte).toBe(true));
+
+    etat().resimuler();
+    await vi.waitFor(() => expect(etat().sansPhotoAccepte).toBe(false));
+    expect(etat().generable).toBe(false);
+  });
+
+  it('n’envoie pas sans_photo quand l’aperçu ne le demande pas', async () => {
+    vi.mocked(simulerGeneration)
+      .mockReset()
+      .mockResolvedValue(apercuGeneration());
+    vi.mocked(genererDocument).mockReset().mockResolvedValue(contexteCarte());
+    const { etat } = rendreHook();
+
+    etat().choisirType(5);
+    await vi.waitFor(() => expect(etat().generable).toBe(true));
+    etat().accepterSansPhoto(true);
+    await vi.waitFor(() => expect(etat().sansPhotoAccepte).toBe(true));
+    await etat().generer();
+
+    expect(genererDocument).toHaveBeenCalledWith(
+      'DEAL-1',
+      apercuGeneration().cible,
+      { confirmation: false, sansPhoto: false },
+    );
+  });
+
+  it('revérifie l’aperçu sur un refus de sans_photo, refus gardé', async () => {
+    vi.mocked(simulerGeneration)
+      .mockReset()
+      .mockResolvedValueOnce(apercuGeneration())
+      .mockResolvedValueOnce(apercuSansPhoto());
+    const refus = erreurApi(CODE_VALIDATION_ERROR, {
+      statut: 422,
+      message: 'Une photo de contact ETIC manque.',
+      details: {
+        errors: [
+          {
+            loc: ['body', 'sans_photo'],
+            type: TYPE_CONFIRMATION_REQUISE,
+            msg: 'Une photo de contact ETIC manque.',
+          },
+        ],
+        photos: SANS_PHOTO.photos,
+      },
+    });
+    vi.mocked(genererDocument).mockReset().mockRejectedValue(refus);
+    const { etat } = rendreHook();
+
+    etat().choisirType(5);
+    await vi.waitFor(() => expect(etat().generable).toBe(true));
+    expect(await etat().generer()).toBe(false);
+
+    expect(simulerGeneration).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() =>
+      expect(etat().apercu?.demandes).toEqual([SANS_PHOTO]),
+    );
+    expect(etat().erreur).toBe(refus);
+    expect(etat().generable).toBe(false);
   });
 });

@@ -41,6 +41,7 @@ from app.services import (
     statuts_document,
     types_document,
 )
+from app.services.generation.photos import poser_photos
 from app.services.generation.preparation import (
     Preparation,
     Regeneration,
@@ -153,16 +154,30 @@ def _refuser_si_signature_en_cours(db: Session, preparation: Preparation) -> Non
         raise documents.refus_signature_en_cours(document_id)
 
 
-def _refuser_avant_copie(preparation: Preparation, *, confirmation: bool) -> None:
-    """Les deux refus qui restent après la préparation, dans l'ordre du cahier : ce qui manque
-    d'abord (GEN-04), la confirmation ensuite (GEN-06) — inutile de faire confirmer une
-    régénération qui serait de toute façon refusée faute de données.
+def _refus_sans_photo(preparation: Preparation) -> AppError:
+    """Refus de GEN-19 : le template attend une photo que la fiche du membre n'a pas."""
+    return champ_refuse(
+        "sans_photo",
+        "Une photo manque sur une fiche ETIC Members : ajoutez-la, ou confirmez la génération "
+        "sans elle - l'image du template restera.",
+        type_=TYPE_CONFIRMATION_REQUISE,
+        photos=[donnee_manquante_out(photo).model_dump() for photo in preparation.photos_absentes],
+    )
+
+
+def _refuser_avant_copie(preparation: Preparation, *, confirmation: bool, sans_photo: bool) -> None:
+    """Les refus qui restent après la préparation, dans l'ordre du cahier : ce qui manque
+    d'abord (GEN-04), l'accord pour une photo absente (GEN-19), la confirmation ensuite
+    (GEN-06) — inutile de faire confirmer une génération qui serait de toute façon refusée
+    faute de données.
 
     La resynchronisation est déjà validée (`preparer`) ; la génération, elle, n'a rien écrit —
     elle n'a pas commencé.
     """
     if not preparation.generation_possible:
         raise _refus_donnees_manquantes(preparation)
+    if preparation.photos_absentes and not sans_photo:
+        raise _refus_sans_photo(preparation)
     regeneration = preparation.regeneration
     if regeneration is not None and regeneration.confirmation_requise and not confirmation:
         raise _refus_confirmation(regeneration)
@@ -657,6 +672,7 @@ async def generer(
     type_document_id: int,
     hubspot_contact_id: str | None = None,
     confirmation: bool = False,
+    sans_photo: bool = False,
     principal: Principal,
     document_parent_id: int | None = None,
     livrable_id: str | None = None,
@@ -686,6 +702,8 @@ async def generer(
       sur le template (`preparation.composer_a_blanc`) ;
     - `409 signature_en_cours` — un document de la même cible attend ses signatures
       électroniques (`_refuser_si_signature_en_cours`) ;
+    - `422` sur `sans_photo` — une photo que le template attend manque sur la fiche ETIC
+      Members de son membre (GEN-19, `details.photos`) ;
     - `422` sur `confirmation` — régénération d'un document envoyé ou signé (GEN-06) ;
     - pour un avenant (§15.14) : `422` sur `document_parent_id`, `404` parent hors de l'étude,
       `409 document_parent_non_signe` (`services/avenants.py::verifier_parent`).
@@ -698,7 +716,9 @@ async def generer(
     Étapes : préparation (`preparer`), refus restants (`_refuser_avant_copie`), copie dans le
     dossier de dépôt, composition des rendus d'un template Docs ou Slides qui en porte
     (`_composer`),
-    remplissage (`_remplir`), référencement et `commit` — compensés —, puis corbeille des
+    remplissage (`_remplir`), pose des photos des membres (`photos.poser_photos`, GEN-19 : une
+    photo que Google ne lit pas est un avertissement), référencement et `commit` — compensés —,
+    puis corbeille des
     fichiers remplacés (`_corbeille_apres_commit`). Un template sans rendu ne passe pas par
     `_composer` : son chemin est celui d'avant la génération composée.
     """
@@ -715,7 +735,7 @@ async def generer(
         request=request,
     )
     await run_in_threadpool(_refuser_si_signature_en_cours, db, preparation)
-    _refuser_avant_copie(preparation, confirmation=confirmation)
+    _refuser_avant_copie(preparation, confirmation=confirmation, sans_photo=sans_photo)
 
     regeneration = preparation.regeneration
     remplace = (
@@ -752,6 +772,7 @@ async def generer(
         if preparation.rendus is not None:
             composee = await _composer(preparation, copie, docs_slides=client_docs)
         await _remplir(preparation, copie, docs_slides=client_docs, composees=composee.formes)
+        photos_non_posees = await poser_photos(preparation, copie, docs_slides=client_docs)
         document = await run_in_threadpool(
             _referencer,
             db,
@@ -776,4 +797,4 @@ async def generer(
     await _corbeille_apres_commit(
         client_drive, ancien_fichier=ancien_fichier, ancien_pdf=ancien_pdf, etude_id=etude_id
     )
-    return Generation(document=document, avertissements=composee.avertissements)
+    return Generation(document=document, avertissements=composee.avertissements + photos_non_posees)

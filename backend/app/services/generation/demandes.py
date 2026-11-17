@@ -18,15 +18,17 @@ Les sortes, dans l'ordre de la liste :
    CE et BC, `core/natures.demande_acompte`) et la correction des phases, des livrables et des
    éléments à fournir par le client (GEN-17, `phases`, `livrables` et `elements_client` :
    `core/natures.listes_corrigees`) ;
-3. la **confirmation** d'une régénération qui doublerait un document envoyé ou signé (GEN-06),
+3. l'accord pour générer **sans la photo** d'un membre dont la fiche ETIC Members n'en a pas
+   (GEN-19, `sans_photo`) : l'image du template reste ;
+4. la **confirmation** d'une régénération qui doublerait un document envoyé ou signé (GEN-06),
    en dernier : c'est l'ultime accord avant « Générer ».
 
 Une désignation se **répond dans la requête** de l'aperçu et de la génération
-(`hubspot_contact_id`, `livrable_id`), comme la confirmation (`confirmation`). Une fenêtre qui
-écrit le JSON, elle, **s'enregistre à part, avant la génération**, par sa propre route, qui
-renvoie l'aperçu recalculé : un échec de la génération qui suit ne perd jamais une correction
-déjà enregistrée (décision du 2026-10-19, cahier §5.7). Elle n'a donc aucun champ dans la
-requête de génération.
+(`hubspot_contact_id`, `livrable_id`), comme les deux accords (`sans_photo`, `confirmation`).
+Une fenêtre qui écrit le JSON, elle, **s'enregistre à part, avant la génération**, par sa
+propre route, qui renvoie l'aperçu recalculé : un échec de la génération qui suit ne perd
+jamais une correction déjà enregistrée (décision du 2026-10-19, cahier §5.7). Elle n'a donc
+aucun champ dans la requête de génération.
 
 Une désignation **non répondue** arrête l'aperçu avant toute lecture externe
 (`preparation.apercu`) : sans intervenant, ni contexte d'intervenant, ni dossier, ni document
@@ -52,6 +54,7 @@ from app.services.rendus.marqueurs import AnalyseDocs, AnalysePresentation
 from app.services.resolution_balises import (
     SOURCE_TYPE_CLIENT,
     SOURCES_SYNTHESE_CC,
+    DonneeManquante,
     livrables_numerotes,
 )
 
@@ -158,6 +161,16 @@ class DemandeConfirmation:
 
 
 @dataclass(frozen=True, slots=True)
+class DemandeSansPhoto:
+    """Accord explicite avant de générer sans la photo d'un membre (GEN-19) : le template
+    attend sa photo, sa fiche ETIC Members n'en a pas. Confirmée (`sans_photo`), la génération
+    garde l'image du template."""
+
+    #: Une par photo absente : qui, et où l'ajouter.
+    photos: tuple[DonneeManquante, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class DemandePhases:
     """Corriger les phases du JSON d'étude (GEN-17), pré-remplies — PC, CE, BC."""
 
@@ -195,6 +208,7 @@ Demande = (
     | DemandePhases
     | DemandeLivrables
     | DemandeElementsClient
+    | DemandeSansPhoto
     | DemandeConfirmation
 )
 
@@ -408,6 +422,11 @@ def toutes_repondues(demandes: tuple[Demande, ...]) -> bool:
         for demande in demandes
         if isinstance(demande, DemandeIntervenant | DemandeLivrable)
     )
+
+
+def sans_photo(photos_absentes: tuple[DonneeManquante, ...]) -> tuple[Demande, ...]:
+    """La demande d'accord pour générer sans les photos absentes, s'il en manque (GEN-19)."""
+    return (DemandeSansPhoto(photos=photos_absentes),) if photos_absentes else ()
 
 
 def confirmation(

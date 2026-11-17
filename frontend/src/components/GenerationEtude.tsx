@@ -25,7 +25,12 @@ import { useDocumentsEtude } from "../hooks/useDocuments";
 import { useTypesDocument } from "../hooks/useTypesDocument";
 import type { AvenantDemande } from "../lib/avenants";
 import { PARAM_AVENANT_DE, PARAM_TYPE, adresseDocument } from "../lib/etudes";
-import { donneesManquantesDuRefus, refusConfirmation, refusRendApercuPerime } from "../lib/generation";
+import {
+  donneesManquantesDuRefus,
+  refusConfirmation,
+  refusRendApercuPerime,
+  refusSansPhoto,
+} from "../lib/generation";
 import {
   estTypeAvenant,
   estTypeIntervenant,
@@ -173,11 +178,11 @@ export function GenerationEtude({
     acompte.mutate({ ...apercu.cible, ...choix }, { onSuccess: setApercu });
   }
 
-  function generer(confirmation: boolean) {
+  function generer(confirmation: boolean, sansPhoto: boolean) {
     if (apercu === null) return;
     const aGenerer = apercu.cible;
     generation.mutate(
-      { ...aGenerer, confirmation },
+      { ...aGenerer, confirmation, ...(sansPhoto ? { sans_photo: true as const } : {}) },
       {
         // Seul reste le document produit : l'aperçu qui l'a précédé, avec son bouton actif,
         // ferait remplacer au second clic le brouillon tout juste créé.
@@ -296,7 +301,10 @@ export function GenerationEtude({
           refusManquantes={manquantesDuRefus}
           refusConfirmation={refus}
           erreurGeneration={
-            generation.error && manquantesDuRefus.length === 0 && refus === null
+            generation.error &&
+            manquantesDuRefus.length === 0 &&
+            refus === null &&
+            !refusSansPhoto(generation.error)
               ? generation.error
               : null
           }

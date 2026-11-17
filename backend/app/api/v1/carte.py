@@ -1364,8 +1364,8 @@ async def generation_document(
     `avertissements` disent ce qui reste à reprendre à la main (GEN-12).
 
     Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
-    etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `confirmation`
-    (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
+    etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `sans_photo`
+    (GEN-19), `422` sur `confirmation` (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
@@ -1375,6 +1375,7 @@ async def generation_document(
             etude_id=etude.id,
             **donnees.cible,
             confirmation=donnees.confirmation,
+            sans_photo=donnees.sans_photo,
             principal=principal,
             request=request,
         )

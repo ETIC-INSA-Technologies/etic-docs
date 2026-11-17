@@ -112,6 +112,13 @@
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
+    "cle": "contacts.chef_projet.photo",
+    "source": "contacts.chef_projet.photo",
+    "format": "texte",
+    "titre": "Chef de projet - photo",
+    "types": ["PC", "CE", "CC", "BC", "BCRE"]
+  },
+  {
     "cle": "contacts.responsable_suivi.email",
     "source": "contacts.responsable_suivi.email",
     "format": "texte",
@@ -144,6 +151,13 @@
     "source": "contacts.responsable_suivi.telephone",
     "format": "texte",
     "titre": "Responsable suivi d'étude - téléphone",
+    "types": ["PC", "CE", "CC", "BC", "BCRE"]
+  },
+  {
+    "cle": "contacts.responsable_suivi.photo",
+    "source": "contacts.responsable_suivi.photo",
+    "format": "texte",
+    "titre": "Responsable suivi d'étude - photo",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
@@ -473,6 +487,13 @@
     "source": "president.telephone",
     "format": "texte",
     "titre": "Président - téléphone",
+    "types": ["PC", "CE", "CC", "BC", "BCRE"]
+  },
+  {
+    "cle": "president.photo",
+    "source": "president.photo",
+    "format": "texte",
+    "titre": "Président - photo",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {

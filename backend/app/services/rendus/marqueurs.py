@@ -2996,3 +2996,29 @@ def _verifier_renvois(lecture: _Lecture, resultat: _LecturePresentation) -> None
                 f"qu'aucune diapositive n'ouvre - « {{{{#section {balise.parametre}}}}} » dans "
                 "ses notes.",
             )
+
+
+# --------------------------------------------------------------------------------------
+# Images à remplacer (GEN-19)
+# --------------------------------------------------------------------------------------
+
+
+def balises_des_images(structure: StructurePresentation) -> dict[str, tuple[str, ...]]:
+    """Les balises posées dans le texte alternatif (titre ou description) des **images** d'une
+    présentation : clé → identifiants des images qui la portent, dans l'ordre de lecture.
+
+    C'est ainsi qu'un template désigne l'image à remplacer par la photo d'un membre
+    (`{{contacts.chef_projet.photo}}`, guide des marqueurs §3.7) : le texte alternatif ne
+    s'imprime pas, et l'image garde sa place, sa taille et son cadrage. Les directives n'y ont
+    pas de sens et sont ignorées.
+    """
+    images: dict[str, list[str]] = {}
+    for diapositive in structure.diapositives:
+        for element in diapositive.elements_a_plat():
+            if element.sorte is not SorteElement.IMAGE:
+                continue
+            for cle in _cles(f"{element.titre}\n{element.description}"):
+                ids = images.setdefault(cle, [])
+                if not est_directive(cle) and element.object_id not in ids:
+                    ids.append(element.object_id)
+    return {cle: tuple(ids) for cle, ids in images.items() if ids}

@@ -512,8 +512,8 @@ export interface paths {
          *     `avertissements` disent ce qui reste à reprendre à la main (GEN-12).
          *
          *     Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
-         *     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `confirmation`
-         *     (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
+         *     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `sans_photo`
+         *     (GEN-19), `422` sur `confirmation` (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
          */
         post: operations["generation_document_api_v1_carte_generation_post"];
         delete?: never;
@@ -1170,7 +1170,7 @@ export interface components {
         ApercuGenerationOut: {
             cible: components["schemas"]["CibleGenerationOut"];
             /** Demandes */
-            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeConfirmationOut"])[];
+            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeSansPhotoOut"] | components["schemas"]["DemandeConfirmationOut"])[];
             /** Donnees Manquantes */
             donnees_manquantes: components["schemas"]["DonneeManquanteOut"][];
             /** Etude Id */
@@ -1704,6 +1704,21 @@ export interface components {
             sorte: "phases";
         };
         /**
+         * DemandeSansPhotoOut
+         * @description Accord explicite avant de générer sans la photo d'un membre (GEN-19) : le template
+         *     attend sa photo, sa fiche ETIC Members n'en a pas. La génération est refusée tant que
+         *     `sans_photo` ne l'accompagne pas ; confirmée, elle garde l'image du template.
+         */
+        DemandeSansPhotoOut: {
+            /** Photos */
+            photos: components["schemas"]["DonneeManquanteOut"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "sans_photo";
+        };
+        /**
          * DemandeSyntheseCcOut
          * @description Description et objectifs d'une convention cadre (GEN-20), qui n'a pas de phasage :
          *     demandée quand l'étude est une CC et que le template retenu en imprime l'un ou l'autre.
@@ -2228,7 +2243,7 @@ export interface components {
         };
         /**
          * GenerationCarteIn
-         * @description Génération depuis la carte (HUB-08, HUB-09).
+         * @description Génération depuis la carte (HUB-08, HUB-09) : mêmes accords que `GenerationConfirmeeIn`.
          */
         GenerationCarteIn: {
             /**
@@ -2247,6 +2262,11 @@ export interface components {
             hubspot_deal_id: string;
             /** Livrable Id */
             livrable_id?: string | null;
+            /**
+             * Sans Photo
+             * @default false
+             */
+            sans_photo: boolean;
             /** Type Document Id */
             type_document_id: number;
         };

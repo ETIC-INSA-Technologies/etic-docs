@@ -174,7 +174,11 @@ export function useCorrigerAvantGeneration(etudeId: string) {
  */
 export function useGenererDocument(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
-  return useMutation<DocumentGenere, ErreurApi, CibleGeneration & { confirmation: boolean }>({
+  return useMutation<
+    DocumentGenere,
+    ErreurApi,
+    CibleGeneration & { confirmation: boolean; sans_photo?: true }
+  >({
     mutationKey: cleGeneration(etudeId, "generation"),
     mutationFn: (corps) =>
       genererDocument({ etude_id: Number(etudeId), ...corps } satisfies GenerationEcriture),

@@ -287,6 +287,9 @@ ROUTES_HORS_ADMIN = (
     # Rappel du prestataire de signature (SIG-05) : anonyme, il ne fait que déclencher la
     # relecture du statut chez le prestataire, jamais une écriture sur sa parole.
     "/api/v1/signature/retour/{jeton}",
+    # Photo d'un membre lue par Google pendant une génération (GEN-19) : son jeton chiffré, de
+    # quelques minutes, est sa seule garde ; elle n'écrit rien.
+    "/api/v1/photos/{jeton}",
 )
 
 

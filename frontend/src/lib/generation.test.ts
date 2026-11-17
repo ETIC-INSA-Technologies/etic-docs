@@ -14,6 +14,7 @@ import {
   grouperDonneesManquantes,
   refusConfirmation,
   refusRendApercuPerime,
+  refusSansPhoto,
   refusRepartitionASaisir,
 } from "./generation";
 import type { DonneeManquante } from "../types/api";
@@ -161,12 +162,23 @@ describe("refusRendApercuPerime", () => {
     expect(refusRendApercuPerime(erreur)).toBe(true);
   });
 
+  it("reconnaît l'accord de générer sans photo, qui n'est pas une confirmation (GEN-19)", () => {
+    const erreur = new ErreurApi(422, "validation_error", "Photo absente.", {
+      errors: [{ loc: ["body", "sans_photo"], type: "confirmation_requise", msg: "Photo." }],
+      photos: [],
+    });
+    expect(refusSansPhoto(erreur)).toBe(true);
+    expect(refusConfirmation(erreur)).toBeNull();
+    expect(refusRendApercuPerime(erreur)).toBe(true);
+  });
+
   it("laisse l'aperçu pour un autre refus", () => {
     expect(
       refusRendApercuPerime(new ErreurApi(409, "conflict", "Refus.", { raison: "donnees_manquantes" })),
     ).toBe(false);
     expect(refusRendApercuPerime(new ErreurApi(409, "conflict", "Refus."))).toBe(false);
     expect(refusRendApercuPerime(new Error("réseau"))).toBe(false);
+    expect(refusSansPhoto(new ErreurApi(409, "conflict", "Refus."))).toBe(false);
     // Une correction refusée relance l'aperçu elle-même (`refusRepartitionASaisir`).
     expect(
       refusRendApercuPerime(

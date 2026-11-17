@@ -110,6 +110,16 @@ class Regeneration:
 
 
 @dataclass(frozen=True, slots=True)
+class PhotoAPoser:
+    """La photo d'un membre que le template attend (GEN-19)."""
+
+    #: Identifiant ETIC Members : la photo se lit par lui, au moment où Google la demande.
+    membre_id: str
+    #: Qui c'est, pour un avertissement : « chef de projet », « président ».
+    titulaire: str
+
+
+@dataclass(frozen=True, slots=True)
 class Preparation:
     """Tout ce qui précède la copie du template — aperçu et génération le partagent.
 
@@ -156,6 +166,10 @@ class Preparation:
     #: Livrable désigné par un document de livrable (MET-20), avec son numéro L<n> ; `None`
     #: pour tout autre document.
     livrable: ContexteLivrable | None = None
+    #: Balises de photo résolues (GEN-19). Jamais remplacées dans le texte : la génération pose
+    #: la photo à la place de l'image qui porte la clé dans son texte alternatif
+    #: (`generation/photos.py`).
+    photos: dict[str, PhotoAPoser] = dataclasses.field(default_factory=dict)
 
     @property
     def livrable_id(self) -> str | None:
@@ -168,6 +182,12 @@ class Preparation:
     @property
     def generation_possible(self) -> bool:
         return self.resolution.complete
+
+    @property
+    def photos_absentes(self) -> tuple[DonneeManquante, ...]:
+        """Photos que le template attend et que les fiches n'ont pas (GEN-19) : la génération
+        demande `sans_photo`, puis garde l'image du template."""
+        return self.resolution.photos_absentes
 
 
 @dataclass(frozen=True, slots=True)
@@ -736,7 +756,9 @@ async def _lire_contexte(
             ),
         ),
         contexte_etude.lire_contacts_etic(
-            contexte, resolution_balises.contacts_etic_requis(base.balises), hubspot=hubspot
+            contexte,
+            resolution_balises.contacts_etic_requis(base.balises),
+            hubspot=hubspot,
         ),
     )
     return _Contexte(
@@ -825,6 +847,43 @@ def _nom_dossier(intervenant: ContexteIntervenant) -> str | None:
         return None
 
 
+async def _avec_les_photos(base: _ControlesBase, sources: _Sources) -> _Sources:
+    """Les sources, les contacts ETIC complétés de `a_photo` pour les seuls membres dont le
+    **template** porte la photo (GEN-19) — lu une fois le template relevé : un template sans
+    photo n'interroge pas l'annuaire sur les photos, et n'exige pas son scope."""
+    proprietaires = {
+        resolution_balises.proprietaire_photo(balise.source or "")
+        for balise in base.balises
+        if resolution_balises.est_source_photo(balise.source)
+        and balise.cle in sources.formes_template
+    }
+    if not proprietaires:
+        return sources
+    contacts = await contexte_etude.lire_photos(sources.lu.contacts_etic, proprietaires)
+    return dataclasses.replace(sources, lu=dataclasses.replace(sources.lu, contacts_etic=contacts))
+
+
+def _photos_dans_le_texte(
+    base: _ControlesBase, formes_template: dict[str, tuple[str, ...]]
+) -> tuple[DonneeManquante, ...]:
+    """Une balise de photo écrite dans le **texte** du template, qu'elle y imprimerait en
+    identifiant : elle se pose dans le texte alternatif d'une image (GEN-19)."""
+    return tuple(
+        DonneeManquante(
+            cle=balise.cle,
+            source=balise.source,
+            libelle=f"Balise « {balise.cle} »",
+            origine=ORIGINE_DONNEE_CONFIGURATION,
+            message=(
+                f"La balise « {balise.cle} » est une photo : écrivez-la dans le texte "
+                "alternatif d'une image du template, pas dans son texte."
+            ),
+        )
+        for balise in base.balises
+        if resolution_balises.est_source_photo(balise.source) and formes_template.get(balise.cle)
+    )
+
+
 def _resoudre(base: _ControlesBase, sources: _Sources) -> tuple[Resolution, str | None]:
     """Résolution des balises (GEN-02) et dossier de l'intervenant : ce qui manque, et où le
     corriger (GEN-04) — un intervenant sans nom compris."""
@@ -840,6 +899,7 @@ def _resoudre(base: _ControlesBase, sources: _Sources) -> tuple[Resolution, str 
         contacts_etic=lu.contacts_etic,
         generation=base.generation,
     )
+    resolution = resolution.avec_manquantes(*_photos_dans_le_texte(base, sources.formes_template))
     if lu.intervenant is None:
         return resolution, None
     nom_dossier = _nom_dossier(lu.intervenant)
@@ -1068,6 +1128,7 @@ async def _completer(
         drive=drive or client_drive_partage(),
         docs_slides=docs_slides or client_docs_slides_partage(),
     )
+    sources = await _avec_les_photos(base, sources)
     resolution, nom_dossier = _resoudre(base, sources)
     resolution = sans_les_balises_retirees(resolution, sources.rendus)
     echeancier = parametres_echeancier(base.generation, resynchronisation.modele)
@@ -1106,6 +1167,7 @@ async def _completer(
         )
         + base.acompte
         + demandes.corrections(base.type_document, modele=resynchronisation.modele)
+        + demandes.sans_photo(resolution.photos_absentes)
         + (
             ()
             if regeneration is None
@@ -1117,6 +1179,14 @@ async def _completer(
         ),
         livrable=base.livrable,
         echeancier=echeancier,
+        photos={
+            balise.cle: PhotoAPoser(
+                membre_id=resolution.photos[balise.cle],
+                titulaire=resolution_balises.titulaire_photo((balise.source or "").strip()),
+            )
+            for balise in base.balises
+            if balise.cle in resolution.photos
+        },
     )
 
 

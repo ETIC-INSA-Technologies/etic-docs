@@ -136,6 +136,15 @@ export function refusConfirmation(erreur: unknown): RefusConfirmation | null {
   };
 }
 
+/**
+ * Vrai pour le refus de GEN-19 : une photo de membre attendue par le template manque sur sa
+ * fiche ETIC Members, et la génération est partie sans l'accord `sans_photo` — 422 sur ce champ,
+ * au même motif machine que la confirmation. L'aperçu rafraîchi en porte la demande.
+ */
+export function refusSansPhoto(erreur: unknown): boolean {
+  return erreur instanceof ErreurApi && confirmationRequise(erreur, "body.sans_photo") !== null;
+}
+
 /** `details.raison` des refus 409 qui disent que l'étude a bougé depuis l'aperçu : le brouillon
  *  à remplacer a changé, une génération concurrente du même document, un avenant ou un numéro
  *  d'intervenant pris entre-temps. Chaînes machine du serveur (`services/nommage.py`). */
@@ -147,14 +156,16 @@ const RAISONS_APERCU_PERIME: ReadonlySet<unknown> = new Set([
 ]);
 
 /**
- * Vrai si le refus d'une génération rend l'aperçu périmé : la confirmation requise (GEN-06) ou
- * l'une des raisons de conflit ci-dessus. L'écran revérifie alors, pour montrer l'aperçu à
- * jour ; tout autre refus garde l'aperçu, qu'il ne contredit pas.
+ * Vrai si le refus d'une génération rend l'aperçu périmé : la confirmation requise (GEN-06),
+ * l'accord de générer sans photo (GEN-19) ou l'une des raisons de conflit ci-dessus. L'écran
+ * revérifie alors, pour montrer l'aperçu à jour ; tout autre refus garde l'aperçu, qu'il ne
+ * contredit pas.
  */
 export function refusRendApercuPerime(erreur: unknown): boolean {
   if (!(erreur instanceof ErreurApi)) return false;
   return (
     refusConfirmation(erreur) !== null ||
+    refusSansPhoto(erreur) ||
     (erreur.code === "conflict" && RAISONS_APERCU_PERIME.has(erreur.details?.["raison"]))
   );
 }

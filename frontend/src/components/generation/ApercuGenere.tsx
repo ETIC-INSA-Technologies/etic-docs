@@ -42,7 +42,7 @@ import { DemandesGeneration, DocumentConcerne, type ReponseDemande } from "./Dem
  * « Générer le document » attend que tout soit posé, et dit ce qui manque encore (`verrou`) :
  * aucune action en vol, aucune saisie ouverte et non enregistrée (`useSaisies`), qui serait
  * perdue sans un mot, et, pour doubler un document envoyé ou signé, la case cochée sur CET
- * aperçu (GEN-06).
+ * aperçu (GEN-06) ; de même pour générer sans la photo d'un membre (GEN-19).
  */
 export function ApercuGenere({
   etudeId,
@@ -80,7 +80,7 @@ export function ApercuGenere({
   /** Vrai pendant une vérification : l'aperçu affiché est en passe d'être remplacé. */
   verification: boolean;
   enCours: boolean;
-  onGenerer: (confirmation: boolean) => void;
+  onGenerer: (confirmation: boolean, sansPhoto: boolean) => void;
   onRevalider: () => void;
   refusManquantes: DonneeManquante[];
   refusConfirmation: RefusConfirmation | null;
@@ -98,16 +98,21 @@ export function ApercuGenere({
   // L'accord ne vaut que pour l'aperçu sur lequel il a été donné : un aperçu recalculé le retire.
   const [accordDonnePour, setAccordDonnePour] = useState<ApercuGeneration | null>(null);
   const accordDonne = accordDonnePour === apercu;
+  // GEN-19 : générer sans la photo d'un membre demande aussi un accord, sur CET aperçu.
+  const sansPhotoDue = demandes.some((demande) => demande.sorte === "sans_photo");
+  const [accordSansPhotoPour, setAccordSansPhotoPour] = useState<ApercuGeneration | null>(null);
+  const accordSansPhoto = accordSansPhotoPour === apercu;
+  const accordsDonnes = (!confirmationDue || accordDonne) && (!sansPhotoDue || accordSansPhoto);
   const saisies = useSaisies();
   const pret = !perime && !occupe && apercu.generation_possible;
-  const generationPossible = pret && (!confirmationDue || accordDonne) && !saisies.enCours;
+  const generationPossible = pret && accordsDonnes && !saisies.enCours;
   const designationAttendue =
     demandes.some(
       (demande) =>
         (demande.sorte === "intervenant" && demande.hubspot_contact_id === null) ||
         (demande.sorte === "livrable" && demande.livrable_id === null),
     ) ||
-    (pret && confirmationDue && !accordDonne);
+    (pret && !accordsDonnes);
 
   // Ce qui retient « Générer », dit sur le bouton (R14).
   const verrou = generationPossible
@@ -168,6 +173,8 @@ export function ApercuGenere({
             onEnregistrerAcompte={onEnregistrerAcompte}
             accordRegeneration={accordDonne}
             onAccorderRegeneration={(accorde) => setAccordDonnePour(accorde ? apercu : null)}
+            accordSansPhoto={accordSansPhoto}
+            onAccorderSansPhoto={(accorde) => setAccordSansPhotoPour(accorde ? apercu : null)}
           />
         </SaisiesContext>
 
@@ -205,7 +212,8 @@ export function ApercuGenere({
             enCours={enCours}
             // `confirmation` n'est posée que lorsque la régénération l'exige : la poser sans
             // qu'elle soit due ne change rien, mais laisserait croire qu'elle a été demandée.
-            onClick={() => onGenerer(confirmationDue)}
+            // `sans_photo` de même, posé seulement quand l'aperçu le demande.
+            onClick={() => onGenerer(confirmationDue, sansPhotoDue)}
           >
             Générer le document
           </TooltipButton>

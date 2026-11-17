@@ -20,6 +20,9 @@ inscrit sur sa propre fiche en confirmant le liage de la carte (`inscrire_hubspo
   avec ces champs, qui ne demande alors que le siège du président, `seats=president`), et par
   eux seuls : le rapprochement de compte (AUTH-04) ne lit aucune donnée de contact, l'email
   n'y étant plus un critère.
+- `eticmembers.directory.photo` — `has_photo` (`a_une_photo`) et la photo elle-même (`photo`).
+  **Requis** par les seuls templates qui portent la photo d'un contact ETIC ou du président
+  (GEN-19) : sans elle, rien ne la demande.
 
 **Minimisation (NFR-05, §4 « bonnes pratiques »)** : chaque méthode demande le minimum de champs
 via `fields=`. Moins de données transférées, moins de scope requis, moins de traces dans l'audit
@@ -99,6 +102,13 @@ CHAMPS_CONTACT_ETIC: Final[tuple[str, ...]] = (
 #: siège du président (`seats=president`) — le seul dont la génération imprime les coordonnées.
 #: Ni l'annuaire ne les sert, ni le cache ne les garde, pour les deux autres sièges.
 CHAMPS_DE_CONTACT: Final[frozenset[str]] = frozenset({"email", "phone"})
+
+#: Le membre a-t-il une photo de profil ? Scope `directory.photo`, lu par `a_une_photo`.
+CHAMP_PHOTO: Final[str] = "has_photo"
+
+#: Plafond d'une photo lue dans l'annuaire : ETIC Members borne déjà ses dépôts ; au-delà, la
+#: réponse est hors contrat et n'est pas réencodée.
+TAILLE_MAX_PHOTO_OCTETS: Final[int] = 10 * 1024 * 1024
 
 #: Les sièges de `GET /directory/officers` (§3.1 du contrat), valeurs du paramètre `seats`.
 SIEGES: Final[tuple[str, ...]] = ("president", "secretary_general", "treasurer")
@@ -334,6 +344,37 @@ class AnnuaireClient:
         page = await self.membres(champs=champs, hubspot_id=hubspot_id, status="all", limit=2)
         return page.items[0] if len(page.items) == 1 else None
 
+    async def a_une_photo(self, membre_id: str) -> bool:
+        """Le membre a-t-il une photo de profil (`GET /directory/members/{id}?fields=has_photo`,
+        scope `directory.photo`) ? Sans cache : la photo est lue à l'instant où Google la
+        demande, la réponse doit dire la même chose. Lève l'`IntegrationError` (`404` compris)."""
+        chemin = f"/members/{quote(str(UUID(membre_id)))}"
+        brut = await self._get(chemin, {"fields": CHAMP_PHOTO})
+        return brut.get(CHAMP_PHOTO) is True
+
+    async def photo(self, membre_id: str) -> tuple[bytes, str] | None:
+        """La photo de profil d'un membre (`GET /directory/members/{id}/photo`, scope
+        `directory.photo`) et son type MIME, ou `None` s'il n'en a pas (`404`).
+
+        Lue au moment où Google la demande (`api/v1/photos.py`), jamais conservée (NFR-05).
+        """
+        chemin = f"/members/{quote(str(UUID(membre_id)))}/photo"
+        try:
+            return await appeler_json(
+                self._client,
+                "GET",
+                f"{CHEMIN_ANNUAIRE}{chemin}",
+                service=SERVICE_ANNUAIRE,
+                budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+                signaler_refus=False,
+                headers=self._entetes(),
+                lecture=_lire_photo,
+            )
+        except IntegrationError as exc:
+            if exc.status == 404:
+                return None
+            raise _preciser(exc, "/members/{id}/photo") from exc
+
     # ------------------------------------------------------------------ liage (écriture)
 
     async def inscrire_hubspot_id(self, access_token: str, hubspot_id: str) -> None:
@@ -394,6 +435,14 @@ class AnnuaireClient:
         return brut
 
 
+def _lire_photo(reponse: httpx.Response) -> tuple[bytes, str]:
+    """Corps et type d'une photo, refusés hors contrat au-delà de `TAILLE_MAX_PHOTO_OCTETS`."""
+    if len(reponse.content) > TAILLE_MAX_PHOTO_OCTETS:
+        raise _hors_contrat("/members/{id}/photo", "photo trop lourde")
+    type_mime = reponse.headers.get("content-type", "").partition(";")[0].strip()
+    return reponse.content, type_mime
+
+
 def _hors_contrat(chemin: str, raison: str) -> IntegrationError:
     return reponse_hors_contrat(SERVICE_ANNUAIRE, f"annuaire {chemin}", raison)
 
@@ -404,7 +453,8 @@ _MESSAGES_ANNUAIRE: Final[dict[int, str]] = {
         "(X-Application-Code / X-Application-Secret)."
     ),
     403: (
-        "Application révoquée ou scope annuaire manquant (eticmembers.directory.read / .contact)."
+        "Application révoquée ou scope annuaire manquant "
+        "(eticmembers.directory.read / .contact / .photo)."
     ),
     422: "Champ, siège ou filtre d'annuaire invalide : voir DIRECTORY_API.md §2, §3.1 et §3.2.",
 }

@@ -93,7 +93,8 @@ export const RAISON_NUMERO_EN_CIRCULATION = 'numero_en_circulation';
 export const ECART_REPARTITION_A_SAISIR = 'repartition_a_saisir';
 /**
  * `details.errors[].type` du refus d'une regeneration non confirmee (GEN-06) : le document est
- * passe a « envoye » ou « signe » depuis l'apercu. Confronte au backend comme les raisons.
+ * passe a « envoye » ou « signe » depuis l'apercu ; aussi celui d'une generation sans photo non
+ * accordee (`sans_photo`, GEN-19). Confronte au backend comme les raisons.
  */
 export const TYPE_CONFIRMATION_REQUISE = 'confirmation_requise';
 /**
@@ -205,6 +206,7 @@ export type DemandeSyntheseCc = Schemas['DemandeSyntheseCcOut'];
 export type DemandeAcompte = Schemas['DemandeAcompteOut'];
 export type MontantsAcompte = Schemas['MontantsAcompteOut'];
 export type DemandeConfirmation = Schemas['DemandeConfirmationOut'];
+export type DemandeSansPhoto = Schemas['DemandeSansPhotoOut'];
 export type DemandePhases = Schemas['DemandePhasesOut'];
 export type DemandeLivrables = Schemas['DemandeLivrablesOut'];
 export type OptionPhase = Schemas['OptionPhaseOut'];

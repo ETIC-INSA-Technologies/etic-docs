@@ -21,7 +21,7 @@ dans Docs ou Slides.
 > tableau à lignes répétées, le bloc et la ligne de tableau conditionnels ; en **Google
 > Slides**, la diapositive répétée (§3.1), la grille de cartes (§3.2), le tableau dans une zone
 > (§3.3), l'échéancier (§3.4), la diapositive, le groupe et la ligne de tableau conditionnels
-> (§3.5), les sections et la pagination (§3.6).
+> (§3.5), les sections et la pagination (§3.6), la photo d'un membre (§3.7).
 
 ---
 
@@ -722,6 +722,29 @@ Dans le texte d'une diapositive (le sommaire, un pied de page), ces balises sont
 - `{{#page X}}` sans diapositive qui ouvre la section « X » est signalé au contrôle. Si la seule
   diapositive qui l'ouvre est retirée par sa condition (§3.5), le numéro reste vide et la
   génération le signale : relire le sommaire.
+
+### 3.7 Photo d'un membre
+
+Une photo de la diapositive « Vos contacts » se remplace par celle de la fiche ETIC Members du
+membre. Posez une image à sa place (n'importe laquelle : une photo de démonstration), à la taille
+et au cadrage voulus, puis écrivez sa balise dans son **texte alternatif** (clic droit → *Texte
+alternatif*) :
+
+| Membre | Balise |
+|---|---|
+| Chef de projet | `{{contacts.chef_projet.photo}}` |
+| Responsable suivi d'étude | `{{contacts.responsable_suivi.photo}}` |
+| Président | `{{president.photo}}` |
+
+- la balise est une balise ordinaire du référentiel, de source `contacts.chef_projet.photo`,
+  `contacts.responsable_suivi.photo` ou `president.photo`, rattachée au type comme les autres ;
+- la génération remplace l'image par la photo, à la même place et à la même taille, recadrée au
+  centre ; le texte alternatif reste ;
+- écrite dans le **texte** d'une forme, la balise est refusée : elle n'imprime rien ;
+- un membre sans photo : la génération demande de confirmer, puis garde l'image du template —
+  d'où l'intérêt d'une image neutre plutôt que la photo de quelqu'un d'autre ;
+- une seule image par photo ; deux images empilées garderaient celle du dessous visible ;
+- Google Slides seulement.
 
 ---
 

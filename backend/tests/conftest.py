@@ -250,16 +250,19 @@ MOTIF_MEMBRE_ANNUAIRE = r"^/api/ext/v1/directory/members/(?P<membre_id>[^/]+)$"
 
 
 @pytest.fixture(autouse=True)
-def noms_annuaire(respx_router: respx.MockRouter) -> dict[str, str | int]:
+def noms_annuaire(respx_router: respx.MockRouter) -> dict[str, str | int | dict[str, Any]]:
     """`GET /directory/members/{id}`, déclaré pour **chaque** test : toute liste de documents
-    nomme ses auteurs. Le test renseigne le dictionnaire — `membre_id` → `display_name`, ou un
-    statut HTTP à répondre ; un membre absent répond `404`, comme un membre inconnu."""
-    noms: dict[str, str | int] = {}
+    nomme ses auteurs. Le test renseigne le dictionnaire — `membre_id` → `display_name`, le
+    corps entier (`{"has_photo": True}`), ou un statut HTTP à répondre ; un membre absent répond
+    `404`, comme un membre inconnu."""
+    noms: dict[str, str | int | dict[str, Any]] = {}
 
     def _repondre(request: httpx.Request, membre_id: str) -> httpx.Response:
         nom = noms.get(membre_id, 404)
         if isinstance(nom, int):
             return httpx.Response(nom)
+        if isinstance(nom, dict):
+            return httpx.Response(200, json=nom)
         return httpx.Response(200, json={"display_name": nom})
 
     respx_router.route(

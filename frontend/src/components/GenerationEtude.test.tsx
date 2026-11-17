@@ -1080,6 +1080,121 @@ describe("régénération (GEN-06)", () => {
   });
 });
 
+describe("photos absentes (GEN-19)", () => {
+  const MESSAGE_PHOTO =
+    "Marie Durand n'a pas de photo : ajoutez-la sur sa fiche ETIC Members, ou générez sans.";
+  const demandeSansPhoto = {
+    sorte: "sans_photo" as const,
+    photos: [
+      {
+        cle: "chef_projet.photo",
+        source: null,
+        libelle: "Chef de projet - photo",
+        origine: "annuaire",
+        origine_libelle: "ETIC Members",
+        message: MESSAGE_PHOTO,
+        destination: null,
+      },
+    ],
+  };
+  const caseSansPhoto = () => screen.getByRole("checkbox", { name: /Générer sans cette photo/ });
+  const boutonGenerer = () => screen.getByRole("button", { name: "Générer le document" });
+  const boutonVerifier = () => screen.getByRole("button", { name: "Vérifier" });
+
+  it("liste les photos, et n'envoie sans_photo qu'avec l'accord coché", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercu({ demandes: [demandeSansPhoto] })),
+        generation: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(documentGenere(), 201);
+        },
+      }),
+    );
+    await verifier(TYPE_CE);
+
+    expect(await screen.findByText(MESSAGE_PHOTO)).toBeDefined();
+    expect(inactif(boutonGenerer())).toBe(true);
+    fireEvent.click(caseSansPhoto());
+    expect(inactif(boutonGenerer())).toBe(false);
+    fireEvent.click(boutonGenerer());
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toEqual({
+      etude_id: 42,
+      ...apercu().cible,
+      confirmation: false,
+      sans_photo: true,
+    });
+  });
+
+  it("l'accord ne survit pas à une nouvelle vérification", async () => {
+    rendre(
+      routes({ simulation: () => reponseJson(apercu({ demandes: [demandeSansPhoto] })) }),
+    );
+    await verifier(TYPE_CE);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Générer sans cette photo/ }));
+    expect(inactif(boutonGenerer())).toBe(false);
+    fireEvent.click(boutonVerifier());
+    await waitFor(() => expect(coche(caseSansPhoto())).toBe(false));
+    expect(inactif(boutonGenerer())).toBe(true);
+  });
+
+  it("revérifie sur un refus sans_photo, sans bandeau d'erreur générique", async () => {
+    // La photo a été retirée de la fiche depuis la vérification : l'aperçu rafraîchi porte
+    // la demande, et le refus ne s'affiche pas comme une panne.
+    const simulations: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: (_url, init) => {
+          simulations.push(corpsEnvoye(init));
+          return reponseJson(
+            simulations.length === 1 ? apercu() : apercu({ demandes: [demandeSansPhoto] }),
+          );
+        },
+        generation: () =>
+          reponseErreur("validation_error", 422, {
+            errors: [
+              {
+                loc: ["body", "sans_photo"],
+                type: "confirmation_requise",
+                msg: "Une photo manque.",
+              },
+            ],
+            photos: demandeSansPhoto.photos,
+          }),
+      }),
+    );
+    await verifier(TYPE_CE);
+    fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
+
+    await waitFor(() => expect(simulations).toHaveLength(2));
+    expect(simulations[1]).toEqual({ etude_id: 42, ...apercu().cible });
+    expect(await screen.findByText(MESSAGE_PHOTO)).toBeDefined();
+    expect(screen.queryByText("Une photo manque.")).toBeNull();
+    expect(inactif(boutonGenerer())).toBe(true);
+  });
+
+  it("affiche l'avertissement d'une photo non posée sur le document produit", async () => {
+    const message = "La photo de Marie Durand n'a pas pu être posée : l'image du template reste.";
+    rendre(
+      routes({
+        generation: () =>
+          reponseJson(
+            { ...documentGenere(), avertissements: [{ code: "photo_non_posee", message }] },
+            201,
+          ),
+      }),
+    );
+    await verifier(TYPE_CE);
+    fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
+
+    expect(await screen.findByText(message)).toBeDefined();
+  });
+});
+
 describe("documents de l'étude et avenants (§5.3)", () => {
   const CE_SIGNEE = documentGenere({
     id: 7,

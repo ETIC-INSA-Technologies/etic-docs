@@ -249,6 +249,18 @@ class DemandeConfirmationOut(BaseModel):
     avenant: TypeAvenantOut | None = None
 
 
+class DemandeSansPhotoOut(BaseModel):
+    """Accord explicite avant de générer sans la photo d'un membre (GEN-19) : le template
+    attend sa photo, sa fiche ETIC Members n'en a pas. La génération est refusée tant que
+    `sans_photo` ne l'accompagne pas ; confirmée, elle garde l'image du template."""
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["sans_photo"] = "sans_photo"
+    #: Une par photo absente : `libelle` nomme le membre, `message` dit où l'ajouter.
+    photos: list[DonneeManquanteOut]
+
+
 DemandeOut = Annotated[
     DemandeIntervenantOut
     | DemandeLivrableOut
@@ -258,6 +270,7 @@ DemandeOut = Annotated[
     | DemandePhasesOut
     | DemandeLivrablesOut
     | DemandeElementsClientOut
+    | DemandeSansPhotoOut
     | DemandeConfirmationOut,
     Field(discriminator="sorte"),
 ]
@@ -396,9 +409,13 @@ class GenerationConfirmeeIn(GenerationIn):
 
     `confirmation` ne sert **qu'**à ce cas (GEN-06) : le remplacement d'un brouillon généré
     n'en demande pas, et la poser sans qu'elle soit due ne change rien.
+
+    `sans_photo` : l'accord de la demande `sans_photo` (GEN-19), générer en gardant l'image du
+    template à la place des photos absentes. Posé sans être dû, il ne change rien.
     """
 
     confirmation: bool = False
+    sans_photo: bool = False
 
 
 class AvertissementGenerationOut(BaseModel):
@@ -408,7 +425,7 @@ class AvertissementGenerationOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    #: Code machine stable : `texte_deborde`.
+    #: Code machine stable : `texte_deborde`, `photo_non_posee`.
     code: str
     #: Phrase qui nomme ce qu'il faut reprendre (« Diapositive 7 (phase 3) : … »).
     message: str
@@ -428,9 +445,10 @@ class ApercuGenerationCarteIn(_CibleIn, TransactionHubSpotIn):
 
 
 class GenerationCarteIn(ApercuGenerationCarteIn):
-    """Génération depuis la carte (HUB-08, HUB-09)."""
+    """Génération depuis la carte (HUB-08, HUB-09) : mêmes accords que `GenerationConfirmeeIn`."""
 
     confirmation: bool = False
+    sans_photo: bool = False
 
 
 _DESCRIPTION_POURCENTAGE_ACOMPTE = (

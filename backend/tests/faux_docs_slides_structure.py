@@ -226,6 +226,31 @@ def tableau(
     }
 
 
+def image(
+    object_id: str,
+    *,
+    titre: str = "",
+    description: str = "",
+    source: str = "https://exemple.test/demonstration.jpg",
+) -> dict[str, Any]:
+    """Une image, son texte alternatif (`title`, `description`) et l'adresse d'où elle vient."""
+    element: dict[str, Any] = {
+        "objectId": object_id,
+        "size": _taille(1_250_000, 1_250_000),
+        "transform": _place(0, 0),
+        "image": {"contentUrl": source, "sourceUrl": source},
+    }
+    if titre:
+        element["title"] = titre
+    if description:
+        element["description"] = description
+    return element
+
+
+#: Adresses qu'un `replaceImage` ne sait pas lire : Google refuse le lot en `400`.
+ADRESSES_ILLISIBLES: set[str] = set()
+
+
 def groupe(
     object_id: str, *enfants: dict[str, Any], titre: str = "", x: float = 0, y: float = 0
 ) -> dict[str, Any]:
@@ -935,6 +960,15 @@ class _Slides:
             for texte in _textes_element(element)
         )
         return _remplacer_partout(textes, corps, insaisissables)
+
+    @staticmethod
+    def replaceImage(structure, corps, _insaisissables, _nouvel):  # noqa: N802
+        """L'image prend l'adresse donnée ; place, taille et texte alternatif restent."""
+        element = _element(structure, corps["imageObjectId"], "image")
+        url = str(corps.get("url") or "")
+        if not url.startswith("https://") or url in ADRESSES_ILLISIBLES:
+            raise RequeteRefuseeError("There was a problem retrieving the image.")
+        element["image"] = {"contentUrl": url, "sourceUrl": url}
 
     @staticmethod
     def updatePageElementTransform(structure, corps, _insaisissables, _nouvel):  # noqa: N802

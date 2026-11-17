@@ -144,6 +144,8 @@ export type DemandeGeneration = ApercuGeneration["demandes"][number];
 export type DemandeIntervenant = S["DemandeIntervenantOut"];
 export type DemandeLivrable = S["DemandeLivrableOut"];
 export type DemandeConfirmation = S["DemandeConfirmationOut"];
+/** GEN-19 — les photos de membres que le template attend et qu'ETIC Members n'a pas. */
+export type DemandeSansPhoto = S["DemandeSansPhotoOut"];
 /** GEN-17 — les phases à corriger, pré-remplies du JSON, et les intervenants entre qui
  *  répartir leurs JEH. */
 export type DemandePhases = S["DemandePhasesOut"];
@@ -199,8 +201,10 @@ export type SyntheseCcGeneration = S["SyntheseCcGenerationIn"];
 /** Corps de la simulation : l'étude, le type et, pour un document intervenant, la personne. */
 export type GenerationSimulation = S["GenerationIn"];
 /** Corps de la génération : la simulation, plus la confirmation qu'exige la régénération
- *  d'un document envoyé ou signé (GEN-06). */
-export type GenerationEcriture = S["GenerationConfirmeeIn"];
+ *  d'un document envoyé ou signé (GEN-06) et, quand l'aperçu le demande, l'accord de générer
+ *  sans une photo (GEN-19) — omis sinon, comme le permet son défaut côté serveur. */
+export type GenerationEcriture = Omit<S["GenerationConfirmeeIn"], "sans_photo"> &
+  Partial<Pick<S["GenerationConfirmeeIn"], "sans_photo">>;
 /** Le document généré, et ce qu'une génération aboutie laisse à reprendre à la main. */
 export type DocumentGenere = S["DocumentGenereOut"];
 /** Une diapositive à reprendre (GEN-12) : le message, rédigé par le serveur, s'affiche tel quel. */

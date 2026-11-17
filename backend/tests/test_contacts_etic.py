@@ -261,6 +261,7 @@ def test_gen19_nom_poste_email_et_telephone_sont_lus_dans_l_annuaire(
         poste="Cheffe de projet",
         email=TEMOINS_CDP["email"],
         telephone=TEMOINS_CDP["phone"],
+        id=TEMOINS_CDP["id"],
     )
     assert lus.membres[CONTACT_ETIC_RESPONSABLE_SUIVI].poste == "Responsable commercial"
     assert lus.membres[CONTACT_ETIC_RESPONSABLE_SUIVI].genre == "male"
@@ -271,6 +272,35 @@ def test_gen19_nom_poste_email_et_telephone_sont_lus_dans_l_annuaire(
     champs = set(route.calls.last.request.url.params["fields"].split(","))
     assert {"email", "phone", "display_name", "gender", "position"} <= champs
     assert "hubspot_id" not in champs
+    # La photo n'est jamais demandée avec les contacts : le scope `directory.photo` n'est exigé
+    # que par un template qui la porte (`lire_photos`).
+    assert "has_photo" not in champs
+
+
+def test_gen19_la_photo_se_lit_par_l_identifiant_du_membre(noms_annuaire):
+    noms_annuaire[TEMOINS_CDP["id"]] = {"has_photo": True}
+    noms_annuaire[TEMOINS_RSE["id"]] = 403
+    contacts = ContactsEtic(
+        membres={
+            CONTACT_ETIC_CHEF_PROJET: MembreEtic(id=TEMOINS_CDP["id"]),
+            CONTACT_ETIC_RESPONSABLE_SUIVI: MembreEtic(id=TEMOINS_RSE["id"]),
+        }
+    )
+
+    lus = asyncio.run(contexte_etude.lire_photos(contacts, TOUS, annuaire=AnnuaireClient()))
+
+    assert lus.membres[CONTACT_ETIC_CHEF_PROJET].a_photo is True
+    # Un refus de l'annuaire fait un manque qui dit pourquoi, pas une photo absente.
+    assert CONTACT_ETIC_RESPONSABLE_SUIVI not in lus.membres
+    assert lus.manques[CONTACT_ETIC_RESPONSABLE_SUIVI] == "annuaire_refuse"
+
+
+def test_gen19_seuls_les_proprietaires_demandes_sont_lus(noms_annuaire, respx_router):
+    contacts = ContactsEtic(membres={CONTACT_ETIC_CHEF_PROJET: MembreEtic(id=TEMOINS_CDP["id"])})
+
+    lus = asyncio.run(contexte_etude.lire_photos(contacts, {"president"}))
+
+    assert lus == contacts
 
 
 def test_gen19_sans_balise_aucun_appel(make_etude, owners_hubspot, membres_annuaire):
@@ -403,15 +433,73 @@ def _resoudre(make_etude, contacts: ContactsEtic, *sources: str):
     )
 
 
-def test_gen19_le_catalogue_porte_les_deux_contacts_sans_photo():
+def test_gen19_le_catalogue_porte_les_deux_contacts_et_leur_photo():
     chemins = {source.chemin: source for source in resolution_balises.catalogue()}
     for role in ("chef_projet", "responsable_suivi"):
-        for champ in ("prenom", "nom", "nom_complet", "poste", "email", "telephone"):
+        for champ in ("prenom", "nom", "nom_complet", "poste", "email", "telephone", "photo"):
             source = chemins[f"contacts.{role}.{champ}"]
             assert source.provenance == "contacts_etic"
             assert source.origine == "annuaire"
-    assert not [chemin for chemin in chemins if "photo" in chemin]
+    assert sorted(chemin for chemin in chemins if "photo" in chemin) == sorted(
+        resolution_balises.SOURCES_PHOTO
+    )
     assert chemins["contacts.chef_projet.telephone"].libelle == "Chef de projet - téléphone"
+    assert chemins["contacts.chef_projet.photo"].libelle == "Chef de projet - photo"
+
+
+def test_gen19_une_photo_se_resout_en_identifiant_du_membre(make_etude):
+    contacts = ContactsEtic(
+        membres={CONTACT_ETIC_CHEF_PROJET: MembreEtic(id=TEMOINS_CDP["id"], a_photo=True)}
+    )
+
+    resolution = _resoudre(make_etude, contacts, "contacts.chef_projet.photo")
+
+    assert resolution.complete
+    # Jamais dans `valeurs`, qui ne porte que du texte à imprimer.
+    assert resolution.valeurs == {}
+    assert resolution.photos == {"b0": TEMOINS_CDP["id"]}
+    assert resolution.photos_absentes == ()
+
+
+def test_gen19_une_photo_absente_n_est_pas_une_donnee_manquante(make_etude):
+    """Le membre est lu, sa fiche n'a pas de photo : la génération reste possible, sur accord
+    (`sans_photo`) ; l'image du template restera."""
+    contacts = ContactsEtic(
+        membres={
+            CONTACT_ETIC_CHEF_PROJET: MembreEtic(
+                id=TEMOINS_CDP["id"], nom_affiche="Bérénice Temoinvald", a_photo=False
+            )
+        }
+    )
+
+    resolution = _resoudre(make_etude, contacts, "contacts.chef_projet.photo")
+
+    assert resolution.complete
+    assert resolution.valeurs == {}
+    (absente,) = resolution.photos_absentes
+    assert absente.libelle == "Chef de projet - photo"
+    assert "Bérénice Temoinvald" in absente.message
+    assert "fiche ETIC Members" in absente.message
+
+
+def test_gen19_la_photo_d_un_contact_illisible_reste_une_donnee_manquante(make_etude):
+    contacts = ContactsEtic(manques={CONTACT_ETIC_CHEF_PROJET: "sans_membre"})
+
+    resolution = _resoudre(make_etude, contacts, "contacts.chef_projet.photo")
+
+    assert not resolution.complete
+    assert resolution.photos_absentes == ()
+
+
+def test_gen19_la_photo_du_president_demande_ses_coordonnees():
+    balises = [_Balise("a", "president.photo"), _Balise("b", "contacts.chef_projet.nom")]
+
+    assert resolution_balises.contacts_etic_requis(balises) == {
+        CONTACT_ETIC_CHEF_PROJET,
+        resolution_balises.COORDONNEES_PRESIDENT,
+    }
+    assert resolution_balises.proprietaire_photo(" president.photo ") == "president"
+    assert resolution_balises.proprietaire_photo("contacts.chef_projet.photo") == "chef_projet"
 
 
 def test_gen19_les_balises_se_resolvent_depuis_le_membre(make_etude):

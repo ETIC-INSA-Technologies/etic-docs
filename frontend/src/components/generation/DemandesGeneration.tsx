@@ -41,6 +41,7 @@ import type {
   DemandeGeneration,
   DemandeIntervenant as Intervenant,
   DemandeLivrable as Livrable,
+  DemandeSansPhoto as SansPhoto,
   DemandeSyntheseCc as SyntheseCcDemande,
   DemandeTypeClient as TypeClientDemande,
   Regeneration,
@@ -77,6 +78,8 @@ export function DemandesGeneration({
   onEnregistrerAcompte,
   accordRegeneration,
   onAccorderRegeneration,
+  accordSansPhoto,
+  onAccorderSansPhoto,
 }: {
   apercu: ApercuGeneration;
   demandes: readonly DemandeGeneration[];
@@ -99,6 +102,9 @@ export function DemandesGeneration({
   /** GEN-06 : la case « Régénérer quand même » est cochée sur l'aperçu affiché. */
   accordRegeneration: boolean;
   onAccorderRegeneration: (accorde: boolean) => void;
+  /** GEN-19 : la case « Générer sans ces photos » est cochée sur l'aperçu affiché. */
+  accordSansPhoto: boolean;
+  onAccorderSansPhoto: (accorde: boolean) => void;
 }) {
   if (demandes.length === 0) return null;
   // GEN-17 : les phases, les livrables et les éléments client se corrigent dans un seul
@@ -174,6 +180,16 @@ export function DemandesGeneration({
                 enregistrement={enregistrementAcompte}
                 erreur={erreurAcompte}
                 onEnregistrer={onEnregistrerAcompte}
+              />
+            );
+          case "sans_photo":
+            return (
+              <DemandeSansPhoto
+                key={demande.sorte}
+                demande={demande}
+                occupe={occupe}
+                accorde={accordSansPhoto}
+                onAccorder={onAccorderSansPhoto}
               />
             );
           case "confirmation":
@@ -561,6 +577,50 @@ function DemandeConfirmation({
             <Label htmlFor="regenerer-quand-meme" className="font-normal text-foreground">
               Régénérer quand même : le document existant est conservé, un nouveau document est
               créé.
+            </Label>
+          </FieldContent>
+        </Field>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/**
+ * GEN-19 — le template attend la photo d'un membre que sa fiche ETIC Members n'a pas. Chaque
+ * phrase, rédigée par le serveur, nomme le membre et dit où ajouter la photo ; générer quand
+ * même garde l'image du template, et demande de cocher la case, sur le modèle de GEN-06.
+ */
+function DemandeSansPhoto({
+  demande,
+  occupe,
+  accorde,
+  onAccorder,
+}: {
+  demande: SansPhoto;
+  occupe: boolean;
+  accorde: boolean;
+  onAccorder: (accorde: boolean) => void;
+}) {
+  const plusieurs = demande.photos.length > 1;
+  return (
+    <Alert variant="warning">
+      <AlertTitle>{plusieurs ? "Photos absentes" : "Photo absente"}</AlertTitle>
+      <AlertDescription>
+        <ul className="list-disc pl-5">
+          {demande.photos.map((photo) => (
+            <li key={`${photo.cle}-${photo.message}`}>{photo.message}</li>
+          ))}
+        </ul>
+        <Field orientation="horizontal" className="mt-3">
+          <Checkbox
+            id="generer-sans-photo"
+            checked={accorde}
+            disabled={occupe}
+            onCheckedChange={(coche) => onAccorder(coche === true)}
+          />
+          <FieldContent>
+            <Label htmlFor="generer-sans-photo" className="font-normal text-foreground">
+              {plusieurs ? "Générer sans ces photos" : "Générer sans cette photo"}
             </Label>
           </FieldContent>
         </Field>
