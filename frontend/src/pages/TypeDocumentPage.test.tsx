@@ -1029,7 +1029,7 @@ describe("état du type : comparaison avec le template", () => {
     // information sans alerte ni « Retirer » (la retirer l'ôterait aux deux).
     const propres = await ligneEtat("Servent seulement à un autre template du type (1)");
     expect(propres.getByText("{{numero}}")).toBeDefined();
-    expect(screen.getByText(/^Information :/)).toBeDefined();
+    expect(propres.getByText(/^Information :/)).toBeDefined();
     expect(screen.getAllByText(/concordent/)).toHaveLength(2);
     expect(screen.queryByText(/Employées, absentes du template/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Retirer/ })).toBeNull();

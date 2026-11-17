@@ -280,7 +280,18 @@ function ComparaisonTemplate({
             titre={`Le template et les balises du type concordent (${compte(cles.length, "balise")}).`}
           />
         )}
-        {propresAUnAutre.length > 0 && (
+      </>
+    );
+  }
+
+  if (titre === null) return contenu;
+  return (
+    <li className="py-3 first:pt-0 last:pb-0">
+      <h3 className="mb-2 text-sm font-semibold">{titre}</h3>
+      <ul className="flex flex-col divide-y">{contenu}</ul>
+      {/* Sous les constats, sans séparateur : un renseignement, pas une ligne de l'état. */}
+      {propresAUnAutre.length > 0 && (
+        <ul className="mt-3">
           <LigneEtat
             ton="neutral"
             titre={`Servent seulement à un autre template du type (${propresAUnAutre.length})`}
@@ -291,16 +302,8 @@ function ComparaisonTemplate({
               ))}
             </p>
           </LigneEtat>
-        )}
-      </>
-    );
-  }
-
-  if (titre === null) return contenu;
-  return (
-    <li className="py-3 first:pt-0 last:pb-0">
-      <h3 className="mb-2 text-sm font-semibold">{titre}</h3>
-      <ul className="flex flex-col divide-y">{contenu}</ul>
+        </ul>
+      )}
     </li>
   );
 }
