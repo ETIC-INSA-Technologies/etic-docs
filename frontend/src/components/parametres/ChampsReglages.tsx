@@ -116,22 +116,25 @@ export function ChampCanal({
         description="Identifiant du canal (C0123ABCD…), dans ses détails sur Slack. Vide&nbsp;: aucune alerte."
         erreur={erreur}
         // Le bouton d'essai sur la ligne du champ, toujours rendu : l'ajouter pendant la frappe
-        // ferait perdre le focus au champ.
+        // ferait perdre le focus au champ. Dès deux colonnes, il occupe la place du ↶ des autres
+        // champs (bouton `icon-sm`, size-7) et déborde au-delà : le champ a la largeur du modèle.
         action={
-          <div className="flex flex-wrap items-center gap-2 pl-1">
-            <Button
-              type="button"
-              variant="outline"
-              title="Envoyer un message d'essai dans ce canal"
-              disabled={canal === "" || !canalSlackValide(canal) || essai.isPending}
-              onClick={() => essai.mutate(canal)}
-            >
-              {essai.isPending && <Spinner />}
-              Tester
-            </Button>
-            <span role="status" className="text-sm">
-              {issue?.isSuccess && <StatusBadge ton="success">Message envoyé</StatusBadge>}
-            </span>
+          <div className="shrink-0 sm:relative sm:size-7">
+            <div className="flex flex-wrap items-center gap-2 sm:absolute sm:inset-y-0 sm:left-0 sm:flex-nowrap sm:whitespace-nowrap">
+              <Button
+                type="button"
+                variant="outline"
+                title="Envoyer un message d'essai dans ce canal"
+                disabled={canal === "" || !canalSlackValide(canal) || essai.isPending}
+                onClick={() => essai.mutate(canal)}
+              >
+                {essai.isPending && <Spinner />}
+                Tester
+              </Button>
+              <span role="status" className="text-sm">
+                {issue?.isSuccess && <StatusBadge ton="success">Message envoyé</StatusBadge>}
+              </span>
+            </div>
           </div>
         }
       >
