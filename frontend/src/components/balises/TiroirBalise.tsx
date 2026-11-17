@@ -23,6 +23,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
+  NO_AUTOFILL,
   QueryErrorBanner,
   SearchSelect,
   SheetBody,
@@ -341,7 +342,7 @@ function FormulaireBalise({
                 // Le focus d'ouverture du tiroir (`initialFocus`) : le premier champ.
                 ref={premierChamp}
                 value={titre}
-                autoComplete="off"
+                {...NO_AUTOFILL}
                 maxLength={200}
                 onChange={(e) => {
                   effacerRefus();
@@ -356,7 +357,7 @@ function FormulaireBalise({
                 </InputGroupAddon>
                 <InputGroupInput
                   value={cle}
-                  autoComplete="off"
+                  {...NO_AUTOFILL}
                   spellCheck={false}
                   maxLength={100}
                   className="font-mono"
@@ -428,7 +429,7 @@ function FormulaireBalise({
                 <Input
                   value={saisie.rang}
                   inputMode="numeric"
-                  autoComplete="off"
+                  {...NO_AUTOFILL}
                   placeholder="Toute la liste"
                   className="max-w-40"
                   onChange={(e) => changerSource({ ...saisie, rang: e.target.value })}
@@ -631,7 +632,7 @@ function ChampDonnee({
           >
             <Input
               value={saisie.propriete ?? ""}
-              autoComplete="off"
+              {...NO_AUTOFILL}
               spellCheck={false}
               className="font-mono"
               onChange={(e) => onSaisirPropriete(e.target.value)}

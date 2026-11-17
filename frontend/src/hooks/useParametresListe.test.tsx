@@ -63,6 +63,16 @@ describe("useParametresListe", () => {
     );
   });
 
+  it("lit les tailles de page du contrat, et un décalage entier seulement", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    const rendus: Liste[] = [];
+    rendrePage(<Sonde rendus={rendus} />, "/liste?limit=200&offset=Infinity");
+
+    await screen.findByRole("button", { name: "Page suivante" });
+    // Un lien partagé à 200 lignes les garde ; un décalage illisible n'est pas envoyé.
+    expect(rendus.at(-1)!.requete).toMatchObject({ limit: 200, offset: 0 });
+  });
+
   it("garde les mêmes fonctions d'un rendu à l'autre, URL changée comprise", async () => {
     simulerApi(MEMBRE_MANAGE);
     const rendus: Liste[] = [];

@@ -14,9 +14,9 @@
  *     données ont bougé entre-temps) ne doit pas se lire comme une panne.
  */
 import { ErreurApi } from "@etic-insa/auth";
+import { grouperPar, type Groupe } from "@etic-insa/ui";
 import type { DonneeManquante, TypeAvenant } from "../types/api";
 import { confirmationRequise, texte } from "./erreurs";
-import { grouperPar, type Groupe } from "./grouper";
 
 /** `details.raison` d'une génération refusée faute de données (GEN-04) : chaîne machine
  *  stable du serveur, jamais un texte affiché. */

@@ -27,15 +27,16 @@ import {
   useServerSorting,
 } from "@etic-insa/ui";
 import { CircleCheckIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
-import { createContext, useContext } from "react";
 import { Link } from "react-router-dom";
+import { ValeurAbsente } from "../components/ValeurAbsente";
 import {
   BadgeEtatIncoherence,
   TiroirIncoherence,
 } from "../components/incoherences/TiroirIncoherence";
 import { useIncoherences, useVerifierTransactions } from "../hooks/useIncoherences";
 import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
-import { libelleEtude } from "../lib/etudes";
+import { creerContexteCellules } from "../lib/contexteCellules";
+import { adresseEtude, libelleEtude } from "../lib/etudes";
 import type {
   Incoherence,
   ParamsIncoherences,
@@ -63,16 +64,17 @@ const VUES: { valeur: Vue; libelle: string }[] = [
 ];
 
 /** La page ouvre le détail d'une ligne : les cellules le lisent par le contexte. */
-const ContexteOuvrir = createContext<((incoherence: Incoherence) => void) | null>(null);
+const [FournisseurOuvrir, useOuvrir] =
+  creerContexteCellules<(incoherence: Incoherence) => void>("la liste des incohérences");
 
 /** La nature, titre de la ligne qui ouvre son détail, suivie de la consigne du serveur sur
  *  une ligne : elle prend toute la place que les autres colonnes laissent, en entier au
  *  survol ; l'écart côte à côte est dans le détail (R8). */
 function CelluleIncoherence({ incoherence }: { incoherence: Incoherence }) {
-  const ouvrir = useContext(ContexteOuvrir);
+  const ouvrir = useOuvrir();
   return (
     <div className="flex min-w-0 items-baseline gap-3">
-      <DataTableCellLink className="shrink-0" onClick={() => ouvrir?.(incoherence)}>
+      <DataTableCellLink className="shrink-0" onClick={() => ouvrir(incoherence)}>
         {incoherence.nature_libelle}
       </DataTableCellLink>
       <span
@@ -108,13 +110,13 @@ const COLONNES = aide.columns([
     cell: ({ row }) =>
       row.original.etude_id ? (
         <Link
-          to={`/etudes/${row.original.etude_id}`}
+          to={adresseEtude(row.original.etude_id)}
           className="rounded-sm font-medium tabular-nums underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           {libelleEtude(row.original.etude_numero, row.original.etude_id)}
         </Link>
       ) : (
-        <span className="text-muted-foreground">—</span>
+        <ValeurAbsente />
       ),
   }),
   // `w-full max-w-0` : la colonne prend la largeur libre, et la consigne s'y tronque au lieu
@@ -286,7 +288,7 @@ export function IncoherencesPage() {
           <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
-        <ContexteOuvrir.Provider value={ouvrir}>
+        <FournisseurOuvrir value={ouvrir}>
           <DataTable
             table={table}
             libelle="Incohérences"
@@ -302,7 +304,7 @@ export function IncoherencesPage() {
             unite={UNITE}
             onActiverLigne={ouvrir}
           />
-        </ContexteOuvrir.Provider>
+        </FournisseurOuvrir>
 
         {page.pagination && <DataTablePagination {...page.pagination} />}
       </div>

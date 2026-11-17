@@ -1,4 +1,4 @@
-import { ErreurApi } from "@etic-insa/auth";
+import { ErreurApi, erreursChamps, type ErreurChamp } from "@etic-insa/auth";
 import { decrireErreur, type ErreurDecrite } from "@etic-insa/ui";
 
 /**
@@ -24,16 +24,6 @@ export function titreCorrectionHubspot(erreur: unknown): string | undefined {
 /** Code d'une panne de service externe (`core/errors.py::external_service_unavailable`). */
 const CODE_SERVICE_EXTERNE_INDISPONIBLE = "external_service_unavailable";
 
-/** Une entrée de `details.errors[]` : champ refusé et motif du refus. */
-interface ErreurChamp {
-  /** Chemin du champ (`phases.0.nb_jeh`) ; vide pour la racine. */
-  chemin: string;
-  /** Motif lisible, rédigé par le serveur. */
-  msg: string | null;
-  /** Code machine du refus (`greater_than_equal`…). */
-  type: string | null;
-}
-
 /** `details.errors[].type` d'un refus qui attend une confirmation explicite : chaîne machine
  *  unique du serveur (`core/errors.py::TYPE_CONFIRMATION_REQUISE`). */
 const TYPE_CONFIRMATION_REQUISE = "confirmation_requise";
@@ -42,21 +32,6 @@ const TYPE_CONFIRMATION_REQUISE = "confirmation_requise";
  *  du JSON libre, et un champ absent, vide ou d'un autre type ne s'affiche pas. */
 export function texte(valeur: unknown): string | null {
   return typeof valeur === "string" && valeur.trim() !== "" ? valeur : null;
-}
-
-/**
- * Détail d'un refus de validation (`details.errors[]` d'une `ErreurApi`), tel que le
- * serveur le sert pour un corps refusé (422) : `[{ loc, msg, type }]`. Vide pour toute
- * autre erreur ; une entrée mal formée donne des champs vides plutôt qu'une exception.
- */
-export function erreursChamps(erreur: unknown): ErreurChamp[] {
-  if (!(erreur instanceof ErreurApi)) return [];
-  const entrees = erreur.details?.["errors"];
-  if (!Array.isArray(entrees)) return [];
-  return entrees.map((entree) => {
-    const { loc, msg, type } = (entree ?? {}) as { loc?: unknown; msg?: unknown; type?: unknown };
-    return { chemin: Array.isArray(loc) ? loc.join(".") : "", msg: texte(msg), type: texte(type) };
-  });
 }
 
 /** Refus qui appellent une correction de la saisie, pas une nouvelle tentative. */

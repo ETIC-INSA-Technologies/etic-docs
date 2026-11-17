@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { Badge, comparerFr } from "@etic-insa/ui";
 import { useTypesDocument } from "../../hooks/useTypesDocument";
+import { adresseTypeDocument } from "../../lib/typesDocument";
 import type { Balise, TypeDocument } from "../../types/api";
 
 /** Les types du référentiel par identifiant, archivés compris : une balise peut rester
@@ -32,7 +33,7 @@ export function BadgesTypes({ types }: { types: readonly TypeDocument[] }) {
           key={type.id}
           variant="outline"
           title={type.libelle}
-          render={<Link to={`/types-document/${type.id}`} />}
+          render={<Link to={adresseTypeDocument(type.id)} />}
         >
           {type.code_affiche}
         </Badge>

@@ -6,7 +6,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AuditPage } from "./AuditPage";
-import { chercher } from "../test/controles";
+import { chercher } from "@etic-insa/ui/test/controles";
 import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 
 const EVENEMENTS = {

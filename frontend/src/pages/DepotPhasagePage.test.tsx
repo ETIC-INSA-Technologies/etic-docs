@@ -19,17 +19,21 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DepotPhasagePage } from "./DepotPhasagePage";
 import { NATURES_DEPOT } from "../lib/phasage";
-import { choisir, inactif, optionsDe, valeurAffichee } from "../test/controles";
-import { ANALYSE, rendrePageNue, reponseErreur, reponseJson, simulerApi } from "../test/rendu";
+import { choisir, inactif, optionsDe, valeurAffichee } from "@etic-insa/ui/test/controles";
+import {
+  ANALYSE,
+  champFichier,
+  pdf,
+  rendrePageNue,
+  reponseErreur,
+  reponseJson,
+  simulerApi,
+} from "../test/rendu";
 
 // Forme d'un jeton émis : 43 caractères URL-safe (`_MOTIF_JETON` du backend). Une valeur d'une
 // autre forme n'est pas lue, et la page ne tente aucun dépôt.
 const JETON = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
 const CHEMIN = `/phasage/depot#jeton=${JETON}`;
-
-function pdf(nom = "phasage.pdf") {
-  return new File(["%PDF-1.7 contenu"], nom, { type: "application/pdf" });
-}
 
 const CHEMIN_CONTEXTE = "/api/v1/phasage/depot/contexte";
 
@@ -65,11 +69,6 @@ function simulerDepot(
     ],
   ]);
   return { appels, corps };
-}
-
-/** Le champ caché de la zone de dépôt (`FileDropZone`) : son choix se lit après coup. */
-function champFichier() {
-  return document.querySelector<HTMLInputElement>('input[type="file"]')!;
 }
 
 /** Le libellé d'une nature dans la liste « Nature du document ». */

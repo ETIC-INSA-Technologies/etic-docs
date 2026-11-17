@@ -67,16 +67,6 @@ export function nombreAdmis(regle: ReglageParametre, nombre: number): boolean {
   );
 }
 
-/** Nombre lu dans une saisie libre, ou `null` si ce n'est pas un nombre.
- *  Tolère la virgule décimale et les espaces ; avec `pourcentage`, un « % » final. */
-export function analyserNombre(texte: string, pourcentage = false): number | null {
-  let saisie = texte.trim().replace(/\s/g, "");
-  if (pourcentage) saisie = saisie.replace(/%$/, "");
-  saisie = saisie.replace(",", ".");
-  if (saisie === "") return null;
-  const nombre = Number(saisie);
-  return Number.isFinite(nombre) ? nombre : null;
-}
 
 /** Copie de `_MOTIF_CANAL_SLACK` : identifiant de canal (`C0123ABCD`) ; vide, les alertes sont coupées. */
 const MOTIF_CANAL_SLACK = /^[CG][A-Z0-9]{6,20}$/;
@@ -164,9 +154,9 @@ export function modeleIaValide(texte: string): boolean {
 /** Copie de `EFFORTS_IA`, du plus rapide au plus approfondi : le libellé de la liste, et le
  *  nom court que cite l'infobulle du ↶ (« Faible »). */
 export const EFFORTS_IA: readonly { valeur: string; libelle: string; court: string }[] = [
-  { valeur: "low", libelle: "Faible — le plus rapide", court: "Faible" },
+  { valeur: "low", libelle: "Faible - le plus rapide", court: "Faible" },
   { valeur: "medium", libelle: "Moyen", court: "Moyen" },
-  { valeur: "high", libelle: "Élevé — le plus lent", court: "Élevé" },
+  { valeur: "high", libelle: "Élevé - le plus lent", court: "Élevé" },
 ];
 
 /** Pourcentages et prix vont au centième. */

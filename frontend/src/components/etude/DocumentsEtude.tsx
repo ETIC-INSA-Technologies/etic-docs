@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Badge,
@@ -16,9 +16,14 @@ import { useDocumentsEtude } from "../../hooks/useDocuments";
 import { idTexte } from "../../hooks/useParametresListe";
 import { useTypesDocument } from "../../hooks/useTypesDocument";
 import { ordonnerAvecAvenants, type LigneAvenant } from "../../lib/avenants";
-import { PARAM_DOCUMENT, libelleEtude } from "../../lib/etudes";
+import { PARAM_DOCUMENT } from "../../lib/etudes";
 import type { Document, Etude } from "../../types/api";
-import { useActionsDocument, type GestesActions } from "../documents/actionsDocument";
+import {
+  ActionsLigneDocument,
+  FournisseurListeDocuments,
+  annonceImport,
+  useGestesListeDocuments,
+} from "../documents/actionsDocument";
 import { AnnonceDocument } from "../documents/AnnonceDocument";
 import { BadgeStatutDocument } from "../documents/BadgeStatutDocument";
 import {
@@ -27,29 +32,10 @@ import {
   CelluleTypeDocument,
 } from "../documents/CelluleDocument";
 import { DialogueImport } from "../documents/DialogueImport";
-import { MenuLigneDocument } from "../documents/MenuLigneDocument";
 import { TiroirDocument } from "../documents/TiroirDocument";
 
 const AUCUNE: LigneAvenant[] = [];
 const UNITE = { singulier: "document", pluriel: "documents" };
-
-/** Ce que les cellules lisent de l'onglet : les colonnes sont déclarées hors du composant. */
-const ContexteListe = createContext<{
-  actions: GestesActions;
-  ouvrir: (document: Document) => void;
-} | null>(null);
-
-function ActionsLigne({ document }: { document: Document }) {
-  const contexte = useContext(ContexteListe);
-  if (!contexte) throw new Error("Ligne des documents de l'étude hors de son onglet.");
-  return (
-    <MenuLigneDocument
-      document={document}
-      actions={contexte.actions}
-      onVoirDetail={contexte.ouvrir}
-    />
-  );
-}
 
 const aide = createDataTableColumnHelper<LigneAvenant>();
 
@@ -89,7 +75,7 @@ const COLONNES = aide.columns([
   }),
   dataTableActionsColumn<LigneAvenant>({
     toujoursVisibles: true,
-    actions: ({ document }) => <ActionsLigne document={document} />,
+    actions: ({ document }) => <ActionsLigneDocument document={document} />,
   }),
 ]);
 
@@ -141,17 +127,7 @@ export function DocumentsEtude({
     onIdChange: definirDocument,
   });
   const { ouvrir, fermer } = tiroir;
-
-  const actions = useActionsDocument({
-    onSupprime: (document) => {
-      if (idTexte(document) === idOuvert) fermer();
-    },
-  });
-  const { demander, exporterPdf, exportsEnCours } = actions;
-  const contexte = useMemo(
-    () => ({ actions: { demander, exporterPdf, exportsEnCours }, ouvrir }),
-    [demander, exporterPdf, exportsEnCours, ouvrir],
-  );
+  const { actions, contexte } = useGestesListeDocuments({ idOuvert, ouvrir, fermer });
 
   const lignes = useMemo(
     () => (documents.data ? ordonnerAvecAvenants(documents.data.items) : AUCUNE),
@@ -176,7 +152,7 @@ export function DocumentsEtude({
 
       <AnnonceDocument actions={actions} />
 
-      <ContexteListe.Provider value={contexte}>
+      <FournisseurListeDocuments value={contexte}>
         <DataTable
           table={table}
           libelle="Documents de l'étude"
@@ -187,7 +163,7 @@ export function DocumentsEtude({
           unite={UNITE}
           onActiverLigne={({ document }) => ouvrir(document)}
         />
-      </ContexteListe.Provider>
+      </FournisseurListeDocuments>
 
       <TiroirDocument
         document={tiroir.element}
@@ -204,10 +180,7 @@ export function DocumentsEtude({
           ouvert={importDialogue.ouvert}
           onOuvertChange={importDialogue.onOuvertChange}
           onImporte={(document) => {
-            actions.annoncer({
-              ton: "success",
-              message: `« ${document.nom_fichier} » est importé dans l'étude ${libelleEtude(document.etude_numero, document.etude_id)}.`,
-            });
+            actions.annoncer(annonceImport(document));
             // L'étude reste modifiable dans le dialogue : un document importé ailleurs n'est
             // pas de cette liste.
             if (document.etude_id === etude.id) ouvrir(document);

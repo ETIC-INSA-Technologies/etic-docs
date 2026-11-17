@@ -9,6 +9,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { TypesDocumentPage } from "./TypesDocumentPage";
 import {
+  DOSSIER_TEMPLATES,
   MEMBRE_MANAGE,
   rendrePage,
   reponseErreur,
@@ -47,8 +48,6 @@ const TEMPLATES: TemplateDrive[] = [
     lien_drive: "https://drive.google.com/open?id=DRIVE-DOC-CE",
   },
 ];
-
-const DOSSIER_TEMPLATES = "https://drive.google.com/open?id=DOSSIER-TEMPLATES";
 
 function routes(
   types: TypeDocument[] = [CE],

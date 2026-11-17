@@ -1,9 +1,13 @@
-import { FormDialog, FormField, Input } from "@etic-insa/ui";
+import { FormDialog, FormField, Input, NO_AUTOFILL } from "@etic-insa/ui";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCreerTypeDocument, useTypesDocument } from "../../hooks/useTypesDocument";
 import { refusChamp } from "../../lib/erreurs";
-import { parentsPossibles, type RoleAvenants } from "../../lib/typesDocument";
+import {
+  adresseTypeDocument,
+  parentsPossibles,
+  type RoleAvenants,
+} from "../../lib/typesDocument";
 import type { FamilleDocument, RoleDestinataire } from "../../types/api";
 import { ChampsFamilleDestinataire } from "./ChampsFamilleDestinataire";
 import { ChampTypesLies, ChoixRoleAvenants } from "./ChoixRoleAvenants";
@@ -61,7 +65,7 @@ export function DialogueCreationType({
         accepte_avenants: avenants === "recoit",
         types_parents_ids: parentsRetenus,
       });
-      void naviguer(`/types-document/${type.id}`);
+      void naviguer(adresseTypeDocument(type.id));
     } catch (erreur) {
       // Un refus du code s'affiche sous le champ : le dialogue reste ouvert sans bandeau.
       if (refusChamp(erreur, "code", ["code_reserve"]) !== null) return false;
@@ -86,7 +90,7 @@ export function DialogueCreationType({
             value={code}
             maxLength={6}
             spellCheck={false}
-            autoComplete="off"
+            {...NO_AUTOFILL}
             className="font-mono uppercase"
             onChange={(e) => setCode(e.target.value)}
           />

@@ -45,7 +45,7 @@ import {
   saisieIncomplete,
   type SaisieType,
 } from "../lib/saisieType";
-import { familleGenerable } from "../lib/typesDocument";
+import { familleGenerable, libelleTypeDocument } from "../lib/typesDocument";
 import type { TypeDocument } from "../types/api";
 
 /** `details.raison` des refus (409) qui tiennent à la famille : documents classés, liens
@@ -393,7 +393,7 @@ function FicheType({ type, types }: { type: TypeDocument; types: TypeDocument[] 
         ouvert={suppressionOuverte}
         onOuvertChange={setSuppressionOuverte}
         titre="Supprimer le type"
-        description={`Le type ${type.code_affiche} - ${type.libelle} sera supprimé définitivement.`}
+        description={`Le type ${libelleTypeDocument(type)} sera supprimé définitivement.`}
         libelleConfirmer="Supprimer"
         onConfirmer={async () => {
           await suppression.mutateAsync(type.id);

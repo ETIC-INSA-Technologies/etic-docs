@@ -1,8 +1,9 @@
-import { ErrorBanner, FormDialog, FormField, Input } from "@etic-insa/ui";
+import { ErrorBanner, FormDialog, FormField, Input, NO_AUTOFILL } from "@etic-insa/ui";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCreerEtude } from "../../hooks/useEtudes";
 import { titreCorrectionHubspot } from "../../lib/erreurs";
+import { adresseEtude } from "../../lib/etudes";
 
 /**
  * Création d'une étude (§5.1.1) : seul l'identifiant de la transaction HubSpot est demandé ;
@@ -28,7 +29,7 @@ export function DialogueCreationEtude({
   async function creer() {
     try {
       const etude = await creation.mutateAsync(identifiant);
-      void naviguer(`/etudes/${etude.id}`);
+      void naviguer(adresseEtude(etude.id));
     } catch {
       // Le refus reste dans `creation.error`, affiché ci-dessous ; le dialogue reste ouvert.
       return false;
@@ -58,7 +59,7 @@ export function DialogueCreationEtude({
           value={dealId}
           inputMode="numeric"
           spellCheck={false}
-          autoComplete="off"
+          {...NO_AUTOFILL}
           onChange={(e) => setDealId(e.target.value)}
         />
       </FormField>

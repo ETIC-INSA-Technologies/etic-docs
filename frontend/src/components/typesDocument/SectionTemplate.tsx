@@ -177,7 +177,7 @@ export function SectionTemplate({
               <ChampTemplate
                 key={contrat}
                 libelle={`${libelleTypeContrat(contrat)} (${contrat})`}
-                libelleVide="Aucun — type non proposé pour ce contrat"
+                libelleVide="Aucun - type non proposé pour ce contrat"
                 valeur={saisie.templates[contrat]}
                 erreur={refusContrat[contrat]}
                 onChanger={(valeur) => onTemplateContrat(contrat, valeur)}
@@ -188,7 +188,7 @@ export function SectionTemplate({
           <div className="max-w-xl">
             <ChampTemplate
               libelle="Template pour tous les contrats"
-              libelleVide="Aucun — type non proposé à la génération"
+              libelleVide="Aucun - type non proposé à la génération"
               valeur={saisie.template}
               erreur={refusTemplate}
               onChanger={onTemplate}

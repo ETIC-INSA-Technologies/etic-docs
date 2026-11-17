@@ -15,13 +15,14 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { EtudeDetailPage } from "./EtudeDetailPage";
-import { coche, inactif } from "../test/controles";
+import { coche, inactif } from "@etic-insa/ui/test/controles";
 import {
   ANALYSE,
   ETAT_PHASAGE_VIDE,
   ETUDE,
   JSON_ETUDE,
   MEMBRE_MANAGE,
+  carteDe,
   rendrePage,
   reponseErreur,
   reponseJson,
@@ -1002,7 +1003,7 @@ describe("en-tête et suppression d'une étude", () => {
     simulerEtude();
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
 
-    expect(await screen.findByRole("heading", { name: "0421 — Site vitrine" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "0421 - Site vitrine" })).toBeDefined();
   });
 
   it("dit l'étude introuvable une seule fois, avec un retour à la liste", async () => {
@@ -1325,7 +1326,7 @@ describe("correction du contenu sans analyse (GEN-17 depuis l'admin)", () => {
   async function ouvrirCorrection() {
     fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
     const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
-    return within(titre.closest("[data-slot=card]") as HTMLElement);
+    return carteDe(titre);
   }
 
   it("retient le départ de la fiche pendant une correction modifiée, pas un changement d'onglet", async () => {
@@ -1482,7 +1483,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
     const aTraiter = await screen.findByRole("list", { name: "À traiter" });
     fireEvent.click(await within(aTraiter).findByRole("button", { name: "Rattacher aux phases" }));
     const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
-    return within(titre.closest("[data-slot=card]") as HTMLElement);
+    return carteDe(titre);
   }
 
   it("ouvre l'Aperçu sur le seul élément en cause, depuis un autre onglet", async () => {
@@ -1572,7 +1573,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
       await within(aTraiter).findByRole("button", { name: "Corriger la répartition des JEH" }),
     );
     const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
-    const editeur = within(titre.closest("[data-slot=card]") as HTMLElement);
+    const editeur = carteDe(titre);
 
     expect(editeur.getByText("Phase 2")).toBeDefined();
     expect(editeur.getAllByText("Répartition des JEH à reprendre.")).toHaveLength(1);
@@ -1638,7 +1639,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
 
     fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
     const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
-    const editeur = within(titre.closest("[data-slot=card]") as HTMLElement);
+    const editeur = carteDe(titre);
     fireEvent.change(editeur.getAllByRole("textbox")[0], { target: { value: "Cadrage revu" } });
     const aTraiter = screen.getByRole("list", { name: "À traiter" });
     fireEvent.click(within(aTraiter).getByRole("button", { name: "Rattacher aux phases" }));
@@ -1749,7 +1750,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
 
     fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
     const titre = await screen.findByRole("heading", { name: TITRE_EDITEUR });
-    const editeur = within(titre.closest("[data-slot=card]") as HTMLElement);
+    const editeur = carteDe(titre);
     fireEvent.change(editeur.getAllByRole("textbox")[0], { target: { value: "Cadrage revu" } });
 
     const aTraiter = screen.getByRole("list", { name: "À traiter" });

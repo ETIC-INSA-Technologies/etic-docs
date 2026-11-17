@@ -6,18 +6,13 @@ import {
   AlertDescription,
   AlertTitle,
   EmptyState,
-  FileDropZone,
-  FormField,
   MessageScreen,
   QueryBoundary,
   SkeletonCard,
-  SelectedFile,
   TooltipButton,
 } from "@etic-insa/ui";
 import { CircleAlertIcon, CircleCheckIcon, Link2OffIcon, TriangleAlertIcon } from "lucide-react";
-import { ACCEPTER_PHASAGE, TAILLE_MAX_PHASAGE_OCTETS } from "../api/phasage";
-import { ChampContexte } from "../components/phasage/ChampContexte";
-import { ChampNature } from "../components/phasage/ChampNature";
+import { ChampsDepot } from "../components/phasage/ChampsDepot";
 import { useFichierPhasage } from "../hooks/useFichierPhasage";
 import { useContexteDepot, useDeposerAvecJeton } from "../hooks/usePhasage";
 import { refusChamp } from "../lib/erreurs";
@@ -208,13 +203,9 @@ function FormulaireDepot({
   async function envoyer() {
     const fichier = await pdf.controler();
     if (!fichier) return;
-    const formulaire = new FormData();
-    formulaire.append("jeton", jeton);
-    formulaire.append("fichier", fichier);
-    pdf.joindreNature(formulaire);
-    // Dans la même requête que le fichier : le lien est consommé dès qu'il est présenté.
-    pdf.joindreContexte(formulaire);
-    depot.mutate(formulaire, {
+    // Le contexte part dans la même requête que le fichier : le lien est consommé dès qu'il est
+    // présenté.
+    depot.mutate(pdf.formulaire(fichier, { jeton }), {
       onSuccess: (analyse) => onDepose({ fichier: analyse.fichier, etat: analyse.etat_libelle }),
     });
   }
@@ -231,34 +222,11 @@ function FormulaireDepot({
     // Sans titre : celui de la fenêtre HubSpot, « Déposer un document à analyser », suffit.
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-4">
-        {/* Seules les natures que l'étude admet : une nature refusée consommerait le lien. */}
-        <ChampNature
-          valeur={pdf.nature}
-          onChange={pdf.setNature}
-          desactive={depot.isPending}
-          admises={natures}
-        />
-        {/* Le type et la taille sont refusés par la zone, dès le choix : rien ne part. */}
-        <FormField libelle="Document">
-          {pdf.fichier ? (
-            <SelectedFile
-              fichier={pdf.fichier}
-              desactive={depot.isPending}
-              onChanger={() => pdf.choisir(null)}
-            />
-          ) : (
-            <FileDropZone
-              accepter={ACCEPTER_PHASAGE}
-              tailleMax={TAILLE_MAX_PHASAGE_OCTETS}
-              disabled={depot.isPending}
-              onChoisir={(fichiers) => pdf.choisir(fichiers[0] ?? null)}
-            />
-          )}
-        </FormField>
-        <ChampContexte
-          libelle="Contexte de l'étude (facultatif)"
-          valeur={pdf.contexte}
-          onChange={pdf.setContexte}
+        {/* Seules les natures que l'étude admet : une nature refusée consommerait le lien. Le
+            refus local se dit en alerte, sous les champs. */}
+        <ChampsDepot
+          pdf={pdf}
+          natures={natures}
           exemple={parcours.exempleContexte}
           desactive={depot.isPending}
         />

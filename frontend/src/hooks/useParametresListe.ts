@@ -1,185 +1,58 @@
-import { useDebouncedSearch, useDetailSheet } from "@etic-insa/ui";
-import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useDetailSheet, useListUrlState } from "@etic-insa/ui";
+import { useCallback, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { SensTri } from "../types/api";
 
 /** Tailles de page proposées, de la plus petite à la plus grande — bornées par le
  *  `limit ≤ 200` du contrat. */
 export const TAILLES_PAGE = [25, 50, 100, 200] as const;
 
-/** Paramètres d'URL réservés à la disposition d'une liste : ils survivent à une
- *  réinitialisation des filtres, qui ne concerne que la sélection des lignes. */
-const CLES_DISPOSITION = new Set(["offset", "limit", "tri", "sens"]);
-
 interface DefautsListe<K extends string, C extends string | undefined> {
   tri: K;
   sens: SensTri;
+  /** Taille de page par défaut : la première de `TAILLES_PAGE` sans précision. */
   limit?: number;
   /** Paramètre d'URL du tiroir de la liste (`?document=12`, lu par `useTiroirListe`) : ni
    *  filtre ni disposition, il est gardé quand les filtres sont retirés. */
   tiroir?: C;
 }
 
-/** Le tri lu dans l'URL ; une clé inconnue ou un sens invalide retombent sur le défaut. */
-function lireTri<K extends string>(
-  params: URLSearchParams,
-  clesTri: readonly K[],
-  triDefaut: K,
-  sensDefaut: SensTri,
-): { tri: K; sens: SensTri } {
-  const triLu = params.get("tri");
-  const sensLu = params.get("sens");
-  return {
-    tri: clesTri.includes(triLu as K) ? (triLu as K) : triDefaut,
-    sens: sensLu === "asc" || sensLu === "desc" ? sensLu : sensDefaut,
-  };
-}
-
-/** Options d'un changement de l'URL d'une liste. */
-interface OptionsModification {
-  /** Garde la page courante (pagination, vue) ; tout autre changement revient à la première. */
-  garderOffset?: boolean;
-}
-
 /**
- * État d'une liste paginée, porté par l'URL : page (`offset`), taille (`limit`), tri
- * (`tri`, `sens`) et filtres. Une vue triée et filtrée est ainsi partageable, rechargeable
- * et survit au retour arrière — c'est la règle de toutes les listes d'ETIC Docs, là où ETIC
- * Members garde le tri en mémoire.
+ * État d'une liste paginée, porté par l'URL (`useListUrlState` d'@etic-insa/ui, branché sur le
+ * routeur) : page, taille, tri, recherche et filtres. Une vue triée et filtrée est ainsi
+ * partageable, rechargeable et survit au retour arrière — la règle de toutes les listes d'ETIC
+ * Docs.
  *
- * Tout changement de filtre, de recherche, de tri ou de taille ramène en première page :
- * rester à l'offset 50 sur un résultat de trois lignes afficherait un tableau vide
- * trompeur. Seule la pagination conserve l'offset.
- *
- * `clesTri` borne ce qui est relu de l'URL : un `?tri=` inventé ou périmé retombe sur le tri
- * par défaut au lieu de partir vers le serveur, qui le refuserait en 422.
- *
- * Les fonctions rendues sont stables (un appelant peut en dépendre dans un effet ou un
- * `useCallback`) et partent de l'URL COURANTE, pas de celle du dernier rendu : deux
- * changements dans le même geste (deux filtres recopiés à la fermeture d'un panneau)
- * s'additionnent au lieu que le second efface le premier. `clesTri` doit être stable (une
- * constante de module).
+ * Ce qu'ETIC Docs y ajoute : les tailles de page du contrat (`TAILLES_PAGE`), la requête et la
+ * pagination aux formes qu'attendent l'API et `useServerPagination`, le tiroir de la liste, et
+ * la `selection` (l'URL sans page ni tiroir). `clesTri` doit être stable (une constante de
+ * module).
  */
 export function useParametresListe<K extends string, C extends string | undefined = undefined>(
   clesTri: readonly K[],
   defauts: DefautsListe<K, C>,
 ) {
-  const [params] = useSearchParams();
-  const naviguer = useNavigate();
-  const limitDefaut = defauts.limit ?? TAILLES_PAGE[0];
-  const { tri: triDefaut, sens: sensDefaut, tiroir: cleTiroir } = defauts;
+  const [params, setParams] = useSearchParams();
+  const { tiroir: cleTiroir } = defauts;
+  const liste = useListUrlState({
+    params,
+    onParamsChange: (suivants) => setParams(suivants, { replace: true }),
+    clesTri,
+    tri: defauts.tri,
+    sens: defauts.sens,
+    limite: defauts.limit ?? TAILLES_PAGE[0],
+    limites: TAILLES_PAGE,
+    vue: cleTiroir === undefined ? [] : [cleTiroir],
+  });
+  const { decalage: offset, limite: limit, tri, sens, definirVue } = liste;
 
-  const { tri, sens } = lireTri(params, clesTri, triDefaut, sensDefaut);
-  const limitLu = Number(params.get("limit"));
-  const limit = (TAILLES_PAGE as readonly number[]).includes(limitLu) ? limitLu : limitDefaut;
-  const offset = Math.max(0, Number(params.get("offset") ?? 0) || 0);
-
-  // L'URL que le prochain changement doit prolonger : celle du rendu, recopiée après chaque
-  // rendu qui la change, et celle qu'un changement vient de demander, que le routeur n'a pas
-  // encore rendue.
-  const courante = useRef(params);
-  useLayoutEffect(() => {
-    courante.current = params;
-  }, [params]);
-
-  const modifier = useCallback(
-    (
-      transformer: (suivant: URLSearchParams) => void,
-      { garderOffset = false }: OptionsModification = {},
-    ) => {
-      const suivant = new URLSearchParams(courante.current);
-      transformer(suivant);
-      if (!garderOffset) suivant.delete("offset");
-      courante.current = suivant;
-      void naviguer(`?${suivant.toString()}`, { replace: true });
-    },
-    [naviguer],
-  );
-
-  const definirOffset = useCallback(
-    (valeur: number) =>
-      modifier(
-        (suivant) => {
-          if (valeur <= 0) suivant.delete("offset");
-          else suivant.set("offset", String(valeur));
-        },
-        { garderOffset: true },
-      ),
-    [modifier],
-  );
-
-  const definirLimit = useCallback(
-    (valeur: number) =>
-      modifier((suivant) => {
-        if (valeur === limitDefaut) suivant.delete("limit");
-        else suivant.set("limit", String(valeur));
-      }),
-    [modifier, limitDefaut],
-  );
-
-  /** Pose le tri demandé par un tableau (`DataTable`) ; `null` revient au tri par défaut, qui
-   *  n'est pas écrit dans l'URL. */
-  const definirTri = useCallback(
-    (cle: K | null, sensDemande: SensTri) =>
-      modifier((suivant) => {
-        if (cle === null || (cle === triDefaut && sensDemande === sensDefaut)) {
-          suivant.delete("tri");
-          suivant.delete("sens");
-        } else {
-          suivant.set("tri", cle);
-          suivant.set("sens", sensDemande);
-        }
-      }),
-    [modifier, triDefaut, sensDefaut],
-  );
-
-  /** Ouvre le tiroir sur cet identifiant, ou le ferme (`null`) : il garde la page. Comme tout
-   *  réglage de la liste, il remplace l'entrée d'historique courante. */
+  /** Ouvre le tiroir sur cet identifiant, ou le ferme (`null`) : il garde la page. */
   const definirTiroir = useCallback(
     (valeur: string | null) => {
-      if (cleTiroir === undefined) return;
-      modifier(
-        (suivant) => {
-          if (valeur === null) suivant.delete(cleTiroir);
-          else suivant.set(cleTiroir, valeur);
-        },
-        { garderOffset: true },
-      );
+      if (cleTiroir !== undefined) definirVue(cleTiroir, valeur);
     },
-    [modifier, cleTiroir],
+    [definirVue, cleTiroir],
   );
-
-  /** Pose ou retire un filtre simple ; une valeur vide retire le paramètre. */
-  const definirFiltre = useCallback(
-    (cle: string, valeur: string) =>
-      modifier((suivant) => {
-        if (valeur === "") suivant.delete(cle);
-        else suivant.set(cle, valeur);
-      }),
-    [modifier],
-  );
-
-  // La recherche libre (`?recherche=`), saisie au clavier et recopiée dans l'URL après une
-  // pause de frappe : toutes les listes la nomment ainsi.
-  const rechercher = useCallback(
-    (valeur: string) => definirFiltre("recherche", valeur),
-    [definirFiltre],
-  );
-  const [recherche, saisirRecherche] = useDebouncedSearch(
-    params.get("recherche") ?? "",
-    rechercher,
-  );
-
-  /** Retire tous les filtres, recherche en cours de frappe comprise, en gardant la disposition
-   *  (tri, taille de page) et le tiroir ouvert. */
-  const reinitialiserFiltres = useCallback(() => {
-    saisirRecherche("");
-    modifier((suivant) => {
-      for (const cle of [...suivant.keys()]) {
-        if (!CLES_DISPOSITION.has(cle) && cle !== cleTiroir) suivant.delete(cle);
-      }
-    });
-  }, [modifier, cleTiroir, saisirRecherche]);
 
   // Les lignes retenues — filtres et tri —, sans la page ni le tiroir : ce qu'un retour de
   // geste concerne (il ne survit pas à un autre choix).
@@ -190,30 +63,23 @@ export function useParametresListe<K extends string, C extends string | undefine
   }, [params, cleTiroir]);
 
   return {
+    ...liste,
     params,
     limit,
-    tri,
-    sens,
     /** Tri et page, tels que le contrat les attend avec les filtres. */
     requete: { tri, sens, limit, offset },
     /** La page de l'URL, à étaler dans `useServerPagination` avec la requête de la liste. */
     pagination: {
       decalage: offset,
       limite: limit,
-      onDecalageChange: definirOffset,
-      onLimiteChange: definirLimit,
+      onDecalageChange: liste.definirDecalage,
+      onLimiteChange: liste.definirLimite,
       limites: TAILLES_PAGE,
     },
     selection,
-    /** Saisie du champ de recherche (`DataTableToolbar`), et son setter. */
-    recherche,
-    saisirRecherche,
     /** Paramètre d'URL du tiroir déclaré par `defauts.tiroir`. */
     cleTiroir: cleTiroir as C,
-    definirTri,
     definirTiroir,
-    definirFiltre,
-    reinitialiserFiltres,
   };
 }
 

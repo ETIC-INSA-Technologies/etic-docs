@@ -3,6 +3,7 @@
  * types proposés à la génération pour une étude d'un type de contrat donné, les liens d'avenant.
  */
 import { describe, expect, it } from "vitest";
+import { typeDocument } from "../test/fixtures";
 import type { TypeDocument } from "../types/api";
 import {
   estTypeIntervenant,
@@ -13,30 +14,9 @@ import {
   typesGenerables,
 } from "./typesDocument";
 
+/** La cible reste celle servie (`etude` sans précision) : la famille ne la décide pas ici. */
 function type(modifications: Partial<TypeDocument> & { id: number; code: string }): TypeDocument {
-  return {
-    code_affiche: modifications.code,
-    libelle: "Type",
-    famille: "contractuel",
-    famille_libelle: "Contractuel",
-    role_destinataire: "signataire",
-    role_destinataire_libelle: "Signataire",
-    template_drive_file_id: "T-TYPE",
-    templates_contrat: {},
-    generable: true,
-    contrats_generables: ["CE", "CC", "BC"],
-    archive: false,
-    accepte_avenants: false,
-    types_parents_ids: [],
-    types_avenant_ids: [],
-    balises_ids: [],
-    nature: null,
-    reference: false,
-    cible: "etude",
-    created_at: "2026-08-15T00:00:00Z",
-    updated_at: "2026-08-15T00:00:00Z",
-    ...modifications,
-  };
+  return typeDocument({ cible: "etude", template_drive_file_id: "T-TYPE", ...modifications });
 }
 
 describe("cible d'un type", () => {

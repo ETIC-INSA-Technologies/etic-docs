@@ -1,5 +1,6 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
+  comparerFr,
   DataTable,
   DataTableCellLink,
   DataTableRowActions,
@@ -14,6 +15,7 @@ import {
 } from "@etic-insa/ui";
 import { useLibellesBalises, type LibellesBalises } from "../../hooks/useLibellesBalises";
 import { filtrerBalises } from "../../lib/balises";
+import { creerContexteCellules } from "../../lib/contexteCellules";
 import type { Balise } from "../../types/api";
 import { TitreEtCle } from "../balises/ListeBalises";
 import { ResumeSource } from "../balises/SourceBalise";
@@ -36,13 +38,8 @@ interface EtatLigne {
   onRetirer: (ids: number[]) => void;
   libelles: LibellesBalises;
 }
-const ContexteLigne = createContext<EtatLigne | null>(null);
-
-function useContexteLigne() {
-  const contexte = useContext(ContexteLigne);
-  if (!contexte) throw new Error("Ligne des balises d'un type hors de sa section.");
-  return contexte;
-}
+const [FournisseurLigne, useContexteLigne] =
+  creerContexteCellules<EtatLigne>("la liste des balises d'un type");
 
 function CelluleDonnee({ balise }: { balise: Balise }) {
   return <ResumeSource balise={balise} libelles={useContexteLigne().libelles} />;
@@ -130,7 +127,7 @@ export function SectionBalises({
   const lignes = useMemo(
     () =>
       filtrerBalises(balisesType, { recherche, provenance: null }, libelles.donnee).sort((a, b) =>
-        a.cle.localeCompare(b.cle, "fr-FR"),
+        comparerFr(a.cle, b.cle),
       ),
     [balisesType, recherche, libelles],
   );
@@ -142,7 +139,7 @@ export function SectionBalises({
   const enRecherche = recherche.trim() !== "";
 
   return (
-    <ContexteLigne.Provider value={{ ecrites, occupe, onRetirer, libelles }}>
+    <FournisseurLigne value={{ ecrites, occupe, onRetirer, libelles }}>
       <SectionCard
         titre={`Balises (${nombre})`}
         description={<span role="status">{annonce}</span>}
@@ -180,6 +177,6 @@ export function SectionBalises({
           />
         </div>
       </SectionCard>
-    </ContexteLigne.Provider>
+    </FournisseurLigne>
   );
 }

@@ -6,7 +6,7 @@
  * constante recopiée dans chaque écran : une divergence enverrait un document dans le
  * mauvais dossier, ou proposerait de générer un type sans template.
  */
-import { grouperPar, type Groupe } from "./grouper";
+import { grouperPar, type Groupe } from "@etic-insa/ui";
 import { TYPES_CONTRAT } from "./libelles";
 import type { FamilleDocument, TemplateDrive, TypeContrat, TypeDocument } from "../types/api";
 
@@ -34,6 +34,16 @@ export function estTypeLivrable(type: { cible?: CibleDocument } | null | undefin
  *  document signé de l'un d'eux (§5.3). C'est le lien qui le dit, pas la famille. */
 export function estTypeAvenant(type: TypeDocument | null | undefined): boolean {
   return (type?.types_parents_ids ?? []).length > 0;
+}
+
+/** Un type désigné par son code et son libellé : « CE - Convention d'étude ». */
+export function libelleTypeDocument(type: { code_affiche: string; libelle: string }): string {
+  return `${type.code_affiche} - ${type.libelle}`;
+}
+
+/** Adresse de la page d'un type de document. */
+export function adresseTypeDocument(typeId: string | number): string {
+  return `/types-document/${typeId}`;
 }
 
 /**

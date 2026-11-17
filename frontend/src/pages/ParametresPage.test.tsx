@@ -12,7 +12,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest";
 import { ParametresPage } from "./ParametresPage";
 import type { ReglageParametre } from "../types/api";
-import { choisir, optionsDe, valeurAffichee } from "../test/controles";
+import { choisir, optionsDe, valeurAffichee } from "@etic-insa/ui/test/controles";
 import {
   MEMBRE_MANAGE,
   rendrePage,
@@ -955,11 +955,11 @@ describe("effort du fournisseur d'IA, choisi dans une liste fermée (ADM-04)", (
     rendrePage(<ParametresPage />, "/parametres");
 
     const liste = await screen.findByRole("combobox", { name: "Effort" });
-    expect(valeurAffichee(liste)).toBe("Faible — le plus rapide");
+    expect(valeurAffichee(liste)).toBe("Faible - le plus rapide");
     expect(await optionsDe(liste)).toEqual([
-      "Faible — le plus rapide",
+      "Faible - le plus rapide",
       "Moyen",
-      "Élevé — le plus lent",
+      "Élevé - le plus lent",
     ]);
 
     expect(rienAEnregistrer()).toBe(true);
@@ -975,10 +975,10 @@ describe("effort du fournisseur d'IA, choisi dans une liste fermée (ADM-04)", (
     rendrePage(<ParametresPage />, "/parametres");
 
     const liste = await screen.findByRole("combobox", { name: "Effort" });
-    expect(valeurAffichee(liste)).toBe("Faible — le plus rapide");
+    expect(valeurAffichee(liste)).toBe("Faible - le plus rapide");
     expect(rienAEnregistrer()).toBe(true);
 
-    await choisir(liste, "Élevé — le plus lent");
+    await choisir(liste, "Élevé - le plus lent");
     // Le ↶ dit le défaut par son libellé, sans sa précision.
     expect(
       screen.getByRole("button", { name: "Rétablir la valeur par défaut (Faible) du champ Effort" }),
@@ -1203,7 +1203,7 @@ describe("retour aux valeurs enregistrées et aux valeurs par défaut", () => {
 
     expect(champ.value).toBe("15");
     expect(valeurAffichee(screen.getByRole("combobox", { name: "Effort" }))).toBe(
-      "Faible — le plus rapide",
+      "Faible - le plus rapide",
     );
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(boutonEnregistrer()));

@@ -10,6 +10,7 @@ import {
   FilteredEmptyState,
   FormField,
   Input,
+  NO_AUTOFILL,
   PageContainer,
   PageHeader,
   SearchSelect,
@@ -23,11 +24,13 @@ import {
   useServerPagination,
   useServerSorting,
 } from "@etic-insa/ui";
-import { createContext, useContext, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { ValeurAbsente } from "../components/ValeurAbsente";
 import { Acteur, Cible } from "../components/journal/presentation";
 import { TiroirEvenement } from "../components/journal/TiroirEvenement";
 import { useAudit } from "../hooks/useAudit";
 import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
+import { creerContexteCellules } from "../lib/contexteCellules";
 import { ACTIONS_AUDIT, TYPES_CIBLE_AUDIT } from "../lib/libelles";
 import type { EvenementAudit, ParamsAudit, TriAudit } from "../types/api";
 
@@ -55,12 +58,13 @@ interface ActionAudit {
 }
 
 /** La page ouvre le détail d'une ligne : les cellules le lisent par le contexte. */
-const ContexteOuvrir = createContext<((evenement: EvenementAudit) => void) | null>(null);
+const [FournisseurOuvrir, useOuvrir] =
+  creerContexteCellules<(evenement: EvenementAudit) => void>("la liste du journal");
 
 function TitreLigne({ evenement }: { evenement: EvenementAudit }) {
-  const ouvrir = useContext(ContexteOuvrir);
+  const ouvrir = useOuvrir();
   return (
-    <DataTableCellLink onClick={() => ouvrir?.(evenement)}>
+    <DataTableCellLink onClick={() => ouvrir(evenement)}>
       {evenement.action_libelle}
     </DataTableCellLink>
   );
@@ -99,9 +103,12 @@ const COLONNES = aide.columns([
   aide.accessor("correlation_id", {
     header: "Corrélation",
     enableSorting: false,
-    cell: ({ row }) => (
-      <span className="font-mono text-xs">{row.original.correlation_id ?? "—"}</span>
-    ),
+    cell: ({ row }) =>
+      row.original.correlation_id ? (
+        <span className="font-mono text-xs">{row.original.correlation_id}</span>
+      ) : (
+        <ValeurAbsente />
+      ),
   }),
 ]);
 
@@ -135,7 +142,7 @@ function FiltreTexte({
       <Input
         value={saisie}
         spellCheck={false}
-        autoComplete="off"
+        {...NO_AUTOFILL}
         className="font-mono"
         onChange={(e) => setSaisie(e.target.value)}
       />
@@ -283,7 +290,7 @@ export function AuditPage() {
           <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
-        <ContexteOuvrir.Provider value={ouvrir}>
+        <FournisseurOuvrir value={ouvrir}>
           <DataTable
             table={table}
             libelle="Journal"
@@ -293,7 +300,7 @@ export function AuditPage() {
             unite={UNITE}
             onActiverLigne={ouvrir}
           />
-        </ContexteOuvrir.Provider>
+        </FournisseurOuvrir>
 
         {page.pagination && <DataTablePagination {...page.pagination} />}
       </div>

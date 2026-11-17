@@ -10,12 +10,13 @@ import {
   StatusBadge,
   Textarea,
   UnsavedChangesDialog,
+  retablirDefautsMasque,
   useSaveByKey,
+  useUnsavedChangesGuard,
 } from "@etic-insa/ui";
-import { useGardeNavigation } from "../hooks/useGardeNavigation";
+import { useBlocker } from "react-router-dom";
 import { useEnregistrerPromptIa, usePromptsIa } from "../hooks/usePromptsIa";
 import { refusChamp, saisieRefusee } from "../lib/erreurs";
-import { retourGeneralMasque } from "../lib/retourDefauts";
 import type { PromptIA } from "../types/api";
 
 const TEXTE_VIDE = "Le texte ne peut pas être vide.";
@@ -50,10 +51,10 @@ function Formulaire({ prompts }: { prompts: PromptIA[] }) {
   const videDe = (prompt: PromptIA) => saisie(prompt) !== prompt.valeur && saisie(prompt).trim() === "";
   const vide = modifies.some(videDe);
   const modifie = modifies.length > 0;
-  const blocage = useGardeNavigation(modifie);
+  const blocage = useBlocker(useUnsavedChangesGuard(modifie));
   // Comme le serveur, qui compare au défaut aux espaces de bord près.
   const auDefaut = (prompt: PromptIA) => saisie(prompt).trim() === prompt.defaut.trim();
-  const retourGeneralCache = retourGeneralMasque(prompts, auDefaut, (prompt) => !prompt.modifie);
+  const retourGeneralCache = retablirDefautsMasque(prompts, auDefaut, (prompt) => !prompt.modifie);
 
   const sansSaisie = (cle: string) => setSaisies(({ [cle]: _oublie, ...reste }) => reste);
 

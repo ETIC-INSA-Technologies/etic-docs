@@ -1,6 +1,12 @@
+import { useUnsavedChangesGuard } from "@etic-insa/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams, type Location } from "react-router-dom";
-import { useGardeNavigation } from "../../hooks/useGardeNavigation";
+import {
+  useBlocker,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+  type Location,
+} from "react-router-dom";
 import { NOUVELLE_BALISE, lireOuvertureBalise } from "../../lib/balises";
 import type { Balise } from "../../types/api";
 import { PARAM_BALISE } from "../typesDocument/SectionBalises";
@@ -92,11 +98,13 @@ export function useTiroirBalise(
     if (parametre === null) garde.current = false;
   }, [parametre]);
 
-  const blocage = useGardeNavigation(
-    () => garde.current || pageModifiee(),
-    (courante, suivante) =>
-      courante.pathname === suivante.pathname &&
-      (!garde.current || baliseDe(courante) === baliseDe(suivante)),
+  const blocage = useBlocker(
+    useUnsavedChangesGuard<Location>(
+      () => garde.current || pageModifiee(),
+      (courante, suivante) =>
+        courante.pathname === suivante.pathname &&
+        (!garde.current || baliseDe(courante) === baliseDe(suivante)),
+    ),
   );
 
   return {

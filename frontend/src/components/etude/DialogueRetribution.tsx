@@ -5,11 +5,8 @@ import {
   ErrorBanner,
   FormDialog,
   FormField,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  InputGroupText,
   Loading,
+  UnitInput,
   formaterNombre,
   useLoadOnOpen,
 } from "@etic-insa/ui";
@@ -119,23 +116,19 @@ export function DialogueRetribution({
               libelle={nomContact(ligne.hubspot_contact_id)}
               description={ligne.nb_jeh === null ? undefined : `${formaterNombre(ligne.nb_jeh)} JEH`}
             >
-              <InputGroup className="max-w-32">
-                <InputGroupInput
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={100}
-                  step={1}
-                  className="tabular-nums"
-                  value={ligne.saisie}
-                  onChange={(e) =>
-                    setSaisies({ ...saisies, [ligne.hubspot_contact_id]: e.target.value })
-                  }
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupText>%</InputGroupText>
-                </InputGroupAddon>
-              </InputGroup>
+              <UnitInput
+                unite="%"
+                className="max-w-32"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={100}
+                step={1}
+                value={ligne.saisie}
+                onChange={(e) =>
+                  setSaisies({ ...saisies, [ligne.hubspot_contact_id]: e.target.value })
+                }
+              />
             </FormField>
           ))}
           {inhabituels.length > 0 && (

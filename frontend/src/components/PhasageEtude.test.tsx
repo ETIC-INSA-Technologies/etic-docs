@@ -23,7 +23,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PhasageEtude } from "./PhasageEtude";
 import { NATURES_DEPOT } from "../lib/phasage";
-import { choisir, coche, inactif, optionsDe, valeurAffichee } from "../test/controles";
+import { choisir, coche, inactif, optionsDe, valeurAffichee } from "@etic-insa/ui/test/controles";
 import {
   intervalleInterrogation,
   INTERVALLE_LENT_MS,
@@ -35,6 +35,8 @@ import {
   ETAT_PHASAGE_VIDE,
   JSON_ETUDE,
   MEMBRE_MANAGE,
+  champFichier,
+  pdf,
   rendrePage,
   reponseErreur,
   reponseJson,
@@ -320,16 +322,7 @@ function simulerPhasage(etats: EtatPhasage[], echec?: { url: string; reponse: Re
 function rendre() {
   return rendrePage(<PhasageEtude etudeId="42" />, "/etudes/42", "/etudes/:id");
 }
-function pdf(nom = "phasage.pdf") {
-  return new File(["%PDF-1.7 contenu"], nom, { type: "application/pdf" });
-}
-
 /** Choisit le fichier d'un dépôt et sa nature — obligatoire, sans valeur présélectionnée. */
-/** Le champ caché de la zone de dépôt (`FileDropZone`) : son choix se lit après coup. */
-function champFichier() {
-  return document.querySelector<HTMLInputElement>('input[type="file"]')!;
-}
-
 async function choisirDocument(fichier: File, nature: string | null = "phasage") {
   fireEvent.change(champFichier(), { target: { files: [fichier] } });
   await screen.findByText(fichier.name);

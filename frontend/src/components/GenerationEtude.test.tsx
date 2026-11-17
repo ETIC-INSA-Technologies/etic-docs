@@ -15,7 +15,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { GenerationEtude } from "./GenerationEtude";
 import { DocumentsEtude } from "./etude/DocumentsEtude";
-import { choisir, coche, inactif, optionsDe, valeurAffichee } from "../test/controles";
+import { choisir, coche, inactif, optionsDe, valeurAffichee } from "@etic-insa/ui/test/controles";
 import {
   ETUDE,
   MEMBRE_MANAGE,
@@ -1211,7 +1211,7 @@ describe("documents de l'étude et avenants (§5.3)", () => {
 
     const dialogue = within(await screen.findByRole("dialog"));
     expect((dialogue.getByRole("combobox", { name: "Étude" }) as HTMLInputElement).value).toBe(
-      "0421 — Site vitrine",
+      "0421 - Site vitrine",
     );
   });
 

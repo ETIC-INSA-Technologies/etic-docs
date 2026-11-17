@@ -1,4 +1,5 @@
-import { StatusBadge, type StatusTon } from "@etic-insa/ui";
+import { NOUVEL_ONGLET, StatusBadge, type StatusTon } from "@etic-insa/ui";
+import { ValeurAbsente } from "../ValeurAbsente";
 import { useTemplatesDrive } from "../../hooks/useTypesDocument";
 import {
   etatTemplate,
@@ -42,7 +43,7 @@ export function CelluleTemplate({ type }: { type: TypeDocument }) {
   const templates = useTemplatesDrive();
   const etat = etatTemplate(type, templates.data);
   const affichage = AFFICHAGE[etat];
-  if (affichage === null) return <span className="text-muted-foreground">—</span>;
+  if (affichage === null) return <ValeurAbsente />;
   const badge = (
     <StatusBadge ton={affichage.ton} title={infobulle(type, templates.data)}>
       {affichage.libelle}
@@ -53,8 +54,7 @@ export function CelluleTemplate({ type }: { type: TypeDocument }) {
   return (
     <a
       href={ouvrable.lien_drive}
-      target="_blank"
-      rel="noreferrer"
+      {...NOUVEL_ONGLET}
       className="rounded-md focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
     >
       {badge}

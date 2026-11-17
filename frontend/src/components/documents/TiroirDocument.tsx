@@ -24,7 +24,7 @@ import { EllipsisIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { DetailsTechniques } from "../DetailsTechniques";
 import { useDocumentsEtude } from "../../hooks/useDocuments";
-import { libelleEtude } from "../../lib/etudes";
+import { adresseEtude, libelleEtude } from "../../lib/etudes";
 import { libelleLivrableDesigne } from "../../lib/livrables";
 import type { Document, SignatureDocument } from "../../types/api";
 import type { ActionsDocument } from "./actionsDocument";
@@ -201,7 +201,7 @@ function Contenu({
 
       <DetailList disposition="pile">
         <DetailItem libelle="Étude">
-          <ButtonLink href={`/etudes/${document.etude_id}`} variant="link" size="inline">
+          <ButtonLink href={adresseEtude(document.etude_id)} variant="link" size="inline">
             {libelleEtude(document.etude_numero, document.etude_id)}
           </ButtonLink>
         </DetailItem>

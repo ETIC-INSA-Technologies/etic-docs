@@ -4,12 +4,9 @@ import {
   ErrorBanner,
   FormDialog,
   FormField,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  InputGroupText,
   Loading,
   SegmentedControl,
+  UnitInput,
   formaterMontant,
   formaterPourcentage,
   useLoadOnOpen,
@@ -188,25 +185,19 @@ function ChampFrais({
   return (
     <div className="flex items-start gap-2">
       <FormField libelle={LIBELLES_FRAIS[cle]} description={description} className="flex-1">
-        <InputGroup>
-          <InputGroupInput
-            type="number"
-            inputMode="decimal"
-            min={0}
-            max={enPourcentage ? POURCENTAGE_MAX : undefined}
-            // « any » : un pas de 0,01 refuse 15 au calcul flottant (15 / 0,01 ≠ 1 500).
-            step="any"
-            className="tabular-nums"
-            value={saisie.valeur ?? ""}
-            onChange={(e) => {
-              const valeur = e.target.value === "" ? null : Number(e.target.value);
-              onChange({ ...saisie, valeur: Number.isFinite(valeur) ? valeur : null });
-            }}
-          />
-          <InputGroupAddon align="inline-end">
-            <InputGroupText>{enPourcentage ? "%" : "€"}</InputGroupText>
-          </InputGroupAddon>
-        </InputGroup>
+        <UnitInput
+          unite={enPourcentage ? "%" : "€"}
+          type="number"
+          min={0}
+          max={enPourcentage ? POURCENTAGE_MAX : undefined}
+          // « any » : un pas de 0,01 refuse 15 au calcul flottant (15 / 0,01 ≠ 1 500).
+          step="any"
+          value={saisie.valeur ?? ""}
+          onChange={(e) => {
+            const valeur = e.target.value === "" ? null : Number(e.target.value);
+            onChange({ ...saisie, valeur: Number.isFinite(valeur) ? valeur : null });
+          }}
+        />
       </FormField>
       <SegmentedControl<ModeFrais>
         aria-label={`Unité\xa0: ${LIBELLES_FRAIS[cle].toLowerCase()}`}

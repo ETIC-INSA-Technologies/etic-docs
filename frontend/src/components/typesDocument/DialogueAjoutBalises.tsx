@@ -8,14 +8,16 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
+  NO_AUTOFILL,
   QueryErrorBanner,
   SkeletonCard,
+  comparerFr,
+  grouperPar,
 } from "@etic-insa/ui";
 import { SearchIcon } from "lucide-react";
 import { useBalises, useSourcesBalises } from "../../hooks/useBalises";
 import { useLibellesBalises } from "../../hooks/useLibellesBalises";
 import { filtrerBalises } from "../../lib/balises";
-import { grouperPar } from "../../lib/grouper";
 import { estTypeAvenant, estTypeIntervenant, estTypeLivrable } from "../../lib/typesDocument";
 import type { ProvenanceBalise, TypeDocument } from "../../types/api";
 import { Cle } from "../balises/ListeBalises";
@@ -70,7 +72,7 @@ export function DialogueAjoutBalises({
           (avenant || !balise.avenant) &&
           (livrable || !balise.livrable),
       )
-      .sort((a, b) => rang(a.provenance) - rang(b.provenance) || a.cle.localeCompare(b.cle, "fr-FR"));
+      .sort((a, b) => rang(a.provenance) - rang(b.provenance) || comparerFr(a.cle, b.cle));
   }, [balises.data, sources.data, type, employees]);
   const libelles = useLibellesBalises(proposables);
   const proposees = filtrerBalises(proposables, { recherche, provenance: null }, libelles.donnee);
@@ -154,7 +156,7 @@ export function DialogueAjoutBalises({
           type="search"
           aria-label="Rechercher une balise"
           placeholder="Rechercher une balise…"
-          autoComplete="off"
+          {...NO_AUTOFILL}
           value={recherche}
           onChange={(e) => setRecherche(e.target.value)}
         />

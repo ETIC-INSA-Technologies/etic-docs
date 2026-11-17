@@ -1,19 +1,10 @@
 import { useState } from "react";
-import {
-  ConfirmDialog,
-  ErrorBanner,
-  FileDropZone,
-  FormField,
-  SelectedFile,
-  TooltipButton,
-} from "@etic-insa/ui";
-import { ACCEPTER_PHASAGE, TAILLE_MAX_PHASAGE_OCTETS } from "../../api/phasage";
+import { ConfirmDialog, ErrorBanner, TooltipButton } from "@etic-insa/ui";
 import { useFichierPhasage } from "../../hooks/useFichierPhasage";
 import { useDeposerPhasage } from "../../hooks/usePhasage";
 import type { ParcoursAnalyse } from "../../lib/phasage";
 import type { NatureSource } from "../../types/api";
-import { ChampContexte } from "./ChampContexte";
-import { ChampNature } from "./ChampNature";
+import { ChampsDepot } from "./ChampsDepot";
 
 /**
  * Dépôt d'un PDF — sa nature (phasage, PC, CE ou BC ; la CC seule sur une étude CC)
@@ -58,52 +49,24 @@ export function FormulaireDepot({
     else deposer(fichier);
   }
 
-  function formulaire(fichier: File) {
-    const corps = new FormData();
-    corps.append("fichier", fichier);
-    corps.append("etude_id", etudeId);
-    pdf.joindreNature(corps);
-    if (reprise) corps.append("reprise", "true");
-    pdf.joindreContexte(corps);
-    return corps;
+  function corpsDepot(fichier: File) {
+    return pdf.formulaire(fichier, { etude_id: etudeId, ...(reprise ? { reprise: "true" } : {}) });
   }
 
   function deposer(fichier: File) {
-    depot.mutate(formulaire(fichier), { onSuccess: pdf.vider });
+    depot.mutate(corpsDepot(fichier), { onSuccess: pdf.vider });
   }
 
   const fige = depot.isPending || aConfirmer !== null;
 
   return (
     <div className="flex flex-col gap-4">
-      <ChampNature
-        valeur={pdf.nature}
-        onChange={pdf.setNature}
-        desactive={fige}
-        admises={natures}
-      />
-      <FormField
-        // Format et taille : la zone de dépôt les dit déjà (R16).
-        libelle="Document"
-        erreur={pdf.refus ?? undefined}
-      >
-        {pdf.fichier ? (
-          <SelectedFile fichier={pdf.fichier} desactive={fige} onChanger={() => pdf.choisir(null)} />
-        ) : (
-          <FileDropZone
-            accepter={ACCEPTER_PHASAGE}
-            tailleMax={TAILLE_MAX_PHASAGE_OCTETS}
-            disabled={fige}
-            onChoisir={(fichiers) => pdf.choisir(fichiers[0] ?? null)}
-          />
-        )}
-      </FormField>
-      <ChampContexte
-        libelle="Contexte de l'étude (facultatif)"
-        valeur={pdf.contexte}
-        onChange={pdf.setContexte}
+      <ChampsDepot
+        pdf={pdf}
+        natures={natures}
         exemple={parcours.exempleContexte}
         desactive={fige}
+        erreurFichier={pdf.refus ?? undefined}
       />
       {depot.error && !reprise ? <ErrorBanner erreur={depot.error} /> : null}
       <div>
@@ -128,7 +91,7 @@ export function FormulaireDepot({
           description="L'analyse ouverte est abandonnée et une nouvelle part sur ce document. Rien ne sera écrit dans le JSON d'étude."
           libelleConfirmer="Abandonner et repartir"
           onConfirmer={async () => {
-            if (aConfirmer) await depot.mutateAsync(formulaire(aConfirmer));
+            if (aConfirmer) await depot.mutateAsync(corpsDepot(aConfirmer));
             pdf.vider();
           }}
         />

@@ -14,7 +14,7 @@ import {
 import { ArrowRightIcon } from "lucide-react";
 import { DetailsTechniques } from "../DetailsTechniques";
 import { EcartIncoherence } from "./EcartIncoherence";
-import { libelleEtude } from "../../lib/etudes";
+import { adresseEtude, libelleEtude } from "../../lib/etudes";
 import type { Incoherence } from "../../types/api";
 
 /** État d'une incohérence, du même ton partout (R7). */
@@ -42,7 +42,7 @@ function Contenu({ incoherence }: { incoherence: Incoherence }) {
           renvoie sans dupliquer l'action. Le seul lien vers l'étude du tiroir (R16). */}
       {incoherence.etude_id && (
         <ButtonLink
-          href={`/etudes/${incoherence.etude_id}`}
+          href={adresseEtude(incoherence.etude_id)}
           variant={incoherence.levee_at ? "outline" : "default"}
           className="w-full sm:w-auto sm:self-start"
         >

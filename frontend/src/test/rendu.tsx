@@ -16,17 +16,18 @@
  * traversés.
  */
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { render, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter } from "react-router-dom";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
-import { AuthProvider } from "@etic-insa/auth";
+import { AuthProvider, creerQueryClient } from "@etic-insa/auth";
 import { ErrorBannerProvider, LienProvider } from "@etic-insa/ui";
 import { PREFIXE_AUTH } from "../api/client";
 import { LienRouteur } from "../app/LienRouteur";
 import { decrireErreurDocs } from "../lib/erreurs";
-import { creerQueryClient } from "../lib/queryClient";
-import type { AnalysePhasage, EtatPhasage, Etude, EtudeJson, Me, TypeDocument } from "../types/api";
+import type { AnalysePhasage, EtatPhasage, Etude, EtudeJson, Me } from "../types/api";
+
+export { DOSSIER_TEMPLATES, INTERVENANTS_CONNUS, pdf, typeDocument } from "./fixtures";
 
 export const MEMBRE_MANAGE: Me = {
   membre_id: "m-1",
@@ -132,40 +133,26 @@ export const ETAT_PHASAGE_VIDE = {
   documents_analysables: [],
 } satisfies EtatPhasage;
 
-/** Un type de document générable (CE, modifié à volonté) : la fabrique commune des tests. */
-export function typeDocument(
-  modifications: Partial<TypeDocument> & { id: number; code: string },
-): TypeDocument {
-  return {
-    code_affiche: modifications.code,
-    libelle: "Convention d'étude",
-    famille: "contractuel",
-    famille_libelle: "Contractuel",
-    role_destinataire: "signataire",
-    role_destinataire_libelle: "Signataire des documents légaux",
-    template_drive_file_id: "DRIVE-DOC-CE",
-    generable: true,
-    contrats_generables: modifications.generable === false ? [] : ["CE", "CC", "BC"],
-    archive: false,
-    accepte_avenants: false,
-    types_parents_ids: [],
-    types_avenant_ids: [],
-    balises_ids: [],
-    nature: null,
-    reference: false,
-    cible: modifications.famille === "intervenant" ? "intervenant" : "etude",
-    templates_contrat: {},
-    created_at: "2026-08-15T00:00:00Z",
-    updated_at: "2026-08-15T00:00:00Z",
-    ...modifications,
-  };
-}
-
 export function reponseJson(corps: unknown, status = 200): Response {
   return new Response(JSON.stringify(corps), {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+/** Une page de liste servie par l'API. */
+export function page<T>(items: T[], total = items.length, limit = 25, offset = 0) {
+  return reponseJson({ items, total, limit, offset });
+}
+
+/** Le champ caché d'une zone de dépôt (`FileDropZone`) : son choix se lit après coup. */
+export function champFichier() {
+  return document.querySelector<HTMLInputElement>('input[type="file"]')!;
+}
+
+/** La carte (`SectionCard`) qui porte ce titre, pour y chercher. */
+export function carteDe(titre: HTMLElement) {
+  return within(titre.closest("[data-slot=card]") as HTMLElement);
 }
 
 /** Enveloppe d'erreur du backend (`ARCHITECTURE.md` §3.3), forme exacte. */

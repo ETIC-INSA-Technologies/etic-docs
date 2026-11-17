@@ -65,6 +65,7 @@ import { analyseAttendUneDecision } from "../lib/phasage";
 import { titreCorrectionHubspot } from "../lib/erreurs";
 import {
   type OngletEtude as Onglet,
+  adresseEtude,
   adresseNouveauDocument,
   adresseOnglet,
   estOngletEtude as estOnglet,
@@ -95,7 +96,7 @@ export function EtudeDetailPage() {
 
   // L'aperçu n'a qu'une adresse, `/etudes/:id` (celle de la carte) ; un segment inconnu y ramène.
   if (!estOnglet(onglet) || segment === "apercu") {
-    return <Navigate to={`/etudes/${id}`} replace />;
+    return <Navigate to={adresseEtude(id)} replace />;
   }
 
   if (!etude.data) {
@@ -451,7 +452,7 @@ function MetaEtude({
   return (
     <DetailMeta>
       {etude.convention_cadre_id ? (
-        <DetailMetaLink href={`/etudes/${etude.convention_cadre_id}`}>
+        <DetailMetaLink href={adresseEtude(etude.convention_cadre_id)}>
           Convention cadre {numeroConventionCadre(etude.numero)}
         </DetailMetaLink>
       ) : null}

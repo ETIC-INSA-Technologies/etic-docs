@@ -7,14 +7,12 @@ import {
   FieldLabel,
   FormField,
   Input,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  InputGroupText,
+  NO_AUTOFILL,
   ResetButton,
   SelectField,
   StatusBadge,
   Switch,
+  UnitInput,
 } from "@etic-insa/ui";
 import { useModelesIa } from "../../hooks/useParametres";
 import {
@@ -81,17 +79,12 @@ export function ChampNombre({
           : retour(defautAffiche(reglage, defaut), auDefaut, () => onChange(reglage.depuis(defaut)))
       }
     >
-      <InputGroup>
-        <InputGroupInput
-          value={texte}
-          inputMode={reglage.inputMode}
-          autoComplete="off"
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <InputGroupAddon align="inline-end">
-          <InputGroupText>{reglage.unite.pluriel}</InputGroupText>
-        </InputGroupAddon>
-      </InputGroup>
+      <UnitInput
+        unite={reglage.unite.pluriel}
+        value={texte}
+        inputMode={reglage.inputMode}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </FormField>
   );
 }
@@ -114,7 +107,7 @@ export function ChampCanal({
     >
       <Input
         value={texte}
-        autoComplete="off"
+        {...NO_AUTOFILL}
         spellCheck={false}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -170,7 +163,7 @@ export function ChampCleApi({
         type="password"
         value={texte}
         maxLength={LONGUEUR_MAX_CLE_API}
-        autoComplete="off"
+        {...NO_AUTOFILL}
         spellCheck={false}
         placeholder="Coller la clé API Claude"
         onChange={(e) => onChange(e.target.value)}
@@ -232,7 +225,7 @@ export function ChampModele({
       <FormField libelle="Modèle" description={description} erreur={erreur} action={action}>
         <Input
           value={texte}
-          autoComplete="off"
+          {...NO_AUTOFILL}
           spellCheck={false}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -352,7 +345,7 @@ export function ChampAdressePresident({
           <Input
             type="email"
             value={saisie.texte}
-            autoComplete="off"
+            {...NO_AUTOFILL}
             spellCheck={false}
             onChange={(e) => onChange({ ...saisie, texte: e.target.value })}
           />

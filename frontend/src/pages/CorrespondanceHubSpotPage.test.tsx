@@ -4,7 +4,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { CorrespondanceHubSpotPage } from "./CorrespondanceHubSpotPage";
-import { choisir, optionsDe, valeurAffichee } from "../test/controles";
+import { choisir, optionsDe, valeurAffichee } from "@etic-insa/ui/test/controles";
 import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 import type { CorrespondanceHubSpot, OptionsCorrespondance } from "../types/api";
 

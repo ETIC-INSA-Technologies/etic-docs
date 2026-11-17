@@ -4,14 +4,19 @@
  * réussite ou d'échec. La liste des gestes proposés est dans `gestesDocument.ts`, le retour
  * s'affiche par `AnnonceDocument`.
  */
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useExporterPdf } from "../../hooks/useGeneration";
+import { idTexte } from "../../hooks/useParametresListe";
+import { creerContexteCellules } from "../../lib/contexteCellules";
+import { basculer } from "../../lib/ensembles";
+import { libelleEtude } from "../../lib/etudes";
 import type { ActionSignature, Document, StatutDocument } from "../../types/api";
 import { DialogueLivrable } from "./DialogueLivrable";
 import { DialogueRenommage } from "./DialogueRenommage";
 import { DialogueSignature } from "./DialogueSignature";
 import { DialogueStatut } from "./DialogueStatut";
 import { DialogueSuppression } from "./DialogueSuppression";
+import { MenuLigneDocument } from "./MenuLigneDocument";
 
 /** Un geste qui demande confirmation, sur le document tel qu'il était affiché. */
 export type DemandeDocument =
@@ -77,7 +82,7 @@ export function useActionsDocument({
   const exporterPdf = useCallback(
     (document: Document) => {
       const { id, nom_fichier: nom } = document;
-      setExportsEnCours((avant) => new Set(avant).add(id));
+      setExportsEnCours((avant) => basculer(avant, id, true));
       annoncer({ ton: "info", message: `Export en PDF de « ${nom} »…` });
       exporter(id).then(
         (exporte) =>
@@ -94,13 +99,7 @@ export function useActionsDocument({
             message: `L'export en PDF de « ${nom} » a échoué.`,
             erreur,
           }),
-      ).finally(() =>
-        setExportsEnCours((avant) => {
-          const suivant = new Set(avant);
-          suivant.delete(id);
-          return suivant;
-        }),
-      );
+      ).finally(() => setExportsEnCours((avant) => basculer(avant, id, false)));
     },
     [exporter],
   );
@@ -131,4 +130,57 @@ export function useActionsDocument({
   }
 
   return { demander, exporterPdf, exportsEnCours, annonce, annoncer, dialogues };
+}
+
+/** Ce que les cellules d'une liste de documents lisent de leur page. */
+interface ContexteListeDocuments {
+  actions: GestesActions;
+  ouvrir: (document: Document) => void;
+}
+
+/** `FournisseurListeDocuments` : à poser autour du tableau, avec le `contexte` de
+ *  `useGestesListeDocuments`. */
+const [FournisseurListeDocuments, useContexteListe] =
+  creerContexteCellules<ContexteListeDocuments>("la liste des documents");
+export { FournisseurListeDocuments };
+
+/** Menu « … » d'une ligne de document, dans une liste posée sous `FournisseurListeDocuments`. */
+export function ActionsLigneDocument({ document }: { document: Document }) {
+  const { actions, ouvrir } = useContexteListe();
+  return <MenuLigneDocument document={document} actions={actions} onVoirDetail={ouvrir} />;
+}
+
+/**
+ * Gestes d'une liste de documents dont le détail s'ouvre dans un tiroir (liste des documents,
+ * onglet Documents d'une étude) : supprimer le document ouvert ferme son tiroir. Rend les
+ * gestes et le contexte des cellules, stable tant que les gestes et `ouvrir` le sont.
+ */
+export function useGestesListeDocuments({
+  idOuvert,
+  ouvrir,
+  fermer,
+}: {
+  idOuvert: string | null;
+  ouvrir: (document: Document) => void;
+  fermer: () => void;
+}): { actions: ActionsDocument; contexte: ContexteListeDocuments } {
+  const actions = useActionsDocument({
+    onSupprime: (document) => {
+      if (idTexte(document) === idOuvert) fermer();
+    },
+  });
+  const { demander, exporterPdf, exportsEnCours } = actions;
+  const contexte = useMemo(
+    () => ({ actions: { demander, exporterPdf, exportsEnCours }, ouvrir }),
+    [demander, exporterPdf, exportsEnCours, ouvrir],
+  );
+  return { actions, contexte };
+}
+
+/** Le retour d'un import réussi. */
+export function annonceImport(document: Document): Annonce {
+  return {
+    ton: "success",
+    message: `« ${document.nom_fichier} » est importé dans l'étude ${libelleEtude(document.etude_numero, document.etude_id)}.`,
+  };
 }

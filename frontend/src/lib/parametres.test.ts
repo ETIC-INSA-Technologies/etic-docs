@@ -1,8 +1,8 @@
 /** Règles de l'écran des paramètres, alignées sur le serveur (ADM-04). */
 import { describe, expect, it } from "vitest";
+import { FRAIS_GESTION, PRIX_JEH } from "../components/parametres/reglages";
 import type { ReglageParametre } from "../types/api";
 import {
-  analyserNombre,
   canalSlackValide,
   apercuSecret,
   secretARessaisir,
@@ -30,12 +30,13 @@ describe("forme canonique d'une valeur JSON", () => {
 
 describe("pourcentages de frais par défaut (ADM-04, §5.4.4)", () => {
   it("lit une saisie française : virgule décimale, espaces, « % » final", () => {
-    expect(analyserNombre("15", true)).toBe(15);
-    expect(analyserNombre(" 2,5 ", true)).toBe(2.5);
-    expect(analyserNombre("2.5", true)).toBe(2.5);
-    expect(analyserNombre("15 %", true)).toBe(15);
+    const lire = FRAIS_GESTION.analyser;
+    expect(lire("15")).toBe(15);
+    expect(lire(" 2,5 ")).toBe(2.5);
+    expect(lire("2.5")).toBe(2.5);
+    expect(lire("15 %")).toBe(15);
     for (const texte of ["", "  ", "quinze", "15 €"]) {
-      expect(analyserNombre(texte, true), texte).toBeNull();
+      expect(lire(texte), texte).toBeNull();
     }
   });
 
@@ -82,8 +83,8 @@ describe("nombre admis par le registre du serveur (ADM-04)", () => {
   });
 
   it("exige un entier quand le registre le dit", () => {
-    expect(analyserNombre(" 2 ")).toBe(2);
-    expect(analyserNombre("deux")).toBeNull();
+    expect(PRIX_JEH.analyser(" 2 ")).toBe(2);
+    expect(PRIX_JEH.analyser("deux")).toBeNull();
     const semaines = regle({ minimum: 1, maximum: 52 }, true);
     for (const n of [1, 2, 52]) expect(nombreAdmis(semaines, n), String(n)).toBe(true);
     for (const n of [0, 1.5, 53]) expect(nombreAdmis(semaines, n), String(n)).toBe(false);

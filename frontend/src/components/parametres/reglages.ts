@@ -1,4 +1,4 @@
-import { type Unite, uniteAccordee } from "@etic-insa/ui";
+import { type Unite, lireNombre, uniteAccordee } from "@etic-insa/ui";
 import {
   CLE_DELAI_VALIDITE_PROPOSITION,
   CLE_DUREE_RECETTE_FINALE,
@@ -18,7 +18,6 @@ import {
   CLE_TAUX_RETRIBUTION_NORMAL_MIN,
   EFFORTS_IA,
   adressePresidentDepuisValeur,
-  analyserNombre,
   arrondiAuCentieme,
   canalSlackValide,
   cleApiValide,
@@ -91,7 +90,7 @@ export interface ReglageNombre {
 const POURCENTAGE = {
   unite: { singulier: "%", pluriel: "%" },
   inputMode: "decimal",
-  analyser: (texte: string) => analyserNombre(texte, true),
+  analyser: (texte: string) => lireNombre(texte, { pourcentage: true }),
   arrondir: arrondiAuCentieme,
   depuis: nombreAuCentieme,
   indiceInexploitable:
@@ -105,7 +104,7 @@ function entier(unite: Unite, indiceInexploitable: string) {
   return {
     unite,
     inputMode: "numeric",
-    analyser: (texte: string) => analyserNombre(texte),
+    analyser: (texte: string) => lireNombre(texte),
     arrondir: (nombre: number) => nombre,
     depuis: (valeur: unknown) => (typeof valeur === "number" ? String(valeur) : ""),
     indiceInexploitable,
@@ -139,7 +138,7 @@ export const PRIX_JEH: ReglageNombre = {
   ),
   cle: CLE_PRIX_JEH_DEFAUT,
   libelle: "Prix du JEH",
-  analyser: (texte) => analyserNombre(texte.replace(/€\s*$/, "")),
+  analyser: (texte) => lireNombre(texte.replace(/€\s*$/, "")),
   // Une ancienne valeur au centime, devenue inexploitable, s'affiche à la française (412,5).
   depuis: nombreAuCentieme,
   messageNonNombre: "Le prix du JEH s'écrit en chiffres\xa0: 450 pour 450 €.",

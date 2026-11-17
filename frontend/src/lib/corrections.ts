@@ -31,12 +31,8 @@ import type {
   LivrableCorrige,
   PhaseCorrigee,
 } from "../types/api";
-import {
-  PRIX_JEH_MAXIMUM,
-  analyserNombre,
-  arrondiAuCentieme,
-  prixJehValide,
-} from "./parametres";
+import { lireNombre } from "@etic-insa/ui";
+import { PRIX_JEH_MAXIMUM, arrondiAuCentieme, prixJehValide } from "./parametres";
 
 /** Facturée (ordinaire), offerte (comptée, à 0 €) ou optionnelle (hors des totaux). */
 export type StatutPhase = "facturee" | "offerte" | "optionnelle";
@@ -408,7 +404,7 @@ export function resteARepartir(phase: PhaseSaisie, intervenants: readonly string
  *  `NaN` s'il est illisible. */
 function prixSaisi(valeur: string | null): number | null {
   if (valeur === null || valeur.trim() === "") return null;
-  return analyserNombre(valeur) ?? Number.NaN;
+  return lireNombre(valeur) ?? Number.NaN;
 }
 
 /** Conseil d'une phase facturée à 0 — 0 JEH ou un prix du JEH nul (GEN-16) : admise — elle

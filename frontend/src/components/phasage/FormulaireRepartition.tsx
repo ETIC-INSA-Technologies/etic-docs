@@ -89,7 +89,7 @@ export function FormulaireRepartition({
                 <TableRow key={phase.numero}>
                   <TableCell>
                     <p className="font-medium">
-                      {phase.numero} · {phase.titre || "—"}
+                      {phase.numero} · {phase.titre || "-"}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {formaterNombre(phase.nb_jeh)} JEH
@@ -114,7 +114,7 @@ export function FormulaireRepartition({
                   <TableCell
                     className={`${NUMERIQUE} ${juste ? "text-muted-foreground" : "font-medium text-warning"}`}
                   >
-                    {somme === null ? "—" : formaterNombre(somme)} / {formaterNombre(phase.nb_jeh)}
+                    {somme === null ? "-" : formaterNombre(somme)} / {formaterNombre(phase.nb_jeh)}
                   </TableCell>
                 </TableRow>
               );

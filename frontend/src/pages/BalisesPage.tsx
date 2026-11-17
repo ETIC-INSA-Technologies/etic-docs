@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   ConfirmDialog,
@@ -19,6 +19,7 @@ import {
   useDataTable,
   useDocumentTitle,
 } from "@etic-insa/ui";
+import { ValeurAbsente } from "../components/ValeurAbsente";
 import { TitreEtCle } from "../components/balises/ListeBalises";
 import { ProvenanceSource } from "../components/balises/SourceBalise";
 import { TiroirBalise } from "../components/balises/TiroirBalise";
@@ -29,6 +30,7 @@ import { useBalises, useSourcesBalises, useSupprimerBalise } from "../hooks/useB
 import { useLibellesBalises, type LibellesBalises } from "../hooks/useLibellesBalises";
 import { useParametresListe } from "../hooks/useParametresListe";
 import { filtrerBalises } from "../lib/balises";
+import { creerContexteCellules } from "../lib/contexteCellules";
 import type { Balise, ProvenanceBalise, TypeDocument } from "../types/api";
 
 /** La liste est triée par clé, et seulement ainsi : le serveur la sert dans cet ordre. */
@@ -44,27 +46,21 @@ const UNITE = { singulier: "balise", pluriel: "balises" };
 
 /** Ce que les cellules lisent de la page, une fois pour toute la liste : les colonnes sont
  *  déclarées hors du composant. */
-const ContexteListe = createContext<{
+const [FournisseurListe, useContexteListe] = creerContexteCellules<{
   /** Paramètres de l'URL de la liste, que le lien d'une balise garde. */
   params: URLSearchParams;
   libelles: LibellesBalises;
   types: ReadonlyMap<number, TypeDocument>;
   onModifier: (balise: Balise) => void;
   onSupprimer: (balise: Balise) => void;
-} | null>(null);
-
-function useContexteListe() {
-  const contexte = useContext(ContexteListe);
-  if (!contexte) throw new Error("Cellule de la liste des balises hors de sa page.");
-  return contexte;
-}
+}>("la liste des balises");
 
 function CelluleTypes({ balise }: { balise: Balise }) {
   const { types } = useContexteListe();
   // Par les identifiants, servis avec la balise : le tiret ne paraît pas le temps que la liste
   // des types arrive.
   if (balise.types_document_ids.length === 0) {
-    return <span className="text-muted-foreground">—</span>;
+    return <ValeurAbsente />;
   }
   return <BadgesTypes types={typesDe(balise, types)} />;
 }
@@ -253,7 +249,7 @@ export function BalisesPage() {
           }
         />
 
-        <ContexteListe.Provider value={contexte}>
+        <FournisseurListe value={contexte}>
           <DataTable
             table={table}
             libelle="Balises"
@@ -264,7 +260,7 @@ export function BalisesPage() {
             feminin
             onActiverLigne={ouvrir}
           />
-        </ContexteListe.Provider>
+        </FournisseurListe>
       </div>
 
       <TiroirBalise

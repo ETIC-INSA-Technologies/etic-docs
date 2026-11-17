@@ -108,7 +108,7 @@ export function TableauPhases({
                   <TableCell className="tabular-nums">{formaterNombre(phase.numero)}</TableCell>
                   <TableCell className="min-w-48 font-medium whitespace-normal">
                     <span className="flex flex-wrap items-center gap-2">
-                      {phase.titre || "—"}
+                      {phase.titre || "-"}
                       {phase.offerte && <Badge variant="outline">Offerte</Badge>}
                       {phase.optionnelle && <Badge variant="outline">Option</Badge>}
                     </span>
@@ -131,7 +131,7 @@ export function TableauPhases({
                   <TableCell className={avecSemaines ? undefined : APRES_NUMERIQUE}>
                     {phase.date_debut || phase.date_fin
                       ? `${formaterDate(phase.date_debut)} → ${formaterDate(phase.date_fin)}`
-                      : "—"}
+                      : "-"}
                   </TableCell>
                 </TableRow>
               ))}
@@ -160,13 +160,13 @@ export function TableauPhases({
   );
 }
 
-/** Semaines d'une phase : « S1–S4 », « S3 » pour une seule, « — » si aucune. Le JSON d'étude
+/** Semaines d'une phase : « S1–S4 », « S3 » pour une seule, « - » si aucune. Le JSON d'étude
  *  ne porte jamais une semaine sans l'autre. */
 function formaterSemaines(
   debut: number | null | undefined,
   fin: number | null | undefined,
 ): string {
-  if (debut == null || fin == null) return "—";
+  if (debut == null || fin == null) return "-";
   return debut === fin ? `S${debut}` : `S${debut}–S${fin}`;
 }
 

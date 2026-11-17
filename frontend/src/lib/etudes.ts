@@ -14,6 +14,11 @@ export function adresseOnglet(etudeId: string | number, onglet: OngletEtude): st
   return onglet === "apercu" ? `/etudes/${etudeId}` : `/etudes/${etudeId}/${onglet}`;
 }
 
+/** Adresse de la fiche d'une étude (son aperçu). */
+export function adresseEtude(etudeId: string | number): string {
+  return adresseOnglet(etudeId, "apercu");
+}
+
 /** Vrai pour une adresse de la fiche de l'étude (un de ses onglets) : y passer ne quitte pas
  *  la fiche, dont les onglets restent montés. */
 export function dansLaFicheEtude(pathname: string, etudeId: string | number): boolean {
@@ -66,9 +71,9 @@ export function numeroConventionCadre(numeroBc: string): string {
   return numeroBc.slice(0, 4);
 }
 
-/** Identifiant de l'étude suivi de son titre quand elle en a un (`3732 — Audit`). */
+/** Identifiant de l'étude suivi de son titre quand elle en a un (`3732 - Audit`). */
 export function nomEtude(etude: { numero: string; titre?: string | null }): string {
-  return etude.titre ? `${etude.numero} — ${etude.titre}` : etude.numero;
+  return etude.titre ? `${etude.numero} - ${etude.titre}` : etude.numero;
 }
 
 /**

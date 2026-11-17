@@ -13,15 +13,12 @@ import {
   FieldLegend,
   FieldSet,
   FormField,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  InputGroupText,
   Label,
   SelectField,
   StatusBadge,
   Switch,
   Textarea,
+  UnitInput,
   formaterMontant,
 } from "@etic-insa/ui";
 import { useIntervenants, useNomContact } from "../../hooks/useEtudes";
@@ -468,21 +465,16 @@ function DemandeAcompte({
           className="max-w-56"
           erreur={valide ? undefined : "De 1 % à 99 %, au centième."}
         >
-          <InputGroup>
-            <InputGroupInput
-              type="number"
-              inputMode="decimal"
-              min={ACOMPTE_MINIMUM}
-              max={ACOMPTE_MAXIMUM}
-              step={ACOMPTE_PAS}
-              value={pourcentage}
-              disabled={occupe}
-              onChange={(e) => setPourcentage(e.target.value)}
-            />
-            <InputGroupAddon align="inline-end">
-              <InputGroupText>%</InputGroupText>
-            </InputGroupAddon>
-          </InputGroup>
+          <UnitInput
+            unite="%"
+            type="number"
+            min={ACOMPTE_MINIMUM}
+            max={ACOMPTE_MAXIMUM}
+            step={ACOMPTE_PAS}
+            value={pourcentage}
+            disabled={occupe}
+            onChange={(e) => setPourcentage(e.target.value)}
+          />
         </FormField>
       )}
       {montants && !modifie && (

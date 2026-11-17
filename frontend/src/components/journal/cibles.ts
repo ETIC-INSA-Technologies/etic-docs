@@ -1,3 +1,5 @@
+import { adresseEtude } from "../../lib/etudes";
+import { adresseTypeDocument } from "../../lib/typesDocument";
 import type { EvenementAudit } from "../../types/api";
 
 function texte(valeur: unknown): string | null {
@@ -37,11 +39,11 @@ export function adresseCible(evenement: EvenementAudit): string | null {
   const id = encodeURIComponent(evenement.cible_id);
   switch (evenement.cible_type) {
     case "etude":
-      return `/etudes/${id}`;
+      return adresseEtude(id);
     case "document":
       return `/documents?document=${id}`;
     case "type_document":
-      return `/types-document/${id}`;
+      return adresseTypeDocument(id);
     case "incoherence":
       return `/incoherences?toutes=1&incoherence=${id}`;
     default:

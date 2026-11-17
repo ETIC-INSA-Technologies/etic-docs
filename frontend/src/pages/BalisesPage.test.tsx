@@ -188,7 +188,7 @@ describe("liste des balises", () => {
 
     // Aucun type ne l'emploie : elle ne remplit rien, la ligne le dit d'un tiret.
     const client = await ligne("prenom_client");
-    expect(client.getByText("—")).toBeDefined();
+    expect(client.getByText("non renseigné")).toBeDefined();
     expect(client.queryByText(/propriété HubSpot/)).toBeNull();
   });
 

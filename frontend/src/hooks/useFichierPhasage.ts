@@ -12,7 +12,7 @@ import type { NatureSource } from "../types/api";
  * efface le refus précédent, et rend caduc un contrôle en cours (il rend alors `null`).
  *
  * Le contexte part pré-rempli de celui de l'étude (`contexteInitial`) : ce que le dépôt envoie
- * le **remplace**. `joindreContexte` n'ajoute le champ `contexte` que s'il reste du texte une
+ * le **remplace**. `formulaire` n'ajoute le champ `contexte` que s'il reste du texte une
  * fois les blancs retirés ; un champ vidé n'est pas joint, et le serveur efface alors le
  * contexte. La borne de 4000 caractères est tenue par la saisie (`ChampContexte`) ; le serveur
  * la recontrôle.
@@ -62,13 +62,16 @@ export function useFichierPhasage(contexteInitial = "") {
   /** Prêt à partir : un fichier ET sa nature, que le serveur exige sans valeur par défaut. */
   const pret = fichier !== null && nature !== "";
 
-  function joindreNature(formulaire: FormData) {
-    if (nature !== "") formulaire.append("nature", nature);
-  }
-
-  function joindreContexte(formulaire: FormData) {
+  /** Le corps du dépôt : `champs` (l'étude et la reprise, ou le jeton du lien), le fichier, sa
+   *  nature et le contexte. */
+  function formulaire(fichierControle: File, champs: Record<string, string>): FormData {
+    const corps = new FormData();
+    for (const [cle, valeur] of Object.entries(champs)) corps.append(cle, valeur);
+    corps.append("fichier", fichierControle);
+    if (nature !== "") corps.append("nature", nature);
     const texte = contexte.trim();
-    if (texte !== "") formulaire.append("contexte", texte);
+    if (texte !== "") corps.append("contexte", texte);
+    return corps;
   }
 
   /** Après un dépôt : le fichier part, le contexte envoyé est désormais celui de l'étude. */
@@ -87,10 +90,12 @@ export function useFichierPhasage(contexteInitial = "") {
     nature,
     setNature,
     pret,
-    joindreNature,
     contexte,
     setContexte,
-    joindreContexte,
+    formulaire,
     vider,
   };
 }
+
+/** Le PDF d'un dépôt et ce qui l'accompagne, tel que `useFichierPhasage` le tient. */
+export type FichierPhasage = ReturnType<typeof useFichierPhasage>;

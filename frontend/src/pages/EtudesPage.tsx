@@ -32,10 +32,12 @@ import {
 } from "@etic-insa/ui";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { ValeurAbsente } from "../components/ValeurAbsente";
 import { DialogueCreationEtude } from "../components/etude/DialogueCreationEtude";
 import { FiltreIntervenant } from "../components/documents/FiltreIntervenant";
 import { useEtudes } from "../hooks/useEtudes";
 import { useParametresListe } from "../hooks/useParametresListe";
+import { adresseEtude } from "../lib/etudes";
 import { libelleIntervenant } from "../lib/intervenants";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
 import type {
@@ -55,12 +57,10 @@ const CLES_TRI: readonly TriEtudes[] = [
   "updated_at",
 ];
 
-/** Une date de l'URL n'est envoyée que bien formée (`AAAA-MM-JJ`) : une valeur retouchée à
- *  la main reviendrait en 422. */
-const MOTIF_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
-
+/** Une date de l'URL n'est envoyée que si elle existe (`AAAA-MM-JJ`, pas de 31 février) : une
+ *  valeur retouchée à la main reviendrait en 422. */
 function dateUrl(valeur: string | null): string {
-  return valeur !== null && MOTIF_DATE.test(valeur) ? valeur : "";
+  return valeur !== null && lireDateIso(valeur) ? valeur : "";
 }
 
 /** Paramètres d'URL des filtres sur le JSON d'étude — les noms du contrat. */
@@ -82,7 +82,7 @@ const COLONNES = aide.columns([
     meta: { libelle: "Numéro" },
     enableHiding: false,
     cell: ({ row }) => (
-      <DataTableCellLink href={`/etudes/${row.original.id}`} className="tabular-nums">
+      <DataTableCellLink href={adresseEtude(row.original.id)} className="tabular-nums">
         {row.original.numero}
       </DataTableCellLink>
     ),
@@ -91,7 +91,7 @@ const COLONNES = aide.columns([
   aide.accessor("titre", {
     header: "Titre",
     enableSorting: false,
-    cell: ({ row }) => row.original.titre ?? <span className="text-muted-foreground">—</span>,
+    cell: ({ row }) => row.original.titre ?? <ValeurAbsente />,
   }),
   aide.accessor("type_contrat", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Type" />,
@@ -340,7 +340,7 @@ export function EtudesPage() {
           lignesChargement={Math.min(liste.limit, 10)}
           vide={vide}
           unite={UNITE}
-          onActiverLigne={(etude) => void naviguer(`/etudes/${etude.id}`)}
+          onActiverLigne={(etude) => void naviguer(adresseEtude(etude.id))}
         />
 
         {page.pagination && <DataTablePagination {...page.pagination} />}

@@ -24,9 +24,14 @@ import {
   useServerSorting,
   useFreshDialog,
 } from "@etic-insa/ui";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { estIdentifiantEtude } from "../api/etudes";
-import { useActionsDocument, type GestesActions } from "../components/documents/actionsDocument";
+import {
+  ActionsLigneDocument,
+  FournisseurListeDocuments,
+  annonceImport,
+  useGestesListeDocuments,
+} from "../components/documents/actionsDocument";
 import { AnnonceDocument } from "../components/documents/AnnonceDocument";
 import { BadgeStatutDocument } from "../components/documents/BadgeStatutDocument";
 import {
@@ -37,15 +42,15 @@ import {
 import { CelluleIntervenant } from "../components/documents/CelluleIntervenant";
 import { DialogueImport } from "../components/documents/DialogueImport";
 import { FiltreIntervenant } from "../components/documents/FiltreIntervenant";
-import { MenuLigneDocument } from "../components/documents/MenuLigneDocument";
 import { rechercherEtudes, type EtudeDesignee } from "../components/documents/recherches";
 import { TiroirDocument } from "../components/documents/TiroirDocument";
 import { useDocuments } from "../hooks/useDocuments";
 import { useEtudeParNumero } from "../hooks/useEtudes";
 import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
 import { useTypesDocument } from "../hooks/useTypesDocument";
-import { PARAM_DOCUMENT, libelleEtude, nomEtude } from "../lib/etudes";
+import { PARAM_DOCUMENT, adresseEtude, libelleEtude, nomEtude } from "../lib/etudes";
 import { STATUTS_DOCUMENT, libelleStatut } from "../lib/libelles";
+import { libelleTypeDocument } from "../lib/typesDocument";
 import type {
   Document,
   ParamsDocuments,
@@ -69,23 +74,6 @@ const TRI_DEFAUT = { tri: "created_at", sens: "desc" } as const;
 const UNITE = { singulier: "document", pluriel: "documents" };
 const AUCUN: Document[] = [];
 
-/** Ce que les cellules lisent de la page : les colonnes sont déclarées hors du composant. */
-const ContexteListe = createContext<{
-  actions: GestesActions;
-  ouvrir: (document: Document) => void;
-} | null>(null);
-
-function useContexteListe() {
-  const contexte = useContext(ContexteListe);
-  if (!contexte) throw new Error("Cellule de la liste des documents hors de sa page.");
-  return contexte;
-}
-
-function ActionsLigne({ document }: { document: Document }) {
-  const { actions, ouvrir } = useContexteListe();
-  return <MenuLigneDocument document={document} actions={actions} onVoirDetail={ouvrir} />;
-}
-
 const aide = createDataTableColumnHelper<Document>();
 
 const COLONNES = aide.columns([
@@ -99,7 +87,7 @@ const COLONNES = aide.columns([
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Étude" />,
     meta: { libelle: "Étude" },
     cell: ({ row }) => (
-      <ButtonLink href={`/etudes/${row.original.etude_id}`} variant="link" size="inline">
+      <ButtonLink href={adresseEtude(row.original.etude_id)} variant="link" size="inline">
         {libelleEtude(row.original.etude_numero, row.original.etude_id)}
       </ButtonLink>
     ),
@@ -149,7 +137,7 @@ const COLONNES = aide.columns([
     cell: ({ row }) => <span className="font-mono text-xs">{row.original.drive_file_id}</span>,
   }),
   dataTableActionsColumn<Document>({
-    actions: (document) => <ActionsLigne document={document} />,
+    actions: (document) => <ActionsLigneDocument document={document} />,
     toujoursVisibles: true,
   }),
 ]);
@@ -179,7 +167,7 @@ function optionsTypes(types: readonly TypeDocument[], saisie: string) {
     .sort((a, b) => Number(a.archive) - Number(b.archive) || comparerFr(a.code, b.code))
     .map((type) => ({
       valeur: type.code,
-      libelle: `${type.code_affiche} - ${type.libelle}${type.archive ? " (archivé)" : ""}`,
+      libelle: `${libelleTypeDocument(type)}${type.archive ? " (archivé)" : ""}`,
     }));
   // Un `?type=` que le référentiel ne connaît pas (lien ancien, code supprimé) reste affiché :
   // le filtre ne doit pas dire « Tous les types » pendant qu'il filtre.
@@ -272,17 +260,11 @@ export function DocumentsPage() {
   // pas forcément. Le tiroir relit lui-même sa version à jour.
   const tiroir = useTiroirListe(liste, documents);
   const { ouvrir, fermer, id: idOuvert } = tiroir;
-
-  const actions = useActionsDocument({
-    onSupprime: (supprime) => {
-      if (idTexte(supprime) === idOuvert) fermer();
-    },
+  const { actions, contexte: contexteListe } = useGestesListeDocuments({
+    idOuvert,
+    ouvrir,
+    fermer,
   });
-  const { demander, exporterPdf, exportsEnCours } = actions;
-  const contexteListe = useMemo(
-    () => ({ actions: { demander, exporterPdf, exportsEnCours }, ouvrir }),
-    [demander, exporterPdf, exportsEnCours, ouvrir],
-  );
   // Le retour d'un geste vaut pour la vue où il a été fait : il ne survit pas à un changement
   // de filtre ou de tri. La page, elle, peut changer d'elle-même (dernière ligne supprimée).
   const [selectionAnnoncee, setSelectionAnnoncee] = useState(liste.selection);
@@ -410,7 +392,7 @@ export function DocumentsPage() {
           <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
-        <ContexteListe.Provider value={contexteListe}>
+        <FournisseurListeDocuments value={contexteListe}>
           <DataTable
             table={table}
             libelle="Documents"
@@ -420,7 +402,7 @@ export function DocumentsPage() {
             unite={UNITE}
             onActiverLigne={ouvrir}
           />
-        </ContexteListe.Provider>
+        </FournisseurListeDocuments>
 
         {page.pagination && <DataTablePagination {...page.pagination} />}
       </div>
@@ -441,10 +423,7 @@ export function DocumentsPage() {
           types={typesImport}
           etude={etudeFiltre.data ?? null}
           onImporte={(document) => {
-            actions.annoncer({
-              ton: "success",
-              message: `« ${document.nom_fichier} » est importé dans l'étude ${libelleEtude(document.etude_numero, document.etude_id)}.`,
-            });
+            actions.annoncer(annonceImport(document));
             ouvrir(document);
           }}
         />

@@ -1,4 +1,4 @@
-import { AuthProvider, CLE_ME, useAuth, type Me } from "@etic-insa/auth";
+import { AuthProvider, CLE_ME, creerQueryClient, useAuth, type Me } from "@etic-insa/auth";
 import {
   ErrorBannerProvider,
   LienProvider,
@@ -10,7 +10,6 @@ import { useState, type ReactNode } from "react";
 import { Outlet } from "react-router-dom";
 import { PREFIXE_AUTH } from "../api/client";
 import { decrireErreurDocs } from "../lib/erreurs";
-import { creerQueryClient } from "../lib/queryClient";
 import { LienRouteur } from "./LienRouteur";
 
 /**

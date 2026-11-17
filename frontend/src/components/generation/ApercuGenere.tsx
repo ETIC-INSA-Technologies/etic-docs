@@ -17,6 +17,7 @@ import type { ChoixAcompte } from "../../hooks/useGeneration";
 import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
 import { grouperDonneesManquantes, type RefusConfirmation } from "../../lib/generation";
+import { libelleTypeDocument } from "../../lib/typesDocument";
 import type {
   ApercuGeneration,
   DonneeManquante,
@@ -118,7 +119,10 @@ export function ApercuGenere({
 
   return (
     <SectionCard
-      titre={`${apercu.type_code_affiche} - ${apercu.type_libelle}`}
+      titre={libelleTypeDocument({
+        code_affiche: apercu.type_code_affiche,
+        libelle: apercu.type_libelle,
+      })}
       actions={<Badge variant="outline">{apercu.famille_libelle}</Badge>}
     >
       <div className="flex flex-col gap-4">

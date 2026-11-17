@@ -25,18 +25,13 @@ import {
   useServerPagination,
   useServerSorting,
 } from "@etic-insa/ui";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { ValeurAbsente } from "../components/ValeurAbsente";
 import { CopierErreurs } from "../components/erreurs/CopierErreurs";
 import { BadgeNiveau, TiroirErreur } from "../components/erreurs/TiroirErreur";
 import { useErreurs, useMarquerErreursTraitees } from "../hooks/useErreurs";
 import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
+import { creerContexteCellules } from "../lib/contexteCellules";
 import {
   DOMAINES_ERREUR,
   NIVEAUX_ERREUR,
@@ -81,15 +76,15 @@ const UNITE = { singulier: "erreur", pluriel: "erreurs" };
 const AUCUNE: ErreurJournal[] = [];
 
 /** Ouvrir le détail et marquer traitée : les cellules les lisent par le contexte. */
-const ContexteListe = createContext<{
+const [FournisseurListe, useContexteListe] = creerContexteCellules<{
   ouvrir: (erreur: ErreurJournal) => void;
   marquer: (erreur: ErreurJournal) => void;
-} | null>(null);
+}>("la liste des erreurs");
 
 function TitreLigne({ erreur }: { erreur: ErreurJournal }) {
-  const liste = useContext(ContexteListe);
+  const liste = useContexteListe();
   return (
-    <DataTableCellLink onClick={() => liste?.ouvrir(erreur)}>
+    <DataTableCellLink onClick={() => liste.ouvrir(erreur)}>
       <span className="block max-w-md truncate" title={erreur.message}>
         {erreur.message}
       </span>
@@ -98,11 +93,11 @@ function TitreLigne({ erreur }: { erreur: ErreurJournal }) {
 }
 
 function ActionsLigne({ erreur }: { erreur: ErreurJournal }) {
-  const liste = useContext(ContexteListe);
+  const liste = useContexteListe();
   if (erreur.traitee_le) return null;
   return (
     <DataTableRowActions libelle={`Actions pour « ${erreur.message} »`}>
-      <DropdownMenuItem onClick={() => liste?.marquer(erreur)}>Marquer traitée</DropdownMenuItem>
+      <DropdownMenuItem onClick={() => liste.marquer(erreur)}>Marquer traitée</DropdownMenuItem>
     </DataTableRowActions>
   );
 }
@@ -133,7 +128,7 @@ const COLONNES = aide.columns([
       row.original.service_libelle ? (
         <span className="whitespace-nowrap">{row.original.service_libelle}</span>
       ) : (
-        <span className="text-muted-foreground">—</span>
+        <ValeurAbsente />
       ),
   }),
   aide.accessor("occurrences", {
@@ -405,7 +400,7 @@ export function ErreursPage() {
           <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
-        <ContexteListe.Provider value={contexteListe}>
+        <FournisseurListe value={contexteListe}>
           <DataTable
             table={table}
             libelle="Erreurs"
@@ -415,7 +410,7 @@ export function ErreursPage() {
             unite={UNITE}
             onActiverLigne={ouvrir}
           />
-        </ContexteListe.Provider>
+        </FournisseurListe>
 
         {page.pagination && <DataTablePagination {...page.pagination} />}
       </div>

@@ -26,7 +26,12 @@ import { useTypesDocument } from "../hooks/useTypesDocument";
 import type { AvenantDemande } from "../lib/avenants";
 import { PARAM_AVENANT_DE, PARAM_TYPE, adresseDocument } from "../lib/etudes";
 import { donneesManquantesDuRefus, refusConfirmation, refusRendApercuPerime } from "../lib/generation";
-import { estTypeAvenant, estTypeIntervenant, typesGenerables } from "../lib/typesDocument";
+import {
+  estTypeAvenant,
+  estTypeIntervenant,
+  libelleTypeDocument,
+  typesGenerables,
+} from "../lib/typesDocument";
 import type { ApercuGeneration, Document, TypeContrat, TypeDocument } from "../types/api";
 import { ApercuGenere } from "./generation/ApercuGenere";
 import type { ReponseDemande } from "./generation/DemandesGeneration";
@@ -322,7 +327,7 @@ function ChampType({
       valeur={valeur || null}
       options={types.map((type) => ({
         valeur: String(type.id),
-        libelle: `${type.code_affiche} - ${type.libelle}`,
+        libelle: libelleTypeDocument(type),
       }))}
       placeholder="Choisir un type…"
       onValeurChange={onChoisir}

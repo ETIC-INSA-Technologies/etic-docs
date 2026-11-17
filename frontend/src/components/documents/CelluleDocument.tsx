@@ -1,8 +1,8 @@
 /** Cellules d'une ligne de document, partagées par la liste des documents et l'onglet
  *  Documents de la fiche d'étude. */
 import { Badge, DataTableCellLink } from "@etic-insa/ui";
-import { ExternalLinkIcon } from "lucide-react";
 import { libelleLivrableDesigne } from "../../lib/livrables";
+import { ValeurAbsente } from "../ValeurAbsente";
 import type { Document } from "../../types/api";
 import { codeTypeDocument, resumeSignature } from "./presentation";
 
@@ -15,15 +15,12 @@ export function CelluleDocument({ document }: { document: Document }) {
     <div className="flex min-w-48 flex-col gap-0.5">
       {document.lien_drive ? (
         <DataTableCellLink
-          lien="a"
           href={document.lien_drive}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1.5 break-all"
+          externe
+          libelleExterne="ouvrir sur le Drive, nouvel onglet"
+          className="break-all"
         >
           {document.nom_fichier}
-          <ExternalLinkIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="sr-only"> (ouvrir sur le Drive, nouvel onglet)</span>
         </DataTableCellLink>
       ) : (
         <span className="font-medium break-all">
@@ -42,7 +39,7 @@ export function CelluleAuteur({ document }: { document: Document }) {
   return document.cree_par_nom ? (
     <span className="whitespace-nowrap">{document.cree_par_nom}</span>
   ) : (
-    <span className="text-muted-foreground">—</span>
+    <ValeurAbsente />
   );
 }
 

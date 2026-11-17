@@ -26,8 +26,9 @@ import {
   useFreshDialog,
   useServerSorting,
 } from "@etic-insa/ui";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { ValeurAbsente } from "../components/ValeurAbsente";
 import { CelluleTemplate } from "../components/typesDocument/CelluleTemplate";
 import { DialogueCreationType } from "../components/typesDocument/DialogueCreationType";
 import { LienDossierTemplates } from "../components/typesDocument/LienDossierTemplates";
@@ -37,7 +38,8 @@ import {
   useSupprimerTypeDocument,
   useTypesDocument,
 } from "../hooks/useTypesDocument";
-import { roleAvenants } from "../lib/typesDocument";
+import { creerContexteCellules } from "../lib/contexteCellules";
+import { adresseTypeDocument, libelleTypeDocument, roleAvenants } from "../lib/typesDocument";
 import type { TypeDocument } from "../types/api";
 
 /** Colonnes triables, côté navigateur (`?tri=`). */
@@ -47,25 +49,19 @@ const UNITE = { singulier: "type", pluriel: "types" };
 const AUCUN: TypeDocument[] = [];
 
 /** Ce que les cellules lisent de la page : codes des types, gestes de la ligne. */
-const ContexteListe = createContext<{
+const [FournisseurListe, useContexteListe] = creerContexteCellules<{
   codeParId: ReadonlyMap<number, string>;
   archivageEnCours: boolean;
   basculerArchive: (type: TypeDocument) => void;
   supprimer: (type: TypeDocument) => void;
-} | null>(null);
-
-function useContexteListe() {
-  const contexte = useContext(ContexteListe);
-  if (!contexte) throw new Error("Cellule de la liste des types hors de sa page.");
-  return contexte;
-}
+}>("la liste des types");
 
 /** Place d'un type parmi les avenants, en clair : « Reçoit », « Avenant de CE, CC », rien. */
 function CelluleAvenants({ type }: { type: TypeDocument }) {
   const { codeParId } = useContexteListe();
   const role = roleAvenants(type);
   if (role === "recoit") return <span>Reçoit</span>;
-  if (role === "aucun") return <span className="text-muted-foreground">—</span>;
+  if (role === "aucun") return <ValeurAbsente />;
   return (
     <span>
       Avenant de {type.types_parents_ids.map((id) => codeParId.get(id) ?? "?").join(", ")}
@@ -104,7 +100,7 @@ const COLONNES = aide.columns([
     sortFn: "texteFr",
     enableHiding: false,
     cell: ({ row }) => (
-      <DataTableCellLink href={`/types-document/${row.original.id}`} className="font-mono">
+      <DataTableCellLink href={adresseTypeDocument(row.original.id)} className="font-mono">
         {row.original.code_affiche}
       </DataTableCellLink>
     ),
@@ -146,7 +142,7 @@ const COLONNES = aide.columns([
       row.original.balises_ids.length > 0 ? (
         <span className="tabular-nums">{row.original.balises_ids.length}</span>
       ) : (
-        <span className="text-muted-foreground">—</span>
+        <ValeurAbsente />
       ),
   }),
   aide.display({
@@ -313,7 +309,7 @@ export function TypesDocumentPage() {
           <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
-        <ContexteListe.Provider value={contexte}>
+        <FournisseurListe value={contexte}>
           <DataTable
             table={table}
             libelle="Types de documents"
@@ -321,9 +317,9 @@ export function TypesDocumentPage() {
             lignesChargement={6}
             vide={vide}
             unite={UNITE}
-            onActiverLigne={(type) => void naviguer(`/types-document/${type.id}`)}
+            onActiverLigne={(type) => void naviguer(adresseTypeDocument(type.id))}
           />
-        </ContexteListe.Provider>
+        </FournisseurListe>
       </div>
 
       {creation.monte && (
@@ -342,7 +338,7 @@ export function TypesDocumentPage() {
         titre="Supprimer le type"
         description={
           aSupprimer
-            ? `Le type ${aSupprimer.code_affiche} - ${aSupprimer.libelle} sera supprimé définitivement.`
+            ? `Le type ${libelleTypeDocument(aSupprimer)} sera supprimé définitivement.`
             : undefined
         }
         libelleConfirmer="Supprimer"

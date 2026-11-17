@@ -1,4 +1,5 @@
 import { useNomContact } from "../../hooks/useEtudes";
+import { ValeurAbsente } from "../ValeurAbsente";
 
 /**
  * Intervenant désigné par un document (MET-16), nommé depuis HubSpot.
@@ -16,6 +17,6 @@ export function CelluleIntervenant({
   hubspotContactId: string | null | undefined;
 }) {
   const nomContact = useNomContact();
-  if (!hubspotContactId) return <span className="text-muted-foreground">—</span>;
+  if (!hubspotContactId) return <ValeurAbsente />;
   return <>{nomContact(hubspotContactId)}</>;
 }

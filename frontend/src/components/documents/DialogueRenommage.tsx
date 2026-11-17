@@ -1,4 +1,4 @@
-import { Button, FormDialog, FormField, Input } from "@etic-insa/ui";
+import { Button, FormDialog, FormField, Input, NO_AUTOFILL } from "@etic-insa/ui";
 import { useState } from "react";
 import { useRenommerDocument } from "../../hooks/useDocuments";
 import { refusChamp } from "../../lib/erreurs";
@@ -60,7 +60,7 @@ export function DialogueRenommage({
         <Input
           value={nom}
           maxLength={255}
-          autoComplete="off"
+          {...NO_AUTOFILL}
           onChange={(e) => setNom(e.target.value)}
         />
       </FormField>

@@ -1,14 +1,7 @@
-import { UnsavedChangesDialog } from "@etic-insa/ui";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
-import { useGardeNavigation } from "../../hooks/useGardeNavigation";
+import { UnsavedChangesDialog, useUnsavedChangesGuard } from "@etic-insa/ui";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { useBlocker, type Location } from "react-router-dom";
+import { useSaisiesSignalees, useSignalement, type SignalerSaisie } from "../../hooks/useSaisies";
 import { ETAT_ETUDE_SUPPRIMEE, dansLaFicheEtude } from "../../lib/etudes";
 
 /** Les saisies de la fiche qui retiennent la navigation, et ce que chacune perdrait. */
@@ -18,7 +11,7 @@ const SAISIES = {
 } as const;
 type Saisie = keyof typeof SAISIES;
 
-const ContexteGarde = createContext<((saisie: Saisie, modifie: boolean) => void) | null>(null);
+const ContexteGarde = createContext<SignalerSaisie<Saisie> | null>(null);
 const AUCUNE: ReadonlySet<Saisie> = new Set();
 /** Les saisies en cours, à part du signalement : qui signale ne se rend pas à chaque saisie. */
 const ContexteEnCours = createContext<ReadonlySet<Saisie>>(AUCUNE);
@@ -31,22 +24,15 @@ const ContexteEnCours = createContext<ReadonlySet<Saisie>>(AUCUNE);
  * suppression de l'étude, la saisie n'a plus où s'enregistrer : le départ n'est pas retenu.
  */
 export function GardeFiche({ etudeId, children }: { etudeId: string; children: ReactNode }) {
-  const [enCours, setEnCours] = useState<ReadonlySet<Saisie>>(AUCUNE);
-  const signaler = useCallback((saisie: Saisie, modifie: boolean) => {
-    setEnCours((avant) => {
-      if (avant.has(saisie) === modifie) return avant;
-      const suivant = new Set(avant);
-      if (modifie) suivant.add(saisie);
-      else suivant.delete(saisie);
-      return suivant;
-    });
-  }, []);
+  const [enCours, signaler] = useSaisiesSignalees<Saisie>();
 
-  const blocage = useGardeNavigation(
-    enCours.size > 0,
-    (_, suivante) =>
-      dansLaFicheEtude(suivante.pathname, etudeId) ||
-      (suivante.state as typeof ETAT_ETUDE_SUPPRIMEE | null)?.etudeSupprimee === true,
+  const blocage = useBlocker(
+    useUnsavedChangesGuard<Location>(
+      enCours.size > 0,
+      (_, suivante) =>
+        dansLaFicheEtude(suivante.pathname, etudeId) ||
+        (suivante.state as typeof ETAT_ETUDE_SUPPRIMEE | null)?.etudeSupprimee === true,
+    ),
   );
   const perdues = useMemo(() => [...enCours].map((saisie) => SAISIES[saisie]), [enCours]);
 
@@ -70,9 +56,5 @@ export function useSaisieEnCours(saisie: Saisie): boolean {
 
 /** Signale à la garde de la fiche une saisie en cours ; retirée au démontage. */
 export function useSaisieFiche(saisie: Saisie, modifie: boolean) {
-  const signaler = useContext(ContexteGarde);
-  useEffect(() => {
-    signaler?.(saisie, modifie);
-  }, [signaler, saisie, modifie]);
-  useEffect(() => () => signaler?.(saisie, false), [signaler, saisie]);
+  useSignalement(useContext(ContexteGarde), saisie, modifie);
 }

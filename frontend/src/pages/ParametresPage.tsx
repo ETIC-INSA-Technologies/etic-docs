@@ -7,8 +7,11 @@ import {
   SectionCard,
   SkeletonCard,
   UnsavedChangesDialog,
+  retablirDefautsMasque,
   useSaveByKey,
+  useUnsavedChangesGuard,
 } from "@etic-insa/ui";
+import { useBlocker } from "react-router-dom";
 import {
   ChampAdressePresident,
   ChampCanal,
@@ -55,14 +58,12 @@ import {
   type ReglageNombre,
   type SaisieAdresse,
 } from "../components/parametres/reglages";
-import { useGardeNavigation } from "../hooks/useGardeNavigation";
 import {
   useReglagesParametres,
   useEnregistrerParametre,
   useParametres,
 } from "../hooks/useParametres";
 import { lignesRefus, saisieRefusee } from "../lib/erreurs";
-import { retourGeneralMasque } from "../lib/retourDefauts";
 import {
   CLE_IA_CLE_API,
   CLE_IA_EFFORT,
@@ -272,7 +273,7 @@ function FormulaireParametres({
     retours.set(CLE_IA_EFFORT, retour(CLE_IA_EFFORT, effortDefaut, effort === effortDefaut));
   }
   const auDefaut = (cle: string) => retours.get(cle)?.saisieAuDefaut ?? true;
-  const retourGeneralCache = retourGeneralMasque(
+  const retourGeneralCache = retablirDefautsMasque(
     [...retours.values()],
     (r) => r.saisieAuDefaut,
     (r) => r.enregistreVautDefaut,
@@ -286,7 +287,7 @@ function FormulaireParametres({
   }
 
   /* -- Une saisie n'est jamais perdue sans qu'on l'ait voulu --------------------------------- */
-  const blocage = useGardeNavigation(modifie);
+  const blocage = useBlocker(useUnsavedChangesGuard(modifie));
 
   const nombre = (reglage: ReglageNombre) => (
     <ChampNombre

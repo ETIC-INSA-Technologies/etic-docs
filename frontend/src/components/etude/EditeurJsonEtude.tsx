@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ErreurApi } from "@etic-insa/auth";
+import { ErreurApi, erreursChamps } from "@etic-insa/auth";
 import {
   Alert,
   AlertDescription,
@@ -10,7 +10,6 @@ import {
   TooltipButton,
 } from "@etic-insa/ui";
 import { useEnregistrerEtudeJson, useSimulerEtudeJson } from "../../hooks/useEtudes";
-import { erreursChamps } from "../../lib/erreurs";
 import type { EtudeJson } from "../../types/api";
 import { BarreConfirmationJson } from "./BarreConfirmationJson";
 import { useSaisieFiche } from "./GardeFiche";

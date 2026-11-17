@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { erreursChamps } from "@etic-insa/auth";
 import {
   Alert,
   AlertDescription,
@@ -10,6 +11,7 @@ import {
   ErrorBanner,
   FormField,
   Input,
+  NO_AUTOFILL,
   QueryBoundary,
   ResetButton,
   SaveBar,
@@ -17,16 +19,17 @@ import {
   SelectField,
   SkeletonCard,
   UnsavedChangesDialog,
+  retablirDefautsMasque,
+  useUnsavedChangesGuard,
 } from "@etic-insa/ui";
-import { useGardeNavigation } from "../hooks/useGardeNavigation";
+import { useBlocker } from "react-router-dom";
 import {
   useCorrespondanceHubspot,
   useEnregistrerCorrespondance,
   useOptionsCorrespondance,
   useVerifierCorrespondance,
 } from "../hooks/useCorrespondanceHubspot";
-import { erreursChamps } from "../lib/erreurs";
-import { retourGeneralMasque } from "../lib/retourDefauts";
+import { basculer } from "../lib/ensembles";
 import type {
   CategorieCorrespondance,
   CorrespondanceHubSpot,
@@ -130,7 +133,7 @@ function Formulaire({
     }),
   );
 
-  const blocage = useGardeNavigation(nombreModifiees > 0);
+  const blocage = useBlocker(useUnsavedChangesGuard(nombreModifiees > 0));
 
   const erreurs = enregistrement.error;
   const erreursServeur = new Map(
@@ -169,7 +172,7 @@ function Formulaire({
     enregistrement.reset();
   }
 
-  const retourGeneralCache = retourGeneralMasque(
+  const retourGeneralCache = retablirDefautsMasque(
     entrees,
     (entree) => saisie(entree) === entree.defaut,
     (entree) => entree.valeur === entree.defaut,
@@ -191,13 +194,8 @@ function Formulaire({
     );
   }
 
-  function basculer(cle: string, ouvert: boolean) {
-    setDeroulees((avant) => {
-      const apres = new Set(avant);
-      if (ouvert) apres.add(cle);
-      else apres.delete(cle);
-      return apres;
-    });
+  function derouler(cle: string, ouvert: boolean) {
+    setDeroulees((avant) => basculer(avant, cle, ouvert));
   }
 
   /** Le champ d'une entrée : une liste des options du portail quand elles sont données,
@@ -229,7 +227,7 @@ function Formulaire({
             value={valeur}
             disabled={enAttente}
             spellCheck={false}
-            autoComplete="off"
+            {...NO_AUTOFILL}
             className={estPropriete(entree.categorie) ? "font-mono" : undefined}
             onChange={(e) => changer(e.target.value)}
           />
@@ -274,7 +272,7 @@ function Formulaire({
         key={propriete.cle}
         className="contents"
         open={deroulee}
-        onOpenChange={(ouvert) => basculer(propriete.cle, ouvert || enErreur)}
+        onOpenChange={(ouvert) => derouler(propriete.cle, ouvert || enErreur)}
       >
         <div className="flex flex-col gap-2">
           {champ(propriete)}

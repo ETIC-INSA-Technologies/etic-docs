@@ -1,4 +1,4 @@
-import { FormField, Input, SectionCard } from "@etic-insa/ui";
+import { FormField, Input, NO_AUTOFILL, SectionCard } from "@etic-insa/ui";
 import type { SaisieType } from "../../lib/saisieType";
 import type { TypeDocument } from "../../types/api";
 import { ChampsFamilleDestinataire } from "./ChampsFamilleDestinataire";
@@ -26,7 +26,7 @@ export function SectionProprietes({
           <Input
             value={saisie.libelle}
             maxLength={200}
-            autoComplete="off"
+            {...NO_AUTOFILL}
             onChange={(e) => onChanger({ libelle: e.target.value })}
           />
         </FormField>

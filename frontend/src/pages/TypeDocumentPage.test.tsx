@@ -8,8 +8,9 @@ import { LienProvider } from "@etic-insa/ui";
 import { describe, expect, it } from "vitest";
 import { TypeDocumentPage } from "./TypeDocumentPage";
 import { LienRouteur } from "../app/LienRouteur";
-import { choisir, inactif, optionsDe, valeurAffichee } from "../test/controles";
+import { choisir, inactif, optionsDe, valeurAffichee } from "@etic-insa/ui/test/controles";
 import {
+  DOSSIER_TEMPLATES,
   MEMBRE_MANAGE,
   rendrePage,
   reponseErreur,
@@ -123,7 +124,7 @@ const SOURCES: SourcesBalises = {
 /** Les noms des templates du Drive, tels que les listes les montrent. */
 const NOM_CE = "Convention d'étude 2026";
 const NOM_BC = "Bon de commande 2026";
-const LIBELLE_VIDE_TOUS = "Aucun — type non proposé à la génération";
+const LIBELLE_VIDE_TOUS = "Aucun - type non proposé à la génération";
 
 const TEMPLATES: TemplateDrive[] = [
   {
@@ -141,8 +142,6 @@ const TEMPLATES: TemplateDrive[] = [
     lien_drive: "https://drive.google.com/open?id=DRIVE-DOC-BC",
   },
 ];
-
-const DOSSIER_TEMPLATES = "https://drive.google.com/open?id=DOSSIER-TEMPLATES";
 
 type Ecriture = { url: string; methode: string; corps: Record<string, unknown> };
 
@@ -606,12 +605,12 @@ describe("template", () => {
 
     const champ = await screen.findByLabelText("Convention cadre (CC)");
     await waitFor(() => expect(valeurAffichee(champ)).toBe(NOM_CE));
-    expect(await optionsDe(champ)).toContain("Aucun — type non proposé pour ce contrat");
+    expect(await optionsDe(champ)).toContain("Aucun - type non proposé pour ce contrat");
     // L'état le dit déjà : seul le contrat CC a un template.
     expect(
       screen.getByText("Non proposé pour : Convention d'étude, Bon de commande."),
     ).toBeDefined();
-    await choisir(champ, "Aucun — type non proposé pour ce contrat");
+    await choisir(champ, "Aucun - type non proposé pour ce contrat");
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));

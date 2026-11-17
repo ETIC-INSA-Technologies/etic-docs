@@ -7,22 +7,28 @@ import {
   FormDialog,
   FormField,
   Input,
+  NO_AUTOFILL,
   SearchSelect,
   SelectField,
   SelectedFile,
   ecrireDateIso,
   lireDateIso,
 } from "@etic-insa/ui";
-import { ErreurApi } from "@etic-insa/auth";
+import { ErreurApi, erreursChamps } from "@etic-insa/auth";
 import { useState } from "react";
 import { useDocumentsEtude, useImporterDocument } from "../../hooks/useDocuments";
 import { useEtudeJson, useIntervenants } from "../../hooks/useEtudes";
-import { erreursChamps, refusChamp } from "../../lib/erreurs";
+import { refusChamp } from "../../lib/erreurs";
 import { nomEtude } from "../../lib/etudes";
 import { nomsIndisponibles } from "../../lib/intervenants";
 import { STATUTS_DOCUMENT, libelleRole, libelleStatut } from "../../lib/libelles";
 import { libelleOptionLivrable, livrablesDuJson } from "../../lib/livrables";
-import { estTypeAvenant, estTypeIntervenant, estTypeLivrable } from "../../lib/typesDocument";
+import {
+  estTypeAvenant,
+  estTypeIntervenant,
+  estTypeLivrable,
+  libelleTypeDocument,
+} from "../../lib/typesDocument";
 import type { Document, IntervenantConnu, StatutDocument, TypeDocument } from "../../types/api";
 import { ChampIntervenant } from "./ChampIntervenant";
 import { rechercherEtudes, type EtudeDesignee } from "./recherches";
@@ -176,7 +182,7 @@ export function DialogueImport({
   // d'un RM ou le rang d'un avenant, le serveur seul les connaît.
   const nomStandard =
     etude && typeChoisi && !(avenant || documentLivrable || documentIntervenant)
-      ? `${etude.numero} - ${typeChoisi.code_affiche} - ${typeChoisi.libelle}`
+      ? `${etude.numero} - ${libelleTypeDocument(typeChoisi)}`
       : "Nom standard d'ETIC Docs";
 
   const intervenants = useIntervenants();
@@ -349,7 +355,7 @@ export function DialogueImport({
         onValeurChange={choisirType}
         options={types.map((type) => ({
           valeur: String(type.id),
-          libelle: `${type.code_affiche} - ${type.libelle}`,
+          libelle: libelleTypeDocument(type),
         }))}
         placeholder="Choisir un type…"
       />
@@ -431,7 +437,7 @@ export function DialogueImport({
         <Input
           value={nom}
           maxLength={255}
-          autoComplete="off"
+          {...NO_AUTOFILL}
           placeholder={nomStandard}
           onChange={(e) => setNom(e.target.value)}
         />

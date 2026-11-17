@@ -2,8 +2,8 @@ import { ErrorBanner, ErrorBannerProvider, appliquerTheme } from "@etic-insa/ui"
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Outlet, useRouteError } from "react-router-dom";
+import { creerQueryClient } from "@etic-insa/auth";
 import { decrireErreurDocs, messageDe } from "../lib/erreurs";
-import { creerQueryClient } from "../lib/queryClient";
 
 const CLASSE_PAGE_DEPOT = "page-depot";
 

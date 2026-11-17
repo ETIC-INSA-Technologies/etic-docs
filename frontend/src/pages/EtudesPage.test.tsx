@@ -8,9 +8,10 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { EtudesPage } from "./EtudesPage";
-import { chercher, choisir } from "../test/controles";
+import { chercher, choisir } from "@etic-insa/ui/test/controles";
 import { setMobileViewport } from "@etic-insa/ui/test";
 import {
+  INTERVENANTS_CONNUS,
   MEMBRE_MANAGE,
   rendrePage,
   reponseErreur,
@@ -52,13 +53,6 @@ const ETUDES = {
   offset: 0,
 };
 
-const INTERVENANTS = {
-  items: [
-    { hubspot_contact_id: "102", nom: "Adam Durand", nb_etudes: 2 },
-    { hubspot_contact_id: "101", nom: "Zoé Martin", nb_etudes: 1 },
-  ],
-  sources_indisponibles: [],
-};
 
 /** Ouvre le popover « Plus de filtres » (intervenant et périodes). */
 async function ouvrirFiltres() {
@@ -73,7 +67,7 @@ function appelsListe(simulation: { appels: { url: string }[] }) {
     .filter((url) => url.includes("/api/v1/etudes") && !url.includes("/intervenants"));
 }
 
-function simuler(etudes: (url: string) => Response = () => reponseJson(ETUDES), intervenants = INTERVENANTS) {
+function simuler(etudes: (url: string) => Response = () => reponseJson(ETUDES), intervenants = INTERVENANTS_CONNUS) {
   return simulerApi(MEMBRE_MANAGE, [
     ["/api/v1/etudes/intervenants", () => reponseJson(intervenants)],
     ["/api/v1/etudes", etudes],
@@ -421,7 +415,7 @@ describe("filtres repliés : intervenant et périodes", () => {
     simuler(undefined, {
       items: [{ hubspot_contact_id: "101", nom: null, nb_etudes: 1 }],
       sources_indisponibles: ["hubspot"],
-    } as unknown as typeof INTERVENANTS);
+    } as unknown as typeof INTERVENANTS_CONNUS);
     rendrePage(<EtudesPage />, "/etudes");
 
     await screen.findByText("41171");

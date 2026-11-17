@@ -920,7 +920,9 @@ d'interface** (R1 à R20, que suit toute page) : `frontend/README.md`.
   `credentials: "include"` ; toute requête qui n'aboutit pas lève `ErreurApi { status, code,
   message, details }`, et un 401 est signalé à l'`AuthProvider` (`signalerNonAuthentifie`).
 - Un hook TanStack Query par ressource (`useEtudes`, `useDocuments`…) au-dessus d'un module
-  `api/*.ts`. `retry: 1`, `refetchOnWindowFocus: false`.
+  `api/*.ts`, servi par le `QueryClient` commun aux applications ETIC (`creerQueryClient`
+  d'`@etic-insa/auth` : une nouvelle tentative, jamais sur un refus 4xx ; pas de relecture au
+  retour sur l'onglet ; données fraîches 30 s ; mutations jamais rejouées).
 - `AccesAdmin` (`SiPermission`) rend la page de profil (`ProfilPage` : identité, droits,
   déconnexion) à tout membre sans `eticdocs.manage`, quelle que soit l'URL (AUTH-08) : les pages
   n'ont **aucune** variante lecture seule ni garde de droit. **Cosmétique** : le serveur fait
@@ -942,8 +944,8 @@ d'interface** (R1 à R20, que suit toute page) : `frontend/README.md`.
   ignoré. Sur une liste paginée, le paramètre se déclare dans `useParametresListe` et
   `useTiroirListe` l'ouvre : « Réinitialiser les filtres » ne ferme pas le tiroir.
 - **Garde de saisie** : une page dont le formulaire est modifié retient la navigation qui le
-  quitterait (`hooks/useGardeNavigation.ts` : `useBlocker`, qui n'existe que dans le data router,
-  et `UnsavedChangesDialog`) et la fermeture de l'onglet (`useUnsavedChangesWarning`) ; tiroirs et
+  quitterait (`useUnsavedChangesGuard` d'`@etic-insa/ui` passé à `useBlocker`, qui n'existe que
+  dans le data router, et `UnsavedChangesDialog`) et la fermeture de l'onglet ; tiroirs et
   dialogues retiennent aussi leur fermeture.
 - État dégradé lisible partout (NFR-06) : `EmptyState`, `ErrorBanner` et `QueryBoundary` de
   `@etic-insa/ui`, sous un `ErrorBannerProvider masquerCode` à la racine (`Root`, `RacineDepot`)

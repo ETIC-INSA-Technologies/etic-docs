@@ -5,7 +5,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { NouveauDocumentPage } from "./NouveauDocumentPage";
-import { choisir, valeurAffichee } from "../test/controles";
+import { choisir, valeurAffichee } from "@etic-insa/ui/test/controles";
 import {
   ETUDE,
   MEMBRE_MANAGE,

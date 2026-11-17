@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { DocumentsPage } from "./DocumentsPage";
 import { IncoherencesPage } from "./IncoherencesPage";
-import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
+import { MEMBRE_MANAGE, page, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 import type { Document } from "../types/api";
 
 const DOCUMENT = {
@@ -45,10 +45,6 @@ const INCOHERENCE = {
   verifiee_at: "2026-09-13T10:00:00Z",
   levee_at: null,
 };
-
-function page<T>(items: T[], total = items.length, limit = 25, offset = 0) {
-  return reponseJson({ items, total, limit, offset });
-}
 
 describe("clic sur la ligne", () => {
   it("laisse leur cible aux liens contenus dans la ligne", async () => {

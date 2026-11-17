@@ -8,13 +8,15 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { DocumentsPage } from "./DocumentsPage";
-import { chercher, choisir } from "../test/controles";
+import { chercher, choisir } from "@etic-insa/ui/test/controles";
 import {
+  INTERVENANTS_CONNUS,
   MEMBRE_MANAGE,
   rendrePage,
   reponseErreur,
   reponseJson,
   simulerApi,
+  typeDocument,
 } from "../test/rendu";
 import { libelleStatut } from "../lib/libelles";
 import type { ApercuSignature, Document, SignatureDocument } from "../types/api";
@@ -57,27 +59,10 @@ function doc(id: number, surcharge: Partial<Document> = {}): Document {
 /** Le motif que sert le serveur pour un document signé, affiché tel quel. */
 const MOTIF_SIGNE = "Un document signé ne se supprime pas : corrigez-le par un avenant.";
 
-const TYPES = [
-  {
-    id: 1,
-    code: "CE",
-    code_affiche: "CE",
-    libelle: "Convention d'étude",
-    famille: "contractuel",
-    role_destinataire: "signataire",
-    famille_libelle: "Contractuel",
-    role_destinataire_libelle: "Signataire des documents légaux",
-    template_drive_file_id: null,
-    generable: false,
-    archive: false,
-    cible: "etude",
-    created_at: "2026-08-15T00:00:00Z",
-    updated_at: "2026-08-15T00:00:00Z",
-  },
-];
+const TYPES = [typeDocument({ id: 1, code: "CE", template_drive_file_id: null, generable: false })];
 
 /** Type qui a l'intervenant pour cible (MET-16) : la cible servie compte, jamais le code. */
-const TYPE_RM = {
+const TYPE_RM = typeDocument({
   ...TYPES[0],
   id: 3,
   code: "RM",
@@ -88,18 +73,9 @@ const TYPE_RM = {
   famille_libelle: "Intervenant",
   role_destinataire: "intervenant",
   role_destinataire_libelle: "Intervenant.e",
-};
+});
 
 const TYPES_AVEC_RM = [...TYPES, TYPE_RM];
-
-/** Intervenants connus : identifiant de contact HubSpot et nom LU dans HubSpot (MET-18). */
-const INTERVENANTS = {
-  items: [
-    { hubspot_contact_id: "102", nom: "Adam Durand", nb_etudes: 2 },
-    { hubspot_contact_id: "101", nom: "Zoé Martin", nb_etudes: 1 },
-  ],
-  sources_indisponibles: [],
-};
 
 /** 30 documents : au-delà de la page de 25, la pagination est réellement offerte. */
 function pageDocuments(url: string) {
@@ -120,7 +96,7 @@ const ETUDES: EtudeMinimale[] = [
 ];
 
 function etudes(url: string) {
-  if (url.includes("/etudes/intervenants")) return reponseJson(INTERVENANTS);
+  if (url.includes("/etudes/intervenants")) return reponseJson(INTERVENANTS_CONNUS);
   const params = new URL(url, "http://test").searchParams;
   const numero = params.get("numero");
   const recherche = params.get("recherche") ?? "";
@@ -211,7 +187,7 @@ describe("liste des documents", () => {
     const premiere = (await screen.findByText("document-1.pdf")).closest("tr")!;
     expect(within(premiere).getByText("Ada Lovelace")).toBeDefined();
     const seconde = screen.getByText("document-2.pdf").closest("tr")!;
-    expect(within(seconde).getByText("—")).toBeDefined();
+    expect(within(seconde).getByText("non renseigné")).toBeDefined();
     expect(screen.getByRole("columnheader", { name: "Ajouté par" })).toBeDefined();
   });
 
@@ -243,7 +219,7 @@ describe("liste des documents", () => {
     const { router } = rendrePage(<DocumentsPage />, "/documents?offset=25");
 
     await screen.findByText("document-26.pdf");
-    await chercher(await champReplie("Étude"), "042", /0421 — Site vitrine/);
+    await chercher(await champReplie("Étude"), "042", /0421 - Site vitrine/);
 
     await waitFor(() =>
       expect(
@@ -444,7 +420,7 @@ describe("import d'un document (ADM-02)", () => {
     const modale = await ouvrirImport();
     await waitFor(() =>
       expect((modale.getByRole("combobox", { name: "Étude" }) as HTMLInputElement).value).toBe(
-        "0421 — Site vitrine",
+        "0421 - Site vitrine",
       ),
     );
   });
@@ -718,7 +694,7 @@ describe("filtres de la liste", () => {
 });
 
 describe("filtre par intervenant (ADM-01, MET-18)", () => {
-  function simuler(documents: (url: string) => Response = pageDocuments, intervenants = INTERVENANTS) {
+  function simuler(documents: (url: string) => Response = pageDocuments, intervenants = INTERVENANTS_CONNUS) {
     return simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
       ["/api/v1/etudes/intervenants", () => reponseJson(intervenants)],
@@ -742,7 +718,7 @@ describe("filtre par intervenant (ADM-01, MET-18)", () => {
     await waitFor(() => expect(champ.value).toBe("Zoé Martin"));
     await waitFor(() =>
       expect((screen.getByRole("combobox", { name: "Étude" }) as HTMLInputElement).value).toBe(
-        "0421 — Site vitrine",
+        "0421 - Site vitrine",
       ),
     );
     const url = new URL(lecturesDocuments(simulation).at(-1) ?? "", "http://test");
@@ -798,7 +774,7 @@ describe("filtre par intervenant (ADM-01, MET-18)", () => {
     expect(await screen.findByText("Recherche…")).toBeDefined();
     expect(screen.queryByText("Aucun intervenant connu.")).toBeNull();
 
-    repondre(reponseJson(INTERVENANTS));
+    repondre(reponseJson(INTERVENANTS_CONNUS));
     expect(await screen.findByRole("option", { name: "Zoé Martin" })).toBeDefined();
   });
 
@@ -829,7 +805,7 @@ describe("filtre par intervenant (ADM-01, MET-18)", () => {
 
     expect(await screen.findByRole("columnheader", { name: "Intervenant" })).toBeDefined();
     await waitFor(() => expect(ligneDe("rm.pdf").getByText("Zoé Martin")).toBeDefined());
-    expect(ligneDe("convention.pdf").getByText("—")).toBeDefined();
+    expect(ligneDe("convention.pdf").getByText("non renseigné")).toBeDefined();
   });
 
   it("montre la colonne Intervenant dès qu'on filtre sur lui (R8)", async () => {
