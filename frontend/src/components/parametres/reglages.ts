@@ -14,7 +14,6 @@ import {
   CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS,
   CLE_SIGNATURE_VALIDITE_JOURS,
   CLE_SLACK_CANAL_ALERTES,
-  CLE_SLACK_JETON_INVITATIONS,
   CLE_TAUX_RETRIBUTION_NORMAL_MAX,
   CLE_TAUX_RETRIBUTION_NORMAL_MIN,
   EFFORTS_IA,
@@ -22,6 +21,7 @@ import {
   arrondiAuCentieme,
   canalSlackValide,
   normaliserCanalSlack,
+  cleApiValide,
   emailValide,
   formeCanonique,
   modeleIaValide,
@@ -346,59 +346,15 @@ export function etatCanal(
   return aEnvoyer(CLE_SLACK_CANAL_ALERTES, saisie);
 }
 
-/* -- Secrets : clé API, jeton Slack d'invitation --------------------------------------------- */
+/* -- Analyse du phasage : clé API, modèle, effort -------------------------------------------- */
 
-/** Clés des secrets de la page, en écriture seule. */
-export const CLES_SECRETES: readonly string[] = [CLE_IA_CLE_API, CLE_SLACK_JETON_INVITATIONS];
-
-/** Les textes d'un champ de secret (`ChampSecret`). */
-export interface TextesSecret {
-  libelle: string;
-  /** Le libellé une fois le secret enregistré : ce qu'on y écrit le remplace. */
-  libelleRemplacer: string;
-  absent: string;
-  aRessaisir: string;
-  enregistre: string;
-  /** Ce que l'absence du secret empêche. */
-  sansSecret: string;
-  placeholder: string;
-}
-
-export const TEXTES_CLE_API: TextesSecret = {
-  libelle: "Clé API",
-  libelleRemplacer: "Remplacer la clé API",
-  absent: "Aucune clé enregistrée",
-  aRessaisir: "Clé à ressaisir",
-  enregistre: "Clé enregistrée",
-  sansSecret: "Sans clé, l'analyse ne peut pas être lancée.",
-  placeholder: "Coller la clé API Claude",
-};
-
-export const TEXTES_JETON_SLACK: TextesSecret = {
-  libelle: "Jeton d'invitation",
-  libelleRemplacer: "Remplacer le jeton d'invitation",
-  absent: "Aucun jeton enregistré",
-  aRessaisir: "Jeton à ressaisir",
-  enregistre: "Jeton enregistré",
-  sansSecret: "Sans jeton, les comptes invités de Slack ne sont pas invités au canal.",
-  placeholder: "Coller le User OAuth Token (xoxp-…)",
-};
-
-/** Écriture seule (NFR-02) : le champ part vide, ce qu'on y écrit remplace le secret enregistré.
- *  `valide` : copie de son `admis` au registre du serveur (`cleApiValide`, `jetonSlackValide`). */
-export function etatSecret(
-  cle: string,
-  texte: string,
-  refus: string,
-  valide: (texte: string) => boolean,
-): EtatReglage {
+/** Écriture seule (NFR-02) : le champ part vide, ce qu'on y écrit remplace la clé enregistrée. */
+export function etatCleApi(texte: string, refus: string): EtatReglage {
   const saisie = texte.trim();
   if (saisie === "") return INCHANGE;
-  if (!valide(texte)) return aCorriger(refus);
-  return aEnvoyer(cle, saisie);
+  if (!cleApiValide(texte)) return aCorriger(refus);
+  return aEnvoyer(CLE_IA_CLE_API, saisie);
 }
-
-/* -- Analyse du phasage : modèle, effort ----------------------------------------------------- */
 
 /** Texte initial du modèle : celui enregistré, sinon le défaut du serveur, qui s'applique. Une
  *  valeur enregistrée qui n'est pas un modèle laisse le champ vide (son indice le dit). */

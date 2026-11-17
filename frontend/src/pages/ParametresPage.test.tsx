@@ -102,11 +102,6 @@ const REGLAGES: ReglageParametre[] = [
   ),
   regle("ia.cle_api", null, "La clé API se saisit en entier, telle que le fournisseur l'a délivrée."),
   regle(
-    "slack.jeton_invitations",
-    null,
-    "Le jeton d'invitation est le « User OAuth Token » de l'app Slack (« xoxp-… »), saisi en entier.",
-  ),
-  regle(
     "ia.modele",
     "claude-sonnet-5-5",
     "Le modèle se désigne par son identifiant, sans espace (ex. claude-sonnet-5-5).",
@@ -197,8 +192,7 @@ describe("écran des paramètres", () => {
       "Rétribution des intervenants",
       "Signature électronique",
       "Analyse des documents",
-      "Alertes Slack",
-      "Canal Slack des intervenants",
+      "Slack",
     ]);
     // Rien à enregistrer : pas de barre, qui flotterait sans rien dire.
     expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
@@ -836,37 +830,6 @@ describe("clé API du fournisseur d'IA : écriture seule (ADM-04, NFR-02)", () =
     fireEvent.change(screen.getByLabelText("Clé API"), { target: { value: "sk-ant" } });
 
     expect(screen.getByText(/se saisit en entier/)).toBeDefined();
-    expect(rienAEnregistrer()).toBe(true);
-    expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
-  });
-});
-
-describe("jeton Slack d'invitation : écriture seule (INT-10, NFR-02)", () => {
-  it("envoie le jeton saisi, puis vide le champ", async () => {
-    const { ecritures } = simulerReglages([]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    expect(await screen.findByText("Aucun jeton enregistré")).toBeDefined();
-    const jeton = `xoxp-1234-5678-${"j".repeat(30)}`;
-    const champ = screen.getByLabelText<HTMLInputElement>("Jeton d'invitation");
-    expect(champ.type).toBe("password");
-    fireEvent.change(champ, { target: { value: jeton } });
-    fireEvent.click(boutonEnregistrer());
-
-    await waitFor(() => expect(ecritures).toHaveLength(1));
-    expect(ecritures[0]).toEqual({ cle: "slack.jeton_invitations", valeur: jeton });
-    await waitFor(() => expect(champ.value).toBe(""));
-  });
-
-  it("refuse un jeton de bot, qui n'inviterait pas les comptes invités", async () => {
-    const { simulation } = simulerReglages([]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    fireEvent.change(await screen.findByLabelText("Jeton d'invitation"), {
-      target: { value: `xoxb-1234-5678-${"b".repeat(30)}` },
-    });
-
-    expect(screen.getByText(/User OAuth Token/, { selector: "*:not(input)" })).toBeDefined();
     expect(rienAEnregistrer()).toBe(true);
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
   });

@@ -959,39 +959,6 @@ def test_nfr02_un_refus_ne_cite_jamais_la_cle_soumise(client, entetes_manage) ->
     assert "zzzz" not in reponse.text
 
 
-_JETON_SLACK = "xoxp-1234-5678-jeton-utilisateur-de-test-abcd"
-
-
-def test_int10_le_jeton_slack_d_invitation_est_un_secret(
-    client, entetes_manage, db: Session
-) -> None:
-    """Comme la clé API : chiffré au repos, jamais restitué, aperçu au préfixe `xoxp-`."""
-    reponse = _ecrire(client, entetes_manage, parametres.CLE_SLACK_JETON_INVITATIONS, _JETON_SLACK)
-
-    assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["valeur"] == {
-        "secret": True,
-        "apercu": "xoxp-123...abcd",
-        "lisible": True,
-    }
-    assert not base_contient(_JETON_SLACK)
-    assert parametres.jeton_invitations_slack(db) == _JETON_SLACK
-
-
-def test_int10_sans_jeton_slack_d_invitation_le_bot_invite(db: Session) -> None:
-    assert parametres.jeton_invitations_slack(db) is None
-
-
-@pytest.mark.parametrize(
-    "valeur",
-    ["xoxb-1234-5678-jeton-de-bot-de-test", "xoxp-court", "jeton-sans-prefixe-assez-long", ""],
-    ids=["bot", "trop_court", "sans_prefixe", "vide"],
-)
-def test_int10_les_jetons_slack_d_invitation_inexploitables(valeur) -> None:
-    """Un jeton de bot n'inviterait pas davantage les comptes invités que le bot lui-même."""
-    _refus(parametres.CLE_SLACK_JETON_INVITATIONS, valeur)
-
-
 def test_int09_la_cle_api_se_relit_en_clair_pour_l_appel_sortant(client, entetes_manage) -> None:
     """Un secret en écriture seule reste utilisable : il se déchiffre pour l'appel, et là
     seulement. Session neuve — ce que verrait le processus après un redémarrage (ADM-04)."""

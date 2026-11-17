@@ -12,8 +12,8 @@ Sert deux usages :
 appel dans `Authorization: Bearer` et jamais par le client partagé, ni journalisé (NFR-02,
 NFR-08). Absent, `client_slack` lève `SlackDesactiveError` : l'action n'est pas proposée.
 Un bot ne peut pas inviter un compte invité de l'espace : les invitations passent, s'il est
-enregistré dans les paramètres, par le jeton d'utilisateur (`xoxp-…`) du compte administrateur
-qui a installé l'app (`client_invitations`), qui rejoint le canal avant d'y inviter.
+configuré, par le jeton d'utilisateur d'un compte administrateur (`SLACK_USER_TOKEN`, `xoxp-…`,
+`client_invitations`), qui rejoint le canal avant d'y inviter.
 
 **Erreurs.** Slack répond `200` même quand il refuse : `{"ok": false, "error": "<code>"}`. Ce
 refus devient une `IntegrationError(service="slack", code=<code>)`, non rejouée — un refus de
@@ -300,7 +300,10 @@ def client_slack() -> SlackClient:
     return SlackClient(token=settings.SLACK_BOT_TOKEN.strip())
 
 
-def client_invitations(jeton: str) -> SlackClient:
-    """Le client du compte qui invite au canal des intervenants, par son jeton d'utilisateur
-    (paramètre `slack.jeton_invitations`, `services.parametres.jeton_invitations_slack`)."""
+def client_invitations() -> SlackClient | None:
+    """Le client du compte qui invite au canal des intervenants (`SLACK_USER_TOKEN`), ou `None`
+    sans jeton d'utilisateur : le bot invite alors lui-même."""
+    jeton = get_settings().SLACK_USER_TOKEN.strip()
+    if not jeton:
+        return None
     return SlackClient(token=jeton, message_acces_refuse=MESSAGE_ACCES_REFUSE_INVITATIONS)

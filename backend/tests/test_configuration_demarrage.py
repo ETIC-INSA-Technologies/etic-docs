@@ -357,3 +357,36 @@ def test_slack_jeton_d_exemple_ou_d_utilisateur_refuse(
 
     assert "SLACK_BOT_TOKEN" in str(capture.value)
     assert jeton not in str(capture.value)
+
+
+def test_slack_un_jeton_d_utilisateur_pour_les_invitations_est_admis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _appliquer(
+        monkeypatch, SLACK_BOT_TOKEN="xoxb-1-2-jeton-reel", SLACK_USER_TOKEN="xoxp-1-2-jeton-reel"
+    )
+
+    check_startup_configuration(get_settings())
+
+
+@pytest.mark.parametrize(
+    ("bot", "utilisateur"),
+    [
+        ("", "xoxp-1-2-jeton-reel"),
+        ("xoxb-1-2-jeton-reel", "CHANGEME_SLACK_USER_TOKEN"),
+        ("xoxb-1-2-jeton-reel", "xoxb-1-2-autre-bot"),
+    ],
+    ids=["sans-bot", "exemple", "bot"],
+)
+def test_slack_jeton_d_utilisateur_refuse(
+    monkeypatch: pytest.MonkeyPatch, bot: str, utilisateur: str
+) -> None:
+    """Sans jeton de bot il ne sert à rien ; un jeton de bot n'inviterait pas les comptes
+    invités."""
+    _appliquer(monkeypatch, SLACK_BOT_TOKEN=bot, SLACK_USER_TOKEN=utilisateur)
+
+    with pytest.raises(RuntimeError) as capture:
+        check_startup_configuration(get_settings())
+
+    assert "SLACK_USER_TOKEN" in str(capture.value)
+    assert utilisateur not in str(capture.value)

@@ -53,7 +53,6 @@ export const CLE_PRIX_JEH_DEFAUT = "montant.prix_jeh_defaut";
 export const CLE_SIGNATURE_VALIDITE_JOURS = "signature.validite_jours";
 export const CLE_SIGNATURE_RAPPEL_EXPIRATION_JOURS = "signature.rappel_expiration_jours";
 export const CLE_SLACK_CANAL_ALERTES = "slack.canal_alertes";
-export const CLE_SLACK_JETON_INVITATIONS = "slack.jeton_invitations";
 
 /** Le nombre est admis par le registre du serveur : dans ses bornes, et entier s'il le faut. */
 export function nombreAdmis(regle: ReglageParametre, nombre: number): boolean {
@@ -148,15 +147,6 @@ export function cleApiValide(texte: string): boolean {
     saisie.length <= LONGUEUR_MAX_CLE_API &&
     !saisie.includes(SUITE_APERCU)
   );
-}
-
-/** Copie de `PREFIXE_JETON_UTILISATEUR_SLACK`. */
-const PREFIXE_JETON_UTILISATEUR_SLACK = "xoxp-";
-
-/** Copie de `jeton_slack_utilisateur_valide` : un secret qui est un jeton d'utilisateur Slack,
- *  jamais un jeton de bot (`xoxb-`), qui n'inviterait pas les comptes invités. */
-export function jetonSlackValide(texte: string): boolean {
-  return cleApiValide(texte) && texte.trim().startsWith(PREFIXE_JETON_UTILISATEUR_SLACK);
 }
 
 /** Copie de `_MOTIF_MODELE_IA` : identifiant de modèle, sans espace (`claude-opus-5`). */

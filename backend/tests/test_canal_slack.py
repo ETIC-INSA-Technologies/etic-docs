@@ -18,8 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.integrations.base import IntegrationError
 from app.integrations.slack import SlackClient
-from app.models import Parametre
-from app.services import audit, notifications_slack, parametres
+from app.services import audit, notifications_slack
 from tests import HOTE_HUBSPOT
 from tests.aides import corps_carte, erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, MOTIF_TRANSACTION_HUBSPOT
@@ -48,8 +47,7 @@ CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
 MEMBRES = {"chef@exemple.fr": "U-CHEF", "jeanne@exemple.fr": "U-JEANNE"}
 
 #: Qui appelle, selon son jeton : le bot de l'app, ou le compte administrateur qui l'a installée.
-JETON_UTILISATEUR = "xoxp-test-jeton-utilisateur"
-JETONS = {"Bearer xoxb-test": "BOT", f"Bearer {JETON_UTILISATEUR}": "ADMIN"}
+JETONS = {"Bearer xoxb-test": "BOT", "Bearer xoxp-test": "ADMIN"}
 
 
 class EspaceSlack:
@@ -479,30 +477,10 @@ def test_hub14_le_bot_ne_peut_pas_inviter_un_compte_invite(
 
 
 @pytest.fixture
-def jeton_utilisateur(db: Session, principal_manage) -> None:
-    """Le compte administrateur qui a installé l'app invite au canal : son jeton est enregistré
-    dans les paramètres."""
-    parametres.definir(
-        db,
-        cle=parametres.CLE_SLACK_JETON_INVITATIONS,
-        valeur=JETON_UTILISATEUR,
-        principal=principal_manage,
-    )
-    db.commit()
-
-
-def test_hub14_jeton_d_utilisateur_illisible_refuse_sans_appel_a_slack(
-    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack, db: Session
-):
-    hubspot()
-    db.add(Parametre(cle=parametres.CLE_SLACK_JETON_INVITATIONS, valeur="v1.illisible"))
-    db.commit()
-
-    reponse = _agir(requete_carte, entetes_write, etude)
-
-    assert reponse.status_code == 409, reponse.text
-    assert "paramètres" in erreur(reponse)["message"]
-    assert slack.appels == []
+def jeton_utilisateur(monkeypatch) -> None:
+    """Le compte administrateur qui a installé l'app invite au canal (`SLACK_USER_TOKEN`)."""
+    monkeypatch.setenv("SLACK_USER_TOKEN", "xoxp-test")
+    get_settings.cache_clear()
 
 
 def test_hub14_avec_un_jeton_d_utilisateur_son_compte_rejoint_et_invite(
@@ -533,7 +511,7 @@ def test_hub14_jeton_d_utilisateur_refuse_502_qui_le_dit(
 
     assert reponse.status_code == 502, reponse.text
     assert "compte qui invite" in erreur(reponse)["message"]
-    assert JETON_UTILISATEUR not in reponse.text
+    assert "xoxp-test" not in reponse.text
     assert "conversations.invite" not in slack.methodes()
 
 
