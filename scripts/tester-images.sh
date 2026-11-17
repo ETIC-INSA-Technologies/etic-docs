@@ -149,7 +149,7 @@ port_front=$(docker port "$front" 8080/tcp | head -1 | sed 's/.*://')
 sonder "http://127.0.0.1:$port_front/healthz" 30 ||
   echec "le conteneur frontend n'a pas répondu sur /healthz en 30 s" "$front"
 # Une requête d'API mal routée vers le frontend : 404 JSON, jamais l'admin en 200 HTML.
-for chemin in /api/route-inexistante /health; do
+for chemin in /api /api/route-inexistante /health /health/; do
   reponse_api=$(curl --silent --output /dev/null --write-out '%{http_code} %{content_type}' \
     "http://127.0.0.1:$port_front$chemin")
   [[ $reponse_api == "404 application/json" ]] ||

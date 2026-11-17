@@ -177,9 +177,9 @@ async def identifiants_application(
     return await suite(request)
 
 
-@app.get("/health")
+@app.get("/api/health")
 def sante() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "database": "ok"}
 
 
 @app.get("/_demo/membre/{cle}")

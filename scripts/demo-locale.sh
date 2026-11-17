@@ -135,7 +135,7 @@ start() {
     echo "  members déjà actif sur :$PORT_MEMBERS"
   else
     lancer members "$RACINE" "$PYTHON" scripts/faux_etic_members.py --port "$PORT_MEMBERS"
-    attendre members "$PORT_MEMBERS" /health 15
+    attendre members "$PORT_MEMBERS" /api/health 15
   fi
 
   if ecoute "$PORT_VITE"; then
