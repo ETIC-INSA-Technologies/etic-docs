@@ -38,7 +38,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Consulte le journal d'audit (NFR-04) */
+        /**
+         * Consulte le journal d'audit (NFR-04)
+         * @description Chaque entrée porte le nom de son acteur, lu dans l'annuaire ETIC Members entre la
+         *     lecture de la page et sa sortie (`noms_membres`, jamais levant) : la base n'en garde que
+         *     l'identifiant (NFR-05).
+         */
         get: operations["lister_evenements_api_v1_audit_get"];
         put?: never;
         post?: never;
@@ -5358,6 +5363,8 @@ export interface components {
         EvenementAuditOut: {
             /** Acteur Id */
             acteur_id?: string | null;
+            /** Acteur Nom */
+            acteur_nom?: string | null;
             /**
              * Acteur Type
              * @enum {string}

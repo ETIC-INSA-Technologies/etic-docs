@@ -1,17 +1,19 @@
 """Noms des membres ETIC Members, lus dans l'annuaire au moment de les afficher (NFR-05).
 
 ETIC Docs ne conserve d'un membre que son `membre_id` — l'auteur d'un document,
-`documents.cree_par` : son nom (`display_name`, `DIRECTORY_API.md` §2) est lu à l'affichage,
-gardé une heure en mémoire du processus, jamais écrit en base ni journalisé. Une lecture par
-membre (`GET /directory/members/{id}`, non plafonné), toutes simultanées ; une page de documents
-n'a que quelques auteurs, et le cache en épargne la plupart.
+`documents.cree_par`, l'acteur d'une entrée d'audit, `evenements_audit.acteur_id` : son nom
+(`display_name`, `DIRECTORY_API.md` §2) est lu à l'affichage, gardé une heure en mémoire du
+processus, jamais écrit en base ni journalisé. Une lecture par membre
+(`GET /directory/members/{id}`, non plafonné), toutes simultanées ; une page n'a que quelques
+auteurs, et le cache en épargne la plupart.
 
 Deux usages : `lire` interroge l'annuaire pour ce que le cache ignore — les listes (admin,
 aperçu de la carte) ; `connus` ne lit que le cache — la réponse d'une écriture sur un document,
 qui ne paie pas un appel pour un nom que l'écran relira avec la liste.
 
 **Jamais levant.** Un nom est un confort de lecture : annuaire indisponible ou lent, la réponse
-part sans lui (NFR-06), et l'écran affiche un tiret. Un échec est retenu une minute : une panne
+part sans lui (NFR-06), et l'écran affiche un repli (tiret pour l'auteur d'un document,
+catégorie « Membre » pour l'acteur d'une entrée d'audit). Un échec est retenu une minute : une panne
 ne coûte pas le délai de lecture à chaque ouverture de fiche.
 """
 

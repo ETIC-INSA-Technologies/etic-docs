@@ -34,6 +34,9 @@ class EvenementAuditOut(BaseModel):
     #: `membre_id` ETIC Members ; `null` pour une action système. Aucun nom ni email n'est
     #: conservé (NFR-05) : l'identité se résout à la demande auprès d'ETIC Members.
     acteur_id: str | None = None
+    #: Nom de l'acteur, lu dans l'annuaire à l'affichage (`services/noms_membres.py`) ;
+    #: `null` pour une action système, ou si l'annuaire ne l'a pas dit.
+    acteur_nom: str | None = None
     action: str
     cible_type: str
     cible_id: str

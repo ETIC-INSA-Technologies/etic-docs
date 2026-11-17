@@ -395,6 +395,34 @@ def test_nfr04_cible_obligatoire(db: Session, principal_manage) -> None:
         )
 
 
+def test_nfr04_le_journal_nomme_ses_acteurs_par_l_annuaire(
+    client, entetes_manage, db: Session, noms_annuaire
+) -> None:
+    """Le nom de l'acteur est lu dans l'annuaire à la lecture, jamais stocké (NFR-05) ; une
+    action système n'en a pas, un membre que l'annuaire ne connaît pas non plus."""
+    ada, inconnu = "00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"
+    noms_annuaire[ada] = "Ada Lovelace"
+    for acteur_id in (ada, inconnu):
+        audit.enregistrer(
+            db,
+            acteur_type=audit.ACTEUR_MEMBRE,
+            acteur_id=acteur_id,
+            action=audit.ACTION_JSON_RESYNCHRONISATION,
+            cible_type="etude",
+            cible_id="1",
+        )
+    audit.enregistrer_systeme(
+        db, action=audit.ACTION_JSON_RESYNCHRONISATION, cible_type="etude", cible_id="1"
+    )
+    db.commit()
+
+    reponse = client.get("/api/v1/audit", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    noms = {ligne["acteur_id"]: ligne["acteur_nom"] for ligne in reponse.json()["items"]}
+    assert noms == {ada: "Ada Lovelace", inconnu: None, None: None}
+
+
 def test_nfr04_acteur_systeme_sans_identifiant(db: Session) -> None:
     """NFR-04 : une action non imputable à un membre porte `acteur_id = NULL`, pas `""`."""
     audit.enregistrer_systeme(

@@ -15,18 +15,19 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Query
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
 from app.schemas.audit import EvenementAuditOut, TriAudit
 from app.schemas.common import Paginated, SensTri
-from app.services import audit
+from app.services import audit, noms_membres
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
 
 @router.get("", summary="Consulte le journal d'audit (NFR-04)")
-def lister_evenements(
+async def lister_evenements(
     db: SessionDb,
     principal: Gestion,
     action: Annotated[
@@ -51,7 +52,11 @@ def lister_evenements(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Paginated[EvenementAuditOut]:
-    lignes, total = audit.lister(
+    """Chaque entrée porte le nom de son acteur, lu dans l'annuaire ETIC Members entre la
+    lecture de la page et sa sortie (`noms_membres`, jamais levant) : la base n'en garde que
+    l'identifiant (NFR-05)."""
+    lignes, total = await run_in_threadpool(
+        audit.lister,
         db,
         action=action,
         cible_type=cible_type,
@@ -63,8 +68,14 @@ def lister_evenements(
         limit=limit,
         offset=offset,
     )
+    noms = await noms_membres.lire(ligne.acteur_id for ligne in lignes)
     return Paginated[EvenementAuditOut](
-        items=[EvenementAuditOut.model_validate(ligne) for ligne in lignes],
+        items=[
+            EvenementAuditOut.model_validate(ligne).model_copy(
+                update={"acteur_nom": noms.get(ligne.acteur_id or "")}
+            )
+            for ligne in lignes
+        ],
         total=total,
         limit=limit,
         offset=offset,

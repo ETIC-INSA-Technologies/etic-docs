@@ -31,8 +31,9 @@ import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParamet
 import { ACTIONS_AUDIT, TYPES_CIBLE_AUDIT } from "../lib/libelles";
 import type { EvenementAudit, ParamsAudit, TriAudit } from "../types/api";
 
-/** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
-const CLES_TRI: readonly TriAudit[] = ["horodatage", "acteur_id", "action", "cible_type", "cible_id"];
+/** Colonnes triables, telles que le contrat les accepte (`?tri=`) ; pas l'acteur : affiché par
+ *  son nom, il ne se trierait que par son identifiant, dans un ordre illisible. */
+const CLES_TRI: readonly TriAudit[] = ["horodatage", "action", "cible_type", "cible_id"];
 
 /** Les filtres du contrat (`GET /api/v1/audit`), tous combinables : un filtre inventé côté
  *  front serait ignoré par le serveur sans le moindre signal. */
@@ -85,7 +86,8 @@ const COLONNES = aide.columns([
     cell: ({ row }) => <TitreLigne evenement={row.original} />,
   }),
   aide.accessor("acteur_id", {
-    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Acteur" />,
+    header: "Acteur",
+    enableSorting: false,
     meta: { libelle: "Acteur" },
     cell: ({ row }) => <Acteur evenement={row.original} />,
   }),

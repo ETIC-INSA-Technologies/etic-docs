@@ -17,6 +17,7 @@ const EVENEMENTS = {
       acteur_type: "membre",
       acteur_type_libelle: "Membre",
       acteur_id: "m-1",
+      acteur_nom: "Ada Lovelace",
       action: "document.statut",
       action_libelle: "Changement de statut",
       cible_type: "document",
@@ -31,6 +32,7 @@ const EVENEMENTS = {
       acteur_type: "systeme",
       acteur_type_libelle: "Système",
       acteur_id: null,
+      acteur_nom: null,
       action: "incoherence.levee",
       action_libelle: "Incohérence levée",
       cible_type: "liaison_compte",
@@ -56,6 +58,10 @@ describe("journal", () => {
 
     const ligne = (await screen.findByText("Changement de statut")).closest("tr")!;
     expect(screen.queryByText(/"apres": "envoye"/)).toBeNull();
+    // L'acteur par son nom, la catégorie à défaut (action système).
+    expect(within(ligne).getByText("Ada Lovelace")).toBeDefined();
+    const ligneSysteme = screen.getByText("Incohérence levée").closest("tr")!;
+    expect(within(ligneSysteme).getByText("Système")).toBeDefined();
 
     fireEvent.click(ligne);
     await waitFor(() => expect(router.state.location.search).toBe("?evenement=11"));

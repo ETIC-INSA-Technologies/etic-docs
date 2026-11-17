@@ -19,8 +19,13 @@ export function Cible({ evenement }: { evenement: EvenementAudit }) {
   );
 }
 
-/** L'auteur d'un événement : le système ou un membre. Le journal ne connaît pas son nom, et
- *  son identifiant n'apprend rien au lecteur (R11). Une catégorie, pas un état (R7). */
+/** L'auteur d'un événement : le membre par son nom, lu dans l'annuaire par le serveur ; à
+ *  défaut (action système, annuaire muet), sa catégorie — son identifiant n'apprend rien au
+ *  lecteur (R11). Une catégorie, pas un état (R7). */
 export function Acteur({ evenement }: { evenement: EvenementAudit }) {
-  return <Badge variant="outline">{evenement.acteur_type_libelle}</Badge>;
+  return evenement.acteur_nom ? (
+    <span className="whitespace-nowrap">{evenement.acteur_nom}</span>
+  ) : (
+    <Badge variant="outline">{evenement.acteur_type_libelle}</Badge>
+  );
 }
