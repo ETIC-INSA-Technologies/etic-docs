@@ -526,12 +526,28 @@ jobs:
             docker logs eticdocs-frontend-ci
             exit 1
           }
-          # Une requête d'API mal routée vers le frontend : 404 JSON, jamais l'admin en 200 HTML.
-          for chemin in /api /api/route-inexistante /health /health/; do
-            reponse=$(curl --silent --output /dev/null --write-out '%{http_code} %{content_type}' \
+          # Réponse attendue du frontend à un chemin : statut et type, puis un extrait du corps.
+          attendre_front() {
+            local chemin=$1 attendu=$2 extrait=$3 corps entete
+            corps=$(curl --silent --write-out '\n%{http_code} %{content_type}' \
               "http://127.0.0.1:8080$chemin")
-            if [[ $reponse != "404 application/json" ]]; then
-              echo "::error::le frontend répond « $reponse » à $chemin"
+            entete=${corps##*$'\n'}
+            corps=${corps%$'\n'*}
+            if [[ $entete != "$attendu" || $corps != *"$extrait"* ]]; then
+              echo "::error::le frontend répond « $entete » à $chemin : ${corps:0:200}"
               exit 1
             fi
+          }
+          # Une requête d'API mal routée vers le frontend : 404 JSON `api_non_routee`, jamais l'admin.
+          for chemin in /api /api/route-inexistante; do
+            attendre_front "$chemin" "404 application/json" '"code":"api_non_routee"'
+          done
+          # L'ancien chemin de santé : 404 JSON `not_found`, ni l'admin ni `api_non_routee`.
+          for chemin in /health /health/; do
+            attendre_front "$chemin" "404 application/json" '"code":"not_found"'
+          done
+          attendre_front /healthz "200 text/plain" ok
+          # L'admin et son repli SPA sur une route profonde.
+          for chemin in / /parametres; do
+            attendre_front "$chemin" "200 text/html" '<div id="root">'
           done

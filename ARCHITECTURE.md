@@ -1127,8 +1127,8 @@ carte ».
    digest) et **cycles de vie** des images de base (pourquoi : `EXPLOITATION.md` §5), puis
    démarrage des deux conteneurs — le backend contre un `postgres:18` provisionné comme au job 5
    (son entrypoint migre et seede, le lifespan contrôle la configuration) et sonde de `/api/health`,
-   le frontend, sonde de `/healthz` et refus de `/api/…` (`404` JSON, pas
-   l'admin). Seul job qui exerce les images : une montée d'image de base
+   le frontend, sonde de `/healthz`, refus de `/api/…` et de `/health` (`404` JSON de codes
+   distincts, `EXPLOITATION.md` §1, pas l'admin) et repli SPA. Seul job qui exerce les images : une montée d'image de base
    échappe aux autres. Joué aussi chaque matin sur `main`, sur les images de base du jour.
 
 Chaque job a un `timeout-minutes` ; dans un job à plusieurs contrôles, chacun tourne dès que

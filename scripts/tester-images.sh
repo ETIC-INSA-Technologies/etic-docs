@@ -148,12 +148,28 @@ docker run --detach --name "$front" --publish 127.0.0.1::8080 "$front" > /dev/nu
 port_front=$(docker port "$front" 8080/tcp | head -1 | sed 's/.*://')
 sonder "http://127.0.0.1:$port_front/healthz" 30 ||
   echec "le conteneur frontend n'a pas répondu sur /healthz en 30 s" "$front"
-# Une requête d'API mal routée vers le frontend : 404 JSON, jamais l'admin en 200 HTML.
-for chemin in /api /api/route-inexistante /health /health/; do
-  reponse_api=$(curl --silent --output /dev/null --write-out '%{http_code} %{content_type}' \
+# Réponse attendue du frontend à un chemin : statut et type, puis un extrait du corps.
+attendre_front() {
+  local chemin=$1 attendu=$2 extrait=$3 corps entete
+  corps=$(curl --silent --write-out '\n%{http_code} %{content_type}' \
     "http://127.0.0.1:$port_front$chemin")
-  [[ $reponse_api == "404 application/json" ]] ||
-    echec "le frontend répond « $reponse_api » à $chemin" "$front"
+  entete=${corps##*$'\n'}
+  corps=${corps%$'\n'*}
+  [[ $entete == "$attendu" && $corps == *"$extrait"* ]] ||
+    echec "le frontend répond « $entete » à $chemin : ${corps:0:200}" "$front"
+}
+# Une requête d'API mal routée vers le frontend : 404 JSON `api_non_routee`, jamais l'admin.
+for chemin in /api /api/route-inexistante; do
+  attendre_front "$chemin" "404 application/json" '"code":"api_non_routee"'
+done
+# L'ancien chemin de santé : 404 JSON `not_found`, ni l'admin ni `api_non_routee`.
+for chemin in /health /health/; do
+  attendre_front "$chemin" "404 application/json" '"code":"not_found"'
+done
+attendre_front /healthz "200 text/plain" ok
+# L'admin et son repli SPA sur une route profonde.
+for chemin in / /parametres; do
+  attendre_front "$chemin" "200 text/html" '<div id="root">'
 done
 
 echo "✔ Images : construites, démarrées et sondées comme dans la CI"
