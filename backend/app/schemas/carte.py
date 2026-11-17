@@ -257,6 +257,9 @@ class CorrectionOut(BaseModel):
     """
 
     libelle: str
+    #: Ce qu'elle écrira, quand le libellé, court, ne le dit pas (montants et lignes écrits dans
+    #: HubSpot) : affiché au-dessus du bouton.
+    detail: str | None = None
     #: Identifiants des incohérences ouvertes qu'elle lève : le bandeau place son bouton dans
     #: l'alerte de la première, sous toutes à défaut.
     incoherences_levees: list[int]

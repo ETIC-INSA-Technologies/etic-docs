@@ -4066,6 +4066,8 @@ export interface components {
              * @description Nom du bouton de la correction (`core/libelles.py`).
              */
             readonly action_libelle: string;
+            /** Detail */
+            detail?: string | null;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
             /** Incoherences Levees */
@@ -4153,6 +4155,8 @@ export interface components {
          *     l'applique, la carte n'a donc rien d'autre à connaître.
          */
         CorrectionOut: {
+            /** Detail */
+            detail?: string | null;
             /** Incoherences Levees */
             incoherences_levees: number[];
             /** Libelle */

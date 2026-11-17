@@ -292,13 +292,13 @@ REGLES_EN_MONTANT = {
 }
 
 
-def _libelle(db: Session, ligne: EtudeJson, *ouvertes: Incoherence) -> str | None:
-    """Le libellé que `proposer_correction` rédige : sur les incohérences réparées seules."""
+def _detail(db: Session, ligne: EtudeJson, *ouvertes: Incoherence) -> str | None:
+    """Le détail que `proposer_correction` rédige : sur les incohérences réparées seules."""
     reparees = montants_hubspot.incoherences_reparees(ouvertes)
-    return montants_hubspot.libelle_alignement(db, ligne, reparees)
+    return montants_hubspot.detail_alignement(db, ligne, reparees)
 
 
-def test_le_libelle_dit_tout_ce_qui_part_dans_hubspot(db: Session) -> None:
+def test_le_detail_dit_tout_ce_qui_part_dans_hubspot(db: Session) -> None:
     phasage = _incoherence(
         "phasage_incoherent",
         {
@@ -308,16 +308,16 @@ def test_le_libelle_dit_tout_ce_qui_part_dans_hubspot(db: Session) -> None:
     )
     ligne = _ligne(TRANSACTION_CONCORDANTE, _phases(10, 20, 5), REGLES_EN_POURCENTAGE)
 
-    libelle = _libelle(db, ligne, phasage)
+    detail = _detail(db, ligne, phasage)
 
-    assert _espaces(libelle) == (
-        "Écrire dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
+    assert _espaces(detail) == (
+        "Sera écrit dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
         "frais de gestion 2 625 €, éco-participation 525 €, montant total 17 500 € ; "
-        "lignes de la transaction : 5 créées"
+        "lignes de la transaction : 5 créées."
     )
 
 
-def test_le_libelle_ne_cite_pas_des_jeh_inchanges(db: Session) -> None:
+def test_le_detail_ne_cite_pas_des_jeh_inchanges(db: Session) -> None:
     """Le JSON reflète les JEH de HubSpot : égaux à ceux du phasage, ils ne sont pas cités."""
     montant = _incoherence("montant_incoherent", {"montant_transaction": {}})
     ligne = _ligne(
@@ -326,14 +326,14 @@ def test_le_libelle_ne_cite_pas_des_jeh_inchanges(db: Session) -> None:
         REGLES_EN_MONTANT,
     )
 
-    libelle = _libelle(db, ligne, montant)
+    detail = _detail(db, ligne, montant)
 
-    assert _espaces(libelle) == (
-        "Écrire dans HubSpot : montant total 13 790 € ; lignes de la transaction : 4 créées"
+    assert _espaces(detail) == (
+        "Sera écrit dans HubSpot : montant total 13 790 € ; lignes de la transaction : 4 créées."
     )
 
 
-def test_le_libelle_cite_les_jeh_qui_partiront_sans_ecart_consigne(db: Session) -> None:
+def test_le_detail_cite_les_jeh_qui_partiront_sans_ecart_consigne(db: Session) -> None:
     """Un `montant_incoherent` seul ne consigne pas les JEH : le reflet les donne, et des JEH
     différents du phasage, que l'alignement écrira, sont annoncés."""
     montant = _incoherence("montant_incoherent", {"montant_transaction": {}})
@@ -343,11 +343,11 @@ def test_le_libelle_cite_les_jeh_qui_partiront_sans_ecart_consigne(db: Session) 
         REGLES_EN_MONTANT,
     )
 
-    libelle = _libelle(db, ligne, montant)
+    detail = _detail(db, ligne, montant)
 
-    assert _espaces(libelle) == (
-        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790 € ; "
-        "lignes de la transaction : 4 créées"
+    assert _espaces(detail) == (
+        "Sera écrit dans HubSpot : nombre de JEH 30, montant total 13 790 € ; "
+        "lignes de la transaction : 4 créées."
     )
 
 
@@ -358,11 +358,11 @@ def test_un_json_sans_reflet_des_jeh_les_annonce(db: Session) -> None:
     sans_jeh = {k: v for k, v in TRANSACTION_CONCORDANTE.items() if k != "nombre_de_jeh"}
     ligne = _ligne({**sans_jeh, "montant": 14000.0}, _phases(10, 20), REGLES_EN_MONTANT)
 
-    libelle = _libelle(db, ligne, montant)
+    detail = _detail(db, ligne, montant)
 
-    assert _espaces(libelle) == (
-        "Écrire dans HubSpot : nombre de JEH 30, montant total 13 790 € ; "
-        "lignes de la transaction : 4 créées"
+    assert _espaces(detail) == (
+        "Sera écrit dans HubSpot : nombre de JEH 30, montant total 13 790 € ; "
+        "lignes de la transaction : 4 créées."
     )
 
 
@@ -373,7 +373,7 @@ def test_un_phasage_incoherent_pour_un_intervenant_ne_propose_rien(db: Session) 
     )
     ligne = _ligne(TRANSACTION_CONCORDANTE, _phases(10, 20, 5), REGLES_EN_MONTANT)
 
-    assert _libelle(db, ligne, phasage) is None
+    assert _detail(db, ligne, phasage) is None
 
 
 def test_l_apercu_du_phasage_annonce_ce_qui_change_dans_hubspot() -> None:
@@ -486,9 +486,9 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     écritures dans HubSpot, même audit."""
     etude, ecritures = etude_en_ecart
     assert _ouvertes(db) == {"phasage_incoherent"}
-    libelle_attendu = (
-        "Écrire dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
-        "montant total 15 840 € ; lignes de la transaction : 5 créées"
+    detail_attendu = (
+        "Sera écrit dans HubSpot : montant total sans frais 14 350 €, nombre de JEH 35, "
+        "montant total 15 840 € ; lignes de la transaction : 5 créées."
     )
     chemin_admin = f"/api/v1/etudes/{etude.id}"
     if surface == "carte":
@@ -497,7 +497,8 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
             hubspot_deal_id=etude.hubspot_deal_id,
             entetes_droits=entetes_write,
         ).json()
-        assert _espaces(contexte["correction"]["libelle"]) == libelle_attendu
+        assert contexte["correction"]["libelle"] == "Écrire dans HubSpot"
+        assert _espaces(contexte["correction"]["detail"]) == detail_attendu
         reponse = requete_carte(
             CHEMIN_CARTE_CORRIGER,
             corps={"hubspot_deal_id": etude.hubspot_deal_id},
@@ -506,7 +507,8 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     else:
         (proposee,) = client.get(f"{chemin_admin}/corrections", headers=entetes_manage).json()
         assert proposee["hubspot_deal_id"] == etude.hubspot_deal_id
-        assert _espaces(proposee["libelle"]) == libelle_attendu
+        assert proposee["libelle"] == "Écrire dans HubSpot"
+        assert _espaces(proposee["detail"]) == detail_attendu
         (phasage,) = db.query(Incoherence.id).filter(Incoherence.levee_at.is_(None)).all()
         assert proposee["action"] == "aligner_montants"
         assert proposee["action_libelle"] == "Aligner les montants"
@@ -556,8 +558,9 @@ def test_un_montant_faux_dans_hubspot_se_recalcule_depuis_la_carte(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
     ).json()
     # Sans phase, pas de ligne à tenir (§15.41) : seul le montant part.
-    assert _espaces(contexte["correction"]["libelle"]) == (
-        "Écrire dans HubSpot : montant total 13 790 €"
+    assert contexte["correction"]["libelle"] == "Écrire dans HubSpot"
+    assert _espaces(contexte["correction"]["detail"]) == (
+        "Sera écrit dans HubSpot : montant total 13 790 €."
     )
 
     reponse = requete_carte(

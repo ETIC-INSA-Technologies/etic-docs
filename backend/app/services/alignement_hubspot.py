@@ -90,8 +90,9 @@ class Correction:
     utilisateur `eticdocs.manage` depuis l'admin (ADM-06)."""
 
     action: ActionCorrection
-    #: Ce que la correction fera (bouton de la carte, confirmation de l'admin), rédigé ici pour
-    #: que ni l'une ni l'autre n'ait de règle à appliquer.
+    #: Texte du bouton de la carte, rédigé ici pour qu'aucun écran n'ait de règle à appliquer ;
+    #: il dit ce que la correction fera, sauf quand `detail` le dit (la confirmation de l'admin
+    #: affiche alors `detail`).
     libelle: str
     #: Étude que la correction fait suivre : celle de la transaction, ou, pour un rattachement,
     #: celle que l'incohérence désigne comme détentrice de l'identifiant (`None` si elle a
@@ -100,6 +101,9 @@ class Correction:
     #: Incohérences ouvertes que la correction lève, dans l'ordre où elles ont été lues : la
     #: ligne de l'admin qui porte son bouton (ADM-06).
     levees: tuple[int, ...]
+    #: Ce que la correction écrira, quand le libellé, court, ne le dit pas : les montants et les
+    #: lignes que l'alignement des montants écrit dans HubSpot.
+    detail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,10 +209,16 @@ def proposer_correction(
     if not constats:
         # L'identité concorde : reste, le cas échéant, à reporter les montants dans HubSpot.
         reparees = montants_hubspot.incoherences_reparees(ouvertes)
-        libelle = montants_hubspot.libelle_alignement(db, ligne_json, reparees)
-        if libelle is None:
+        detail = montants_hubspot.detail_alignement(db, ligne_json, reparees)
+        if detail is None:
             return None
-        return Correction(ACTION_MONTANTS, libelle, etude.id, tuple(i.id for i in reparees))
+        return Correction(
+            ACTION_MONTANTS,
+            libelles.BOUTON_ECRIRE_HUBSPOT,
+            etude.id,
+            tuple(i.id for i in reparees),
+            detail,
+        )
     # `raison` : le nom ou le type ne dérivent aucun identifiant — c'est HubSpot qui est faux.
     if any(details.get("raison") for details in constats):
         return None

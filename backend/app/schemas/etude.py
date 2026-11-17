@@ -101,6 +101,9 @@ class CorrectionEtudeOut(BaseModel):
     action: ActionCorrection
     #: Ce que la correction fera, rédigé par le serveur.
     libelle: str
+    #: Ce qu'elle écrira, quand le libellé, court, ne le dit pas (montants et lignes écrits dans
+    #: HubSpot).
+    detail: str | None = None
     #: Identifiants des incohérences ouvertes qu'elle lève : l'admin place son bouton sur la
     #: première qu'il affiche.
     incoherences_levees: list[int]

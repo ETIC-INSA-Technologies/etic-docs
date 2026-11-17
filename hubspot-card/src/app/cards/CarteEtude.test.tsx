@@ -605,7 +605,8 @@ describe('carte d’étude', () => {
           },
         ],
         correction: {
-          libelle: 'Écrire dans HubSpot : montant total 15 840 €',
+          libelle: 'Écrire dans HubSpot',
+          detail: 'Sera écrit dans HubSpot : montant total 15 840 €.',
           incoherences_levees: [2],
         },
       }),
@@ -615,16 +616,23 @@ describe('carte d’étude', () => {
     const alerte = rendu.find(Alert, {
       title: 'Montant total incohérent',
     });
+    // Le libellé reste court, le détail va en texte : un bouton ne passe pas à la ligne.
     expect(
-      alerte.find(
-        LoadingButton,
-        avecTexte('Écrire dans HubSpot : montant total 15 840 €'),
-      ),
+      alerte.find(LoadingButton, avecTexte('Écrire dans HubSpot')),
     ).toBeDefined();
     expect(
-      rendu
-        .find(Alert, { title: 'Transaction renommée' })
-        .maybeFind(LoadingButton),
+      alerte.find(
+        Text,
+        avecTexte('Sera écrit dans HubSpot : montant total 15 840 €.'),
+      ),
+    ).toBeDefined();
+    const renommee = rendu.find(Alert, { title: 'Transaction renommée' });
+    expect(renommee.maybeFind(LoadingButton)).toBeNull();
+    expect(
+      renommee.maybeFind(
+        Text,
+        avecTexte('Sera écrit dans HubSpot : montant total 15 840 €.'),
+      ),
     ).toBeNull();
   });
 

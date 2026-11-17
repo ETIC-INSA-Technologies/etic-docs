@@ -1541,6 +1541,8 @@ export interface components {
          *     l'applique, la carte n'a donc rien d'autre à connaître.
          */
         CorrectionOut: {
+            /** Detail */
+            detail?: string | null;
             /** Incoherences Levees */
             incoherences_levees: number[];
             /** Libelle */

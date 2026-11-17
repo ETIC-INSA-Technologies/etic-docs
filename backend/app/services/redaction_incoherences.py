@@ -90,7 +90,7 @@ _RESYNCHRONISER: Final[str] = (
 _PUIS_RESYNCHRONISER: Final[str] = f"puis resynchronisez ({_RESYNCHRONISER})"
 #: L'autre issue d'un phasage qui ne concorde plus avec la transaction : le corriger lui-même.
 _OU_CORRIGER_PHASES: Final[str] = ", ou corrigez les phases depuis l'onglet « Contenu » de la carte"
-#: Le bouton d'alignement des montants (`montants_hubspot.libelle_alignement`).
+#: Le bouton d'alignement des montants (`alignement_hubspot.proposer_correction`).
 _ECRIRE: Final[str] = f"depuis la carte (« {libelles.BOUTON_ECRIRE_HUBSPOT} »)"
 
 

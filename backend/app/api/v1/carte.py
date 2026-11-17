@@ -474,7 +474,11 @@ def _correction_out(
     )
     if correction is None:
         return None
-    return CorrectionOut(libelle=correction.libelle, incoherences_levees=list(correction.levees))
+    return CorrectionOut(
+        libelle=correction.libelle,
+        detail=correction.detail,
+        incoherences_levees=list(correction.levees),
+    )
 
 
 @dataclass(frozen=True)

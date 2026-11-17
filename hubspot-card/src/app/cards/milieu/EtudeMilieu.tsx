@@ -397,7 +397,7 @@ export function EtudeMilieu({
 
           {sansContexte ? (
             <Alert title="Contexte manquant" variant="warning">
-              <Flex direction="column" gap="extra-small">
+              <Flex direction="column" gap="small">
                 <Text>
                   Aucune analyse n&apos;a encore été appliquée à cette étude :
                   les documents générés auront de nombreuses données manquantes.

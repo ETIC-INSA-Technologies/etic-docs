@@ -511,12 +511,13 @@ def incoherences_reparees(ouvertes: Collection[Incoherence]) -> list[Incoherence
     return [inc for inc in ouvertes if inc.levee_at is None and _reparee(inc)]
 
 
-def libelle_alignement(
+def detail_alignement(
     db: Session, ligne: EtudeJson | None, reparees: Collection[Incoherence]
 ) -> str | None:
-    """Texte du bouton d'alignement des montants, ou `None` s'il n'y a rien à aligner : sans
-    incohérence que l'alignement répare (`reparees`, tirées par `incoherences_reparees`), sans
-    JSON, avec un JSON illisible (l'écran le dit ailleurs), ou sans écart.
+    """Ce qu'écrira l'alignement des montants, servi à côté de son bouton (le texte d'un bouton
+    ne passe pas à la ligne), ou `None` s'il n'y a rien à aligner : sans incohérence que
+    l'alignement répare (`reparees`, tirées par `incoherences_reparees`), sans JSON, avec un
+    JSON illisible (l'écran le dit ailleurs), ou sans écart.
 
     Lu dans le JSON d'étude — dont le bloc `transaction` reflète HubSpot à la dernière
     synchronisation, montants et JEH — : aucun appel à HubSpot. Il rédige l'écart que
@@ -531,7 +532,7 @@ def libelle_alignement(
     except AppError:
         return None
     texte = _rediger_annonce(annoncer(modele, cible_etude(db, modele)))
-    return None if texte is None else f"{libelles.BOUTON_ECRIRE_HUBSPOT} : {texte}"
+    return None if texte is None else f"{libelles.DETAIL_ECRIRE_HUBSPOT} : {texte}."
 
 
 # --- Écriture -------------------------------------------------------------------------------

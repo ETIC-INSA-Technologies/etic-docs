@@ -3,8 +3,8 @@ import { useCorriger } from "../../hooks/useActionsEtude";
 import type { CorrectionEtude, Etude } from "../../types/api";
 
 /**
- * Confirmation d'une correction d'incohérence (ADM-06, §5.1.1) : le libellé rédigé par le serveur
- * dit ce qui change, la phrase dessous où cela s'écrit. Le serveur recalcule la correction au
+ * Confirmation d'une correction d'incohérence (ADM-06, §5.1.1) : le détail rédigé par le serveur
+ * (à défaut, le libellé) dit ce qui change, la phrase dessous où cela s'écrit. Le serveur recalcule la correction au
  * moment de l'appliquer : déjà faite ou devenue impossible, il la refuse, et le refus s'affiche
  * dans le dialogue.
  */
@@ -31,7 +31,7 @@ export function DialogueCorrection({
       ouvert={ouvert}
       onOuvertChange={onOuvertChange}
       titre={titre}
-      description={correction.libelle}
+      description={correction.detail ?? correction.libelle}
       destructif={false}
       taille="md"
       libelleConfirmer={titre}

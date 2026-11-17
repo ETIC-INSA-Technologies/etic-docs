@@ -650,9 +650,12 @@ def libelle(table: Mapping[str, str], valeur: str) -> str:
 #: (GEN-16) : les phases, leurs JEH et leurs prix sont justes, il manque un rattachement.
 TITRE_RATTACHEMENT_INCOMPLET: Final[str] = "Rattachement aux phases incomplet"
 
-#: Début du bouton de la carte qui aligne les montants de la transaction (§15.39), que les
-#: consignes des incohérences citent tel quel.
+#: Bouton de la carte qui aligne les montants de la transaction (§15.39), que les consignes des
+#: incohérences citent tel quel. Ce qu'il écrira est servi à part (`DETAIL_ECRIRE_HUBSPOT`) :
+#: le libellé d'un bouton ne passe pas à la ligne.
 BOUTON_ECRIRE_HUBSPOT: Final[str] = "Écrire dans HubSpot"
+#: Début du détail affiché au-dessus de ce bouton, suivi des valeurs qu'il écrira.
+DETAIL_ECRIRE_HUBSPOT: Final[str] = "Sera écrit dans HubSpot"
 
 
 def libelle_incoherence(nature: str, details: Mapping[str, Any]) -> str:

@@ -1250,7 +1250,8 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
           hubspot_deal_id: "DEAL-0421",
           action: "aligner_montants",
           action_libelle: "Aligner les montants",
-          libelle: "Écrire dans HubSpot : montant total 1 000 €",
+          libelle: "Écrire dans HubSpot",
+          detail: "Sera écrit dans HubSpot : montant total 1 000 €.",
           incoherences_levees: [2],
         },
         {

@@ -333,6 +333,7 @@ def lister_corrections(
             hubspot_deal_id=hubspot_deal_id,
             action=correction.action,
             libelle=correction.libelle,
+            detail=correction.detail,
             incoherences_levees=list(correction.levees),
         )
         for hubspot_deal_id, correction in proposees.items()

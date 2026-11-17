@@ -7,8 +7,9 @@
  * répartie), et quoi corriger ; tout est rédigé par le serveur. Quand HubSpot
  * est déjà juste, le serveur propose aussi une **correction** — faire suivre l'étude (identifiant,
  * type de contrat) ou la rattacher à cette transaction, écrire les montants dans HubSpot — dont il
- * rédige le libellé et dit quelles incohérences elle lève : la carte place le bouton dans
- * l'alerte de la première, sous toutes à défaut. Une incohérence portée par le JSON
+ * rédige le libellé, court, le détail de ce qu'elle écrira s'il y a lieu, et dit quelles
+ * incohérences elle lève : la carte place le détail et le bouton dans l'alerte de la première,
+ * sous toutes à défaut. Une incohérence portée par le JSON
  * (`resynchronisable`) ne se lève qu'à la synchronisation qui suit une correction dans HubSpot :
  * son alerte porte « Rafraîchir la synchro ».
  *
@@ -102,8 +103,13 @@ export function BandeauIncoherences({
       {correction.libelle}
     </LoadingButton>
   ) : null;
+  // Ce que la correction écrira : en texte, le libellé d'un bouton ne passant pas à la ligne.
+  const detailCorrection = correction?.detail ? (
+    <Text variant="microcopy">{correction.detail}</Text>
+  ) : null;
+  // Même écart entre les alertes que celui de la carte entre ses blocs (`medium`).
   return (
-    <Flex direction="column" gap="extra-small">
+    <Flex direction="column" gap="medium">
       {incoherences.map((incoherence) => {
         const reparation =
           onReparer || reparationBloquee
@@ -122,7 +128,7 @@ export function BandeauIncoherences({
               incoherence.actions_fermees.length > 0 ? 'error' : 'warning'
             }
           >
-            <Flex direction="column" gap="extra-small">
+            <Flex direction="column" gap="small">
               <TableauEcart lignes={incoherence.comparaison} />
               <Text>{incoherence.message}</Text>
               {incoherence.contacts_a_associer.length > 0 ? (
@@ -134,6 +140,7 @@ export function BandeauIncoherences({
                     .join(', ')}`}
                 </Text>
               ) : null}
+              {corrigee ? detailCorrection : null}
               {reparation || corrigee || resynchroniser ? (
                 <Flex direction="row" gap="small" wrap="wrap">
                   {reparation ? (
@@ -178,7 +185,12 @@ export function BandeauIncoherences({
           {verificationMontants.message}
         </Alert>
       ) : null}
-      {porteuse === undefined ? boutonCorrection : null}
+      {porteuse === undefined && boutonCorrection ? (
+        <Flex direction="column" gap="small">
+          {detailCorrection}
+          {boutonCorrection}
+        </Flex>
+      ) : null}
       {erreurCorrection ? <AlerteErreur erreur={erreurCorrection} /> : null}
     </Flex>
   );

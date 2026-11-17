@@ -580,6 +580,7 @@ def test_la_carte_et_l_admin_corrigent_a_l_identique(
         "action": "aligner_etude",
         "action_libelle": "Aligner sur HubSpot",
         "libelle": "Passer l'étude en 5118 (Convention cadre)",
+        "detail": None,
     }
     etudes_apres = [_relire(db, e.id) for e in (par_la_carte, par_l_admin)]
     assert [(e.numero, e.type_contrat) for e in etudes_apres] == [("4118", "CC"), ("5118", "CC")]
@@ -610,6 +611,7 @@ def test_l_admin_aligne_une_etude_sans_passer_par_la_carte(
             "action": "aligner_etude",
             "action_libelle": "Aligner sur HubSpot",
             "libelle": "Passer l'étude en Convention cadre",
+            "detail": None,
             "incoherences_levees": [contradiction.id],
         }
     ]
@@ -645,6 +647,7 @@ def test_l_admin_rattache_l_etude_a_la_transaction_qui_la_revendique(
             "action": "rattacher_etude",
             "action_libelle": "Rattacher à cette transaction",
             "libelle": "Rattacher l'étude 4117 à cette transaction",
+            "detail": None,
             "incoherences_levees": [doublon.id],
         }
     ]
