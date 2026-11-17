@@ -71,7 +71,7 @@ $EDITOR .env    # remplacer les CHANGEME_… ; section 2, basculer DATABASE_URL(
                 # les lignes « DEV » ; APP_ENV=dev ; ajouter http://localhost:5173 à CORS_ORIGINS
 
 docker compose --profile dev up -d --build    # base comprise ; l'api migre et sème au démarrage
-curl -s http://127.0.0.1:8001/health
+curl -s http://127.0.0.1:8001/api/health
 ```
 
 Admin sur `http://127.0.0.1:8081`, API sur `http://127.0.0.1:8001`. Le profil `dev` démarre la base
@@ -178,7 +178,7 @@ chaque matin sur `main` ; sur `main`, aucun run n'en annule un autre.
 | `3 bis · Carte HubSpot (eslint + tsc + prettier + vitest)` | lint, types, format et tests de la carte |
 | `4 · Frontend (oxlint + vitest + build)` | lint, tests et build de l'admin |
 | `5 · Migrations PostgreSQL (upgrade + downgrade)` | migrations sur PostgreSQL 18, schéma comparé aux modèles, droits du journal d'audit |
-| `6 · Images Docker (build + scan + démarrage)` | construction des deux images, scan Trivy (failles HIGH/CRITICAL corrigibles) et cycles de vie des images de base, démarrage du backend contre PostgreSQL (migrations, seed) et du frontend, sondes `/health` et `/healthz` |
+| `6 · Images Docker (build + scan + démarrage)` | construction des deux images, scan Trivy (failles HIGH/CRITICAL corrigibles) et cycles de vie des images de base, démarrage du backend contre PostgreSQL (migrations, seed) et du frontend, sondes `/api/health` et `/healthz`, refus de `/api/…` par le frontend |
 ## Exploitation
 
 Tout est dans `EXPLOITATION.md` : déploiement Dokploy et routage Traefik (§1), import des balises

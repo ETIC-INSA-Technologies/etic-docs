@@ -33,7 +33,6 @@ export default defineConfig({
       // Le cookie de session est httpOnly et posé par le backend : en passant par le
       // proxy Vite, le navigateur voit une origine unique, donc pas de cookie tiers.
       "/api": { target: backendDev, changeOrigin: true },
-      "/health": { target: backendDev, changeOrigin: true },
     },
     fs: {
       // Dans un worktree, node_modules est un lien vers celui du checkout principal

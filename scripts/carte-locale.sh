@@ -38,7 +38,7 @@ ecoute() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 attendre() { # attendre NOM PORT DELAI
   local nom=$1 port=$2 delai=$3 i
   for ((i = 0; i < delai * 2; i++)); do
-    if curl -sf -o /dev/null "http://127.0.0.1:$port/health"; then
+    if curl -sf -o /dev/null "http://127.0.0.1:$port/api/health"; then
       echo "  $nom prêt sur :$port"
       return 0
     fi

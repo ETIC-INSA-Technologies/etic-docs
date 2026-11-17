@@ -4,9 +4,8 @@
 `app.include_router(api_v1)`. Le nom ne change pas sans mettre à jour `ARCHITECTURE.md`
 dans le même commit.
 
-`/health` n'est pas ici : il est déclaré **à la racine** par `main.py` (DEP-01), hors du
-préfixe `/api/v1`, pour qu'une sonde de disponibilité n'ait pas à connaître la version de
-l'API.
+La sonde `/api/health` n'est pas ici : `main.py` la déclare hors du préfixe `/api/v1`
+(DEP-01), pour qu'une sonde de disponibilité n'ait pas à connaître la version de l'API.
 
 L'enveloppe d'erreur est déclarée **sur `api_v1`** plutôt que route par route (§3.3) : un
 seul endroit à tenir, et aucune route ne peut l'oublier. Le front branche sa logique sur

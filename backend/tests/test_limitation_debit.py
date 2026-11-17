@@ -67,10 +67,11 @@ def test_au_dela_du_plafond_429_rate_limited(client, chemin, methode, statut_nor
 
 
 def test_route_non_listee_jamais_limitee(client) -> None:
-    assert regle_du_chemin("/health") is None
-    assert _remplir("/health", IP_CLIENT_DE_TEST, 1000) == [None] * 1000
+    # La sonde de supervision : un 429 la ferait passer au rouge sans panne.
+    assert regle_du_chemin("/api/health") is None
+    assert _remplir("/api/health", IP_CLIENT_DE_TEST, 1000) == [None] * 1000
 
-    assert client.get("/health").status_code == 200
+    assert client.get("/api/health").status_code == 200
 
 
 def test_routes_de_carte_partagent_un_compteur(client) -> None:

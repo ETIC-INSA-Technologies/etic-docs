@@ -73,7 +73,7 @@ USER eticdocs
 
 EXPOSE 8000
 
-# Sonde interne : `/health` ne touche ni la base ni les services externes (DEP-01), donc elle
+# Sonde interne : `/api/health`, le chemin même de la supervision externe, ne touche ni la base ni les services externes (DEP-01), donc elle
 # mesure bien la vivacite du processus et pas celle de Postgres.
 # `start-period` genereux : l'entrypoint attend la base, migre et seede AVANT que le serveur
 # n'ecoute. Une periode courte declarerait le conteneur malsain pendant une migration longue.
@@ -81,7 +81,7 @@ EXPOSE 8000
 # curl ou wget, absents de l'image slim.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=5 \
     CMD python -c "import urllib.request as u, sys; \
-sys.exit(0 if u.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
+sys.exit(0 if u.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
 
 # ENTRYPOINT : migre, seede, puis `exec` le CMD ci-dessous (qui devient PID 1).
 ENTRYPOINT ["python", "/srv/eticdocs/docker-entrypoint.py"]

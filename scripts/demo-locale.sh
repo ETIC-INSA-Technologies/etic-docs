@@ -128,7 +128,7 @@ start() {
     "$PYTHON" "$RACINE/backend/scripts/demo_locale.py" init --db "$BASE"
     lancer api "$RACINE/backend" "${avec_auth[@]}" \
       "$PYTHON" scripts/demo_locale.py servir --db "$BASE" --port "$PORT_API"
-    attendre api "$PORT_API" /health 30
+    attendre api "$PORT_API" /api/health 30
   fi
 
   if ecoute "$PORT_MEMBERS"; then

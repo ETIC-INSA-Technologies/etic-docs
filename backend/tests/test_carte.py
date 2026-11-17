@@ -304,7 +304,7 @@ def test_le_releve_s_insere_dans_les_octets_d_un_objet(corps: bytes, attendu: An
 
 def test_le_chronometrage_ne_touche_que_la_carte(client) -> None:
     """Hors `/api/v1/carte/*`, ni champ ajouté ni en-tête : l'admin n'en a pas l'usage."""
-    reponse = client.get("/health")
+    reponse = client.get("/api/health")
 
     assert "chronometrage" not in reponse.json()
     assert "server-timing" not in reponse.headers

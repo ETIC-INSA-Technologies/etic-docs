@@ -86,7 +86,7 @@ def test_s3_sans_cookie_rien_n_est_controle(client) -> None:
 
 
 def test_s3_les_lectures_ne_sont_pas_controlees(client) -> None:
-    reponse = client.get("/health", headers={**COOKIE, "Origin": "https://attaquant.example"})
+    reponse = client.get("/api/health", headers={**COOKIE, "Origin": "https://attaquant.example"})
 
     assert reponse.status_code == 200
 

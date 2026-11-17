@@ -5,7 +5,8 @@
 # Même séquence que `.github/workflows/ci.yml` (job `images`) : Python de l'image aligné sur
 # `backend/.python-version`, construction des deux images, scan Trivy, base PostgreSQL 18 jetable
 # provisionnée comme ETIC Data, démarrage du conteneur backend (migrations, seed, contrôle de
-# configuration) et sonde `/health`, démarrage du conteneur frontend et sonde `/healthz`. Les
+# configuration) et sonde `/api/health`, démarrage du conteneur frontend, sonde
+# `/healthz` et refus de `/api/…`. Les
 # cycles de vie des images de base, aussi joués par ce job, ne demandent pas Docker : ils sont le
 # contrôle `images-cycles` de `scripts/verifier.sh`.
 #
@@ -126,7 +127,7 @@ ADMIN_DATABASE_URL="postgresql://postgres:postgres-local@127.0.0.1:$port/postgre
   DATABASE_URL="postgresql+psycopg://eticdocs_app:app-ci@127.0.0.1:$port/eticdocs" \
   "$python" .github/scripts/migrations_postgres.py provisionner > /dev/null
 
-etape "Le conteneur backend migre, seede et répond sur /health"
+etape "Le conteneur backend migre, seede et répond sur /api/health"
 docker run --detach --name "$api" --network "$suffixe" --publish 127.0.0.1::8000 \
   --env APP_ENV=dev \
   --env SESSION_SECRET="$(openssl rand -hex 32)" \
@@ -136,13 +137,23 @@ docker run --detach --name "$api" --network "$suffixe" --publish 127.0.0.1::8000
   --env DATABASE_URL="postgresql+psycopg://eticdocs_app:app-ci@$base:5432/eticdocs" \
   "$api" > /dev/null
 port_api=$(docker port "$api" 8000/tcp | head -1 | sed 's/.*://')
-sonder "http://127.0.0.1:$port_api/health" 90 ||
-  echec "le conteneur backend n'a pas répondu sur /health en 90 s" "$api"
+sonder "http://127.0.0.1:$port_api/api/health" 90 ||
+  echec "le conteneur backend n'a pas répondu sur /api/health en 90 s" "$api"
+# Le chemin public de la supervision (EXPLOITATION.md §1), avec le mot-clé qu'elle attend.
+[[ $(curl --fail --silent "http://127.0.0.1:$port_api/api/health") == *'"status":"ok"'* ]] ||
+  echec "/api/health ne répond pas \"status\":\"ok\"" "$api"
 
-etape "Le conteneur frontend démarre et répond sur /healthz"
+etape "Le conteneur frontend démarre, répond sur /healthz et refuse /api/…"
 docker run --detach --name "$front" --publish 127.0.0.1::8080 "$front" > /dev/null
 port_front=$(docker port "$front" 8080/tcp | head -1 | sed 's/.*://')
 sonder "http://127.0.0.1:$port_front/healthz" 30 ||
   echec "le conteneur frontend n'a pas répondu sur /healthz en 30 s" "$front"
+# Une requête d'API mal routée vers le frontend : 404 JSON, jamais l'admin en 200 HTML.
+for chemin in /api/route-inexistante /health; do
+  reponse_api=$(curl --silent --output /dev/null --write-out '%{http_code} %{content_type}' \
+    "http://127.0.0.1:$port_front$chemin")
+  [[ $reponse_api == "404 application/json" ]] ||
+    echec "le frontend répond « $reponse_api » à $chemin" "$front"
+done
 
 echo "✔ Images : construites, démarrées et sondées comme dans la CI"

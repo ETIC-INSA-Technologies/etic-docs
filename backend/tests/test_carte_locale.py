@@ -75,7 +75,7 @@ def test_le_relais_ne_touche_pas_aux_routes_hors_carte(carte_locale: ModuleType)
     entetes = {"Host": "testserver"}
     preparer = carte_locale.preparateur(PORTAIL_HUBSPOT, SECRET_HUBSPOT)
 
-    assert preparer("GET", "/health", entetes, None) == ("/health", entetes)
+    assert preparer("GET", "/api/health", entetes, None) == ("/api/health", entetes)
 
 
 def test_les_mesures_resument_le_journal_par_route(

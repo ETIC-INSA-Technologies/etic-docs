@@ -4,6 +4,33 @@
  */
 
 export interface paths {
+    "/api/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sonde de vivacite
+         * @description Repond tant que le processus est vivant (DEP-01).
+         *
+         *     Volontairement **sans acces base ni service externe** : une sonde qui echoue parce que
+         *     Postgres redemarre ferait boucler le conteneur au moment precis ou il faut qu'il tienne.
+         *     L'etat des dependances se lit dans les journaux et les erreurs 502 (NFR-06).
+         *
+         *     Route publique : ni environnement ni version dans la reponse. Corps compact
+         *     `{"status":"ok"}` : la supervision attend ce mot-cle tel quel (`EXPLOITATION.md` §1).
+         */
+        get: operations["health_api_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/audit": {
         parameters: {
             query?: never;
@@ -3014,34 +3041,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/health": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Sonde de vivacite
-         * @description Repond tant que le processus est vivant (DEP-01).
-         *
-         *     Volontairement **sans acces base ni service externe** : une sonde qui echoue parce que
-         *     Postgres redemarre ferait boucler le conteneur au moment precis ou il faut qu'il tienne.
-         *     L'etat des dependances se lit dans les journaux et les erreurs 502 (NFR-06).
-         *
-         *     Route publique : ni environnement ni version dans la reponse. Les sondes de
-         *     `docker-compose.yml` et du `Dockerfile` ne lisent que le code HTTP ; la version reste
-         *     dans le journal de demarrage.
-         */
-        get: operations["health_health_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5628,7 +5627,7 @@ export interface components {
         };
         /**
          * HealthOut
-         * @description Reponse de `GET /health` (DEP-01).
+         * @description Reponse de `GET /api/health` (DEP-01).
          *
          *     Sonde publique : rien d'autre que « vivant ». L'environnement et la version n'y figurent
          *     pas — ils n'aident qu'a cibler une attaque, et aucune sonde ne les lit.
@@ -7742,6 +7741,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    health_api_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthOut"];
+                };
+            };
+        };
+    };
     lister_evenements_api_v1_audit_get: {
         parameters: {
             query?: {
@@ -18597,26 +18616,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    health_health_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HealthOut"];
                 };
             };
         };

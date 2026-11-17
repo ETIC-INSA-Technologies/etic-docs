@@ -163,8 +163,8 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-prod}
     ports:
-      # Boucle locale uniquement : le reverse proxy du VPS route
-      # docs.etic-insa.com/api/* et /health vers ce port.
+      # Boucle locale uniquement, pour le diagnostic : le proxy (Traefik de Dokploy) atteint
+      # l'API par le réseau, et ne lui envoie que `/api` (EXPLOITATION.md §1).
       - "127.0.0.1:${API_HTTP_PORT:-8001}:8000"
     # Pas de `healthcheck:` ici : la sonde est déclarée une seule fois, dans
     # l'image (`backend/Dockerfile`), qui la porte aussi hors Compose.

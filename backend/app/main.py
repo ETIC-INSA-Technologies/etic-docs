@@ -2,7 +2,8 @@
 
 `create_app()` assemble le socle : configuration verifiee au demarrage (NFR-02), logs structures
 (NFR-08), handlers d'erreur uniformes, middlewares de securite, et le routeur `api_v1` qui porte
-tous les endpoints metier. `/health` est monte a la racine (DEP-01).
+tous les endpoints metier. Sonde de vivacite (DEP-01) : `/api/health`, seul chemin, lu par la
+supervision comme par la sonde Docker.
 """
 
 from __future__ import annotations
@@ -382,8 +383,10 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(EntetesSecuriteMiddleware)
 
+    # Sous le seul prefixe route vers l'API (EXPLOITATION.md §1) : un seul chemin, que la
+    # supervision et la sonde du `Dockerfile` lisent tous deux.
     @app.get(
-        "/health",
+        "/api/health",
         tags=["sante"],
         summary="Sonde de vivacite",
         response_model=HealthOut,
@@ -395,9 +398,8 @@ def create_app() -> FastAPI:
         Postgres redemarre ferait boucler le conteneur au moment precis ou il faut qu'il tienne.
         L'etat des dependances se lit dans les journaux et les erreurs 502 (NFR-06).
 
-        Route publique : ni environnement ni version dans la reponse. Les sondes de
-        `docker-compose.yml` et du `Dockerfile` ne lisent que le code HTTP ; la version reste
-        dans le journal de demarrage.
+        Route publique : ni environnement ni version dans la reponse. Corps compact
+        `{"status":"ok"}` : la supervision attend ce mot-cle tel quel (`EXPLOITATION.md` §1).
         """
         return HealthOut(status="ok")
 

@@ -751,13 +751,14 @@ client du SDK (`FournisseurIAClaude._client`), comme celle de Drive au niveau de
 
 ## 7. API — routes
 
-`/health` à la racine. Tous les endpoints métier sous `/api/v1`, agrégés par
-`api/v1/__init__.py` dans un unique `api_v1 = APIRouter(prefix="/api/v1")` monté par `main.py`.
-Un routeur par feature, avec son `prefix`/`tags`. Corps et réponses exacts : l'OpenAPI.
+Tout ce que l'API sert publiquement est sous `/api`, seul préfixe routé vers elle
+(`EXPLOITATION.md` §1). Tous les endpoints métier sous `/api/v1`,
+agrégés par `api/v1/__init__.py` dans un unique `api_v1 = APIRouter(prefix="/api/v1")` monté par
+`main.py`. Un routeur par feature, avec son `prefix`/`tags`. Corps et réponses exacts : l'OpenAPI.
 
 | Route | Garde | Exigence et règles |
 |---|---|---|
-| `GET /health` | — | DEP-01 |
+| `GET /api/health` | — | DEP-01 — hors de `/api/v1` : la sonde ignore la version. Seul chemin de santé, lu par la supervision (`EXPLOITATION.md` §1) et la sonde Docker |
 | `GET /api/v1/auth/login?suivant` → 302 · `GET /api/v1/auth/callback` → 302 (échec : `/login?erreur=<code>`) · `GET /api/v1/auth/me` · `PATCH /api/v1/auth/preferences` · `POST /api/v1/auth/logout` | session (`etic_auth`, §5.1 ; `logout` sans garde) | AUTH-01 — routes de la bibliothèque, hors du routeur `api_v1` : sans l'enveloppe d'erreur déclarée dans l'OpenAPI |
 | `GET /api/v1/auth/liage?jeton` → 302 vers `/auth/login` · `GET /api/v1/auth/liage/confirmation` · `POST /api/v1/auth/liage/confirmer` · `POST /api/v1/auth/liage/annuler` (pages HTML, seuls écrans servis par l'API) | `liage` : jeton du lien · `confirmation` : session · `confirmer` : session + jeton de confirmation de la page · `annuler` : aucune (oublie la demande, ne donne rien) | AUTH-05 — seul « confirmer » écrit la liaison |
 | `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `manage` | AUTH-08 |
@@ -1082,7 +1083,7 @@ valide → traitement), AUTH-04 (rapprochement à la première requête), NFR-04
 exacte par action), NFR-06 (service externe indisponible → état dégradé, aucune écriture partielle),
 INT-06 (abstraction signature avec l'implémentation factice), INT-08 (abstraction IA avec
 l'implémentation factice) et PHA-02 (extraction complète sans manque, extraction lacunaire sans
-valeur inventée, résultat hors schéma rejeté), `/health`.
+valeur inventée, résultat hors schéma rejeté), `/api/health` à son chemin public.
 
 **Frontend** — `vitest` sur les utilitaires, hooks et composants — environnement `node` pour la
 logique pure (`*.test.ts`), `happy-dom` pour les composants et les rares utilitaires qui lisent le
@@ -1120,8 +1121,9 @@ carte ».
    publication, **scan Trivy** (failles HIGH et CRITICAL qui ont un correctif, Trivy épinglé par
    digest) et **cycles de vie** des images de base (pourquoi : `EXPLOITATION.md` §5), puis
    démarrage des deux conteneurs — le backend contre un `postgres:18` provisionné comme au job 5
-   (son entrypoint migre et seede, le lifespan contrôle la configuration) et sonde de `/health`, le
-   frontend et sonde de `/healthz`. Seul job qui exerce les images : une montée d'image de base
+   (son entrypoint migre et seede, le lifespan contrôle la configuration) et sonde de `/api/health`,
+   le frontend, sonde de `/healthz` et refus de `/api/…` (`404` JSON, pas
+   l'admin). Seul job qui exerce les images : une montée d'image de base
    échappe aux autres. Joué aussi chaque matin sur `main`, sur les images de base du jour.
 
 Chaque job a un `timeout-minutes` ; dans un job à plusieurs contrôles, chacun tourne dès que
