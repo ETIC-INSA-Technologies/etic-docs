@@ -268,6 +268,7 @@ export function EtudesPage() {
     <PageContainer>
       <PageHeader
         titre="Études"
+        description="Études suivies, avec leurs documents et intervenants."
         actions={
           <Button variant="outline" onClick={creation.ouvrir}>
             Créer une étude

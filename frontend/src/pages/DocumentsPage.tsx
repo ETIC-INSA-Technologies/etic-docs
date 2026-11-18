@@ -306,6 +306,7 @@ export function DocumentsPage() {
     <PageContainer>
       <PageHeader
         titre="Documents"
+        description="Documents générés ou importés, toutes études confondues."
         actions={<Button onClick={importDialogue.ouvrir}>Importer un document</Button>}
       />
 

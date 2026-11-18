@@ -350,6 +350,7 @@ export function ErreursPage() {
     <PageContainer>
       <PageHeader
         titre="Erreurs"
+        description="Erreurs et avertissements du serveur, à traiter."
         className="min-h-9"
         actions={
           <>

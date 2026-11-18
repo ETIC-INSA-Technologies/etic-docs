@@ -25,7 +25,10 @@ export function ParametresOnglets() {
 
   return (
     <PageContainer largeur="lg">
-      <PageHeader titre="Paramètres" />
+      <PageHeader
+        titre="Paramètres"
+        description="Réglages de l'application et de ses intégrations."
+      />
       <NavTabs
         libelle="Paramètres"
         liens={SOUS_PAGES.map((page) => ({

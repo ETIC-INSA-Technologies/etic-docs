@@ -255,6 +255,7 @@ export function IncoherencesPage() {
     <PageContainer>
       <PageHeader
         titre="Incohérences"
+        description="Écarts entre les études et leurs transactions HubSpot."
         actions={
           <Button
             variant="outline"

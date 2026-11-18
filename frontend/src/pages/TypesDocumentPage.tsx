@@ -282,6 +282,7 @@ export function TypesDocumentPage() {
     <PageContainer>
       <PageHeader
         titre="Types de documents"
+        description="Modèles de documents, leurs templates et leurs balises."
         actions={
           <>
             <LienDossierTemplates />

@@ -197,6 +197,7 @@ export function BalisesPage() {
     <PageContainer>
       <PageHeader
         titre="Balises"
+        description="Données insérées dans les documents à leur génération."
         className="min-h-9"
         actions={
           toutes.length > 0 ? (

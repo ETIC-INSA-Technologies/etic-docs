@@ -249,7 +249,11 @@ export function AuditPage() {
     <PageContainer>
       {/* Hauteur d'un en-tête à actions : le tableau commence au même endroit dans chaque
           liste. */}
-      <PageHeader titre="Journal" className="min-h-9" />
+      <PageHeader
+        titre="Journal"
+        description="Actions effectuées dans ETIC Docs, par qui et quand."
+        className="min-h-9"
+      />
 
       <div className="flex flex-col gap-4">
         <DataTableToolbar
