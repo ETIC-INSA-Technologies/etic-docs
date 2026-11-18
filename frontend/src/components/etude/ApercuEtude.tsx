@@ -257,6 +257,7 @@ function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
         libelle="Montant total"
         valeur={formaterMontant(montant)}
         indication={concordent ? "Concorde avec le prix total des phases" : undefined}
+        ton={concordent ? "success" : undefined}
       />
       {!concordent && <StatTile libelle="Prix total des phases" valeur={formaterMontant(prixTotal)} />}
       <StatTile libelle="Nombre total de JEH" valeur={formaterNombre(payload.totaux?.nb_jeh_total)} />

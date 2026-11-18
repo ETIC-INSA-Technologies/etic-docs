@@ -23,6 +23,8 @@ from types import ModuleType
 from typing import Any
 from urllib.parse import urlencode
 
+import httpx
+from etic_auth.erreurs import CODE_INTERDIT, CODE_NON_AUTHENTIFIE
 from fastapi.dependencies.models import Dependant
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
@@ -398,6 +400,22 @@ def erreur(reponse: Any) -> dict[str, Any]:
     charge = reponse.json()
     assert "error" in charge, f"réponse sans enveloppe d'erreur : {charge!r}"
     return charge["error"]
+
+
+def erreur_members(statut: int) -> httpx.Response:
+    """Erreur d'ETIC Members, toujours dans son enveloppe : un `4xx` nu vient d'un intermédiaire
+    (routeur en redéploiement) et se rejoue comme une panne (`INTEGRATIONS.md` §0)."""
+    code = {
+        401: CODE_NON_AUTHENTIFIE,
+        403: CODE_INTERDIT,
+        404: "not_found",
+        409: "conflict",
+        422: "validation_error",
+    }
+    return httpx.Response(
+        statut,
+        json={"error": {"code": code.get(statut, f"http_{statut}"), "message": "Refus."}},
+    )
 
 
 _JETONS_RETOUR = count(1)

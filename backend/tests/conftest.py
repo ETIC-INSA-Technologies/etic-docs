@@ -71,7 +71,7 @@ from app.services.noms_membres import vider_cache_noms
 from app.services.types_document import vider_cache_templates
 from seeds.seed import semer_types_reference
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
-from tests.aides import chemin_avec_params, signer_v3
+from tests.aides import chemin_avec_params, erreur_members, signer_v3
 from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive
 from tests.phasage_exemples import installateur_hubspot
 
@@ -260,7 +260,7 @@ def noms_annuaire(respx_router: respx.MockRouter) -> dict[str, str | int | dict[
     def _repondre(request: httpx.Request, membre_id: str) -> httpx.Response:
         nom = noms.get(membre_id, 404)
         if isinstance(nom, int):
-            return httpx.Response(nom)
+            return erreur_members(nom)
         if isinstance(nom, dict):
             return httpx.Response(200, json=nom)
         return httpx.Response(200, json={"display_name": nom})
@@ -862,7 +862,7 @@ def officiers_annuaire(respx_router: respx.MockRouter) -> Callable[..., respx.Ro
     ) -> respx.Route:
         route = respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_OFFICIERS)
         if statut_http is not None:
-            return route.mock(return_value=httpx.Response(statut_http))
+            return route.mock(return_value=erreur_members(statut_http))
         sieges = {"president": president, "secretary_general": secretaire, "treasurer": tresorier}
 
         def _repondre(request: httpx.Request) -> httpx.Response:
@@ -922,7 +922,7 @@ def annuaire_route(respx_router: respx.MockRouter) -> Callable[..., respx.Route]
     ) -> respx.Route:
         def _repondre(requete: httpx.Request) -> httpx.Response:
             if statut is not None:
-                return httpx.Response(statut)
+                return erreur_members(statut)
             if requete.url.params.get("hubspot_id"):
                 return _page_membres(par_hubspot_id or [])
             if requete.url.params.get("search"):
@@ -1099,7 +1099,7 @@ def droits_carte(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
     ) -> respx.Route:
         route = respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_AUTHZ)
         if statut_http is not None:
-            return route.mock(return_value=httpx.Response(statut_http))
+            return route.mock(return_value=erreur_members(statut_http))
         return route.mock(
             return_value=httpx.Response(
                 200,

@@ -167,6 +167,50 @@ async def test_nfr07_une_configuration_cassee_n_est_pas_rejouee(route, regler_re
     assert route.call_count == 4
 
 
+@pytest.mark.parametrize("statut", [401, 403, 404])
+async def test_nfr07_annuaire_4xx_sans_enveloppe_rejoue_comme_une_panne(
+    route, regler_rejeu, statut: int
+) -> None:
+    """Un `4xx` sans l'enveloppe d'ETIC Members vient d'un intermédiaire (routeur en
+    redéploiement) : rejoué, puis rendu sans statut, pour qu'aucun appelant ne le lise comme un
+    membre inconnu ou un refus de configuration. Ailleurs, un `4xx` reste un refus net."""
+    regler_rejeu(2)
+    route.mock(return_value=httpx.Response(statut, text="Not Found"))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler(base.SERVICE_ANNUAIRE)
+
+    assert route.call_count == 3
+    assert (capture.value.code, capture.value.status) == (f"http_{statut}", None)
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+    assert route.call_count == 4
+    assert capture.value.status == statut
+
+
+async def test_nfr07_annuaire_4xx_sans_enveloppe_puis_reponse(route, regler_rejeu) -> None:
+    """Le routeur rend la main : la tentative suivante aboutit."""
+    regler_rejeu(2)
+    route.mock(side_effect=[httpx.Response(404), httpx.Response(200, json={"ok": True})])
+
+    assert await _appeler(base.SERVICE_ANNUAIRE) == {"ok": True}
+    assert route.call_count == 2
+
+
+async def test_nfr07_annuaire_4xx_d_etic_members_jamais_rejoue(route, regler_rejeu) -> None:
+    """Un `4xx` enveloppé est un refus d'ETIC Members : une tentative, statut conservé."""
+    regler_rejeu(2)
+    enveloppe = {"error": {"code": "not_found", "message": "Membre inconnu."}}
+    route.mock(return_value=httpx.Response(404, json=enveloppe))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler(base.SERVICE_ANNUAIRE)
+
+    assert route.call_count == 1
+    assert (capture.value.code, capture.value.status) == ("not_found", 404)
+
+
 async def test_nfr07_appel_non_idempotent_jamais_rejoue(route, regler_rejeu) -> None:
     """NFR-07 : `rejouable=False` ⇒ une seule tentative, même sur un `5xx` rejouable.
 

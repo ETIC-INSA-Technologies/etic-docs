@@ -34,6 +34,10 @@ parce qu'ils peuvent changer sans nous prévenir.
   services) ; **jamais** sur un 4xx métier — retenter un 403 ne le transforme pas en 200,
   cela ne fait qu'aggraver un éventuel rate limit — ni sur un 5xx `server_misconfigured` d'ETIC
   Members (sa configuration ne guérit pas en la répétant ; `CODES_DEFINITIFS` d'`etic_auth`).
+  L'annuaire décide comme le transport d'`etic_auth` (`reessayable`) : ETIC Members enveloppe
+  toutes ses erreurs, donc un 4xx **sans** son enveloppe vient d'un intermédiaire (le routeur
+  pendant un redéploiement) et se rejoue comme une panne ; s'il persiste, l'erreur sort sans
+  statut, comme un délai dépassé — ni « membre inconnu », ni refus de configuration, ni alerte.
 - **Budget d'un appel interactif** : un appel qui bloque une requête de l'admin ou de la carte
   (HubSpot, annuaire, LiveConsent, Slack) a un budget de **8 s**
   (`BUDGET_APPEL_INTERACTIF_SECONDES`) : aucune tentative n'est lancée si l'attente qui la précède

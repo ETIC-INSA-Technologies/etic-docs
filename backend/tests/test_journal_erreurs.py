@@ -48,7 +48,7 @@ from app.services.journal_erreurs import (
     service_du_logger,
 )
 from tests import BASE_ETIC_MEMBERS, BASE_HUBSPOT, HOTE_ETIC_MEMBERS
-from tests.aides import RACINE_APP, modules_applicatifs, source
+from tests.aides import RACINE_APP, erreur_members, modules_applicatifs, source
 from tests.phasage_exemples import MONTANTS_CONCORDANTS
 
 
@@ -309,7 +309,7 @@ def test_une_exception_non_geree_relayee_au_serveur_n_y_entre_qu_une_fois(
 async def test_un_refus_de_l_annuaire_y_entre_une_fois_avec_son_diagnostic(
     journal: JournalErreurs, db: Session, respx_router: respx.MockRouter
 ) -> None:
-    respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS).mock(return_value=httpx.Response(403))
+    respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS).mock(return_value=erreur_members(403))
     with pytest.raises(IntegrationError) as capture:
         await AnnuaireClient(base_url=BASE_ETIC_MEMBERS).officiers()
 

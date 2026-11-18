@@ -43,6 +43,7 @@ from tests import HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, VARIABLES
 from tests.aides import (
     appels,
     erreur,
+    erreur_members,
     evenements_audit,
     lectures_transaction,
     rattacher_balise,
@@ -134,7 +135,7 @@ def membres_annuaire(respx_router: respx.MockRouter):
 
         def _repondre(requete: httpx.Request) -> httpx.Response:
             if statut_http is not None:
-                return httpx.Response(statut_http)
+                return erreur_members(statut_http)
             trouve = table.get(requete.url.params.get("hubspot_id", ""))
             items = [] if trouve is None else [trouve]
             return httpx.Response(

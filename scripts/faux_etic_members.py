@@ -37,6 +37,7 @@ import uvicorn
 from etic_auth.members import code_challenge_s256
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 PORT_PAR_DEFAUT: Final = 8013
 CODE_APPLICATION: Final = "eticdocs"
@@ -162,6 +163,14 @@ def _profil(membre: Membre) -> dict[str, Any]:
 
 
 app = FastAPI(title="Faux ETIC Members (démo locale)", docs_url=None, redoc_url=None)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def erreur_enveloppee(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+    """Chemin absent (l'annuaire, non simulé) : enveloppé comme ETIC Members, refus net. Un
+    `404` nu passerait pour le routeur d'un redéploiement et serait rejoué jusqu'au budget."""
+    return _erreur(exc.status_code, "not_found" if exc.status_code == 404 else "http_error")
+
 
 #: Chemins des appels serveur, tous porteurs des identifiants d'application.
 PREFIXE_API_EXTERNE: Final = "/api/ext/"

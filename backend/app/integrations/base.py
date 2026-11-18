@@ -33,7 +33,7 @@ from typing import Any, Final
 
 import certifi
 import httpx
-from etic_auth import CODES_DEFINITIFS, STATUTS_REESSAYABLES
+from etic_auth import STATUTS_REESSAYABLES, reessayable
 from tenacity import (
     AsyncRetrying,
     RetryCallState,
@@ -95,12 +95,13 @@ CACHE_TAILLE_MAX: Final = 10_000
 
 _USER_AGENT: Final[str] = "ETIC-Docs/1.0 (+https://docs.etic-insa.com)"
 
-# Statuts rejoués (`STATUTS_REESSAYABLES`, surcharge, panne transitoire, redémarrage) et
-# `error.code` d'un `5xx` d'ETIC Members jamais rejoués (`CODES_DEFINITIFS`, sa configuration,
-# `AUTHENTICATION.md`, `PATCH /me`) : ceux du transport d'`etic_auth`, pour décider comme lui.
-# Le second ne vaut que pour l'annuaire, seul service à lire ainsi l'`error.code`. Les
-# constantes de budget, de plafond et de keep-alive d'`etic_auth` ne sont pas importées : ici
-# elles règlent aussi HubSpot, Drive, la signature et Slack, pas le seul ETIC Members.
+# Statuts rejoués (`STATUTS_REESSAYABLES`, surcharge, panne transitoire, redémarrage) et, pour
+# l'annuaire, la décision entière du transport d'`etic_auth` (`reessayable`) : jamais un
+# `error.code` de `CODES_DEFINITIFS` (sa configuration, `AUTHENTICATION.md`, `PATCH /me`), et un
+# `4xx` sans son enveloppe d'erreur rejoué comme une panne. L'annuaire est le seul service à
+# lire ainsi l'`error.code`. Les constantes de budget, de plafond et de keep-alive
+# d'`etic_auth` ne sont pas importées : ici elles règlent aussi HubSpot, Drive, la signature et
+# Slack, pas le seul ETIC Members.
 
 
 class IntegrationError(Exception):
@@ -554,25 +555,33 @@ async def _appel_unique(
         ) from exc
 
     status = reponse.status_code
-    if status in STATUTS_REESSAYABLES or status >= 500:
-        code_amont, message_amont, details_amont = lire_enveloppe_erreur(_corps(reponse), service)
+    panne = status in STATUTS_REESSAYABLES or status >= 500
+    corps: Any = None
+    code_amont, message_amont, details_amont = None, None, {}
+    if status >= 400:
+        corps = _corps(reponse)
+        code_amont, message_amont, details_amont = lire_enveloppe_erreur(corps, service)
+    rejouer = reessayable(status, code_amont) if service == SERVICE_ANNUAIRE else panne
+    if rejouer or panne:
+        # Rejoué hors panne : un `4xx` sans l'enveloppe d'ETIC Members (annuaire), venu d'un
+        # intermédiaire (le routeur pendant un redéploiement). Rendu sans statut, comme un délai
+        # dépassé : il ne dit rien du contrat (ni membre inconnu, ni refus de configuration).
         erreur = IntegrationError(
             service,
             code_amont or f"http_{status}",
             f"Réponse {status} sur {methode} {chemin}.",
-            status,
+            status if panne else None,
             details_amont,
             message_amont,
         )
-        if service == SERVICE_ANNUAIRE and code_amont in CODES_DEFINITIFS:
+        if not rejouer:
+            # Annuaire : panne qui ne guérit pas (`CODES_DEFINITIFS`, sa configuration).
             _journaliser_echec(erreur, methode, chemin)
             raise erreur
         raise _ErreurReessayable(erreur, retry_after=_retry_after_secondes(reponse))
     if status >= 400:
         # 4xx métier : erreur de contrat (scope, champ inconnu, ressource absente). La rejouer
         # ne peut pas la corriger et masquerait le vrai défaut.
-        corps = _corps(reponse)
-        code_amont, message_amont, details_amont = lire_enveloppe_erreur(corps, service)
         code = code_amont or _code_erreur_client(status)
         _journaliser(
             logging.WARNING,
@@ -630,7 +639,9 @@ async def appeler_json(
     Rejoue les timeouts, erreurs réseau, `429` et `5xx` (`EXTERNAL_MAX_RETRIES` tentatives
     supplémentaires, backoff exponentiel + jitter, `Retry-After` respecté), sauf un `5xx` dont
     l'`error.code` dit une panne qui ne guérit pas (`CODES_DEFINITIFS`). Ne rejoue **jamais**
-    un `4xx` métier. Toute défaillance sort en `IntegrationError(service=…)`.
+    un `4xx` métier ; l'annuaire rejoue un `4xx` sans l'enveloppe d'ETIC Members, venu d'un
+    intermédiaire, et le rend sans statut s'il persiste. Toute défaillance sort en
+    `IntegrationError(service=…)`.
 
     `rejouable=False` désactive le rejeu pour un appel **non idempotent**, c'est-à-dire dont la
     première tentative a déjà consommé quelque chose côté serveur — une création de canal Slack,

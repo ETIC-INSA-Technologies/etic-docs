@@ -26,7 +26,7 @@ from app.integrations.drive import MIME_PRESENTATION
 from app.services.generation import photos
 from app.services.rendus.marqueurs import balises_des_images
 from tests import HOTE_ETIC_MEMBERS, VARIABLES
-from tests.aides import appels, erreur, rattacher_balise
+from tests.aides import appels, erreur, erreur_members, rattacher_balise
 from tests.faux_docs_slides_structure import (
     ADRESSES_ILLISIBLES,
     diapositive,
@@ -71,7 +71,7 @@ def photo_annuaire(respx_router: respx.MockRouter):
     def _installer(contenu: bytes | int = b"", type_mime: str = "image/png") -> respx.Route:
         route = respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_PHOTO)
         if isinstance(contenu, int):
-            return route.mock(return_value=httpx.Response(contenu))
+            return route.mock(return_value=erreur_members(contenu))
         return route.mock(
             return_value=httpx.Response(200, content=contenu, headers={"content-type": type_mime})
         )
