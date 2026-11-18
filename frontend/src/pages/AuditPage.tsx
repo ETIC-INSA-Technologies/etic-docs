@@ -26,10 +26,12 @@ import {
   useServerSorting,
 } from "@etic-insa/ui";
 import type { ReactNode } from "react";
-import { Acteur, Cible } from "../components/journal/presentation";
+import { ChampActeur } from "../components/journal/ChampActeur";
+import { Acteur, Cible, LibelleIdentifiant } from "../components/journal/presentation";
 import { TiroirEvenement } from "../components/journal/TiroirEvenement";
-import { useAudit } from "../hooks/useAudit";
+import { useActeursAudit, useAudit } from "../hooks/useAudit";
 import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
+import { acteurDesigne, cleActeur, filtreActeur } from "../lib/acteursAudit";
 import { creerContexteCellules } from "../lib/contexteCellules";
 import { ACTIONS_AUDIT, TYPES_CIBLE_AUDIT } from "../lib/libelles";
 import type { EvenementAudit, ParamsAudit, TriAudit } from "../types/api";
@@ -38,16 +40,19 @@ import type { EvenementAudit, ParamsAudit, TriAudit } from "../types/api";
  *  son nom, il ne se trierait que par son identifiant, dans un ordre illisible. */
 const CLES_TRI: readonly TriAudit[] = ["horodatage", "action", "cible_type", "cible_id"];
 
-/** Les filtres du contrat (`GET /api/v1/audit`), tous combinables : un filtre inventé côté
- *  front serait ignoré par le serveur sans le moindre signal. */
+/** Les filtres du contrat (`GET /api/v1/audit`) portés tels quels par l'URL, tous
+ *  combinables : un filtre inventé côté front serait ignoré par le serveur sans le moindre
+ *  signal. L'auteur a son propre paramètre (`?acteur=`, `filtreActeur`). */
 const CHAMPS_FILTRE = [
   "action",
   "cible_type",
   "cible_id",
-  "acteur_id",
   "correlation_id",
 ] as const satisfies readonly (keyof ParamsAudit)[];
 type ChampFiltre = (typeof CHAMPS_FILTRE)[number];
+
+/** Ceux repliés dans « Plus de filtres » ; l'action et l'auteur restent en vue. */
+const CHAMPS_SECONDAIRES: readonly ChampFiltre[] = ["cible_type", "cible_id", "correlation_id"];
 
 const UNITE = { singulier: "événement", pluriel: "événements" };
 const AUCUN: EvenementAudit[] = [];
@@ -90,9 +95,9 @@ const COLONNES = aide.columns([
     cell: ({ row }) => <TitreLigne evenement={row.original} />,
   }),
   aide.accessor("acteur_id", {
-    header: "Acteur",
+    header: "Auteur",
     enableSorting: false,
-    meta: { libelle: "Acteur" },
+    meta: { libelle: "Auteur" },
     cell: ({ row }) => <Acteur evenement={row.original} />,
   }),
   aide.accessor("cible_type", {
@@ -130,7 +135,7 @@ function FiltreTexte({
   valeurUrl,
   onDefinir,
 }: {
-  libelle: string;
+  libelle: ReactNode;
   valeurUrl: string;
   onDefinir: (valeur: string) => void;
 }) {
@@ -155,9 +160,9 @@ function FiltreTexte({
  * PostgreSQL de l'application n'a que INSERT/SELECT sur `evenements_audit` (DATABASE.md §9).
  * Ne pas ajouter de bouton « supprimer » ou « éditer ».
  *
- * L'action se choisit par son libellé ; les filtres techniques (cible, acteur, corrélation)
- * sont repliés dans « Plus de filtres » (R18). Le détail d'un événement s'ouvre dans un tiroir
- * (`?evenement=`).
+ * L'action se choisit par son libellé, l'auteur par son nom ; les filtres techniques (cible,
+ * corrélation) sont repliés dans « Plus de filtres » (R18). Le détail d'un événement s'ouvre
+ * dans un tiroir (`?evenement=`).
  */
 export function AuditPage() {
   useDocumentTitle("Journal | ETIC Docs");
@@ -172,12 +177,15 @@ export function AuditPage() {
   const valeurs = Object.fromEntries(
     CHAMPS_FILTRE.map((champ) => [champ, params.get(champ) ?? ""]),
   ) as Record<ChampFiltre, string>;
+  const acteur = params.get("acteur") ?? "";
   const filtres: ParamsAudit = {
     ...Object.fromEntries(CHAMPS_FILTRE.map((champ) => [champ, valeurs[champ] || undefined])),
+    ...filtreActeur(acteur),
     ...liste.requete,
   };
-  const nombreFiltres = CHAMPS_FILTRE.filter((champ) => valeurs[champ] !== "").length;
-  const filtresSecondaires = nombreFiltres - (valeurs.action !== "" ? 1 : 0);
+  const nombreFiltres =
+    CHAMPS_FILTRE.filter((champ) => valeurs[champ] !== "").length + (acteur !== "" ? 1 : 0);
+  const filtresSecondaires = CHAMPS_SECONDAIRES.filter((champ) => valeurs[champ] !== "").length;
 
   const evenements = useAudit(filtres);
   const page = useServerPagination({ ...liste.pagination, requete: evenements, unite: UNITE });
@@ -192,6 +200,10 @@ export function AuditPage() {
           action: valeurs.action,
           libelle: valeurs.action,
         });
+
+  // L'auteur de l'URL se nomme par la liste des auteurs, lue seulement s'il y en a un.
+  const acteurs = useActeursAudit({ actif: acteur !== "" });
+  const acteurChoisi = acteurDesigne(acteur, acteurs.data);
 
   const prefs = useColumnPrefs({
     cle: "journal:liste",
@@ -242,18 +254,29 @@ export function AuditPage() {
       <div className="flex flex-col gap-4">
         <DataTableToolbar
           filtres={
-            <SearchSelect<ActionAudit>
-              aria-label="Action"
-              placeholder="Action"
-              className="w-full sm:w-64"
-              valeur={actionChoisie}
-              onValeurChange={(choisie) => liste.definirFiltre("action", choisie?.action ?? "")}
-              rechercher={rechercherActions}
-              libelleElement={(a) => a.libelle}
-              idElement={(a) => a.action}
-              vide="Aucune action ne correspond."
-              delai={0}
-            />
+            <>
+              <SearchSelect<ActionAudit>
+                aria-label="Action"
+                placeholder="Action"
+                className="w-full sm:w-64"
+                valeur={actionChoisie}
+                onValeurChange={(choisie) => liste.definirFiltre("action", choisie?.action ?? "")}
+                rechercher={rechercherActions}
+                libelleElement={(a) => a.libelle}
+                idElement={(a) => a.action}
+                vide="Aucune action ne correspond."
+                delai={0}
+              />
+              <ChampActeur
+                aria-label="Auteur"
+                placeholder="Auteur"
+                className="w-full sm:w-64"
+                valeur={acteurChoisi}
+                onValeurChange={(choisi) =>
+                  liste.definirFiltre("acteur", choisi ? cleActeur(choisi) : "")
+                }
+              />
+            </>
           }
           filtresSecondaires={
             <>
@@ -266,17 +289,12 @@ export function AuditPage() {
                 options={TYPES_CIBLE_AUDIT}
               />
               <FiltreTexte
-                libelle="Identifiant de la cible"
+                libelle={<LibelleIdentifiant quoi="cible" />}
                 valeurUrl={valeurs.cible_id}
                 onDefinir={(valeur) => liste.definirFiltre("cible_id", valeur)}
               />
               <FiltreTexte
-                libelle="Identifiant de l'acteur"
-                valeurUrl={valeurs.acteur_id}
-                onDefinir={(valeur) => liste.definirFiltre("acteur_id", valeur)}
-              />
-              <FiltreTexte
-                libelle="Corrélation"
+                libelle={<LibelleIdentifiant quoi="correlation" />}
                 valeurUrl={valeurs.correlation_id}
                 onDefinir={(valeur) => liste.definirFiltre("correlation_id", valeur)}
               />

@@ -1,6 +1,40 @@
-import { Badge, ButtonLink } from "@etic-insa/ui";
+import { Badge, ButtonLink, Toggletip } from "@etic-insa/ui";
+import { CircleHelpIcon } from "lucide-react";
 import type { EvenementAudit } from "../../types/api";
 import { adresseCible, designationCible } from "./cibles";
+
+/** Les identifiants techniques d'un événement : leur libellé, et ce qu'ils sont. */
+const IDENTIFIANTS = {
+  correlation: {
+    libelle: "Corrélation",
+    explication:
+      "Identifiant de la requête qui a produit l'événement : les événements d'une même opération le partagent, et les journaux du serveur le citent.",
+  },
+  cible: {
+    libelle: "Identifiant de la cible",
+    explication:
+      "Identifiant interne de l'élément concerné (étude, document, type de document, paramètre…). Il ne change pas quand l'élément est renommé.",
+  },
+  acteur: {
+    libelle: "Identifiant de l'auteur",
+    explication:
+      "Identifiant du membre dans ETIC Members. Il ne change pas quand le membre change de nom.",
+  },
+} as const;
+
+/** Libellé d'un identifiant technique (filtres et détail), suivi d'une icône d'aide qui dit ce
+ *  qu'il est, au survol, au focus ou au toucher. */
+export function LibelleIdentifiant({ quoi }: { quoi: keyof typeof IDENTIFIANTS }) {
+  const { libelle, explication } = IDENTIFIANTS[quoi];
+  return (
+    <span className="inline-flex items-center gap-1">
+      {libelle}
+      <Toggletip explication={explication} className="rounded-full text-muted-foreground">
+        <CircleHelpIcon className="size-3.5" aria-hidden />
+      </Toggletip>
+    </span>
+  );
+}
 
 /** La cible d'un événement : son type en clair (nommé par le serveur) et ce qui la désigne
  *  (numéro d'étude, code du type…), en lien quand l'admin sait l'ouvrir (R11). */

@@ -397,9 +397,12 @@ def _filtrer(
     action: str | None,
     cible_type: str | None,
     cible_id: str | None,
+    acteur_type: str | None,
     acteur_id: str | None,
     correlation_id: str | None,
 ) -> Select[Any]:
+    if acteur_type:
+        requete = requete.where(EvenementAudit.acteur_type == acteur_type)
     if action:
         requete = requete.where(EvenementAudit.action == action)
     if cible_type:
@@ -419,6 +422,7 @@ def lister(
     action: str | None = None,
     cible_type: str | None = None,
     cible_id: str | None = None,
+    acteur_type: str | None = None,
     acteur_id: str | None = None,
     correlation_id: str | None = None,
     tri: str = "horodatage",
@@ -437,6 +441,7 @@ def lister(
         action=action,
         cible_type=cible_type,
         cible_id=cible_id,
+        acteur_type=acteur_type,
         acteur_id=acteur_id,
         correlation_id=correlation_id,
     )
@@ -449,3 +454,14 @@ def lister(
         limit=limit,
         offset=offset,
     )
+
+
+def acteurs(db: Session) -> tuple[list[str], bool]:
+    """Auteurs présents au journal : l'identifiant de chaque membre qui y a au moins une
+    entrée, et si l'acteur système en a une — les choix du filtre par auteur."""
+    lignes = db.execute(
+        select(EvenementAudit.acteur_type, EvenementAudit.acteur_id).distinct()
+    ).all()
+    membres = sorted({acteur_id for acteur_type, acteur_id in lignes if acteur_id})
+    systeme = any(acteur_type == ACTEUR_SYSTEME for acteur_type, _ in lignes)
+    return membres, systeme

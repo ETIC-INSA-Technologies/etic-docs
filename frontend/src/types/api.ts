@@ -316,6 +316,7 @@ export type OptionPortail = S["OptionPortailOut"];
 export type PromptIA = S["PromptIAOut"];
 export type PromptIAEcriture = S["PromptIAIn"];
 export type EvenementAudit = S["EvenementAuditOut"];
+export type ActeurAudit = S["ActeurAuditOut"];
 export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;
 export type TriAudit = NonNullable<ParamsAudit["tri"]>;
 /** Journal des erreurs (ADM-07) : une erreur, ses occurrences et son marquage « traitée ». */

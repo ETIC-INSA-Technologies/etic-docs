@@ -23,6 +23,23 @@ ActeurType = Literal["membre", "systeme"]
 TriAudit = Literal["horodatage", "acteur_id", "action", "cible_type", "cible_id"]
 
 
+class ActeurAuditOut(BaseModel):
+    """Un auteur présent au journal, choix du filtre par auteur (`GET /audit/acteurs`)."""
+
+    acteur_type: ActeurType
+    #: `membre_id` ETIC Members ; `null` pour l'acteur système.
+    acteur_id: str | None = None
+    #: Nom lu dans l'annuaire (`display_name` : « Prénom Nom », ou le titre d'un compte
+    #: fonctionnel) ; `null` pour l'acteur système, ou si l'annuaire ne l'a pas dit.
+    acteur_nom: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def acteur_type_libelle(self) -> str:
+        """Nature de l'auteur telle qu'elle s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.ACTEURS_AUDIT, self.acteur_type)
+
+
 class EvenementAuditOut(BaseModel):
     """Une entrée du journal (`DATABASE.md` §4.7)."""
 

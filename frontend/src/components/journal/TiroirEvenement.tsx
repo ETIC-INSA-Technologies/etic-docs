@@ -11,14 +11,14 @@ import {
 } from "@etic-insa/ui";
 import type { EvenementAudit } from "../../types/api";
 import { DetailsTechniques } from "../DetailsTechniques";
-import { Acteur, Cible } from "./presentation";
+import { Acteur, Cible, LibelleIdentifiant } from "./presentation";
 
 function Contenu({ evenement }: { evenement: EvenementAudit }) {
   const aDesDetails = evenement.details !== null && evenement.details !== undefined;
   return (
     <SheetBody>
       <DetailList>
-        <DetailItem libelle="Acteur">
+        <DetailItem libelle="Auteur">
           <Acteur evenement={evenement} />
         </DetailItem>
         <DetailItem libelle="Cible">
@@ -32,15 +32,15 @@ function Contenu({ evenement }: { evenement: EvenementAudit }) {
       <DetailsTechniques defautOuvert>
         <DetailList disposition="ligne">
           {evenement.acteur_id && (
-            <DetailItem libelle="Identifiant de l'acteur">
+            <DetailItem libelle={<LibelleIdentifiant quoi="acteur" />}>
               <span className="font-mono break-all">{evenement.acteur_id}</span>
             </DetailItem>
           )}
-          <DetailItem libelle="Identifiant de la cible">
+          <DetailItem libelle={<LibelleIdentifiant quoi="cible" />}>
             <span className="font-mono break-all">{evenement.cible_id}</span>
           </DetailItem>
           {evenement.correlation_id && (
-            <DetailItem libelle="Corrélation">
+            <DetailItem libelle={<LibelleIdentifiant quoi="correlation" />}>
               <span className="font-mono break-all">{evenement.correlation_id}</span>
             </DetailItem>
           )}

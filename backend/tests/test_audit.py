@@ -423,6 +423,70 @@ def test_nfr04_le_journal_nomme_ses_acteurs_par_l_annuaire(
     assert noms == {ada: "Ada Lovelace", inconnu: None, None: None}
 
 
+def test_les_auteurs_du_journal_nommes_puis_le_systeme(
+    client, entetes_manage, db: Session, noms_annuaire
+) -> None:
+    """Le filtre par auteur propose chaque membre présent au journal une seule fois, nommé par
+    l'annuaire (les nommés par ordre alphabétique, accents compris, puis les autres), puis
+    l'acteur système."""
+    zoe, emile, inconnu = (f"00000000-0000-4000-8000-00000000000{c}" for c in "abc")
+    noms_annuaire[zoe] = "Zoé Martin"
+    noms_annuaire[emile] = "Émile Responsable DSI"
+    for acteur_id in (zoe, inconnu, emile, zoe):
+        audit.enregistrer(
+            db,
+            acteur_type=audit.ACTEUR_MEMBRE,
+            acteur_id=acteur_id,
+            action=audit.ACTION_JSON_RESYNCHRONISATION,
+            cible_type="etude",
+            cible_id="1",
+        )
+    audit.enregistrer_systeme(
+        db, action=audit.ACTION_JSON_RESYNCHRONISATION, cible_type="etude", cible_id="1"
+    )
+    db.commit()
+
+    reponse = client.get("/api/v1/audit/acteurs", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert [
+        (a["acteur_id"], a["acteur_nom"], a["acteur_type_libelle"]) for a in reponse.json()
+    ] == [
+        (emile, "Émile Responsable DSI", "Membre"),
+        (zoe, "Zoé Martin", "Membre"),
+        (inconnu, None, "Membre"),
+        (None, None, "Système"),
+    ]
+
+
+def test_le_journal_filtre_les_actions_systeme(
+    client, entetes_manage, db: Session, principal_manage
+) -> None:
+    """`acteur_type=systeme` ne garde que les actions automatiques, qui n'ont pas d'identifiant
+    d'acteur à filtrer."""
+    audit.enregistrer_membre(
+        db,
+        principal_manage,
+        action=audit.ACTION_JSON_RESYNCHRONISATION,
+        cible_type="etude",
+        cible_id="1",
+    )
+    audit.enregistrer_systeme(
+        db, action=audit.ACTION_JSON_RESYNCHRONISATION, cible_type="etude", cible_id="2"
+    )
+    db.commit()
+
+    reponse = client.get("/api/v1/audit", params={"acteur_type": "systeme"}, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert [ligne["cible_id"] for ligne in reponse.json()["items"]] == ["2"]
+
+
+def test_les_auteurs_du_journal_reserves_a_un_manage(client, entetes_read) -> None:
+    """Comme le journal : ses auteurs sont des identifiants de membres."""
+    assert client.get("/api/v1/audit/acteurs", headers=entetes_read).status_code == 403
+
+
 def test_nfr04_acteur_systeme_sans_identifiant(db: Session) -> None:
     """NFR-04 : une action non imputable à un membre porte `acteur_id = NULL`, pas `""`."""
     audit.enregistrer_systeme(

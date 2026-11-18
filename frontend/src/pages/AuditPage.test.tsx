@@ -47,8 +47,17 @@ const EVENEMENTS = {
   offset: 0,
 };
 
+const ACTEURS = [
+  { acteur_type: "membre", acteur_id: "m-1", acteur_nom: "Ada Lovelace", acteur_type_libelle: "Membre" },
+  { acteur_type: "membre", acteur_id: "m-2", acteur_nom: "Responsable DSI", acteur_type_libelle: "Membre" },
+  { acteur_type: "systeme", acteur_id: null, acteur_nom: null, acteur_type_libelle: "Système" },
+];
+
 function simuler() {
-  return simulerApi(MEMBRE_MANAGE, [["/api/v1/audit", () => reponseJson(EVENEMENTS)]]);
+  return simulerApi(MEMBRE_MANAGE, [
+    ["/api/v1/audit/acteurs", () => reponseJson(ACTEURS)],
+    ["/api/v1/audit", () => reponseJson(EVENEMENTS)],
+  ]);
 }
 
 describe("journal", () => {
@@ -75,6 +84,15 @@ describe("journal", () => {
     expect(tiroir.getByText("m-1")).toBeDefined();
     expect(tiroir.getByText("42")).toBeDefined();
     expect(tiroir.getByText("corr-11")).toBeDefined();
+    // Chaque identifiant technique dit ce qu'il est, en infobulle.
+    fireEvent.click(tiroir.getByText(/Il ne change pas quand le membre change de nom/));
+    expect(
+      await screen.findByText(/Identifiant du membre dans ETIC Members/, {
+        selector: "[data-slot=toggletip-content]",
+      }),
+    ).toBeDefined();
+    expect(tiroir.getByText(/les événements d'une même opération le partagent/)).toBeDefined();
+    expect(tiroir.getByText(/Identifiant interne de l'élément concerné/)).toBeDefined();
     // Lecture seule (NFR-04) : ni modifier ni supprimer.
     expect(
       screen.queryAllByRole("button").filter((b) => /supprimer|modifier/i.test(b.textContent ?? "")),
@@ -88,7 +106,7 @@ describe("journal", () => {
     const tiroir = within(await screen.findByRole("dialog"));
     expect(await tiroir.findByText("Liaison de compte")).toBeDefined();
     expect(tiroir.getByText("7")).toBeDefined();
-    expect(tiroir.queryByText(/Identifiant de l'acteur/)).toBeNull();
+    expect(tiroir.queryByText(/Identifiant de l'auteur/)).toBeNull();
     expect(tiroir.queryByText(/Corrélation/)).toBeNull();
   });
 
@@ -159,18 +177,52 @@ describe("journal", () => {
 
     await screen.findByText("Changement de statut");
     fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
-    const champ = await screen.findByLabelText("Identifiant de l'acteur");
-    fireEvent.change(champ, { target: { value: "m" } });
-    fireEvent.change(champ, { target: { value: "m-1" } });
+    const champ = await screen.findByLabelText(/^Identifiant de la cible/);
+    fireEvent.change(champ, { target: { value: "4" } });
+    fireEvent.change(champ, { target: { value: "42" } });
 
     await waitFor(() =>
       expect(
         simulation.appels.some(
-          (a) => a.url.includes("acteur_id=m-1") && !a.url.includes("offset=50"),
+          (a) => a.url.includes("cible_id=42") && !a.url.includes("offset=50"),
         ),
       ).toBe(true),
     );
-    expect(simulation.appels.filter((a) => a.url.includes("acteur_id=")).length).toBe(1);
+    expect(simulation.appels.filter((a) => a.url.includes("cible_id=")).length).toBe(1);
+  });
+
+  it("choisit l'auteur par son nom ou son titre et envoie son identifiant", async () => {
+    const simulation = simuler();
+    const { router } = rendrePage(<AuditPage />, "/audit");
+
+    await screen.findByText("Changement de statut");
+    // Le titre d'un compte fonctionnel est son nom d'annuaire.
+    await chercher(screen.getByRole("combobox", { name: "Auteur" }), "dsi", "Responsable DSI");
+
+    await waitFor(() => expect(router.state.location.search).toBe("?acteur=m-2"));
+    await waitFor(() =>
+      expect(simulation.appels.some((a) => a.url.includes("acteur_id=m-2"))).toBe(true),
+    );
+  });
+
+  it("choisit les actions automatiques par « Système »", async () => {
+    const simulation = simuler();
+    const { router } = rendrePage(<AuditPage />, "/audit?acteur=m-1");
+
+    const auteur = screen.getByRole("combobox", { name: "Auteur" });
+    // L'auteur de l'URL se nomme par la liste des auteurs.
+    await waitFor(() => expect((auteur as HTMLInputElement).value).toBe("Ada Lovelace"));
+    await chercher(auteur, "sys", "Système");
+
+    // L'un remplace l'autre : jamais les deux à la fois.
+    await waitFor(() => expect(router.state.location.search).toBe("?acteur=systeme"));
+    await waitFor(() =>
+      expect(
+        simulation.appels.some(
+          (a) => a.url.includes("acteur_type=systeme") && !a.url.includes("acteur_id="),
+        ),
+      ).toBe(true),
+    );
   });
 
   it("ne lie pas la cible d'une suppression, qui n'existe plus", async () => {
@@ -203,11 +255,11 @@ describe("journal", () => {
 
     await screen.findByText("Changement de statut");
     fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
-    fireEvent.change(await screen.findByLabelText("Corrélation"), {
+    fireEvent.change(await screen.findByLabelText(/^Corrélation/), {
       target: { value: "corr-11" },
     });
-    fireEvent.keyDown(screen.getByLabelText("Corrélation"), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByLabelText("Corrélation")).toBeNull());
+    fireEvent.keyDown(screen.getByLabelText(/^Corrélation/), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByLabelText(/^Corrélation/)).toBeNull());
 
     await waitFor(() => expect(router.state.location.search).toBe("?correlation_id=corr-11"));
     await waitFor(() =>
@@ -221,20 +273,20 @@ describe("journal", () => {
 
     await screen.findByText("Changement de statut");
     fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
-    fireEvent.change(await screen.findByLabelText("Corrélation"), {
+    fireEvent.change(await screen.findByLabelText(/^Corrélation/), {
       target: { value: "corr-11" },
     });
-    fireEvent.change(screen.getByLabelText("Identifiant de l'acteur"), {
-      target: { value: "m-1" },
+    fireEvent.change(screen.getByLabelText(/^Identifiant de la cible/), {
+      target: { value: "42" },
     });
-    fireEvent.keyDown(screen.getByLabelText("Corrélation"), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByLabelText("Corrélation")).toBeNull());
+    fireEvent.keyDown(screen.getByLabelText(/^Corrélation/), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByLabelText(/^Corrélation/)).toBeNull());
 
     // Les deux saisies recopiées à la fermeture, dans le même geste : aucune n'efface l'autre.
     await waitFor(() => {
       const params = new URLSearchParams(router.state.location.search);
       expect(params.get("correlation_id")).toBe("corr-11");
-      expect(params.get("acteur_id")).toBe("m-1");
+      expect(params.get("cible_id")).toBe("42");
     });
   });
 

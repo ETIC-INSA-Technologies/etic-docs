@@ -5,11 +5,12 @@ ETIC Docs ne conserve d'un membre que son `membre_id` — l'auteur d'un document
 (`display_name`, `DIRECTORY_API.md` §2) est lu à l'affichage, gardé une heure en mémoire du
 processus, jamais écrit en base ni journalisé. Une lecture par membre
 (`GET /directory/members/{id}`, non plafonné), toutes simultanées ; une page n'a que quelques
-auteurs, et le cache en épargne la plupart.
+auteurs, et le cache en épargne la plupart. Le filtre « Auteur » du journal les nomme tous
+(quelques dizaines par mandat) : à cache froid, autant d'appels.
 
 Deux usages : `lire` interroge l'annuaire pour ce que le cache ignore — les listes (admin,
-aperçu de la carte) ; `connus` ne lit que le cache — la réponse d'une écriture sur un document,
-qui ne paie pas un appel pour un nom que l'écran relira avec la liste.
+aperçu de la carte, auteurs du journal) ; `connus` ne lit que le cache — la réponse d'une
+écriture sur un document, qui ne paie pas un appel pour un nom que l'écran relira avec la liste.
 
 **Jamais levant.** Un nom est un confort de lecture : annuaire indisponible ou lent, la réponse
 part sans lui (NFR-06), et l'écran affiche un repli (tiret pour l'auteur d'un document,

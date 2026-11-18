@@ -53,6 +53,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit/acteurs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Auteurs présents au journal d'audit (NFR-04)
+         * @description Les choix du filtre par auteur : chaque membre qui a au moins une entrée, nommé par
+         *     l'annuaire comme dans le journal, puis l'acteur système s'il en a une. Liste complète, non
+         *     paginée : la recherche dans les noms se fait à l'écran.
+         */
+        get: operations["lister_acteurs_api_v1_audit_acteurs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/callback": {
         parameters: {
             query?: never;
@@ -3189,6 +3211,26 @@ export interface components {
             pourcentage: number;
             /** Type Document Id */
             type_document_id: number;
+        };
+        /**
+         * ActeurAuditOut
+         * @description Un auteur présent au journal, choix du filtre par auteur (`GET /audit/acteurs`).
+         */
+        ActeurAuditOut: {
+            /** Acteur Id */
+            acteur_id?: string | null;
+            /** Acteur Nom */
+            acteur_nom?: string | null;
+            /**
+             * Acteur Type
+             * @enum {string}
+             */
+            acteur_type: "membre" | "systeme";
+            /**
+             * Acteur Type Libelle
+             * @description Nature de l'auteur telle qu'elle s'affiche (`core/libelles.py`).
+             */
+            readonly acteur_type_libelle: string;
         };
         /**
          * AnalyseCarteOut
@@ -7912,6 +7954,8 @@ export interface operations {
                 cible_type?: string | null;
                 /** @description Identifiant de la cible. */
                 cible_id?: string | null;
+                /** @description Nature de l'acteur (`systeme` : actions automatiques). */
+                acteur_type?: ("membre" | "systeme") | null;
                 /** @description `membre_id` de l'acteur. */
                 acteur_id?: string | null;
                 /** @description Suivi de bout en bout d'une requête (NFR-08). */
@@ -7936,6 +7980,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Paginated_EvenementAuditOut_"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lister_acteurs_api_v1_audit_acteurs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActeurAuditOut"][];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
