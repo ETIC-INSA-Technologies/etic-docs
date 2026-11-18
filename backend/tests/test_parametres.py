@@ -229,10 +229,10 @@ def test_adm04_le_defaut_supprime_le_reglage_plutot_que_de_le_figer(
 ) -> None:
     """Rétablir le défaut supprime la clé (journalisé) : un défaut changé dans le code
     s'appliquera. 30 et 30.0 sont tous deux le défaut ; rien d'enregistré, rien de journalisé."""
-    client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 12}, headers=entetes_manage)
+    client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 15}, headers=entetes_manage)
 
     reponse = client.put(
-        f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 15}, headers=entetes_manage
+        f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 12}, headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -240,7 +240,7 @@ def test_adm04_le_defaut_supprime_le_reglage_plutot_que_de_le_figer(
     db.expire_all()
     assert db.get(Parametre, _CLE_FRAIS) is None
     *_, evenement = evenements_audit(db, action="parametre.modification")
-    assert evenement.details["valeur_avant"] == 12
+    assert evenement.details["valeur_avant"] == 15
     assert evenement.details["valeur_apres"] is None
 
     avant = len(evenements_audit(db, action="parametre.modification"))
@@ -345,18 +345,18 @@ def test_adm04_les_pourcentages_admis(valeur) -> None:
     parametres._valider_valeur(_CLE_FRAIS, valeur)
 
 
-def test_adm04_les_pourcentages_par_defaut_replient_sur_15_et_3(
+def test_adm04_les_pourcentages_par_defaut_replient_sur_12_et_3(
     client, entetes_manage, db: Session
 ):
     """Sans réglage, les valeurs usuelles s'appliquent ; réglés, ils sont relus tels quels."""
-    assert parametres.pourcentage_frais_gestion_defaut(db) == 15.0
+    assert parametres.pourcentage_frais_gestion_defaut(db) == 12.0
     assert parametres.pourcentage_eco_participation_defaut(db) == 3.0
 
-    client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 12}, headers=entetes_manage)
+    client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 15}, headers=entetes_manage)
     client.put(f"/api/v1/parametres/{_CLE_ECO}", json={"valeur": 2.5}, headers=entetes_manage)
 
     db.expire_all()
-    assert parametres.pourcentage_frais_gestion_defaut(db) == 12.0
+    assert parametres.pourcentage_frais_gestion_defaut(db) == 15.0
     assert parametres.pourcentage_eco_participation_defaut(db) == 2.5
 
 
@@ -365,7 +365,7 @@ def test_adm04_un_pourcentage_ecrit_hors_api_est_ignore_plutot_qu_applique(db: S
     db.add(Parametre(cle=_CLE_FRAIS, valeur=-12))
     db.flush()
 
-    assert parametres.pourcentage_frais_gestion_defaut(db) == 15.0
+    assert parametres.pourcentage_frais_gestion_defaut(db) == 12.0
 
 
 # --- Génération composée : acompte et durée de recette par défaut (ADM-04, GEN-13, GEN-18) ---

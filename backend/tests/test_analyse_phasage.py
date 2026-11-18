@@ -1361,7 +1361,7 @@ def test_15_40_l_application_ecrit_les_montants_en_un_seul_patch(
     db: Session,
 ):
     """Le commercial n'a qu'à importer le phasage : le montant total sans frais et les JEH
-    viennent des phases, les frais des pourcentages par défaut — 15 % et 3 % du montant
+    viennent des phases, les frais des pourcentages par défaut — 12 % et 3 % du montant
     total, frais compris —, et le montant est la somme. Un seul PATCH, journalisé — après les
     lignes, qui ont leur propre entrée."""
     hubspot(proprietes=SANS_FRAIS)
@@ -1374,21 +1374,21 @@ def test_15_40_l_application_ecrit_les_montants_en_un_seul_patch(
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["etat"] == "appliquee"
     assert reponse.json()["avertissement"] is None
-    # 6 400 / 0,82 = 7 804,88 € : 1 170,73 € et 234,15 €.
+    # 6 400 / 0,85 = 7 529,41 € : 903,53 € et 225,88 €.
     assert ecritures == [
         {
             "montant_total_sans_frais": "6400",
             "nombre_de_jeh": "20",
-            "frais_de_gestion": "1170.73",
-            "eco_participation": "234.15",
-            "amount": "7804.88",
+            "frais_de_gestion": "903.53",
+            "eco_participation": "225.88",
+            "amount": "7529.41",
         }
     ]
-    assert json_etude_de(db, etude)["transaction"]["montant"] == 7804.88
+    assert json_etude_de(db, etude)["transaction"]["montant"] == 7529.41
     assert _ouvertes(db) == set()
     lignes, montants = evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS)
     assert len(lignes.details["lignes"]["creees"]) == 4  # deux phases, deux frais
-    assert montants.details["hubspot_apres"]["amount"] == 7804.88
+    assert montants.details["hubspot_apres"]["amount"] == 7529.41
 
 
 def test_15_40_un_prix_different_de_hubspot_n_ouvre_aucune_incoherence(

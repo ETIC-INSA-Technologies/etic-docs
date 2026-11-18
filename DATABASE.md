@@ -362,7 +362,7 @@ Paramètres applicatifs persistés (ADM-04).
 
 | Clé | Valeurs admises | Défaut | Usage |
 |---|---|---|---|
-| `pourcentage.frais_gestion_defaut` | **pourcentage** du montant total, frais compris, de 0 inclus à 100 exclu (`15` = 15 %) | `15` | Règle des frais de gestion quand l'étude n'en a pas d'enregistrée (`regles_frais`) et que la transaction ne les porte pas : appliquée à l'import du phasage, qui en écrit le **montant** dans HubSpot (ADM-04, cahier MET-19, §15.39) |
+| `pourcentage.frais_gestion_defaut` | **pourcentage** du montant total, frais compris, de 0 inclus à 100 exclu (`12` = 12 %) | `12` | Règle des frais de gestion quand l'étude n'en a pas d'enregistrée (`regles_frais`) et que la transaction ne les porte pas : appliquée à l'import du phasage, qui en écrit le **montant** dans HubSpot (ADM-04, cahier MET-19, §15.39) |
 | `pourcentage.eco_participation_defaut` | idem | `3` | Éco-participation, même règle |
 | `montant.prix_jeh_defaut` | nombre **entier** d'euros, de 1 à 5000 (`true` n'en est pas un) | `450` | Prix du JEH d'une phase dont le phasage ne donne pas le prix, lu quand l'analyse établit son complément (ADM-04, PHA-04) |
 | `pourcentage.acompte_defaut` | **pourcentage visé** du montant total HT, frais compris (GEN-18), de 1 à 99 inclus au centième — la plage de l'acompte du JSON d'étude ; hors plage (écrit hors API), ignoré au profit de 30 | `30` | Acompte proposé, toujours **actif**, à la génération d'une PC, CE ou BC (ADM-04, GEN-18) |

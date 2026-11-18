@@ -1,6 +1,5 @@
 import { useId, type ReactNode } from "react";
 import {
-  Button,
   Field,
   FieldContent,
   FieldDescription,
@@ -8,6 +7,10 @@ import {
   FieldLabel,
   FormField,
   Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
   NO_AUTOFILL,
   ResetButton,
   SelectField,
@@ -47,6 +50,10 @@ export type ErreurReglage = string | string[] | null;
 function retour(valeur: string, auDefaut: boolean, onRetablir: () => void) {
   return <ResetButton valeur={valeur} masque={auDefaut} onRetablir={onRetablir} />;
 }
+
+/** La place du ↶ (bouton `icon-sm`) pour un champ qui n'en a pas : tous les champs de la page
+ *  s'arrêtent au même bord. */
+const PLACE_DU_RETOUR = <span aria-hidden className="size-7 shrink-0" />;
 
 /** Un réglage chiffré, avec son unité dans le champ. */
 export function ChampNombre({
@@ -95,7 +102,11 @@ export function ChampNombre({
 }
 
 /** Canal Slack des alertes : son identifiant, vide pour couper les alertes. Le bouton d'essai
- *  poste un message dans le canal saisi, même pas encore enregistré. */
+ *  poste un message dans le canal saisi, même pas encore enregistré.
+ *
+ *  Il occupe les deux colonnes de la grille des cartes (`gap-5`), pour que son aide tienne sur
+ *  une ligne ; la ligne du champ, elle, n'a que la largeur de la première (moitié de la ligne
+ *  moins la demi-gouttière), comme le modèle. */
 export function ChampCanal({
   texte,
   erreur,
@@ -110,40 +121,38 @@ export function ChampCanal({
   // Le résultat d'un essai ne vaut que pour le canal essayé ; un essai en cours se laisse finir.
   const issue = essai.variables === canal ? essai : undefined;
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 sm:col-span-2">
       <FormField
         libelle="Canal des alertes"
         description="Identifiant du canal (C0123ABCD…), dans ses détails sur Slack. Vide&nbsp;: aucune alerte."
         erreur={erreur}
-        // Le bouton d'essai sur la ligne du champ, toujours rendu : l'ajouter pendant la frappe
-        // ferait perdre le focus au champ. Dès deux colonnes, il occupe la place du ↶ des autres
-        // champs (bouton `icon-sm`, size-7) et déborde au-delà : le champ a la largeur du modèle.
-        action={
-          <div className="shrink-0 sm:relative sm:size-7">
-            <div className="flex flex-wrap items-center gap-2 sm:absolute sm:inset-y-0 sm:left-0 sm:flex-nowrap sm:whitespace-nowrap">
-              <Button
-                type="button"
-                variant="outline"
-                title="Envoyer un message d'essai dans ce canal"
-                disabled={canal === "" || !canalSlackValide(canal) || essai.isPending}
-                onClick={() => essai.mutate(canal)}
-              >
-                {essai.isPending && <Spinner />}
-                Tester
-              </Button>
-              <span role="status" className="text-sm">
-                {issue?.isSuccess && <StatusBadge ton="success">Message envoyé</StatusBadge>}
-              </span>
-            </div>
-          </div>
-        }
+        className="sm:[&>[data-slot=form-field-ligne]]:w-[calc(50%-0.625rem)]"
+        action={PLACE_DU_RETOUR}
       >
-        <Input
-          value={texte}
-          {...NO_AUTOFILL}
-          spellCheck={false}
-          onChange={(e) => onChange(e.target.value)}
-        />
+        {/* Le bouton d'essai dans le champ, toujours rendu : l'ajouter pendant la frappe ferait
+            perdre le focus au champ. */}
+        <InputGroup>
+          <InputGroupInput
+            value={texte}
+            {...NO_AUTOFILL}
+            spellCheck={false}
+            onChange={(e) => onChange(e.target.value)}
+          />
+          <InputGroupAddon align="inline-end">
+            <span role="status">
+              {issue?.isSuccess && <StatusBadge ton="success">Message envoyé</StatusBadge>}
+            </span>
+            <InputGroupButton
+              variant="secondary"
+              title="Envoyer un message d'essai dans ce canal"
+              disabled={canal === "" || !canalSlackValide(canal) || essai.isPending}
+              onClick={() => essai.mutate(canal)}
+            >
+              {essai.isPending && <Spinner />}
+              Tester
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
       </FormField>
       {issue?.isError && (
         <p role="alert" className="text-sm text-destructive">
@@ -195,6 +204,7 @@ export function ChampCleApi({
         </span>
       }
       erreur={erreur}
+      action={PLACE_DU_RETOUR}
     >
       <Input
         // Écriture seule : le champ ne porte JAMAIS la valeur enregistrée, et le navigateur

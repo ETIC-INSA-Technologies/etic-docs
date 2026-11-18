@@ -395,7 +395,7 @@ def _modele_ia(defaut: str) -> Reglage:
 #: développement »). Hors préfixe réservé, les routes génériques refusent toute autre clé.
 REGLAGES: Final[Mapping[str, Reglage]] = MappingProxyType(
     {
-        CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: _pourcentage(15.0),
+        CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: _pourcentage(12.0),
         CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: _pourcentage(3.0),
         CLE_POURCENTAGE_ACOMPTE_DEFAUT: Reglage(
             admis=pourcentage_acompte_valide,
@@ -591,7 +591,7 @@ def _lire(db: Session, cle: str, lus: Lus = None) -> Any:
 
 
 def pourcentage_frais_gestion_defaut(db: Session, *, lus: Lus = None) -> float:
-    """Frais de gestion par défaut, en % du montant total, frais compris (15.0 = 15 %) : la
+    """Frais de gestion par défaut, en % du montant total, frais compris (12.0 = 12 %) : la
     règle des frais de gestion sans règle enregistrée ni montant dans HubSpot — §15.39."""
     return float(_lire(db, CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, lus))
 

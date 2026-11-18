@@ -161,8 +161,8 @@ def test_la_lecture_sert_les_frais_leur_base_et_les_defauts(lire, hubspot):
         "regles_enregistrees": False,
         "frais_gestion": {
             "montant": None,
-            "pourcentage_defaut": 15.0,
-            "regle": {"mode": "pourcentage", "valeur": 15.0, "provenance": "defaut"},
+            "pourcentage_defaut": 12.0,
+            "regle": {"mode": "pourcentage", "valeur": 12.0, "provenance": "defaut"},
         },
         "eco_participation": {
             "montant": None,
