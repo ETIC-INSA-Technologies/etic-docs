@@ -51,7 +51,7 @@ dependencies = [
   # Lecture du PDF exporté : position des directives de signature, envoyée au prestataire de
   # signature électronique (`services/signature/emplacements.py`). Pur Python, sans dépendance.
   # Au moins 6.21.4 : correctifs de sécurité (CVE corrigées de 6.21.0 à 6.21.4, pip-audit).
-  "pypdf>=6.21.4,<7",
+  "pypdf>=6.21.4,<8",
   # Photo d'un contact ETIC lue dans ETIC Members (GEN-19) : réencodée en JPEG avant que Google
   # la lise — Slides refuse le WebP qu'ETIC Members accepte, et les métadonnées (EXIF) tombent.
   "pillow>=13,<14",
