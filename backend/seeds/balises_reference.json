@@ -570,6 +570,13 @@
     "types": ["CE", "BC", "BCRE"]
   },
   {
+    "cle": "solde.nb_jeh",
+    "source": "solde.nb_jeh",
+    "format": "texte",
+    "titre": "Solde - nombre de JEH",
+    "types": ["CE", "BC", "BCRE"]
+  },
+  {
     "cle": "solde.pourcentage",
     "source": "solde.pourcentage",
     "format": "texte",
