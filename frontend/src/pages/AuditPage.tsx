@@ -103,7 +103,7 @@ const COLONNES = aide.columns([
   aide.accessor("cible_type", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Cible" />,
     meta: { libelle: "Cible" },
-    cell: ({ row }) => <Cible evenement={row.original} />,
+    cell: ({ row }) => <Cible evenement={row.original} dansCellule />,
   }),
   aide.accessor("correlation_id", {
     header: "Corrélation",

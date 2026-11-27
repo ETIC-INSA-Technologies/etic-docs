@@ -47,7 +47,13 @@ from app.integrations.hubspot import (
     TypeContratPortail,
 )
 from app.models import Etude, EtudeJson, Incoherence
-from app.schemas.etude import EtudeOut, IntervenantConnu, IntervenantsConnus
+from app.schemas.etude import (
+    ClientConnu,
+    ClientsConnus,
+    EtudeOut,
+    IntervenantConnu,
+    IntervenantsConnus,
+)
 from app.services import incoherences
 
 # Import nominatif et minimal : une recherche « qui dérive un identifiant d'étude ? » doit
@@ -70,9 +76,9 @@ logger = logging.getLogger(__name__)
 #: au-delà de son propre délai d'abandon (15 s), et elle finissait en écran d'erreur.
 DELAI_VERIFICATION_CARTE_SECONDES: Final[float] = 4.0
 
-#: Temps maximal accordé à la lecture des noms d'intervenants : au-delà, la liste du filtre
-#: est servie par identifiant plutôt que de faire attendre la page des études.
-DELAI_NOMS_INTERVENANTS_SECONDES: Final[float] = 5.0
+#: Temps maximal accordé à la lecture des noms de contacts (intervenants du filtre, clients de
+#: la fiche) : au-delà, ils sont servis par identifiant plutôt que de faire attendre la page.
+DELAI_NOMS_CONTACTS_SECONDES: Final[float] = 5.0
 
 #: Propriétés de contact lues pour nommer un intervenant — rien de plus (minimisation).
 PROPRIETES_NOM_CONTACT: Final[tuple[str, ...]] = ("firstname", "lastname")
@@ -337,33 +343,70 @@ async def intervenants_connus(
     HubSpot indisponible ou lent, la liste est servie sans les noms et le dit (NFR-06).
     """
     compte = await run_in_threadpool(_ids_intervenants, db)
-    noms: dict[str, dict[str, Any]] = {}
-    indisponibles: list[str] = []
-    if compte:
-        client = hubspot or HubSpotClient()
-        try:
-            async with asyncio.timeout(DELAI_NOMS_INTERVENANTS_SECONDES):
-                noms = await client.contacts(list(compte), proprietes=PROPRIETES_NOM_CONTACT)
-        except (IntegrationError, TimeoutError) as erreur:
-            logger.warning(
-                "noms des intervenants non lus",
-                extra={
-                    "code": getattr(erreur, "code", "timeout"),
-                    "service": getattr(erreur, "service", SERVICE_HUBSPOT),
-                },
-            )
-            indisponibles.append(SERVICE_HUBSPOT)
-
+    noms, indisponibles = await _lire_noms(list(compte), hubspot=hubspot)
     items = [
-        IntervenantConnu(
-            hubspot_contact_id=contact_id, nom=nom_contact(noms.get(contact_id)), nb_etudes=nb
-        )
+        IntervenantConnu(hubspot_contact_id=contact_id, nom=noms.get(contact_id), nb_etudes=nb)
         for contact_id, nb in compte.items()
     ]
     items.sort(
         key=lambda item: (item.nom is None, (item.nom or "").casefold(), item.hubspot_contact_id)
     )
     return IntervenantsConnus(items=items, sources_indisponibles=indisponibles)
+
+
+def ids_clients(payload: Mapping[str, Any]) -> list[str]:
+    """Identifiants de contact des clients d'un payload de JSON d'étude, dans son ordre, sans
+    doublon ni vide."""
+    personnes = payload.get("personnes")
+    clients = personnes.get("clients") if isinstance(personnes, Mapping) else None
+    if not isinstance(clients, list):
+        return []
+    ids = (
+        str(client.get("hubspot_contact_id") or "").strip()
+        for client in clients
+        if isinstance(client, Mapping)
+    )
+    return list(dict.fromkeys(ident for ident in ids if ident))
+
+
+async def clients_connus(
+    payload: Mapping[str, Any], *, hubspot: HubSpotClient | None = None
+) -> ClientsConnus:
+    """Clients d'un JSON d'étude, nommés depuis HubSpot — la carte « Personnes » de l'admin.
+
+    Mêmes règles que `intervenants_connus` : noms lus à chaque appel, jamais stockés (NFR-05,
+    MET-18) ; HubSpot indisponible ou lent, les clients sont servis sans nom (NFR-06).
+    """
+    ids = ids_clients(payload)
+    noms, indisponibles = await _lire_noms(ids, hubspot=hubspot)
+    return ClientsConnus(
+        items=[ClientConnu(hubspot_contact_id=ident, nom=noms.get(ident)) for ident in ids],
+        sources_indisponibles=indisponibles,
+    )
+
+
+async def _lire_noms(
+    ids: Sequence[str], *, hubspot: HubSpotClient | None
+) -> tuple[dict[str, str | None], list[str]]:
+    """« Prénom Nom » de chaque contact que HubSpot connaît, et `["hubspot"]` si la lecture a
+    échoué. Une lecture groupée, bornée par `DELAI_NOMS_CONTACTS_SECONDES` ; seuls le code et
+    le service de l'échec sont journalisés — aucun identifiant, aucun nom."""
+    if not ids:
+        return {}, []
+    client = hubspot or HubSpotClient()
+    try:
+        async with asyncio.timeout(DELAI_NOMS_CONTACTS_SECONDES):
+            contacts = await client.contacts(list(ids), proprietes=PROPRIETES_NOM_CONTACT)
+    except (IntegrationError, TimeoutError) as erreur:
+        logger.warning(
+            "noms des contacts non lus",
+            extra={
+                "code": getattr(erreur, "code", "timeout"),
+                "service": getattr(erreur, "service", SERVICE_HUBSPOT),
+            },
+        )
+        return {}, [SERVICE_HUBSPOT]
+    return {ident: nom_contact(proprietes) for ident, proprietes in contacts.items()}, []
 
 
 def obtenir(db: Session, etude_id: int) -> Etude:

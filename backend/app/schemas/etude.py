@@ -278,6 +278,24 @@ class IntervenantsConnus(BaseModel):
     sources_indisponibles: list[str] = Field(default_factory=list)
 
 
+class ClientConnu(BaseModel):
+    """Un client du JSON d'une étude, nommé depuis HubSpot — la carte « Personnes »."""
+
+    hubspot_contact_id: str
+    #: Prénom et nom lus dans HubSpot au moment de la requête, jamais stockés ; `null` si le
+    #: contact est introuvable ou si HubSpot n'a pas répondu (`sources_indisponibles`).
+    nom: str | None = None
+
+
+class ClientsConnus(BaseModel):
+    """Clients du JSON d'une étude, dans l'ordre du JSON, sans doublon."""
+
+    items: list[ClientConnu]
+    #: `["hubspot"]` quand les noms n'ont pas pu être lus : la liste reste servie, par
+    #: identifiant, plutôt que d'échouer.
+    sources_indisponibles: list[str] = Field(default_factory=list)
+
+
 class ContenuCorrigeableOut(BaseModel):
     """Ce que « Corriger le contenu » de la fiche d'étude pré-remplit (GEN-17) : les trois
     listes en vigueur et les intervenants entre qui répartir les JEH ; `null` sans phase à

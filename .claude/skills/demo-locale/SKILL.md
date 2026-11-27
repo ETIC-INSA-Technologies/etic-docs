@@ -15,8 +15,8 @@ ETIC Members `:8013` (`scripts/faux_etic_members.py`) qui accepte aussitôt le m
 ## Procédure
 
 1. `scripts/demo-locale.sh start` (depuis la racine du dépôt ou du worktree) : réinitialise la
-   base (7 études fictives 2519–2604 dont une CC et deux BC, 15 documents, 3 incohérences,
-   balises, audit), lance les trois serveurs, attend qu'ils répondent, dit quelle bibliothèque
+   base (7 études fictives 2519–2604 dont une CC et deux BC, 15 documents dont un en cours de
+   signature, 3 incohérences, 3 erreurs du journal, balises, audit), lance les trois serveurs, attend qu'ils répondent, dit quelle bibliothèque
    est servie, affiche l'URL et le bouton à cliquer (« Se connecter avec ETIC Members »).
    Idempotent : relancé, il garde ce qui tourne (et la base de l'API déjà active).
 2. Vérification rapide sans navigateur (cookie dans un fichier, redirections suivies) :

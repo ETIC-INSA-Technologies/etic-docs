@@ -16,12 +16,14 @@ import {
   getEtudeJson,
   estIdentifiantEtude,
   listerEtudes,
+  listerClients,
   listerIntervenants,
   resynchroniserEtude,
   simulerEtudeJson,
   supprimerEtude,
 } from "../api/etudes";
 import type {
+  ClientsConnus,
   Etude,
   EtudeJson,
   IntervenantsConnus,
@@ -46,6 +48,12 @@ export const clesEtudes = {
   // Hors du préfixe `etudes` : une recherche Drive, relue seulement par les gestes qui peuvent
   // créer le dossier (import, génération), pas par chaque invalidation des études.
   dossierDrive: (id: string) => ["dossier-drive", id] as const,
+  // Hors du préfixe `etudes` aussi : une lecture HubSpot, que les invalidations du JSON ne
+  // doivent pas relancer ; une synchronisation la relit, comme les intervenants. La clé porte
+  // les clients affichés : s'ils changent, ils sont relus.
+  clientsEtude: (id: string) => ["clients-etude", id] as const,
+  clients: (id: string, clientIds: readonly string[]) =>
+    [...clesEtudes.clientsEtude(id), ...clientIds] as const,
 };
 
 /**
@@ -68,7 +76,8 @@ export function invaliderApresSynchro(
     ...(jsonAJour ? [] : [clesEtudes.json(etudeId)]),
     clesEtudes.detail(etudeId),
     clesEtudes.liste(),
-    ...(intervenants ? [clesEtudes.intervenants()] : []),
+    // Les noms lus dans HubSpot : intervenants connus, clients de l'étude.
+    ...(intervenants ? [clesEtudes.intervenants(), clesEtudes.clientsEtude(etudeId)] : []),
     clesIncoherences.tout(),
   );
 }
@@ -120,6 +129,24 @@ export function useIntervenants() {
  *  son identifiant tant qu'il n'y figure pas (`libelleContact`). */
 export function useNomContact(): (hubspotContactId: string) => string {
   const connus = useIntervenants().data?.items;
+  return useCallback((id: string) => libelleContact(id, connus), [connus]);
+}
+
+/** Nom des clients du JSON de l'étude, lus dans HubSpot à l'affichage (MET-18) : son
+ *  identifiant tant qu'il manque (`libelleContact`). */
+export function useNomClient(
+  etudeId: string,
+  clientIds: readonly string[],
+): (hubspotContactId: string) => string {
+  const connus = useQuery<ClientsConnus, ErreurApi>({
+    queryKey: clesEtudes.clients(etudeId, clientIds),
+    queryFn: ({ signal }) => listerClients(etudeId, signal),
+    enabled: etudeId !== "" && clientIds.length > 0,
+    // Une réponse servie sans les noms (HubSpot muet) n'est gardée qu'une minute : la fiche
+    // rouverte ensuite la redemande, sans relancer un HubSpot en panne à chaque retour.
+    staleTime: ({ state }) =>
+      (state.data?.sources_indisponibles ?? []).length > 0 ? 60_000 : 5 * 60_000,
+  }).data?.items;
   return useCallback((id: string) => libelleContact(id, connus), [connus]);
 }
 

@@ -25,7 +25,7 @@ import {
   useGestesListeDocuments,
 } from "../documents/actionsDocument";
 import { AnnonceDocument } from "../documents/AnnonceDocument";
-import { BadgeStatutDocument } from "../documents/BadgeStatutDocument";
+import { CelluleStatutDocument } from "../documents/BadgeStatutDocument";
 import {
   CelluleAuteur,
   CelluleDocument,
@@ -65,7 +65,7 @@ const COLONNES = aide.columns([
     id: "statut",
     header: "Statut",
     meta: { libelle: "Statut" },
-    cell: ({ row }) => <BadgeStatutDocument document={row.original.document} />,
+    cell: ({ row }) => <CelluleStatutDocument document={row.original.document} />,
   }),
   aide.display({
     id: "auteur",

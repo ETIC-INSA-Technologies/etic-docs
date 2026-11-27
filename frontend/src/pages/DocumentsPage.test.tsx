@@ -144,9 +144,14 @@ function ligneDe(nomFichier: string) {
   return within(screen.getByText(nomFichier).closest("tr")!);
 }
 
-/** Ouvre le popover « Plus de filtres » (statut, étude, intervenant) et rend le champ demandé. */
-async function champReplie(nom: "Statut" | "Étude" | "Intervenant") {
-  fireEvent.click(screen.getByRole("button", { name: /^Plus de filtres/ }));
+/** Ouvre le popover « Plus de filtres » (type, étude, intervenant). */
+async function ouvrirPlusDeFiltres() {
+  fireEvent.click(await screen.findByRole("button", { name: /^Plus de filtres/ }));
+}
+
+/** Ouvre « Plus de filtres » et rend le champ demandé. */
+async function champReplie(nom: "Étude" | "Intervenant") {
+  await ouvrirPlusDeFiltres();
   return (await screen.findByRole("combobox", { name: nom })) as HTMLInputElement;
 }
 
@@ -236,11 +241,14 @@ describe("liste des documents", () => {
 
     // Le filtre reste actif côté requête : l'interface le montre, au lieu d'un menu vide qui
     // laisserait croire à une réinitialisation (le 5xx est rejoué une fois, sans délai en test).
+    await ouvrirPlusDeFiltres();
     await waitFor(() => {
       const champ = screen.getByLabelText("Type de document") as HTMLInputElement;
       expect(champ.tagName).toBe("INPUT");
       expect(champ.value).toBe("CE");
     });
+    // Replié, le filtre reste compté sur son bouton.
+    expect(screen.getByRole("button", { name: "Plus de filtres (1)" })).toBeDefined();
   });
 
   it("ouvre le fichier sur le Drive par le titre, dans un nouvel onglet (INT-04)", async () => {
@@ -256,6 +264,20 @@ describe("liste des documents", () => {
     // Aucune URL fabriquée côté interface : sans lien servi, le dire.
     expect(screen.queryByRole("link", { name: /document-2\.pdf/ })).toBeNull();
     expect(ligneDe("document-2.pdf").getByText("(lien indisponible)")).toBeDefined();
+  });
+
+  it("mène à l'étude par un lien de la couleur du texte, pas orange (R19)", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/documents", () => liste([doc(1)])],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByRole("link", { name: /document-1\.pdf/ });
+    const etude = ligneDe("document-1.pdf").getByRole("link", { name: "0421" });
+    expect(etude.getAttribute("href")).toBe("/etudes/7");
+    expect(etude.className).toContain("text-foreground");
+    expect(etude.className).not.toContain("text-primary-text");
   });
 
   it("dit pourquoi la liste est vide, et quoi faire", async () => {
@@ -611,6 +633,7 @@ describe("filtres de la liste", () => {
     ]);
     rendrePage(<DocumentsPage />, "/documents?type=FA");
 
+    await ouvrirPlusDeFiltres();
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "Type de document" }).textContent).toContain(
         "FA - Facture (archivé)",
@@ -630,6 +653,7 @@ describe("filtres de la liste", () => {
     ]);
     rendrePage(<DocumentsPage />, "/documents?type=ZZ");
 
+    await ouvrirPlusDeFiltres();
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "Type de document" }).textContent).toContain(
         "ZZ (type inconnu)",
@@ -645,7 +669,7 @@ describe("filtres de la liste", () => {
     const { router } = rendrePage(<DocumentsPage />, "/documents?offset=25");
 
     await screen.findByText("document-26.pdf");
-    await choisir(await champReplie("Statut"), "Signé");
+    await choisir(screen.getByRole("combobox", { name: "Statut" }), "Signé");
 
     await waitFor(() => expect(router.state.location.search).toBe("?statut=signe"));
     expect(lecturesDocuments(simulation).at(-1)).toContain("statut=signe");
@@ -706,8 +730,10 @@ describe("filtre par intervenant (ADM-01, MET-18)", () => {
     );
 
     await screen.findByText("document-1.pdf");
-    // Statut, étude et intervenant sont repliés : le bouton les compte.
+    // Type, étude et intervenant sont repliés : le bouton les compte, le statut reste dans la
+    // barre.
     expect(screen.getByRole("button", { name: "Plus de filtres (3)" })).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "Statut" }).textContent).toContain("Signé");
     // L'URL ne porte que l'identifiant de contact ; le nom vient de HubSpot à l'affichage.
     const champ = await champReplie("Intervenant");
     await waitFor(() => expect(champ.value).toBe("Zoé Martin"));

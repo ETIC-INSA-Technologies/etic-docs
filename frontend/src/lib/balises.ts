@@ -18,7 +18,7 @@ import type {
   ProvenanceBalise,
   SourceBalise,
 } from "../types/api";
-import { capitaliser, correspondance } from "@etic-insa/ui";
+import { capitaliser, correspondance, normaliserRecherche } from "@etic-insa/ui";
 import { FORMATS_BALISE } from "./libelles";
 
 /* -- Tiroir d'une balise, par l'URL ---------------------------------------------- */
@@ -226,6 +226,24 @@ export function sansProvenance(libelle: string, libelleProvenance: string): stri
   const prefixe = `${libelleProvenance} - `;
   if (libelleProvenance === "" || !libelle.startsWith(prefixe)) return libelle;
   return capitaliser(libelle.slice(prefixe.length));
+}
+
+/**
+ * Le libellé de la donnée redit-il le titre de la balise ? Comparaison sans casse, accents ni
+ * espaces de bord (celle des recherches), avec le libellé complet comme avec sa forme sans
+ * provenance : la donnée n'en garde alors que le badge de provenance.
+ */
+export function donneeRepeteTitre(
+  titre: string,
+  libelleDonnee: string,
+  libelleProvenance: string,
+): boolean {
+  const cible = normaliserRecherche(titre);
+  return (
+    cible !== "" &&
+    (normaliserRecherche(libelleDonnee) === cible ||
+      normaliserRecherche(sansProvenance(libelleDonnee, libelleProvenance)) === cible)
+  );
 }
 
 /** Propriétés du portail dont le libellé ou le nom interne contient la recherche. */

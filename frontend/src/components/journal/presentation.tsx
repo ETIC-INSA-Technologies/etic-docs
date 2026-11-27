@@ -1,6 +1,7 @@
 import { Badge, ButtonLink, Toggletip } from "@etic-insa/ui";
 import { CircleHelpIcon } from "lucide-react";
 import type { EvenementAudit } from "../../types/api";
+import { LienCellule } from "../LienCellule";
 import { adresseCible, designationCible } from "./cibles";
 
 /** Les identifiants techniques d'un événement : leur libellé, et ce qu'ils sont. */
@@ -37,19 +38,27 @@ export function LibelleIdentifiant({ quoi }: { quoi: keyof typeof IDENTIFIANTS }
 }
 
 /** La cible d'un événement : son type en clair (nommé par le serveur) et ce qui la désigne
- *  (numéro d'étude, code du type…), en lien quand l'admin sait l'ouvrir (R11). */
-export function Cible({ evenement }: { evenement: EvenementAudit }) {
+ *  (numéro d'étude, code du type…), en lien quand l'admin sait l'ouvrir (R11). `dansCellule` :
+ *  dans une cellule de tableau, un `LienCellule` (R19). */
+export function Cible({
+  evenement,
+  dansCellule = false,
+}: {
+  evenement: EvenementAudit;
+  dansCellule?: boolean;
+}) {
   const designation = designationCible(evenement);
   const contenu = designation
     ? `${evenement.cible_libelle} ${designation}`
     : evenement.cible_libelle;
   const adresse = adresseCible(evenement);
-  return adresse ? (
+  if (!adresse) return <span>{contenu}</span>;
+  return dansCellule ? (
+    <LienCellule href={adresse}>{contenu}</LienCellule>
+  ) : (
     <ButtonLink href={adresse} variant="link" size="inline">
       {contenu}
     </ButtonLink>
-  ) : (
-    <span>{contenu}</span>
   );
 }
 

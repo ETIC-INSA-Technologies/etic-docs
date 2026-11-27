@@ -17,7 +17,9 @@ Les données sont **fictives et génériques** : numéros d'étude inventés, au
 contacts réduits à des identifiants HubSpot factices (les personnes vivent dans HubSpot,
 NFR-05). Les paramètres et les types de référence viennent du seed réel (`seeds/seed.py`), les
 types libres de `TYPES_LIBRES` ; les JSON d'étude passent par la validation réelle
-(`valider_payload`, MET-06/07).
+(`valider_payload`, MET-06/07). Le jeu montre aussi : un envoi en signature en cours (RM de
+2601, 1 signataire sur 2), trois erreurs du journal (dont un avertissement Slack corrélé à un
+événement d'audit de 2601) et le montant sans frais des études dont les phases le totalisent.
 
 Tout ce qui interroge HubSpot ou l'annuaire d'ETIC Members (noms des contacts, contexte d'étude,
 resynchronisation) échoue vite — hôtes `.test`, annuaire absent du faux serveur : c'est attendu.
@@ -28,6 +30,7 @@ Orchestration complète (API, faux ETIC Members, Vite) : `scripts/demo-locale.sh
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sys
 from datetime import UTC, datetime, timedelta
@@ -93,6 +96,11 @@ def _il_y_a(jours: int = 0, heures: int = 0) -> datetime:
     return MAINTENANT - timedelta(days=jours, hours=heures)
 
 
+def _empreinte(graine: str) -> str:
+    """Empreinte fictive du jeu de démo (SHA-256 hex, comme les empreintes réelles)."""
+    return hashlib.sha256(graine.encode()).hexdigest()
+
+
 def _jour(delta_jours: int) -> str:
     return (MAINTENANT + timedelta(days=delta_jours)).date().isoformat()
 
@@ -128,7 +136,11 @@ ETUDES: tuple[dict[str, Any], ...] = (
             "objectifs": "Moderniser l'image et améliorer le référencement naturel.",
             "limites": "L'hébergement reste à la charge du client.",
         },
-        "transaction": {"montant": 5120.0, "montant_frais_gestion": 180.0},
+        "transaction": {
+            "montant": 5120.0,
+            "montant_frais_gestion": 180.0,
+            "montant_total_sans_frais": 4940.0,
+        },
         "dates": {"signature": _jour(-40), "fin_etude": _jour(30)},
         "phases": [
             _phase(1, "Cadrage et maquettes", 5, 380.0, -35, -10, {"C-DEMO-11": 3, "C-DEMO-12": 2}),
@@ -150,7 +162,7 @@ ETUDES: tuple[dict[str, Any], ...] = (
         "type": "CE",
         "titre": "Étude de marché, secteur agroalimentaire",
         "synthese": {"description": "Étude de marché préalable au lancement d'une gamme."},
-        "transaction": {"montant": 3600.0},
+        "transaction": {"montant": 3600.0, "montant_total_sans_frais": 3600.0},
         "dates": {"signature": _jour(-12), "fin_etude": _jour(60)},
         "phases": [
             _phase(1, "Recherche documentaire", 4, 360.0, -10, 10, {"C-DEMO-13": 4}),
@@ -178,7 +190,7 @@ ETUDES: tuple[dict[str, Any], ...] = (
         "type": "BC",
         "cadre": "2603",
         "titre": "BC 1 - Tableau de bord des ventes",
-        "transaction": {"montant": 2800.0},
+        "transaction": {"montant": 2800.0, "montant_total_sans_frais": 2800.0},
         "dates": {"signature": _jour(-60), "fin_etude": _jour(-5)},
         "phases": [
             _phase(1, "Modèle de données", 3, 400.0, -58, -40, {"C-DEMO-15": 3}),
@@ -194,7 +206,11 @@ ETUDES: tuple[dict[str, Any], ...] = (
         "numero": "2519",
         "type": "CE",
         "titre": "Audit énergétique d'un bâtiment tertiaire",
-        "transaction": {"montant": 4242.0, "montant_eco_participation": 42.0},
+        "transaction": {
+            "montant": 4242.0,
+            "montant_eco_participation": 42.0,
+            "montant_total_sans_frais": 4200.0,
+        },
         "dates": {"signature": _jour(-300), "fin_etude": _jour(-200)},
         "phases": [
             _phase(1, "Relevés sur site", 5, 350.0, -290, -260, {"C-DEMO-17": 5}),
@@ -356,6 +372,8 @@ def peupler(base: Path) -> dict[str, int]:
     from app.models import (
         Balise,
         Document,
+        DossierSignature,
+        Erreur,
         Etude,
         EtudeJson,
         EvenementAudit,
@@ -363,6 +381,7 @@ def peupler(base: Path) -> dict[str, int]:
         TypeDocument,
         TypeDocumentTemplate,
     )
+    from app.models.dossier_signature import STATUT_DOSSIER_OUVERT
     from app.services import audit, coherence_json, nommage, statuts_document
 
     with SessionLocal() as db:
@@ -427,6 +446,7 @@ def peupler(base: Path) -> dict[str, int]:
                     )
                 )
 
+        rm_envoye: Document | None = None
         for rang, (numero, code, statut, origine, contact, pdf) in enumerate(DOCUMENTS, 1):
             # Le nom standard (`nommage.nom_fichier_document`), sans donnée personnelle : sans
             # extension pour un document généré — un Google Docs n'en a pas —, suivi de celle du
@@ -447,6 +467,8 @@ def peupler(base: Path) -> dict[str, int]:
             )
             db.add(document)
             db.flush()
+            if (numero, code, statut) == ("2601", "RM", "envoye"):
+                rm_envoye = document
             audit.enregistrer(
                 db,
                 acteur_type="membre",
@@ -461,6 +483,122 @@ def peupler(base: Path) -> dict[str, int]:
                 # Les clés que les vraies routes écrivent, et que le journal affiche.
                 details={"etude_numero": numero, "type_code": code},
             )
+
+        # Un envoi en signature en cours sur le RM envoyé de 2601 : deux signataires, le
+        # président a signé. Le suivi ne porte aucune donnée de contact (MET-18) ; l'identifiant
+        # externe est fictif et aucun appel n'est fait (le fournisseur `factice` n'est jamais
+        # interrogé tant qu'on ne relance ni n'annule). Le statut et les signataires se servent
+        # sans réglage ; seules les actions dépendent de `signature_disponible`.
+        assert rm_envoye is not None, "DOCUMENTS doit garder le RM envoyé de 2601"
+        db.add(
+            DossierSignature(
+                document_id=rm_envoye.id,
+                fournisseur="factice",
+                dossier_externe_id="demo-signature-001",
+                statut=STATUT_DOSSIER_OUVERT,
+                suivi=[
+                    {
+                        "ordre": 1,
+                        "role": "president",
+                        "statut": "signe",
+                        "horodatage": _il_y_a(heures=20).isoformat(),
+                    },
+                    {"ordre": 2, "role": "signataire", "statut": "envoye", "horodatage": None},
+                ],
+                jeton_retour_empreinte=_empreinte("demo-signature-001"),
+                envoye_par=MEMBRE_DEMO,
+                envoye_le=_il_y_a(jours=1),
+                expire_le=_il_y_a(jours=-13),
+            )
+        )
+        audit.enregistrer(
+            db,
+            acteur_type="membre",
+            acteur_id=MEMBRE_DEMO,
+            action=audit.ACTION_DOCUMENT_SIGNATURE_ENVOI,
+            cible_type="document",
+            cible_id=str(rm_envoye.id),
+            details={"etude_numero": "2601", "type_code": "RM"},
+        )
+
+        # Journal des erreurs : un avertissement Slack ouvert dont la corrélation est celle d'un
+        # événement d'audit de 2601 (le détail de l'erreur affiche cet événement), une erreur
+        # ouverte au message long, une erreur déjà traitée. L'empreinte est un condensé fictif :
+        # seule compte son unicité parmi les erreurs ouvertes.
+        correlation = "demo-corr-0001"
+        # Ligne écrite directement : `audit.enregistrer` ne reçoit ni corrélation ni date.
+        db.add(
+            EvenementAudit(
+                horodatage=_il_y_a(heures=4),
+                acteur_type="membre",
+                acteur_id=MEMBRE_DEMO,
+                action=audit.ACTION_SLACK_CANAL_INTERVENANTS,
+                cible_type="etude",
+                cible_id=str(etudes["2601"].id),
+                # Les clés que la vraie action écrit : le journal nomme l'étude par `numero`.
+                details={"numero": "2601", "canal": "etude-2601", "cree": True},
+                correlation_id=correlation,
+            )
+        )
+        db.add_all(
+            [
+                Erreur(
+                    empreinte=_empreinte("demo-slack-invitation"),
+                    niveau="warning",
+                    domaine="slack",
+                    service="slack",
+                    code="user_is_restricted",
+                    logger="app.services.canal_intervenants",
+                    source="canal_intervenants:212",
+                    message="invitation au canal Slack refusée",
+                    details={"code": "user_is_restricted", "service": "slack"},
+                    correlation_id=correlation,
+                    occurrences=2,
+                    premiere_occurrence=_il_y_a(heures=26),
+                    derniere_occurrence=_il_y_a(heures=4),
+                ),
+                Erreur(
+                    empreinte=_empreinte("demo-hubspot-synchronisation"),
+                    niveau="error",
+                    domaine="synchronisation",
+                    service="hubspot",
+                    code="rate_limited",
+                    logger="app.integrations.hubspot.client",
+                    source="client:318",
+                    message=(
+                        "la synchronisation de la transaction a échoué : HubSpot a répondu "
+                        "429 après trois tentatives espacées, la limite de requêtes du portail "
+                        "est atteinte et la mise à jour du JSON d'étude est reportée"
+                    ),
+                    details={"service": "hubspot", "statut_http": 429},
+                    trace=(
+                        "Traceback (most recent call last):\n"
+                        '  File "client.py", line 318, in _requete\n'
+                        "    raise IntegrationError(service, code)\n"
+                        "app.integrations.base.IntegrationError: rate_limited"
+                    ),
+                    occurrences=1,
+                    premiere_occurrence=_il_y_a(heures=9),
+                    derniere_occurrence=_il_y_a(heures=9),
+                ),
+                Erreur(
+                    empreinte=_empreinte("demo-drive-export"),
+                    niveau="error",
+                    domaine="generation",
+                    service="google",
+                    code="drive_quota",
+                    logger="app.integrations.drive",
+                    source="drive:204",
+                    message="export PDF impossible : quota Drive dépassé",
+                    details={"service": "google"},
+                    occurrences=3,
+                    premiere_occurrence=_il_y_a(jours=4),
+                    derniere_occurrence=_il_y_a(jours=3),
+                    traitee_le=_il_y_a(jours=2),
+                    traitee_par=MEMBRE_DEMO,
+                ),
+            ]
+        )
 
         # Le livrable sans phase de 2601, nommé comme la détection le nomme (GEN-16).
         rattachement = coherence_json.controles_rattachement_en_echec(payloads["2601"])
@@ -513,6 +651,8 @@ def peupler(base: Path) -> dict[str, int]:
                 Balise,
                 Incoherence,
                 EvenementAudit,
+                DossierSignature,
+                Erreur,
             )
         }
 

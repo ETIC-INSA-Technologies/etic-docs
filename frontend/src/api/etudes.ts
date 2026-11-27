@@ -1,5 +1,6 @@
 /** Études et JSON d'étude (ARCHITECTURE.md §7 ; ADM-05, MET-06/07/08/09). */
 import type {
+  ClientsConnus,
   ContenuCorrigeable,
   CorrectionContenu,
   CorrectionContenuEcriture,
@@ -46,6 +47,12 @@ export function listerEtudes(filtres: ParamsEtudes, signal?: AbortSignal) {
  *  HubSpot indisponible, les noms manquent et `sources_indisponibles` le dit. */
 export function listerIntervenants(signal?: AbortSignal) {
   return api.get<IntervenantsConnus>("/api/v1/etudes/intervenants", { signal });
+}
+
+/** Clients du JSON de l'étude, avec leur nom HubSpot lu à l'appel. HubSpot indisponible,
+ *  les noms manquent et `sources_indisponibles` le dit. */
+export function listerClients(id: string, signal?: AbortSignal) {
+  return api.get<ClientsConnus>(`/api/v1/etudes/${encodeURIComponent(id)}/clients`, { signal });
 }
 
 /**

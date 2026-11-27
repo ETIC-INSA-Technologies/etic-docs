@@ -26,6 +26,9 @@ import type { TypeContrat } from "../../types/api";
 /** Identifiant de la section, que l'état du type rejoint pour faire choisir un template. */
 export const ID_SECTION_TEMPLATE = "template";
 
+/** Largeur commune au choix du mode et au champ du template unique, pour qu'ils s'alignent. */
+const LARGEUR_CHOIX = "max-w-xl";
+
 /**
  * Template Drive d'un type, CHOISI dans la liste des Google Docs et Google Slides du dossier
  * Templates, jamais saisi : un identifiant tapé à la main ne se vérifierait qu'à
@@ -155,7 +158,7 @@ export function SectionTemplate({
           value={saisie.parContrat ? "contrat" : "tous"}
           disabled={indisponible}
           onValueChange={(valeur) => onParContrat(valeur === "contrat")}
-          className="grid gap-2 sm:grid-cols-2"
+          className={`grid gap-2 sm:grid-cols-2 ${LARGEUR_CHOIX}`}
         >
           {modes.map((mode) => (
             <FieldLabel key={mode.valeur} htmlFor={`${prefixe}-${mode.valeur}`}>
@@ -185,7 +188,7 @@ export function SectionTemplate({
             ))}
           </div>
         ) : (
-          <div className="max-w-xl">
+          <div className={LARGEUR_CHOIX}>
             <ChampTemplate
               libelle="Template pour tous les contrats"
               libelleVide="Aucun - type non proposé à la génération"

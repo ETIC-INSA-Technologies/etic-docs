@@ -36,7 +36,7 @@ export function CopierErreurs({ filtres }: { filtres: Omit<ParamsErreurs, "limit
     <>
       <Button variant="outline" enCours={enCours} onClick={copier}>
         {etat === "copie" ? <CheckIcon /> : etat === "echec" ? <XIcon /> : <CopyIcon />}
-        {etat === "copie" ? "Copié" : etat === "echec" ? "Copie impossible" : "Copier"}
+        {etat === "copie" ? "Copié" : etat === "echec" ? "Copie impossible" : "Tout copier"}
       </Button>
       <span className="sr-only" role="status">
         {etat === "copie" ? "Erreurs copiées" : etat === "echec" ? "Copie impossible" : ""}

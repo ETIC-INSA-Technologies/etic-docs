@@ -35,7 +35,7 @@ export function ChoixRoleAvenants({
       aria-label="Place parmi les avenants"
       value={valeur}
       onValueChange={(role) => onChanger(role as RoleAvenants)}
-      className="grid gap-2 sm:grid-cols-3"
+      className="grid max-w-3xl gap-2 sm:grid-cols-3"
     >
       {ROLES.map((role) => (
         <FieldLabel key={role.valeur} htmlFor={`${prefixe}-${role.valeur}`}>
@@ -78,7 +78,7 @@ export function ChampTypesLies({
   return (
     <FormField libelle={libelle} obligatoire={obligatoire} erreur={erreur ?? undefined}>
       <CheckboxList
-        className="grid-cols-1 sm:grid-cols-2"
+        className="max-w-3xl grid-cols-1 sm:grid-cols-2"
         options={proposes.map((type) => ({
           valeur: String(type.id),
           libelle: (

@@ -90,6 +90,9 @@ export type EtudeCreation = S["TransactionHubSpotIn"];
  *  `intervenant` de la liste des études. */
 export type IntervenantsConnus = S["IntervenantsConnus"];
 export type IntervenantConnu = S["IntervenantConnu"];
+/** Clients du JSON d'une étude, nommés depuis HubSpot : carte « Personnes » de l'Aperçu. */
+export type ClientsConnus = S["ClientsConnus"];
+export type ClientConnu = S["ClientConnu"];
 
 /* -- Incohérences étude ↔ transaction (§5.1.1) ---------------------------- */
 

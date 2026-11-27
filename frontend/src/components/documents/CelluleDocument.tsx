@@ -3,15 +3,14 @@
 import { Badge, DataTableCellLink, EmptyValue } from "@etic-insa/ui";
 import { libelleLivrableDesigne } from "../../lib/livrables";
 import type { Document } from "../../types/api";
-import { codeTypeDocument, resumeSignature } from "./presentation";
+import { codeTypeDocument } from "./presentation";
 
 /** Titre de la ligne : le fichier, ouvert sur le Drive dans un nouvel onglet (INT-04 : le
- *  contenu n'est jamais servi par l'API, et l'interface ne fabrique aucune URL Drive). Dessous,
- *  la signature en une ligne ; son détail est dans le tiroir. */
+ *  contenu n'est jamais servi par l'API, et l'interface ne fabrique aucune URL Drive). Le nom
+ *  seul : toutes les lignes ont la même hauteur, la signature est dans la cellule de statut. */
 export function CelluleDocument({ document }: { document: Document }) {
-  const signature = resumeSignature(document.signature);
   return (
-    <div className="flex min-w-48 flex-col gap-0.5">
+    <div className="min-w-48">
       {document.lien_drive ? (
         <DataTableCellLink
           href={document.lien_drive}
@@ -27,7 +26,6 @@ export function CelluleDocument({ document }: { document: Document }) {
           <span className="text-xs font-normal text-muted-foreground">(lien indisponible)</span>
         </span>
       )}
-      {signature && <span className="text-xs text-muted-foreground">{signature}</span>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 /**
  * Ce que montrent d'un document toutes les vues qui le listent ou le détaillent (explorateur,
- * documents d'une étude, tiroir) : badge de statut, code du type, libellés des gestes, résumé
+ * documents d'une étude, tiroir) : badge de statut, code du type, libellés des gestes, avancement
  * de la signature. Les tons suivent R7 (`frontend/README.md`) ; les libellés d'état
  * restent ceux que sert le serveur.
  */
@@ -90,21 +90,31 @@ export function libelleTransition(vers: StatutDocument): string {
   return GESTES_STATUT[vers];
 }
 
+/** Ce que la cellule de statut ajoute au badge : le texte vu et le texte lu. */
+export type AvancementSignature = { visuel: string; accessible: string };
+
 /**
- * La signature d'un document en une ligne, sous son nom dans une liste : « Signature en cours ·
- * 1 signataire sur 2 », ou l'issue d'un envoi qui n'a pas abouti (« Refusé »). Rien sans envoi,
- * ni pour un document signé : son statut le dit déjà. Le détail est dans le tiroir.
+ * L'avancement de la signature, à droite du badge de statut dans une liste : « 1/2 » (lu
+ * « Signature en cours, 1 signataire sur 2 »), ou l'issue d'un envoi qui n'a pas abouti
+ * (« Signature : refusé »). Rien sans envoi, ni pour un document signé, ni quand aucun
+ * signataire n'est connu : le badge suffit. Le détail est dans le tiroir.
  */
-export function resumeSignature(signature: SignatureDocument | null | undefined): string | null {
+export function avancementSignature(
+  signature: SignatureDocument | null | undefined,
+): AvancementSignature | null {
   if (!signature?.statut || signature.statut === "brouillon" || signature.statut === "signe") {
     return null;
   }
   if (signature.statut === "envoye") {
     const total = signature.signataires.length;
+    if (total === 0) return null;
     const signes = signature.signataires.filter((s) => s.statut === "signe").length;
-    return total > 0
-      ? `Signature en cours · ${compte(signes, "signataire")} sur ${total}`
-      : "Signature en cours";
+    return {
+      visuel: `${signes}/${total}`,
+      accessible: `Signature en cours, ${compte(signes, "signataire")} sur ${total}`,
+    };
   }
-  return signature.statut_libelle ? `Signature\xa0: ${signature.statut_libelle.toLocaleLowerCase("fr-FR")}` : null;
+  if (!signature.statut_libelle) return null;
+  const texte = `Signature\xa0: ${signature.statut_libelle.toLocaleLowerCase("fr-FR")}`;
+  return { visuel: texte, accessible: texte };
 }

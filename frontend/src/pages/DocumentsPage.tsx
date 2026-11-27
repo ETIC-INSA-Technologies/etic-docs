@@ -1,6 +1,5 @@
 import {
   Button,
-  ButtonLink,
   DataTable,
   DataTableColumnHeader,
   DataTablePagination,
@@ -33,7 +32,7 @@ import {
   useGestesListeDocuments,
 } from "../components/documents/actionsDocument";
 import { AnnonceDocument } from "../components/documents/AnnonceDocument";
-import { BadgeStatutDocument } from "../components/documents/BadgeStatutDocument";
+import { CelluleStatutDocument } from "../components/documents/BadgeStatutDocument";
 import {
   CelluleAuteur,
   CelluleDocument,
@@ -44,6 +43,7 @@ import { DialogueImport } from "../components/documents/DialogueImport";
 import { FiltreIntervenant } from "../components/documents/FiltreIntervenant";
 import { rechercherEtudes, type EtudeDesignee } from "../components/documents/recherches";
 import { TiroirDocument } from "../components/documents/TiroirDocument";
+import { LienCellule } from "../components/LienCellule";
 import { useDocuments } from "../hooks/useDocuments";
 import { useEtudeParNumero } from "../hooks/useEtudes";
 import { idTexte, useParametresListe, useTiroirListe } from "../hooks/useParametresListe";
@@ -87,9 +87,9 @@ const COLONNES = aide.columns([
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Étude" />,
     meta: { libelle: "Étude" },
     cell: ({ row }) => (
-      <ButtonLink href={adresseEtude(row.original.etude_id)} variant="link" size="inline">
+      <LienCellule href={adresseEtude(row.original.etude_id)}>
         {libelleEtude(row.original.etude_numero, row.original.etude_id)}
-      </ButtonLink>
+      </LienCellule>
     ),
   }),
   aide.accessor("type_code", {
@@ -100,7 +100,7 @@ const COLONNES = aide.columns([
   aide.accessor("statut", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Statut" />,
     meta: { libelle: "Statut" },
-    cell: ({ row }) => <BadgeStatutDocument document={row.original} />,
+    cell: ({ row }) => <CelluleStatutDocument document={row.original} />,
   }),
   aide.accessor("created_at", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Référencé le" />,
@@ -213,13 +213,14 @@ export function DocumentsPage() {
     recherche: saisie.recherche || undefined,
     ...liste.requete,
   };
-  // Statut, étude et intervenant sont repliés dans « Plus de filtres » (R18) : la barre garde
-  // une seule recherche et le type, et tient sur une ligne même filtrée.
-  const filtresSecondaires = [saisie.statut, etudeValide, saisie.intervenant].filter(
+  // La barre garde la recherche et le statut, que le nom d'un fichier ne dit pas ; type, étude
+  // et intervenant sont repliés dans « Plus de filtres » (R18). Deux menus à côté de la
+  // recherche ne tiennent pas sur une ligne à 1 280 px une fois « Réinitialiser » affiché.
+  const filtresSecondaires = [saisie.type, etudeValide, saisie.intervenant].filter(
     Boolean,
   ).length;
   const nombreFiltres =
-    filtresSecondaires + [saisie.type, saisie.recherche].filter(Boolean).length;
+    filtresSecondaires + [saisie.statut, saisie.recherche].filter(Boolean).length;
 
   const documents = useDocuments(filtres);
   const page = useServerPagination({ ...liste.pagination, requete: documents, unite: UNITE });
@@ -321,46 +322,43 @@ export function DocumentsPage() {
             libelle: "Rechercher un document",
           }}
           filtres={
-            types.isError ? (
-              // Référentiel indisponible : le filtre reste lisible et modifiable, par son code,
-              // plutôt qu'un menu vide qui laisserait croire le filtre retiré.
-              <Input
-                aria-label="Type de document"
-                className="w-full sm:w-44"
-                value={saisie.type}
-                placeholder="Code du type (CE, FA…)"
-                title="Référentiel indisponible&nbsp;: saisissez le code du type."
-                spellCheck={false}
-                onChange={(e) => liste.definirFiltre("type", e.target.value)}
-              />
-            ) : (
-              // Bornée : le libellé d'un type choisi (« AVRM — Avenant au récapitulatif… »)
-              // pousserait sinon « Colonnes » à la ligne (R18).
-              <DataTableSelectFilter
-                libelle="Type de document"
-                libelleTous="Tous les types"
-                className="max-w-56"
-                valeur={saisie.type || null}
-                onValeurChange={(valeur) => liste.definirFiltre("type", valeur ?? "")}
-                options={optionsTypes(types.data ?? [], saisie.type)}
-              />
-            )
+            <DataTableSelectFilter
+              libelle="Statut"
+              libelleTous="Tous les statuts"
+              valeur={saisie.statut || null}
+              onValeurChange={(valeur) => liste.definirFiltre("statut", valeur ?? "")}
+              options={STATUTS_DOCUMENT.map((statut) => ({
+                valeur: statut,
+                libelle: libelleStatut(statut),
+              }))}
+            />
           }
           filtresSecondaires={
             <>
               <fieldset className="flex flex-col gap-2">
-                <legend className="mb-2 text-sm font-medium">Statut</legend>
-                <DataTableSelectFilter
-                  libelle="Statut"
-                  libelleTous="Tous les statuts"
-                  className="w-full"
-                  valeur={saisie.statut || null}
-                  onValeurChange={(valeur) => liste.definirFiltre("statut", valeur ?? "")}
-                  options={STATUTS_DOCUMENT.map((statut) => ({
-                    valeur: statut,
-                    libelle: libelleStatut(statut),
-                  }))}
-                />
+                <legend className="mb-2 text-sm font-medium">Type de document</legend>
+                {types.isError ? (
+                  // Référentiel indisponible : le filtre reste lisible et modifiable, par son
+                  // code, plutôt qu'un menu vide qui laisserait croire le filtre retiré.
+                  <Input
+                    aria-label="Type de document"
+                    className="w-full"
+                    value={saisie.type}
+                    placeholder="Code du type (CE, FA…)"
+                    title="Référentiel indisponible&nbsp;: saisissez le code du type."
+                    spellCheck={false}
+                    onChange={(e) => liste.definirFiltre("type", e.target.value)}
+                  />
+                ) : (
+                  <DataTableSelectFilter
+                    libelle="Type de document"
+                    libelleTous="Tous les types"
+                    className="w-full"
+                    valeur={saisie.type || null}
+                    onValeurChange={(valeur) => liste.definirFiltre("type", valeur ?? "")}
+                    options={optionsTypes(types.data ?? [], saisie.type)}
+                  />
+                )}
               </fieldset>
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-2 text-sm font-medium">Étude</legend>

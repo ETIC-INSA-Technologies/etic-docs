@@ -14,6 +14,7 @@ import {
 import { Outlet, useLocation } from "react-router-dom";
 import { LogoEticDocs } from "../components/Logo";
 import { useNombreErreursOuvertes } from "../hooks/useErreurs";
+import { useNombreIncoherencesOuvertes } from "../hooks/useIncoherences";
 
 /**
  * Navigation en trois sections : le travail de tous les jours, la configuration réglée
@@ -64,17 +65,22 @@ export function Layout() {
   const { me, estSuperadmin, theme, changerTheme, deconnecter } = useAuth();
   const { pathname } = useLocation();
   const erreursOuvertes = useNombreErreursOuvertes().data ?? 0;
+  const incoherencesOuvertes = useNombreIncoherencesOuvertes().data ?? 0;
   const libelle = nomAffichage(me);
   const detail = [emailDistinct(me), estSuperadmin ? "Super administrateur" : null]
     .filter(Boolean)
     .join(" · ");
 
+  // Pastilles de ce qui reste ouvert, par adresse ; rien à zéro.
+  const pastilles: Record<string, number> = {
+    "/incoherences": incoherencesOuvertes,
+    "/erreurs": erreursOuvertes,
+  };
   const sections = SECTIONS.map((section) => ({
     ...section,
     liens: section.liens.map((lien) => ({
       ...lien,
-      // Pastille des erreurs ouvertes, rien à zéro.
-      badge: lien.href === "/erreurs" ? erreursOuvertes : undefined,
+      badge: pastilles[lien.href],
       actif: pathname === lien.href || pathname.startsWith(`${lien.href}/`),
     })),
   }));

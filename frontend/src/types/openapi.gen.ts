@@ -1858,6 +1858,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/etudes/{etude_id}/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Clients du JSON d'étude, nommés depuis HubSpot
+         * @description Les clients du JSON d'étude, avec leur nom lu dans HubSpot à l'appel, jamais stocké.
+         *
+         *     `404` sans étude ou sans JSON d'étude, comme `/json`. HubSpot indisponible, les clients
+         *     sont servis sans nom et `sources_indisponibles` le dit plutôt que d'échouer.
+         */
+        get: operations["lister_clients_api_v1_etudes__etude_id__clients_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/etudes/{etude_id}/contenu/correction": {
         parameters: {
             query?: never;
@@ -3941,6 +3964,26 @@ export interface components {
             balise_id: number | null;
             /** Cle */
             cle: string;
+        };
+        /**
+         * ClientConnu
+         * @description Un client du JSON d'une étude, nommé depuis HubSpot — la carte « Personnes ».
+         */
+        ClientConnu: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nom */
+            nom?: string | null;
+        };
+        /**
+         * ClientsConnus
+         * @description Clients du JSON d'une étude, dans l'ordre du JSON, sans doublon.
+         */
+        ClientsConnus: {
+            /** Items */
+            items: components["schemas"]["ClientConnu"][];
+            /** Sources Indisponibles */
+            sources_indisponibles?: string[];
         };
         /**
          * ConstatTemplateOut
@@ -14466,6 +14509,92 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lister_clients_api_v1_etudes__etude_id__clients_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant technique de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientsConnus"];
+                };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
             401: {

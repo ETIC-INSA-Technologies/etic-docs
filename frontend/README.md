@@ -207,7 +207,9 @@ s'en écarte le propose à l'utilisateur avant d'être écrit.
   tableau ; actions de page ou de section en haut à droite ; boutons d'un formulaire ou d'un
   dialogue en bas à droite, l'action principale en dernier ; vides et attentes centrés. La
   hiérarchie passe par la taille et la graisse, pas la couleur : l'orange ne sert qu'à l'action
-  principale et aux liens, les tons d'état qu'aux états.
+  principale et aux liens, les tons d'état qu'aux états. Dans une cellule de tableau, un lien
+  autre que le titre de la ligne est un `LienCellule` : la couleur du texte, souligné au
+  survol. Une colonne de liens orange se lirait avant le titre.
 - **R20 — Moderne et sobre.** Une carte par bloc de sens, jamais de carte dans une carte ;
   surfaces neutres, coins, ombres et transitions de la bibliothèque, sans en ajouter. Des icônes
   `lucide-react` là seulement où elles aident à reconnaître (navigation, bouton à icône seule,

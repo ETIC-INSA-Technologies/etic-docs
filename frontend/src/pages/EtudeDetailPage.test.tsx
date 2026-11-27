@@ -241,13 +241,14 @@ async function confirmer() {
 }
 
 describe("contenu d'une étude", () => {
-  it("n'affiche qu'un chiffre quand le montant et le prix total des phases concordent", async () => {
+  /** La fiche de l'étude 42, sur un JSON dont seuls la transaction et les totaux changent. */
+  function rendreChiffres(transaction: Record<string, unknown>, prixTotal: number) {
     const json = {
       ...JSON_ETUDE,
       payload: {
         ...JSON_ETUDE.payload,
-        transaction: { montant: 3600 },
-        totaux: { prix_total: 3600, nb_jeh_total: 10 },
+        transaction,
+        totaux: { prix_total: prixTotal, nb_jeh_total: 10 },
       },
     };
     simulerApi(MEMBRE_MANAGE, [
@@ -258,11 +259,37 @@ describe("contenu d'une étude", () => {
       ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
+  }
+
+  it("ne répète pas le prix des phases quand il concorde avec le montant sans frais", async () => {
+    // Les phases totalisent le montant SANS frais : le montant total, frais compris, en
+    // diffère dès qu'il y a des frais, sans que ce soit un écart.
+    rendreChiffres({ montant: 4032, montant_total_sans_frais: 3600 }, 3600.004);
 
     const montant = await screen.findByText("Montant total");
-    expect(montant.parentElement?.textContent).toMatch(/Concorde avec le prix total des phases/);
+    expect(montant.parentElement?.textContent).toMatch(/4\s032/);
+    expect(montant.parentElement?.textContent).not.toMatch(/Concorde/);
     expect(screen.queryByText("Prix total des phases")).toBeNull();
+    expect(screen.getByText("Nombre total de JEH")).toBeDefined();
     expect(screen.queryByText("Nombre de phases")).toBeNull();
+  });
+
+  it("sans montant sans frais, compare le prix des phases au montant total", async () => {
+    // Étude sans frais dont HubSpot ne renseigne pas le montant sans frais : le même chiffre
+    // n'est pas affiché deux fois.
+    rendreChiffres({ montant: 3600 }, 3600);
+
+    const montant = await screen.findByText("Montant total");
+    expect(montant.parentElement?.textContent).toMatch(/3\s600/);
+    expect(screen.queryByText("Prix total des phases")).toBeNull();
+  });
+
+  it("sans montant sans frais, affiche le prix des phases qui diffère du montant total", async () => {
+    rendreChiffres({ montant: 4032 }, 3600);
+
+    expect(
+      (await screen.findByText("Prix total des phases")).parentElement?.textContent,
+    ).toMatch(/3\s600/);
   });
 
   it("affiche le montant de la transaction à côté du prix total calculé", async () => {
@@ -388,6 +415,53 @@ describe("contenu d'une étude", () => {
     expect(screen.getByText(/55 %\s*de rétribution/)).toBeDefined();
     expect(screen.getByText("Analyse appliquée")).toBeDefined();
     expect(screen.getByText("phasage-0421.pdf")).toBeDefined();
+  });
+
+  /** La fiche de l'étude 42, avec deux clients, et la lecture de leurs noms. */
+  function rendreClients(clients: () => Response) {
+    const json = {
+      ...JSON_ETUDE,
+      payload: {
+        ...JSON_ETUDE.payload,
+        personnes: {
+          intervenants: [],
+          clients: [{ hubspot_contact_id: "215" }, { hubspot_contact_id: "216" }],
+        },
+      },
+    };
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
+      ["/json", () => reponseJson(json)],
+      ["/api/v1/etudes/42/clients", clients],
+      ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
+      ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+      ["/api/v1/types-document", () => reponseJson([])],
+    ]);
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
+  }
+
+  it("nomme les clients depuis HubSpot, un contact inconnu par son identifiant", async () => {
+    rendreClients(() =>
+      reponseJson({
+        items: [
+          { hubspot_contact_id: "215", nom: "Claire Dubois" },
+          { hubspot_contact_id: "216", nom: null },
+        ],
+        sources_indisponibles: [],
+      }),
+    );
+
+    expect(await screen.findByText("Claire Dubois")).toBeDefined();
+    expect(screen.getByText("Contact HubSpot 216")).toBeDefined();
+    expect(screen.queryByText("Contact HubSpot 215")).toBeNull();
+  });
+
+  it("désigne les clients par leur identifiant quand HubSpot ne répond pas", async () => {
+    rendreClients(() => reponseErreur("integration_error", 502));
+
+    expect(await screen.findByText("Contact HubSpot 215")).toBeDefined();
+    expect(screen.getByText("Contact HubSpot 216")).toBeDefined();
+    expect(screen.getByText("Montant total")).toBeDefined();
   });
 
   it("ne montre ni phasage ni rétribution tant qu'aucune analyse n'a été appliquée", async () => {

@@ -26,6 +26,7 @@ from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
 from app.schemas.carte import DossierDriveCarteOut
 from app.schemas.common import Paginated, SensTri
 from app.schemas.etude import (
+    ClientsConnus,
     ContenuCorrigeableOut,
     CorrectionContenuIn,
     CorrectionContenuOut,
@@ -219,6 +220,17 @@ async def supprimer_etude(
 @router.get("/{etude_id}/json", summary="JSON d'étude (ADM-05)")
 def obtenir_json(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtudeJsonOut:
     return etudes_json.sortie(etudes_json.obtenir(db, etude_id))
+
+
+@router.get("/{etude_id}/clients", summary="Clients du JSON d'étude, nommés depuis HubSpot")
+async def lister_clients(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> ClientsConnus:
+    """Les clients du JSON d'étude, avec leur nom lu dans HubSpot à l'appel, jamais stocké.
+
+    `404` sans étude ou sans JSON d'étude, comme `/json`. HubSpot indisponible, les clients
+    sont servis sans nom et `sources_indisponibles` le dit plutôt que d'échouer.
+    """
+    ligne = await run_in_threadpool(etudes_json.obtenir, db, etude_id)
+    return await etudes.clients_connus(ligne.payload)
 
 
 @router.post(

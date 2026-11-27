@@ -1,14 +1,15 @@
 /**
- * Désignation d'un intervenant à l'écran (MET-16, MET-18).
+ * Désignation d'un intervenant ou d'un client à l'écran (MET-16, MET-18).
  *
  * ETIC Docs ne connaît d'une personne que son **identifiant de contact HubSpot** : le nom
- * est lu dans HubSpot au moment où il s'affiche (`GET /etudes/intervenants`), jamais
+ * est lu dans HubSpot au moment où il s'affiche (`GET /etudes/intervenants`,
+ * `GET /etudes/{id}/clients`), jamais
  * stocké, jamais recopié dans une liste locale ni dans l'URL — qui, elle, ne porte que
  * l'identifiant. Ces fonctions sont donc le seul endroit où un contact prend un nom, et
  * elles retombent toujours sur son identifiant quand HubSpot n'a pas répondu.
  */
 import { correspondance } from "@etic-insa/ui";
-import type { IntervenantConnu, IntervenantsConnus } from "../types/api";
+import type { ClientConnu, IntervenantConnu, IntervenantsConnus } from "../types/api";
 
 /** Vrai si HubSpot n'a pas répondu : les intervenants connus sont alors listés sans nom. */
 export function nomsIndisponibles(connus: IntervenantsConnus | undefined): boolean {
@@ -20,18 +21,22 @@ export function libelleContactInconnu(hubspotContactId: string): string {
   return `Contact HubSpot ${hubspotContactId}`;
 }
 
-/** Nom HubSpot de l'intervenant, ou son identifiant de contact à défaut. */
-export function libelleIntervenant(intervenant: IntervenantConnu): string {
-  return intervenant.nom ?? libelleContactInconnu(intervenant.hubspot_contact_id);
+/** Un contact tel que le serveur le nomme : intervenant connu ou client d'une étude. */
+type ContactNomme = Pick<IntervenantConnu | ClientConnu, "hubspot_contact_id" | "nom">;
+
+/** Nom HubSpot du contact, ou son identifiant de contact à défaut. */
+export function libelleIntervenant(contact: ContactNomme): string {
+  return contact.nom ?? libelleContactInconnu(contact.hubspot_contact_id);
 }
 
-/** Nom d'un contact parmi les intervenants connus — son identifiant tant qu'il n'y figure
- *  pas (liste non chargée, HubSpot muet, intervenant retiré d'un JSON d'étude). */
+/** Nom d'un contact parmi ceux que le serveur a nommés (intervenants connus, clients d'une
+ *  étude) — son identifiant tant qu'il n'y figure pas (liste non chargée, HubSpot muet,
+ *  contact retiré d'un JSON d'étude). */
 export function libelleContact(
   hubspotContactId: string,
-  connus: readonly IntervenantConnu[] | undefined,
+  connus: readonly ContactNomme[] | undefined,
 ): string {
-  const connu = connus?.find((intervenant) => intervenant.hubspot_contact_id === hubspotContactId);
+  const connu = connus?.find((contact) => contact.hubspot_contact_id === hubspotContactId);
   return connu ? libelleIntervenant(connu) : libelleContactInconnu(hubspotContactId);
 }
 

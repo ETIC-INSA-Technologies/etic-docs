@@ -86,6 +86,8 @@ const AUCUNE: ErreurJournal[] = [];
 /** Marquer traitée : les boutons des lignes le lisent par le contexte. */
 const [FournisseurListe, useContexteListe] = creerContexteCellules<{
   marquer: (erreur: ErreurJournal) => void;
+  /** Colonnes à l'écran (`useColumnPrefs`) : le détail ne reprend que celles qui sont masquées. */
+  visibilite: Readonly<Record<string, boolean>>;
 }>("la liste des erreurs");
 
 /** « Marquer traitée » d'une ligne : seule la ligne visée attend la réponse. Il lit lui-même
@@ -127,13 +129,19 @@ const COLONNES_DONNEES = aide.columns([
     enableHiding: false,
     // Une ligne, dans la place que laissent les autres colonnes (`w-full max-w-0`, plancher
     // `min-w-48`) : un message long, surtout sans espace (une URL), élargirait sinon le tableau à
-    // sa mesure. Le détail déplié le donne en entier.
+    // sa mesure. Dépliée, la ligne le donne en entier.
     meta: { className: "w-full max-w-0 min-w-48" },
-    cell: ({ row }) => (
-      <span className="block truncate" title={row.original.message}>
-        {row.original.message}
-      </span>
-    ),
+    cell: ({ row }) =>
+      row.getIsExpanded() ? (
+        // `whitespace-normal` : une cellule de tableau ne passe pas à la ligne d'elle-même.
+        <span className="block whitespace-normal [overflow-wrap:anywhere]">
+          {row.original.message}
+        </span>
+      ) : (
+        <span className="block truncate" title={row.original.message}>
+          {row.original.message}
+        </span>
+      ),
   }),
   aide.accessor("niveau", {
     header: ({ column }) => <DataTableColumnHeader column={column} libelle="Gravité" />,
@@ -205,7 +213,12 @@ const COLONNES_DONNEES = aide.columns([
 const COLONNES = [COLONNE_SELECTION, ...COLONNES_DONNEES];
 
 // Hors du composant : une fonction neuve à chaque rendu redessinerait la ligne dépliée.
-const rendreDetail = (erreur: ErreurJournal) => <DetailErreur erreur={erreur} />;
+const rendreDetail = (erreur: ErreurJournal) => <DetailListe erreur={erreur} />;
+
+/** Le détail lit les colonnes à l'écran dans le contexte de la liste. */
+function DetailListe({ erreur }: { erreur: ErreurJournal }) {
+  return <DetailErreur erreur={erreur} visibilite={useContexteListe().visibilite} />;
+}
 
 const COLONNES_REGLABLES = [
   "niveau",
@@ -320,9 +333,14 @@ export function ErreursPage() {
   });
 
   const { mutate: marquerTraitees } = marquage;
+  // Stable tant que les colonnes à l'écran ne changent pas (préférences, téléphone).
+  const { visibiliteColonnes } = prefs.optionsTableau;
   const contexteListe = useMemo(
-    () => ({ marquer: (erreur: ErreurJournal) => marquerTraitees({ ids: [erreur.id] }) }),
-    [marquerTraitees],
+    () => ({
+      marquer: (erreur: ErreurJournal) => marquerTraitees({ ids: [erreur.id] }),
+      visibilite: visibiliteColonnes,
+    }),
+    [marquerTraitees, visibiliteColonnes],
   );
   const marquerCoches = () => {
     const ids = items.filter((erreur) => selectionOuverte[idTexte(erreur)]).map(({ id }) => id);

@@ -278,6 +278,31 @@ describe("page d'un type de document", () => {
     expect(screen.getAllByRole("button", { name: "Enregistrer" })).toHaveLength(1);
   });
 
+  it("ne redit pas dans « Donnée » le titre de la balise, seulement sa provenance", async () => {
+    const repete = balise({ id: 1, cle: "numero", titre: " numéro de L'étude ", types_document_ids: [1] });
+    const differe = balise({
+      id: 5,
+      cle: "debut",
+      titre: "Début de l'étude",
+      source_libelle: "Date de début",
+      types_document_ids: [1],
+    });
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({
+        types: [{ ...CE, balises_ids: [1, 5] }, AV, RM],
+        referentiel: [repete, differe],
+      }),
+    );
+    rendre();
+
+    await screen.findByRole("heading", { name: "Balises (2)" });
+    // Le titre répète la donnée : la colonne n'a plus que le badge, le libellé n'est dit qu'une fois.
+    expect(await screen.findAllByText(/numéro de l'étude/i)).toHaveLength(1);
+    // Titre différent : le libellé de la donnée reste.
+    expect(await screen.findByText("Date de début")).toBeDefined();
+  });
+
   it("dit qu'un type inconnu est introuvable, avec un lien de retour", async () => {
     simulerApi(MEMBRE_MANAGE, routes());
     rendre(42);

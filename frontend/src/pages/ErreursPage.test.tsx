@@ -52,9 +52,23 @@ const PAGE = { items: [ERREUR_SLACK, ERREUR_SERVEUR], total: 2, limit: 50, offse
 
 /** L'API simulée, et les corps des marquages envoyés. Une erreur marquée par identifiant revient
  *  traitée dans la page relue ; `refus` fait répondre les marquages par une erreur. */
-function simuler({ refus = false } = {}) {
+function simuler({
+  refus = false,
+  evenements = [],
+  totalEvenements,
+}: { refus?: boolean; evenements?: unknown[]; totalEvenements?: number } = {}) {
   const traitements: { ids?: number[] }[] = [];
   const simulation = simulerApi(MEMBRE_MANAGE, [
+    [
+      "/api/v1/audit",
+      () =>
+        reponseJson({
+          items: evenements,
+          total: totalEvenements ?? evenements.length,
+          limit: 5,
+          offset: 0,
+        }),
+    ],
     [
       "/api/v1/erreurs/traitement",
       (_url, init) => {
@@ -96,10 +110,18 @@ describe("journal des erreurs", () => {
     simuler();
     rendrePage(<ErreursPage />, "/erreurs");
 
-    fireEvent.click((await screen.findByText("unhandled_exception")).closest("tr")!);
+    const message = await screen.findByText("unhandled_exception");
+    // Repliée, la ligne tronque son message.
+    expect(message.className).toContain("truncate");
+    fireEvent.click(message.closest("tr")!);
     expect(await screen.findByText(/ValueError: x/)).toBeDefined();
-    // Tronqué dans la ligne, le message revient en entier dans le détail.
-    expect(screen.getAllByText("unhandled_exception")).toHaveLength(2);
+    // Le message n'est pas répété dans le détail : il s'affiche en entier dans la ligne. Une
+    // cellule de tableau est en `nowrap` : sans `whitespace-normal`, il déborderait sur les
+    // colonnes voisines au lieu de passer à la ligne.
+    expect(screen.getAllByText("unhandled_exception")).toHaveLength(1);
+    const deplie = screen.getByText("unhandled_exception").className;
+    expect(deplie).not.toContain("truncate");
+    expect(deplie).toContain("whitespace-normal");
     expect(screen.getByText("Aucun contexte.")).toBeDefined();
     expect(screen.getByText(/app\.core\.errors/)).toBeDefined();
     const bouton = screen.getByRole("button", { name: /^Détail de l'erreur « unhandled_exception/ });
@@ -109,6 +131,61 @@ describe("journal des erreurs", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Détail de l'erreur « notification/ }));
     await waitFor(() => expect(screen.queryByText(/ValueError: x/)).toBeNull());
     expect(await screen.findByText(/dossier_id/)).toBeDefined();
+  });
+
+  it("ne reprend dans le détail que les champs dont la colonne est masquée", async () => {
+    simuler();
+    rendrePage(<ErreursPage />, "/erreurs");
+
+    fireEvent.click((await screen.findByText("unhandled_exception")).closest("tr")!);
+    await screen.findByText(/ValueError: x/);
+    // Par défaut, seule la première occurrence n'est pas une colonne.
+    expect(screen.getByText("Première occurrence")).toBeDefined();
+    for (const libelle of ["Gravité", "Domaine", "Service", "Occurrences", "Dernière occurrence"]) {
+      expect(screen.queryByText(libelle, { selector: "dt" })).toBeNull();
+    }
+  });
+
+  it("liste l'action de la même requête dans le journal du détail", async () => {
+    simuler({
+      evenements: [
+        {
+          id: 1,
+          horodatage: "2026-11-04T08:59:59Z",
+          action: "etude.import",
+          action_libelle: "Import d'une étude",
+          acteur_type: "membre",
+          acteur_type_libelle: "Membre",
+          acteur_id: "m1",
+          acteur_nom: "Alice Martin",
+          cible_type: "etude",
+          cible_libelle: "Étude",
+          cible_id: "12",
+          correlation_id: "corr-7",
+        },
+      ],
+      totalEvenements: 6,
+    });
+    rendrePage(<ErreursPage />, "/erreurs");
+
+    fireEvent.click((await screen.findByText("notification Slack non envoyée")).closest("tr")!);
+    expect(await screen.findByText("Journal")).toBeDefined();
+    expect(screen.getByText("Import d'une étude")).toBeDefined();
+    expect(screen.getByText("Alice Martin")).toBeDefined();
+    const lien = screen.getByRole("link", { name: "Voir dans le journal" });
+    expect(lien.getAttribute("href")).toBe("/audit?correlation_id=corr-7");
+  });
+
+  it("n'affiche pas de journal quand la corrélation n'a aucun événement", async () => {
+    const simulation = simuler();
+    rendrePage(<ErreursPage />, "/erreurs");
+
+    fireEvent.click((await screen.findByText("notification Slack non envoyée")).closest("tr")!);
+    await screen.findByText(/dossier_id/);
+    await waitFor(() =>
+      expect(simulation.appels.some((a) => a.url.includes("correlation_id=corr-7"))).toBe(true),
+    );
+    expect(screen.queryByText("Journal")).toBeNull();
   });
 
   it("copie l'erreur entière en brut, comme un journal de conteneur", async () => {
@@ -146,7 +223,7 @@ describe("journal des erreurs", () => {
     rendrePage(<ErreursPage />, "/erreurs?domaine=slack");
     await screen.findByText("notification Slack non envoyée");
 
-    fireEvent.click(screen.getByRole("button", { name: "Copier" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tout copier" }));
 
     await waitFor(() => expect(copies).toHaveLength(1));
     const lecture = simulation.appels.find((a) => a.url.includes("limit=200"))!;

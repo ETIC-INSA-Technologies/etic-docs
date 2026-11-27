@@ -18,6 +18,7 @@ import {
   formatApresChangementDeSource,
   formatParDefaut,
   formatsAdmis,
+  donneeRepeteTitre,
   nettoyerCle,
   rangValide,
   sansProvenance,
@@ -242,6 +243,19 @@ describe("listes et recherche", () => {
     expect(cles({ recherche: "signature", provenance: null })).toEqual(["date_signature"]);
     expect(cles({ recherche: "prénom", provenance: null })).toEqual(["prenom_client"]);
     expect(cles({ recherche: "firstname", provenance: null })).toEqual(["prenom_client"]);
+  });
+});
+
+describe("donnée qui répète le titre de la balise", () => {
+  it("reconnaît le libellé complet, sa forme sans provenance, sans casse ni espaces de bord", () => {
+    expect(donneeRepeteTitre("Acompte - montant HT", "Acompte - montant HT", "Étude")).toBe(true);
+    expect(donneeRepeteTitre("Prénom", "Intervenant - prénom", "Intervenant")).toBe(true);
+    expect(donneeRepeteTitre("  PRÉNOM ", "Intervenant - prénom", "Intervenant")).toBe(true);
+  });
+
+  it("garde le libellé quand il diffère, ou que le titre est vide", () => {
+    expect(donneeRepeteTitre("Montant", "Acompte - montant HT", "Étude")).toBe(false);
+    expect(donneeRepeteTitre("", "", "Étude")).toBe(false);
   });
 });
 

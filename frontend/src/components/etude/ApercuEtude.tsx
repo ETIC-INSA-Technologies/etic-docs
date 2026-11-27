@@ -17,9 +17,8 @@ import {
   useFreshDialog,
 } from "@etic-insa/ui";
 import { useContenuCorrigeable } from "../../hooks/useActionsEtude";
-import { useNomContact } from "../../hooks/useEtudes";
+import { useNomClient, useNomContact } from "../../hooks/useEtudes";
 import { type CibleCorrection, cibleReparation } from "../../lib/corrections";
-import { libelleContactInconnu } from "../../lib/intervenants";
 import { arrondiAuCentieme } from "../../lib/parametres";
 import type {
   ReparationContenu,
@@ -77,8 +76,13 @@ export function ApercuEtude({
   onReussite: (message: string) => void;
 }) {
   const { payload } = json;
-  // Les intervenants sont nommés depuis HubSpot à l'affichage (MET-18) : rien n'est stocké.
+  // Intervenants et clients sont nommés depuis HubSpot à l'affichage (MET-18) : rien n'est
+  // stocké.
   const nomContact = useNomContact();
+  const nomClient = useNomClient(
+    etudeId,
+    (payload.personnes?.clients ?? []).map((client) => client.hubspot_contact_id),
+  );
   const nbLivrables = (payload.livrables?.length ?? 0) + (payload.elements_client?.length ?? 0);
   // Chaque ouverture remonte son dialogue : saisie et garde de saisie repartent de zéro.
   const frais = useFreshDialog();
@@ -134,7 +138,7 @@ export function ApercuEtude({
   return (
     <div className="flex flex-col gap-6">
       <ChiffresCles payload={payload} />
-      <div className="grid items-start gap-6 md:grid-cols-2">
+      <div className="grid gap-6 md:grid-cols-2">
         <Montants
           payload={payload}
           action={
@@ -146,6 +150,7 @@ export function ApercuEtude({
         <Personnes
           payload={payload}
           nomContact={nomContact}
+          nomClient={nomClient}
           action={
             (payload.personnes?.intervenants?.length ?? 0) > 0 ? (
               <Button variant="outline" size="sm" onClick={taux.ouvrir}>
@@ -237,28 +242,30 @@ export function ApercuEtude({
 }
 
 /**
- * Montant total de la transaction (HubSpot, `amount`) et prix total (calculé depuis les phases) : deux chiffres
- * distincts (MET-06). Égaux, un seul s'affiche, avec leur concordance (R16) ; différents, les
- * deux côte à côte — un devis sans phases afficherait sinon 0 € seul, lu comme le montant de
- * l'étude. L'écart lui-même est signalé dans « À traiter ». Le nombre de phases et leur détail
- * sont dans le tableau des phases.
+ * Montant total de la transaction (HubSpot, `amount`, frais compris), et prix total des phases
+ * (calculé, MET-06) quand il ne concorde pas. Les phases totalisent le montant total SANS frais,
+ * c'est donc à lui que le prix se compare (au montant total tant qu'il n'est pas renseigné) :
+ * égaux au centime, le prix n'est pas répété (R16), le montant sans frais étant déjà dans la
+ * carte Transaction ; différents, ou l'un absent, il s'affiche — un devis sans phases
+ * afficherait sinon un montant seul, lu comme celui des phases.
+ * C'est une règle d'affichage, pas le contrôle du serveur, qui tolère un arrondi par JEH : seul
+ * un écart au-delà de cette tolérance est signalé dans « À traiter ». Le nombre de phases et
+ * leur détail sont dans le tableau des phases.
  */
 function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
   const montant = payload.transaction?.montant;
+  const sansFrais = payload.transaction?.montant_total_sans_frais;
   const prixTotal = payload.totaux?.prix_total;
-  // Comparés au centime, comme ils s'affichent.
+  // Sans montant sans frais renseigné, le montant total en tient lieu : une étude sans frais
+  // n'affiche pas deux fois le même chiffre. Comparés au centime, comme ils s'affichent.
+  const reference = typeof sansFrais === "number" ? sansFrais : montant;
   const concordent =
-    typeof montant === "number" &&
+    typeof reference === "number" &&
     typeof prixTotal === "number" &&
-    arrondiAuCentieme(montant) === arrondiAuCentieme(prixTotal);
+    arrondiAuCentieme(reference) === arrondiAuCentieme(prixTotal);
   return (
     <StatGrid largeurMin="11rem">
-      <StatTile
-        libelle="Montant total"
-        valeur={formaterMontant(montant)}
-        indication={concordent ? "Concorde avec le prix total des phases" : undefined}
-        ton={concordent ? "success" : undefined}
-      />
+      <StatTile libelle="Montant total" valeur={formaterMontant(montant)} />
       {!concordent && <StatTile libelle="Prix total des phases" valeur={formaterMontant(prixTotal)} />}
       <StatTile libelle="Nombre total de JEH" valeur={formaterNombre(payload.totaux?.nb_jeh_total)} />
     </StatGrid>
@@ -303,16 +310,17 @@ function Montants({ payload, action }: { payload: EtudeJsonPayload; action: Reac
   );
 }
 
-/** MET-11, MET-18 — chaque intervenant porte son taux de rétribution et ses JEH ; les
- *  intervenants sont nommés à l'affichage (`nomContact`). Les clients, que
- *  `/etudes/intervenants` ne couvre pas, restent désignés par leur contact HubSpot. */
+/** MET-11, MET-18 — chaque intervenant porte son taux de rétribution et ses JEH ; intervenants
+ *  (`nomContact`) et clients (`nomClient`) sont nommés à l'affichage. */
 function Personnes({
   payload,
   nomContact,
+  nomClient,
   action,
 }: {
   payload: EtudeJsonPayload;
   nomContact: (hubspotContactId: string) => string;
+  nomClient: (hubspotContactId: string) => string;
   action: ReactNode;
 }) {
   const intervenants = payload.personnes?.intervenants ?? [];
@@ -353,7 +361,7 @@ function Personnes({
             <ul className="flex flex-col gap-1">
               {clients.map((client, index) => (
                 <li key={client.hubspot_contact_id || index}>
-                  {libelleContactInconnu(client.hubspot_contact_id)}
+                  {nomClient(client.hubspot_contact_id)}
                 </li>
               ))}
             </ul>

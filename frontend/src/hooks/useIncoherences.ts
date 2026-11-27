@@ -8,7 +8,18 @@ import { optionsListePaginee } from "./useListePaginee";
 export const clesIncoherences = {
   tout: () => ["incoherences"] as const,
   liste: () => ["incoherences", "liste"] as const,
+  ouvertes: () => ["incoherences", "ouvertes"] as const,
 };
+
+/** Nombre d'incohérences ouvertes, pour la navigation : relu chaque minute. */
+export function useNombreIncoherencesOuvertes() {
+  return useQuery<number, ErreurApi>({
+    queryKey: clesIncoherences.ouvertes(),
+    queryFn: async ({ signal }) =>
+      (await listerIncoherences({ ouvertes_seulement: true, limit: 1 }, signal)).total,
+    refetchInterval: 60_000,
+  });
+}
 
 export function optionsIncoherences(filtres: ParamsIncoherences) {
   return optionsListePaginee(clesIncoherences.liste(), filtres, listerIncoherences);

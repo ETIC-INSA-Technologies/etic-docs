@@ -27,7 +27,7 @@ import type { Me } from "../types/api";
  */
 const ROUTES_TABLEAU = ["/types-document", "/parametres", "/balises", "/prompts-ia"];
 
-function simulerApi(me: Me | null, erreursOuvertes = 0) {
+function simulerApi(me: Me | null, erreursOuvertes = 0, incoherencesOuvertes = 0) {
   const appels: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -70,6 +70,13 @@ function simulerApi(me: Me | null, erreursOuvertes = 0) {
               ? Math.min(erreursOuvertes, 1)
               : 99;
         return Promise.resolve(reponseJson({ items: [], total, limit: 1, offset: 0 }));
+      }
+      // Compteur de la navigation : les incohérences ouvertes, lues par leur total.
+      if (url.includes("/api/v1/incoherences?")) {
+        const ouvertes = url.includes("ouvertes_seulement=true");
+        return Promise.resolve(
+          reponseJson({ items: [], total: ouvertes ? incoherencesOuvertes : 9, limit: 1, offset: 0 }),
+        );
       }
       if (ROUTES_TABLEAU.some((chemin) => url.includes(chemin))) {
         return Promise.resolve(reponseJson([]));
@@ -293,6 +300,15 @@ describe("arborescence de routes", () => {
     expect(await menu.findByRole("link", { name: "Erreurs (5)" })).toBeDefined();
     const lectures = appels.filter((url) => url.includes("/erreurs?traitee=false"));
     expect(lectures.every((url) => /niveau=(error|critical)/.test(url))).toBe(true);
+  });
+
+  it("compte les incohérences ouvertes dans leur entrée, rien à zéro", async () => {
+    simulerApi(MEMBRE_MANAGE, 0, 3);
+    rendreA("/etudes");
+
+    const menu = within(await screen.findByRole("navigation", { name: "Navigation principale" }));
+    expect(await menu.findByRole("link", { name: "Incohérences (3)" })).toBeDefined();
+    expect(menu.getByRole("link", { name: "Erreurs" })).toBeDefined();
   });
 
   it("rend une adresse inconnue hors de la coquille, avec un retour à l'accueil", async () => {
