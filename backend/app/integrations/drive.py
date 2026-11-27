@@ -381,6 +381,10 @@ class ClientGoogle:
         # d'entrée, et un appel Google sans timeout violerait NFR-07 au même titre qu'un appel
         # HTTP.
         connexions = httplib2.Http(timeout=delai)
+        # Drive répond `308 Resume Incomplete`, sans `Location`, à chaque bloc d'un téléversement
+        # `resumable` : suivi comme une redirection, il lève `RedirectMissingLocation` dès le
+        # deuxième bloc. `googleapiclient.http.build_http` retire 308 ; ce transport fait de même.
+        connexions.redirect_codes = connexions.redirect_codes - {308}
         # Fermées par `_service_du_thread` après une inactivité : la suivante se reconnecte.
         self._local.transports.append(connexions)
         transport = google_auth_httplib2.AuthorizedHttp(

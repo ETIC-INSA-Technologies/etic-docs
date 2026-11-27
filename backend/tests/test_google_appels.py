@@ -174,6 +174,46 @@ def test_nfr07_un_service_par_thread_et_par_delai(monkeypatch: pytest.MonkeyPatc
     assert construits == [("drive", 10.0), ("drive", 20.0), ("drive", 10.0)]
 
 
+async def test_televersement_de_plusieurs_blocs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drive répond `308 Resume Incomplete`, sans `Location`, à chaque bloc d'un téléversement
+    `resumable` sauf le dernier : le transport doit le rendre à `googleapiclient`, pas le suivre
+    comme une redirection. Suivi, il levait `RedirectMissingLocation` sur tout fichier de plus
+    d'un bloc. Transport réel (`_construire_service`), seule la socket est simulée —
+    `httplib2.Http._conn_request`, point d'injection privé, faute d'un autre hors ligne."""
+    import io
+    import json
+
+    import httplib2
+    from google.auth.credentials import AnonymousCredentials
+
+    reponses = [
+        ({"status": "200", "location": "https://www.googleapis.com/upload/session"}, b""),
+        ({"status": "308", "range": "bytes=0-3"}, b""),
+        ({"status": "200"}, json.dumps({"id": "F1", "name": "phasage.pdf"}).encode()),
+    ]
+    methodes: list[str] = []
+
+    def _socket(_http: object, _conn: object, _uri: str, methode: str, *_reste: object) -> Any:
+        methodes.append(methode)
+        entetes, corps = reponses.pop(0)
+        return httplib2.Response(entetes), corps
+
+    monkeypatch.setattr(httplib2.Http, "_conn_request", _socket)
+    client = _client_drive()
+    monkeypatch.setattr(client, "_identifiants_du_thread", AnonymousCredentials)
+
+    fichier = await client.televerser(
+        dossier_id="D1",
+        nom="phasage.pdf",
+        flux=io.BytesIO(b"12345678"),
+        mime_type="application/pdf",
+        taille_bloc=4,
+    )
+
+    assert fichier.id == "F1"
+    assert methodes == ["POST", "PUT", "PUT"]
+
+
 def test_nfr07_un_thread_inactif_rouvre_ses_connexions(monkeypatch: pytest.MonkeyPatch) -> None:
     """Google coupe une connexion persistante restée inactive : la reprendre donnait un
     « Broken pipe » ou une requête sans réponse jusqu'au délai. Après une minute sans appel, le
