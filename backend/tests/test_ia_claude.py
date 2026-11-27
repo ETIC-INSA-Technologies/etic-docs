@@ -673,6 +673,25 @@ async def test_un_schema_refuse_est_nomme(
     assert capture.value.status == 400
 
 
+async def test_un_credit_epuise_est_nomme(
+    fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
+) -> None:
+    """Un crédit épuisé arrive en `400` comme un PDF illisible : c'est à un administrateur de
+    le recharger, pas à l'utilisateur de redéposer le document."""
+    claude_simule.echouer(
+        400,
+        "invalid_request_error",
+        "Your credit balance is too low to access the Anthropic API. Please go to Plans & "
+        "Billing to upgrade or purchase credits.",
+    )
+
+    with pytest.raises(IntegrationError) as capture:
+        await fournisseur.analyser(_demande())
+
+    assert capture.value.code == "credit_epuise"
+    assert capture.value.status == 400
+
+
 async def test_un_modele_inconnu_est_nomme(claude_simule: _Fournisseur) -> None:
     """Un modèle mal saisi dans les paramètres doit se lire dans le journal, pas se deviner."""
     fournisseur = _fournisseur(claude_simule, modele="claude-inexistant")

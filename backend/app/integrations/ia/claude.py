@@ -473,9 +473,17 @@ def _traduire_sdk(exc: BaseException, *, delai: str) -> IntegrationError:
         # Aucun code machine ne distingue un schéma refusé (trop complexe, trop d'unions ou de
         # champs facultatifs) d'un document illisible : tous deux sont `invalid_request_error`.
         # Le message, lui, nomme le schéma — et redéposer le PDF n'y changerait rien.
-        schema_refuse = exc.status_code == 400 and "schema" in (explication or "").lower()
+        # De même, un crédit épuisé sort en `400` : le message le nomme, et c'est un
+        # administrateur qui le recharge, pas l'utilisateur qui redépose le document.
+        texte = (explication or "").lower() if exc.status_code == 400 else ""
+        if "credit balance" in texte:
+            code = "credit_epuise"
+        elif "schema" in texte:
+            code = "schema_refuse"
+        else:
+            code = f"http_{exc.status_code}"
         return _panne(
-            "schema_refuse" if schema_refuse else f"http_{exc.status_code}",
+            code,
             f"Réponse {exc.status_code} du fournisseur.",
             exc.status_code,
             details={"request_id": exc.request_id} if exc.request_id else None,

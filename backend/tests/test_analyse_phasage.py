@@ -1923,6 +1923,21 @@ def test_pha03_un_pdf_illisible_par_le_fournisseur_ne_dit_pas_de_relancer(
     assert "Relancez" not in ligne.erreur["message"]
 
 
+def test_pha03_un_credit_epuise_ne_met_pas_le_document_en_cause(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """NFR-06 : redéposer le document n'y changerait rien, un administrateur doit recharger."""
+    hubspot()
+    ia_factice.programmer_panne(code="credit_epuise")
+
+    _deposer(client, entetes_manage, etude)
+
+    ligne = analyse_de(db, etude)
+    assert ligne.etat == "echouee"
+    assert "crédit du service d'analyse est épuisé" in ligne.erreur["message"]
+    assert "document" not in ligne.erreur["message"]
+
+
 def test_pha03_une_cle_api_retiree_avant_la_tache_dit_a_qui_s_adresser(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, monkeypatch
 ):

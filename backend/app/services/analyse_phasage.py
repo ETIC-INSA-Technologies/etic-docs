@@ -222,6 +222,10 @@ MESSAGES_ECHEC_IA: Final[Mapping[str, str]] = {
         "Le modèle d'analyse configuré n'existe pas : un administrateur doit le corriger "
         "dans les paramètres."
     ),
+    "credit_epuise": (
+        "Le crédit du service d'analyse est épuisé : un administrateur doit le recharger "
+        "auprès du fournisseur, puis relancer l'analyse."
+    ),
     "document_trop_volumineux": MESSAGE_TAILLE,
     "reponse_tronquee": (
         "Le document est trop long pour être analysé en une fois. Réduisez-le aux pages utiles."

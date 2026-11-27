@@ -1232,7 +1232,9 @@ par la validation Pydantic ».
 ou `null` ») ou de plus de 24 champs facultatifs. Les textes libres facultatifs partent donc en
 simples chaînes, la chaîne vide valant absence et redevenant `null` à la validation ; un test borne
 les deux comptes. Un `400` dont le message nomme le schéma sort en `schema_refuse`, pas en
-`http_400` : l'utilisateur n'est pas invité à redéposer un document qui n'y est pour rien.
+`http_400` : l'utilisateur n'est pas invité à redéposer un document qui n'y est pour rien. Pour la
+même raison, un `400` dont le message nomme le crédit (« credit balance is too low ») sort en
+`credit_epuise` : un administrateur recharge le compte du fournisseur.
 
 **Ce que ce tableau n'a pas prouvé — à constater en recette (cahier §13.4).** Il est lu dans la
 documentation et dans le SDK, et exercé contre un **double** du client : aucun test ne sort sur le
