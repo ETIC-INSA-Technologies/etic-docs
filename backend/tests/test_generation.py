@@ -20,7 +20,7 @@ la génération : un échec silencieux y laisserait une convention à trous dans
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -2416,6 +2416,26 @@ def test_avenant_genere_depuis_une_ce_signee_porte_son_rang(
     assert parent["types_avenant_possibles"] == [
         {"id": type_av.id, "code": "CEAV", "code_affiche": "CE AV", "libelle": "Avenant CEAV"}
     ]
+
+
+def test_avenant_rang_tient_a_un_recul_de_l_horloge(
+    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule, db: Session
+):
+    """AV2 horodaté avant AV1 (l'horloge murale a reculé entre les deux) : AV2 reste le second."""
+    ce = _ce_signee(client, entetes_manage, etude, type_ce)
+    av1 = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
+    _passer_a(client, entetes_manage, av1["id"], "envoye", "signe")
+    document_av1 = db.get(Document, av1["id"])
+    assert document_av1 is not None
+    document_av1.created_at = datetime(2999, 1, 1, tzinfo=UTC)
+    db.commit()
+
+    av2 = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
+
+    assert av2["nom_fichier"] == "0421 - CE AV2 - Avenant CEAV"
+    liste = client.get(DOCUMENTS, params={"etude": etude.id}, headers=entetes_manage).json()
+    rangs = {d["id"]: d["rang_avenant"] for d in liste["items"]}
+    assert (rangs[av1["id"]], rangs[av2["id"]]) == (1, 2)
 
 
 def test_avenant_cite_la_date_de_signature_de_son_document_d_origine(

@@ -196,11 +196,11 @@ class Document(TimestampMixin, Base):
         "Document", remote_side="Document.id", back_populates="avenants"
     )
     #: Avenants de ce document, dans l'ordre de leur création ; chaque type se numérote à part
-    #: (`services/avenants.py::rang`).
+    #: (`services/avenants.py::rang`) — par `id`, pas `created_at` (DATABASE.md §4.5).
     avenants: Mapped[list[Document]] = relationship(
         "Document",
         back_populates="document_parent",
-        order_by="(Document.created_at, Document.id)",
+        order_by="Document.id",
         passive_deletes="all",
     )
 
