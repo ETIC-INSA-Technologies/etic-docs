@@ -516,7 +516,7 @@ def test_gen17_seules_les_incoherences_de_l_etude_sont_annoncees() -> None:
 
 
 def test_gen17_une_phase_offerte_change_les_totaux(client, entetes_manage, etude, type_pc):
-    """GEN-16 : corrigée dans la fenêtre, une phase offerte sort du prix, pas des JEH."""
+    """GEN-16 : corrigée dans la fenêtre, une phase offerte passe à 0 JEH et sort du prix."""
     phase = PHASE_SERVIE
 
     reponse = _corriger(
@@ -531,15 +531,16 @@ def test_gen17_une_phase_offerte_change_les_totaux(client, entetes_manage, etude
     payload = _lire(client, entetes_manage, etude.id)
     assert payload["phases"][0]["titre"] == "Réalisation offerte"
     assert payload["phases"][0]["offerte"] is True
+    assert (payload["phases"][0]["nb_jeh"], payload["phases"][0]["intervenants"]) == (0, [])
     assert payload["totaux"]["prix_total"] == 0.0
-    assert payload["totaux"]["nb_jeh_total"] == 30
+    assert payload["totaux"]["nb_jeh_total"] == 0
 
 
 def test_gen17_un_champ_de_jeh_vide_est_refuse_et_0_jeh_admis(
     client, entetes_manage, etude, type_pc
 ):
-    """GEN-17 : un nombre de JEH vidé n'est pas connu, refusé sans rien écrire ; 0 JEH est une
-    phase gratuite, admise (GEN-16) — l'éditeur propose de la marquer offerte."""
+    """GEN-17 : un nombre de JEH vidé n'est pas connu, refusé sans rien écrire ; 0 JEH fait une
+    phase offerte (GEN-16)."""
     avant = _lire(client, entetes_manage, etude.id)["phases"]
 
     vide = _corriger(
@@ -561,7 +562,8 @@ def test_gen17_un_champ_de_jeh_vide_est_refuse_et_0_jeh_admis(
         phases=[_phase_corrigee(PHASE_SERVIE, nb_jeh=0, intervenants=[])],
     )
     assert a_zero.status_code == 200, a_zero.text
-    assert _lire(client, entetes_manage, etude.id)["phases"][0]["nb_jeh"] == 0
+    phase = _lire(client, entetes_manage, etude.id)["phases"][0]
+    assert (phase["nb_jeh"], phase["offerte"]) == (0, True)
 
 
 def test_pha05_un_seul_intervenant_recoit_tous_les_jeh_d_une_phase_sans_repartition(
@@ -689,6 +691,24 @@ def test_gen17_un_intervenant_ajoute_pendant_la_fenetre_et_omis_est_refuse_sans_
     apres = _lire(client, entetes_manage, etude.id)
     assert apres["phases"] == avant["phases"]
     assert evenements_audit(db, action=audit.ACTION_JSON_CORRECTION) == []
+
+
+def test_gen16_une_etude_toute_offerte_se_corrige_a_plusieurs_intervenants(
+    client, entetes_manage, etude, type_pc, contacts_hubspot
+):
+    """Une phase offerte est à 0 JEH, sans intervenant : quand toutes le sont, il n'y a rien à
+    répartir, et personne n'est omis."""
+    contacts_hubspot(CONTACTS_AVEC_PAUL)
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        etude,
+        type_pc,
+        phases=[_phase_corrigee(PHASE_SERVIE, offerte=True, intervenants=[])],
+    )
+
+    assert reponse.status_code == 200, reponse.text
 
 
 def test_gen17_un_contact_hors_transaction_qui_realise_des_jeh_est_enregistre_puis_signale(

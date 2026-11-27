@@ -18,10 +18,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from app.core.constants import ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAISIR
 from app.core.errors import AppError
 from app.integrations.hubspot import ContactAssocie
+from app.schemas.corrections import PhaseCorrigeeIn
 from app.schemas.etude_json import IntervenantPhase
 from app.schemas.etude_json.v7 import intervenants_ecrits
 from app.schemas.extraction_phasage import ExtractionPhasage, Manque
@@ -543,18 +545,29 @@ def test_gen17_la_fenetre_de_generation_refuse_un_champ_de_jeh_vide():
     )
 
 
-@pytest.mark.parametrize("marque", ["offerte", "optionnelle", None])
-def test_gen17_une_phase_a_0_jeh_est_admise(marque):
-    """Une phase à 0 JEH n'est plus interdite (GEN-16) : gratuite, elle s'imprime « OFFERT »,
-    et l'éditeur propose de la marquer offerte."""
-    phase = _phase_corrigee(0, []) | ({marque: True} if marque else {})
+@pytest.mark.parametrize(
+    "phase",
+    [{"nb_jeh": 0}, {"nb_jeh": 4, "offerte": True}, {"nb_jeh": None, "offerte": True}],
+    ids=["0 JEH", "offerte", "offerte sans JEH"],
+)
+def test_gen17_une_phase_offerte_est_a_0_jeh(phase):
+    """Une phase à 0 JEH est offerte, et une offerte est à 0 JEH, sans intervenant (GEN-16)."""
+    intervenants = [{"hubspot_contact_id": "C-1", "nb_jeh": 4}]
+    corrigee = PhaseCorrigeeIn.model_validate(_phase_corrigee(None, intervenants) | phase)
     corrige = etudes_json.payload_avec_correction(
         SimpleNamespace(payload=_EN_PLACE),  # type: ignore[arg-type]
-        phases=[phase],
+        phases=[corrigee.model_dump()],
         livrables=None,
     )
 
-    assert corrige["phases"][0]["nb_jeh"] == 0
+    resultat = corrige["phases"][0]
+    assert (resultat["nb_jeh"], resultat["offerte"], resultat["intervenants"]) == (0, True, [])
+
+
+def test_gen17_une_phase_optionnelle_a_0_jeh_est_refusee():
+    """Une optionnelle se chiffre : 0 JEH en ferait une offerte, ce qu'elle ne peut pas être."""
+    with pytest.raises(ValidationError, match="optionnelle compte au moins 1 JEH"):
+        PhaseCorrigeeIn.model_validate(_phase_corrigee(0, []) | {"optionnelle": True})
 
 
 def _modulables(phases: list[dict[str, Any]], en_place: dict[str, Any] = _EN_PLACE):

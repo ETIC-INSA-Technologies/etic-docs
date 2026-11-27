@@ -17,7 +17,8 @@
  *   L'aperçu d'une analyse et le Contenu en ajoutent et en retirent : chaque phase dit de quelle
  *   phase en place elle vient (`origine`), et les phases restent numérotées dans leur ordre,
  *   rattachements suivis (`renumeroter`). Une phase est facturée, offerte ou en option, jamais
- *   offerte et optionnelle à la fois (GEN-16) ;
+ *   offerte et optionnelle à la fois (GEN-16). Une phase offerte est à 0 JEH : ni JEH, ni prix,
+ *   ni répartition ne s'y saisissent ; une autre compte au moins 1 JEH, à un prix non nul ;
  * - sur l'aperçu d'une analyse et dans le Contenu, le prix du JEH d'une phase se corrige
  *   (PHA-04) : vide, c'est le prix par défaut des paramètres ; inchangé, il n'est pas envoyé et
  *   la phase garde le sien ;
@@ -33,7 +34,7 @@
  *   génération est refusée tant qu'ils ne sont pas rattachés (`nonRattache`).
  */
 
-/** Facturée (ordinaire), offerte (comptée, à 0 €) ou optionnelle (hors des totaux). */
+/** Facturée (ordinaire), offerte (à 0 JEH) ou optionnelle (hors des totaux). */
 export type StatutPhase = 'facturee' | 'offerte' | 'optionnelle';
 
 export const LIBELLES_STATUT_PHASE: Record<StatutPhase, string> = {
@@ -221,14 +222,6 @@ export interface Lecture<N> {
   /** Un montant en euros, au centime. */
   montant(valeur: N): number | null;
 }
-
-/**
- * Conseil d'une phase facturée à 0 — 0 JEH ou un prix du JEH nul (GEN-16) : admise — elle
- * s'imprime « OFFERT » —, mais peut-être une erreur. Le pendant, à la saisie, de
- * `Phase.gratuite` côté serveur.
- */
-export const CONSEIL_PHASE_A_ZERO =
-  'Phase à 0 € : si elle est gratuite, passez-la en « Offerte ».';
 
 let compteurNouveaux = 0;
 
@@ -510,12 +503,13 @@ export function modeleCorrections<N>(lecture: Lecture<N>) {
   }
 
   /** Ce qu'il reste à répartir sur une phase de l'éditeur ; `null` quand elle tombe juste, que
-   *  la saisie est illisible ou qu'il n'y a rien à départager (moins de deux intervenants). */
+   *  la saisie est illisible ou qu'il n'y a rien à départager (moins de deux intervenants, ou
+   *  une phase offerte). */
   function resteARepartir(
     phase: PhaseSaisie<N>,
     intervenants: readonly string[],
   ): string | null {
-    if (intervenants.length < 2) {
+    if (intervenants.length < 2 || phase.statut === 'offerte') {
       return null;
     }
     const attendu = lisible(lecture.entier(phase.nbJeh));
@@ -525,31 +519,29 @@ export function modeleCorrections<N>(lecture: Lecture<N>) {
       : resteDePhase(attendu, total);
   }
 
-  function conseilPhase(phase: PhaseSaisie<N>): string | null {
-    const aZero =
-      lecture.entier(phase.nbJeh) === 0 || lecture.montant(phase.prixJeh) === 0;
-    return aZero && phase.statut === 'facturee' ? CONSEIL_PHASE_A_ZERO : null;
-  }
-
-  /** Ce qui empêche d'envoyer une phase : les règles du schéma, dites avant le serveur. */
+  /** Ce qui empêche d'envoyer une phase : les règles du schéma, dites avant le serveur. Une
+   *  phase à 0 JEH ou à un prix nul serait offerte (GEN-16) : c'est son statut qui le dit. */
   function erreursPhase(phase: PhaseSaisie<N>): string[] {
     const erreurs: string[] = [];
     if (phase.titre.trim() === '') {
       erreurs.push('Le titre est obligatoire.');
     }
-    if (lisible(lecture.entier(phase.nbJeh)) === null) {
-      erreurs.push('Le nombre de JEH est un entier.');
-    }
-    const prix = lecture.montant(phase.prixJeh);
-    if (
-      prix !== null &&
-      // 0 est admis : une phase gratuite (GEN-16), que `conseilPhase` propose de marquer
-      // offerte.
-      (Number.isNaN(prix) || prix < 0 || prix > PRIX_JEH_MAXIMUM)
-    ) {
-      erreurs.push(
-        `Le prix du JEH va de 0 à ${PRIX_JEH_MAXIMUM} € ; vide, c’est le prix par défaut.`,
-      );
+    if (phase.statut !== 'offerte') {
+      const jeh = lisible(lecture.entier(phase.nbJeh));
+      if (jeh === null || jeh < 1) {
+        erreurs.push(
+          'Le nombre de JEH est un entier d’au moins 1 ; une phase gratuite est « Offerte ».',
+        );
+      }
+      const prix = lecture.montant(phase.prixJeh);
+      if (
+        prix !== null &&
+        (Number.isNaN(prix) || prix <= 0 || prix > PRIX_JEH_MAXIMUM)
+      ) {
+        erreurs.push(
+          `Le prix du JEH va jusqu’à ${PRIX_JEH_MAXIMUM} €, sans être nul ; vide, c’est le prix par défaut.`,
+        );
+      }
     }
     const debut = lecture.entier(phase.semaineDebut);
     const fin = lecture.entier(phase.semaineFin);
@@ -580,14 +572,16 @@ export function modeleCorrections<N>(lecture: Lecture<N>) {
    * partagent la phase ; vide sinon — le serveur donne alors tous les JEH à l'intervenant seul
    * (PHA-05). Avec `avecPrix` (l'aperçu d'une analyse, le Contenu), le prix du JEH s'il a
    * changé : omis, le serveur garde le prix en place ; `null` (champ vidé), le prix par défaut.
+   * Une phase offerte part à 0 JEH, sans répartition ni prix.
    */
   function phaseCorrigee(
     phase: PhaseSaisie<N>,
     intervenants: readonly string[],
     avecPrix = false,
   ): PhaseCorrigee {
+    const offerte = phase.statut === 'offerte';
     const repartition: JehIntervenant[] =
-      intervenants.length < 2
+      intervenants.length < 2 || offerte
         ? []
         : intervenants.map((contact) => ({
             hubspot_contact_id: contact,
@@ -602,12 +596,12 @@ export function modeleCorrections<N>(lecture: Lecture<N>) {
       origine: phase.origine,
       titre: phase.titre.trim(),
       description: texteOuNul(phase.description),
-      offerte: phase.statut === 'offerte',
+      offerte,
       optionnelle: phase.statut === 'optionnelle',
       // Vide : une phase non corrigée d'une analyse incomplète garde son JEH inconnu (`null`),
       // et non 0 ; l'éditeur refuse celle qu'on corrige sans nombre de JEH.
-      nb_jeh: lisible(lecture.entier(phase.nbJeh)),
-      ...(avecPrix && prixChange ? { prix_jeh: prix } : {}),
+      nb_jeh: offerte ? 0 : lisible(lecture.entier(phase.nbJeh)),
+      ...(avecPrix && prixChange && !offerte ? { prix_jeh: prix } : {}),
       semaine_debut: lisible(lecture.entier(phase.semaineDebut)),
       semaine_fin: lisible(lecture.entier(phase.semaineFin)),
       intervenants: repartition,
@@ -659,7 +653,6 @@ export function modeleCorrections<N>(lecture: Lecture<N>) {
     renumeroter,
     saisiesInitiales,
     resteARepartir,
-    conseilPhase,
     erreursPhase,
     phaseCorrigee,
     livrableCorrige,

@@ -483,10 +483,12 @@ def repartition_a_revoir(
     compris** (décision du 2026-10-21) — une saisie d'avant l'ajout de Paul dans HubSpot ne lui
     donne pas 0 en silence.
     """
+    # Rien à répartir — toutes les phases offertes, à 0 JEH (GEN-16) — : personne n'est omis.
+    a_repartir = any(phase.nb_jeh != 0 for phase in phases)
     return RepartitionARevoir(
         erreurs=tuple(erreurs_repartition(phases, repartition)),
         hors_transaction=frozenset(realisants_hors_transaction(repartition, intervenants)),
-        omis=intervenants_omis(repartition, intervenants),
+        omis=intervenants_omis(repartition, intervenants) if a_repartir else frozenset(),
     )
 
 
@@ -722,11 +724,12 @@ _RATTACHEMENTS: Final[tuple[_Rattachement, ...]] = (
 _Bloquant = tuple[str, _Regle]
 
 
-def _chiffrage(nb_jeh: int | None) -> _Bloquant | None:
-    """Le bloquant du chiffrage d'une phase, s'il en a un : pas de nombre de JEH. Un nombre
-    vide ne se devine pas ; 0 JEH, lui, est une phase gratuite, admise avec un avertissement
-    qui propose de la marquer offerte (GEN-16, `Phase.gratuite`)."""
-    return ("nb_jeh", _SANS_JEH) if nb_jeh is None else None
+def _chiffrage(nb_jeh: int | None, *, optionnelle: bool) -> _Bloquant | None:
+    """Le bloquant du chiffrage d'une phase, s'il en a un : pas de nombre de JEH, ou une
+    optionnelle à 0. Un nombre vide ne se devine pas ; 0 JEH, lui, fait une phase offerte
+    (GEN-16, `normaliser_offerte`), ce qu'une optionnelle ne peut pas être."""
+    manque = nb_jeh is None or (optionnelle and nb_jeh == 0)
+    return ("nb_jeh", _SANS_JEH) if manque else None
 
 
 def _bloquants_de_phase(phase: PhaseExtraite) -> list[_Bloquant]:
@@ -734,7 +737,7 @@ def _bloquants_de_phase(phase: PhaseExtraite) -> list[_Bloquant]:
     `manques_bloquants` affiche et que `_refuser_nouveaux_bloquants` refuse. Le numéro en
     double, qui tient à deux phases, est jugé à part ; la non-planification est portée par
     `semaine_debut`, à défaut du chemin que le fournisseur a déclaré (`manques_bloquants`)."""
-    chiffrage = _chiffrage(phase.nb_jeh)
+    chiffrage = _chiffrage(phase.nb_jeh, optionnelle=phase.optionnelle)
     bloquants = [chiffrage] if chiffrage is not None else []
     if not phase.planifiee:
         bloquants.append(("semaine_debut", _NON_SITUEE))
@@ -811,10 +814,10 @@ def appliquer_corrections(
 def refuser_phases_non_chiffrees(phases: Sequence[Mapping[str, Any]]) -> None:
     """Refuse en `422` sur `phases` la première phase d'un payload corrigé
     (`appliquer_corrections`, fenêtre de génération) sans nombre de JEH (`_chiffrage`) : la
-    correction est écrite dans le JSON et dans HubSpot (MET-19). Une phase à 0 JEH est admise
-    (GEN-16) : l'éditeur de la fenêtre propose, à la saisie, de la marquer offerte."""
+    correction est écrite dans le JSON et dans HubSpot (MET-19). Une phase à 0 JEH est admise :
+    elle est offerte (GEN-16)."""
     for phase in phases:
-        bloquant = _chiffrage(phase.get("nb_jeh"))
+        bloquant = _chiffrage(phase.get("nb_jeh"), optionnelle=bool(phase.get("optionnelle")))
         if bloquant is not None:
             raise champ_refuse(
                 "phases", bloquant[1].message.format(numero=phase["numero"]), type_="value_error"

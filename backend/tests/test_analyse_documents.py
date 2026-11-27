@@ -890,40 +890,33 @@ def test_pha10_une_correction_peut_laisser_un_bloquant_sans_en_ajouter(
     assert "phase 1" in erreur(ajoutee)["details"]["errors"][0]["msg"]
 
 
-def test_pha10_une_phase_a_0_jeh_n_est_pas_bloquante_et_l_apercu_avertit(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db
+@pytest.mark.parametrize(
+    "phase_2",
+    [{"nb_jeh": 0}, {"nb_jeh": None, "offerte": True}],
+    ids=["0 JEH", "offerte sans JEH"],
+)
+def test_pha10_une_phase_offerte_ou_a_0_jeh_n_est_pas_bloquante(
+    phase_2, client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db
 ):
-    """Une phase à 0 JEH n'est plus un bloquant (GEN-16) : l'analyse est prête, et l'aperçu
-    avertit qu'une phase gratuite se marque offerte. Marquée offerte, l'avertissement tombe."""
+    """Une phase à 0 JEH est offerte, et une phase offerte n'a pas de JEH à chercher (GEN-16) :
+    l'analyse est prête, la phase offerte à 0 JEH."""
     hubspot()
     fiche = extraction_complete()
-    fiche["phases"][1]["nb_jeh"] = 0
+    fiche["phases"][1].update(phase_2)
     ia_factice.programmer(ExtractionPhasage.model_validate(fiche))
     _deposer(client, entetes_manage, etude, nature="phasage")
     analyse = _etat(client, entetes_manage, etude)["analyse"]
 
     assert analyse["manques"] == []
-    assert analyse["apercu"]["avertissement_phases_gratuites"] == (
-        "La phase 2 est à 0 € : si elle est gratuite, marquez-la offerte. Sinon, donnez ses JEH "
-        "et son prix."
-    )
-
-    phases = analyse["apercu"]["json_etude"]["phases"]
-    offerte = client.post(
-        f"{RACINE}/{etude.id}/corriger",
-        headers=entetes_manage,
-        json={"phases": _phases_corrigees(phases, **{"2": {"offerte": True}})},
-    )
-
-    assert offerte.status_code == 200, offerte.text
-    assert offerte.json()["apercu"]["avertissement_phases_gratuites"] is None
+    phase = analyse["apercu"]["json_etude"]["phases"][1]
+    assert (phase["offerte"], phase["nb_jeh"], phase["intervenants"]) == (True, 0, [])
 
 
-def test_pha06_une_correction_qui_met_une_phase_a_0_jeh_est_admise(
+def test_pha06_une_correction_qui_met_une_phase_a_0_jeh_la_rend_offerte(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db
 ):
-    """Passer une phase à 0 JEH dans la correction de l'aperçu est admis, avec l'avertissement ;
-    vider le champ, non : le nombre n'est pas connu."""
+    """Passer une phase à 0 JEH dans la correction de l'aperçu la rend offerte ; vider le
+    champ, non : le nombre n'est pas connu."""
     hubspot()
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     _deposer(client, entetes_manage, etude, nature="phasage")
@@ -942,7 +935,7 @@ def test_pha06_une_correction_qui_met_une_phase_a_0_jeh_est_admise(
 
     assert vide.status_code == 422
     assert a_zero.status_code == 200, a_zero.text
-    assert "La phase 1 est à 0 €" in a_zero.json()["apercu"]["avertissement_phases_gratuites"]
+    assert a_zero.json()["apercu"]["json_etude"]["phases"][0]["offerte"] is True
 
 
 def test_pha10_une_analyse_dont_seuls_des_textes_manquent_s_applique(

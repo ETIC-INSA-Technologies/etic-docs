@@ -28,7 +28,7 @@ fenêtre de génération ne la porte pas.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -51,6 +51,7 @@ from app.schemas.etude_json.v7 import (
     PrixJeh,
     Synthese,
     TypeClient,
+    normaliser_offerte,
     verifier_phase,
 )
 from app.schemas.extraction_convention_cadre import LONGUEUR_MAX_OBJECTIF, NOMBRE_MAX_OBJECTIFS
@@ -223,8 +224,9 @@ class PhaseCorrigeeIn(BaseModel):
     optionnelle: bool = False
     #: Nombre de JEH de la phase. `null` sur l'aperçu d'une analyse incomplète seulement : une
     #: phase que le document ne chiffre pas, et que la correction ne chiffre pas encore, y reste
-    #: à compléter (PHA-10). La fenêtre de génération le refuse. 0 JEH est admis : une phase
-    #: gratuite, que l'éditeur propose de marquer offerte (GEN-16).
+    #: à compléter (PHA-10). La fenêtre de génération le refuse. Une phase offerte est à 0 JEH,
+    #: et une phase à 0 est offerte (GEN-16, `normaliser_offerte`) : l'éditeur ne demande pas
+    #: les JEH d'une offerte.
     nb_jeh: int | None = Field(ge=0)
     #: Prix du JEH de la phase, en euros, au centime — sur l'aperçu d'une analyse et dans
     #: l'éditeur complet du Contenu (PHA-04). `null` : le prix par défaut des paramètres ;
@@ -236,12 +238,18 @@ class PhaseCorrigeeIn(BaseModel):
     #: à la génération (MET-17), refusée sur une analyse (PHA-05).
     intervenants: list[IntervenantPhase] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _offerte(cls, donnees: Any) -> Any:
+        return normaliser_offerte(donnees)
+
     @model_validator(mode="after")
     def _coherence(self) -> PhaseCorrigeeIn:
         """Les invariants d'une phase du JSON d'étude, refusés au bord (422 sur le champ)."""
         verifier_phase(
             offerte=self.offerte,
             optionnelle=self.optionnelle,
+            nb_jeh=self.nb_jeh,
             semaine_debut=self.semaine_debut,
             semaine_fin=self.semaine_fin,
         )

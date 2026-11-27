@@ -758,23 +758,45 @@ def _balises_titrees(connexion: psycopg.Connection, colonnes: str) -> dict[str, 
     return {cle: tuple(valeurs) if len(valeurs) > 1 else valeurs[0] for cle, *valeurs in lignes}
 
 
-def _converti(payload: dict[str, object]) -> dict[str, object]:
-    """Le payload semé tel que la migration doit le rendre : seul un prix du JEH à 0 change, et
-    devient vide."""
+def _phases_changees(
+    payload: dict[str, object], changer: Callable[[dict[str, object]], dict[str, object]]
+) -> dict[str, object]:
     phases = payload.get("phases")
     if not isinstance(phases, list):
         return dict(payload)
-    return {
-        **payload,
-        "phases": [
-            {**phase, "prix_jeh": None} if phase.get("prix_jeh") == 0 else phase for phase in phases
-        ],
-    }
+    return {**payload, "phases": [changer(phase) for phase in phases]}
+
+
+def _offerte_a_zero(phase: dict[str, object]) -> dict[str, object]:
+    """L'effet durable de la migration 0058, que son `downgrade` ne défait pas : une phase non
+    optionnelle offerte ou à 0 devient offerte, à 0 JEH, sans intervenant."""
+    gratuite = phase.get("offerte") or phase.get("nb_jeh") == 0 or phase.get("prix_jeh") == 0
+    if phase.get("optionnelle") or not gratuite:
+        return phase
+    return {**phase, "offerte": True, "nb_jeh": 0, "intervenants": [], "prix_phase": 0.0}
+
+
+def _converti(payload: dict[str, object]) -> dict[str, object]:
+    """Le payload semé tel que les migrations doivent le rendre : un prix du JEH à 0 devient
+    vide (0051), une phase gratuite devient offerte à 0 JEH (0058)."""
+    return _phases_changees(
+        payload,
+        lambda phase: _offerte_a_zero(
+            {**phase, "prix_jeh": None} if phase.get("prix_jeh") == 0 else phase
+        ),
+    )
+
+
+def _revenu(payload: dict[str, object]) -> dict[str, object]:
+    """Le payload semé tel que le `downgrade` doit le rendre : tel quel, sauf l'effet durable
+    de 0058."""
+    return _phases_changees(payload, _offerte_a_zero)
 
 
 def verifier_json() -> None:
     """Après `upgrade head` : chaque JSON semé est en version courante, relisible par le schéma
-    du paquet, et n'a vu que ses prix du JEH à 0 devenir vides.
+    du paquet, et n'a vu que ses prix du JEH à 0 devenir vides et ses phases gratuites devenir
+    offertes à 0 JEH (`_converti`).
 
     Échoue d'abord si la version courante ne suit pas `VERSION_JSON_PRECEDENTE` : une nouvelle
     version dont on a oublié de reporter le semis jouerait encore l'avant-dernière migration.
@@ -816,7 +838,8 @@ def verifier_json() -> None:
 
 
 def verifier_json_precedent() -> None:
-    """Après `downgrade` : chaque JSON semé est revenu tel quel dans la version précédente."""
+    """Après `downgrade` : chaque JSON semé est revenu dans la version précédente, tel quel sauf
+    l'effet durable de la migration 0058 (`_revenu`)."""
     import psycopg
 
     semes = {numero: payload for numero, *_, payload in ETUDES_SEMEES}
@@ -827,7 +850,7 @@ def verifier_json_precedent() -> None:
     if titrees != {cle: retour for cle, *_, retour in BALISES_TITREES}:
         echecs.append(f"balises : descriptions non rétablies — {titrees}")
     for numero, version, payload in lignes:
-        if version != VERSION_JSON_PRECEDENTE or payload != semes[numero]:
+        if version != VERSION_JSON_PRECEDENTE or payload != _revenu(semes[numero]):
             echecs.append(f"étude {numero} : downgrade inattendu — {version}, {payload}")
     _conclure(echecs, f"JSON d'étude semés revenus en version {VERSION_JSON_PRECEDENTE}.")
 

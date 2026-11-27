@@ -41,7 +41,11 @@ from app.core.constants import (
 )
 from app.core.nombres import ecrire_nombre, est_un_nombre, lire_nombre
 from app.schemas.etude_json import EtudeJsonV7, arrondir_montant
-from app.schemas.etude_json.v7 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
+from app.schemas.etude_json.v7 import (
+    LONGUEUR_MAX_COURTE,
+    LONGUEUR_MAX_TEXTE,
+    normaliser_offerte,
+)
 
 #: Champ du reflet (`LigneTransaction`) → propriété de la ligne dans HubSpot, sous son nom
 #: canonique (`integrations/hubspot.PROPRIETES_LIGNE`).
@@ -206,7 +210,9 @@ def montant_ligne(ligne: Mapping[str, Any]) -> float:
 def valeurs_de_la_ligne(ligne: Mapping[str, Any]) -> dict[str, Any] | None:
     """Les champs de phase que porte une ligne (§15.41), ou `None` si elle est illisible comme
     phase : sans numéro positif, sans nom, ou d'une quantité qui n'est pas un nombre entier de
-    JEH. Le titre et la description sont coupés à leur longueur maximale."""
+    JEH. Le titre et la description sont coupés à leur longueur maximale. La remise fait foi :
+    une ligne remisée à 100 % est une phase offerte, donc à 0 JEH, et une ligne à 0 JEH ou à un
+    prix nul l'est aussi (GEN-16, `normaliser_offerte`)."""
     numero = ligne.get("numero_phase")
     nom = ligne.get("nom")
     quantite = ligne.get("quantite")
@@ -219,17 +225,19 @@ def valeurs_de_la_ligne(ligne: Mapping[str, Any]) -> dict[str, Any] | None:
     debut, duree = ligne.get("semaine_debut"), ligne.get("semaines")
     planifiee = isinstance(debut, int) and debut >= 1 and isinstance(duree, int) and duree >= 1
     description = ligne.get("description")
-    return {
-        "numero": numero,
-        "titre": nom[:LONGUEUR_MAX_COURTE],
-        "description": description[:LONGUEUR_MAX_TEXTE] if description else None,
-        "nb_jeh": nb_jeh,
-        # Une ligne sans prix ne dit pas une phase gratuite : son prix n'est pas connu (GEN-16).
-        "prix_jeh": arrondir_montant(max(prix, 0.0)) if est_un_nombre(prix) else None,
-        "offerte": (ligne.get("remise") or 0.0) >= REMISE_OFFERTE - _EPSILON,
-        "semaine_debut": debut if planifiee else None,
-        "semaine_fin": debut + duree - 1 if planifiee else None,  # type: ignore[operator]
-    }
+    return normaliser_offerte(
+        {
+            "numero": numero,
+            "titre": nom[:LONGUEUR_MAX_COURTE],
+            "description": description[:LONGUEUR_MAX_TEXTE] if description else None,
+            "nb_jeh": nb_jeh,
+            # Une ligne sans prix ne dit pas une phase gratuite : son prix n'est pas connu (GEN-16).
+            "prix_jeh": arrondir_montant(max(prix, 0.0)) if est_un_nombre(prix) else None,
+            "offerte": (ligne.get("remise") or 0.0) >= REMISE_OFFERTE - _EPSILON,
+            "semaine_debut": debut if planifiee else None,
+            "semaine_fin": debut + duree - 1 if planifiee else None,  # type: ignore[operator]
+        }
+    )
 
 
 #: Champs de phase dont la ligne fait foi : ceux de `valeurs_de_la_ligne`, sauf le numéro — que

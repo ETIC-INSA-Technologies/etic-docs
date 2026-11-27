@@ -57,7 +57,6 @@ import type {
 /** Aperçu complet : c'est le payload que l'application écrirait. */
 const APERCU = {
   changements: null,
-  avertissement_phases_gratuites: null as string | null,
   json_etude: {
     ...JSON_ETUDE.payload,
     synthese: { description: "Refonte du site vitrine", objectifs: "Doubler le trafic", limites: null },
@@ -670,8 +669,8 @@ describe("phasage d'une étude", () => {
     });
   });
 
-  it("propose de passer en « Offerte » une phase mise à 0 JEH, sans la refuser", async () => {
-    simulerPhasage([
+  it("refuse 0 JEH : une phase gratuite passe en « Offerte », qui masque ses JEH", async () => {
+    const { actions } = simulerPhasage([
       etat({
         analyse: analyse({
           etat: "incomplete",
@@ -687,30 +686,17 @@ describe("phasage d'une étude", () => {
     await screen.findByText("Phase 2", { selector: "p" });
     fireEvent.change(screen.getByLabelText("JEH"), { target: { value: "0" } });
 
-    expect(screen.getByText("Phase à 0 € : si elle est gratuite, passez-la en « Offerte ».")).toBeTruthy();
+    expect(screen.getByText(/une phase gratuite est « Offerte »/)).toBeTruthy();
     const enregistrer = screen.getByRole<HTMLButtonElement>("button", { name: "Enregistrer" });
+    expect(enregistrer.disabled).toBe(true);
+
+    await choisir(screen.getByRole("combobox", { name: "Statut" }), "Offerte");
+    expect(screen.queryByLabelText("JEH")).toBeNull();
     expect(enregistrer.disabled).toBe(false);
-  });
-
-  it("avertit d'une phase à 0 € dans une analyse prête, qui reste applicable", async () => {
-    const message =
-      "La phase 2 est à 0 € : si elle est gratuite, marquez-la offerte. Sinon, donnez ses JEH et son prix.";
-    simulerPhasage([
-      etat({
-        analyse: analyse({
-          etat: "prete",
-          etat_libelle: "Prête à appliquer",
-          apercu: { ...APERCU, avertissement_phases_gratuites: message },
-        }),
-      }),
-    ]);
-    rendre();
-
-    expect(await screen.findByText(message)).toBeTruthy();
-    const bouton = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Confirmer et appliquer au JSON d'étude",
-    });
-    expect(inactif(bouton)).toBe(false);
+    fireEvent.click(enregistrer);
+    await waitFor(() => expect(actions).toHaveLength(1));
+    const corps = actions[0]?.corps as { phases: { offerte: boolean; nb_jeh: number | null }[] };
+    expect(corps.phases[1]).toMatchObject({ offerte: true, nb_jeh: 0 });
   });
 
   it("montre une analyse prête avec ses facultatifs repliés, et reste applicable", async () => {
@@ -1480,12 +1466,11 @@ describe("phasage d'une étude", () => {
     expect(prix[1]?.placeholder).toContain("Par défaut");
 
     const envoi = screen.getByRole("button", { name: "Enregistrer la correction" });
-    // 0 = offert (GEN-16) : admis, avec le conseil de marquer la phase offerte.
+    // 0 = offert (GEN-16) : une phase gratuite passe en « Offerte », son prix ne se saisit pas.
     fireEvent.change(prix[0]!, { target: { value: "0" } });
-    expect(screen.getByText("Phase à 0 € : si elle est gratuite, passez-la en « Offerte ».")).toBeTruthy();
-    expect(envoi.hasAttribute("disabled")).toBe(false);
+    expect(screen.getByText(/jusqu’à 5000 €, sans être nul/)).toBeTruthy();
+    expect(envoi.hasAttribute("disabled")).toBe(true);
     fireEvent.change(prix[0]!, { target: { value: "5000.01" } });
-    expect(screen.getByText(/de 0 à 5000 €/)).toBeTruthy();
     expect(envoi.hasAttribute("disabled")).toBe(true);
     // Une saisie illisible n'est pas prise pour un champ vide (le prix par défaut).
     fireEvent.change(prix[0]!, { target: { value: "450 €x" } });
@@ -1519,7 +1504,6 @@ const DOCUMENT_CC = {
 
 /** L'aperçu d'une CC : sa synthèse et son type de client, ses deux dates pour HubSpot. */
 const APERCU_CC = {
-  avertissement_phases_gratuites: null,
   changements: {
     differences: [
       {

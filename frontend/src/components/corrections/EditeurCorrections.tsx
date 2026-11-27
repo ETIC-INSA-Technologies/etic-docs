@@ -24,7 +24,6 @@ import {
   corrections,
   deplacer,
   erreursLivrable,
-  conseilPhase,
   erreursPhase,
   nonRattache,
   nouveauLivrable,
@@ -494,6 +493,8 @@ function EditeurPhase({
 }) {
   const nomContact = useNomContact();
   const erreurs = erreursPhase(phase);
+  // Une phase offerte est à 0 JEH (GEN-16) : ni JEH, ni prix, ni répartition à saisir.
+  const offerte = phase.statut === "offerte";
   // Ce que l'éditeur voit de la répartition ; à défaut, ce que l'incohérence en dit.
   const reste =
     resteARepartir(phase, intervenants) ??
@@ -541,19 +542,21 @@ function EditeurPhase({
       />
       {/* Les chiffres tiennent en quelques caractères : des champs à leur mesure, en ligne. */}
       <div className="flex flex-wrap items-start gap-3 sm:col-span-4">
-        <FormField libelle="JEH" className={CHIFFRE_COURT}>
-          <UnitInput
-            unite="JEH"
-            type="number"
-            inputMode="numeric"
-            min={0}
-            step={1}
-            value={phase.nbJeh}
-            disabled={occupe}
-            onChange={(e) => onModifier({ nbJeh: e.target.value })}
-          />
-        </FormField>
-        {prix !== null && (
+        {!offerte && (
+          <FormField libelle="JEH" className={CHIFFRE_COURT}>
+            <UnitInput
+              unite="JEH"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              value={phase.nbJeh}
+              disabled={occupe}
+              onChange={(e) => onModifier({ nbJeh: e.target.value })}
+            />
+          </FormField>
+        )}
+        {prix !== null && !offerte && (
           <FormField libelle="Prix du JEH" className="w-52">
             <UnitInput
               unite="€"
@@ -596,9 +599,6 @@ function EditeurPhase({
           />
         </FormField>
       </div>
-      {conseilPhase(phase) && (
-        <p className="text-sm text-muted-foreground sm:col-span-4">{conseilPhase(phase)}</p>
-      )}
       <FormField libelle="Description" className="sm:col-span-4">
         <Textarea
           rows={2}
@@ -608,7 +608,7 @@ function EditeurPhase({
         />
       </FormField>
 
-      {intervenants.length >= 2 && (
+      {intervenants.length >= 2 && !offerte && (
         <FieldSet className="gap-2 sm:col-span-4">
           <FieldLegend variant="label">Répartition des JEH</FieldLegend>
           <div className="flex flex-wrap gap-3">

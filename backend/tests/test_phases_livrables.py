@@ -15,6 +15,7 @@ Ce que le JSON d'étude porte de plus pour la génération composée (§5.7) et 
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -37,7 +38,7 @@ from app.services import (
     synchronisation_action,
 )
 from app.services.incoherences import Constat
-from tests.aides import erreur
+from tests.aides import charger_module, erreur
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.phasage_exemples import extraction_complete
 
@@ -80,9 +81,9 @@ def _refus(payload: dict[str, Any]) -> list[dict[str, str]]:
 # --- Calculs (MET-06, GEN-16, §15.17) -------------------------------------------------------
 
 
-def test_gen16_une_phase_offerte_compte_dans_les_jeh_pas_dans_le_prix_ni_la_retribution() -> None:
-    """Une phase offerte est réalisée — ses JEH comptent — mais ni facturée ni rétribuée : ses
-    JEH n'entrent pas dans les JEH par intervenant (GEN-16)."""
+def test_gen16_une_phase_offerte_est_a_0_jeh_sans_intervenant() -> None:
+    """Une phase offerte est à 0 JEH : ses JEH et ses intervenants sont retirés, elle n'entre
+    ni dans le prix ni dans les JEH par intervenant (GEN-16)."""
     modele = _modele(
         phases=[
             _phase(1, 10, intervenants=[{"hubspot_contact_id": "C-2", "nb_jeh": 10}]),
@@ -90,9 +91,10 @@ def test_gen16_une_phase_offerte_compte_dans_les_jeh_pas_dans_le_prix_ni_la_retr
         ]
     )
 
-    assert [phase.prix_phase for phase in modele.phases] == [1000.0, 500.0]
+    assert [phase.prix_phase for phase in modele.phases] == [1000.0, 0.0]
+    assert (modele.phases[1].nb_jeh, modele.phases[1].intervenants) == (0, [])
     assert modele.totaux.prix_total == 1000.0
-    assert modele.totaux.nb_jeh_total == 15
+    assert modele.totaux.nb_jeh_total == 10
     assert modele.totaux.nb_jeh_factures == 10
     assert [(j.hubspot_contact_id, j.nb_jeh) for j in modele.totaux.jeh_par_intervenant] == [
         ("C-2", 10)
@@ -127,7 +129,7 @@ def test_gen16_phases_facturee_offerte_et_optionnelle_ensemble() -> None:
         ]
     )
 
-    assert (modele.totaux.prix_total, modele.totaux.nb_jeh_total) == (1000.0, 13)
+    assert (modele.totaux.prix_total, modele.totaux.nb_jeh_total) == (1000.0, 10)
     assert modele.totaux.nb_jeh_factures == 10
     assert {j.hubspot_contact_id: j.nb_jeh for j in modele.totaux.jeh_par_intervenant} == {
         "C-2": 10,
@@ -441,9 +443,9 @@ def test_gen16_la_coherence_ne_porte_que_sur_les_phases_facturees() -> None:
     assert list(coherence_json.controles_phasage_en_echec(charge, proprietes, [])) == ["total_jeh"]
 
 
-def test_gen16_une_phase_a_0_jeh_vaut_0_et_un_prix_vide_n_est_pas_connu() -> None:
-    """Une phase à 0 JEH vaut 0 quel que soit son prix ; un prix vide n'est pas connu : la phase
-    et le prix total ne le sont pas non plus. Une phase à 0 non offerte est gratuite (GEN-16)."""
+def test_gen16_une_phase_a_0_est_offerte_et_un_prix_vide_n_est_pas_connu() -> None:
+    """Une phase à 0 — 0 JEH, ou un prix du JEH nul — est offerte, à 0 JEH ; un prix vide n'est
+    pas connu : la phase et le prix total ne le sont pas non plus (GEN-16)."""
     modele = _modele(
         phases=[
             _phase(1, 10),
@@ -455,13 +457,15 @@ def test_gen16_une_phase_a_0_jeh_vaut_0_et_un_prix_vide_n_est_pas_connu() -> Non
 
     assert [phase.prix_phase for phase in modele.phases] == [1000.0, 0.0, 0.0, 0.0]
     assert modele.totaux.prix_total == 1000.0
-    assert [phase.gratuite for phase in modele.phases] == [False, True, True, False]
+    assert [phase.offerte for phase in modele.phases] == [False, True, True, True]
+    assert [phase.nb_jeh for phase in modele.phases] == [10, 0, 0, 0]
 
-    # Une optionnelle à 0 s'imprime « OFFERT » sans avertissement : elle ne peut être offerte.
-    # Seule, elle ne réalise rien : les totaux ne sont pas renseignés.
-    option = _modele(phases=[_phase(1, 0, optionnelle=True)])
-    assert (option.phases[0].imprimee_offerte, option.phases[0].gratuite) == (True, False)
-    assert option.phases_realisees is False
+    sans_prix = _modele(phases=[_phase(1, 3, prix_jeh=None)])
+    assert (sans_prix.phases[0].prix_phase, sans_prix.totaux.prix_total) == (None, None)
+
+    # Une optionnelle se chiffre : à 0 JEH, elle est refusée.
+    erreurs = _refus({"phases": [_phase(1, 0, optionnelle=True)]})
+    assert "optionnelle" in erreurs[0]["message"]
 
     # 0 = offert : une phase à 0 € n'est pas rétribuée, comme une offerte.
     a_zero = _modele(
@@ -714,4 +718,49 @@ def test_pha06_les_blocs_et_l_apercu_portent_offerte_option_et_phase() -> None:
     assert "phase" not in apercu.elements_client[0].model_dump()
     assert blocs["elements_client"][0]["phases"] == [1]
     assert apercu.elements_client[0].phases == [1]
-    assert modele.totaux.prix_total == 1200.0  # la phase 1 (8 JEH) est offerte
+    assert modele.totaux.prix_total == 1200.0  # la phase 1 est offerte
+
+
+# --- Migration 0058 -------------------------------------------------------------------------
+
+(_CHEMIN_0058,) = (Path(__file__).resolve().parents[1] / "alembic" / "versions").glob("0058_*.py")
+M0058 = charger_module(_CHEMIN_0058)
+
+
+def test_0058_les_phases_gratuites_deviennent_offertes_a_0_jeh_et_les_totaux_suivent() -> None:
+    """La migration écrit ce que le schéma calcule : relu, le payload migré ne change plus."""
+    repartie = [{"hubspot_contact_id": "C-2", "nb_jeh": 2}]
+    ancien = _modele(
+        phases=[
+            _phase(1, 10, intervenants=[{"hubspot_contact_id": "C-2", "nb_jeh": 10}]),
+            _phase(2, 2, intervenants=repartie),
+            _phase(3, 1),
+            _phase(4, 0),
+            _phase(5, 3, optionnelle=True),
+        ]
+    ).model_dump(mode="json")
+    # Écrit sous l'ancienne règle : une offerte à 2 JEH réalisés, une phase facturée à 0 €.
+    ancien["phases"][1].update(offerte=True, nb_jeh=2, intervenants=repartie, prix_phase=200.0)
+    ancien["phases"][2].update(prix_jeh=0.0, prix_phase=0.0)
+    ancien["phases"][3].update(offerte=False)
+    ancien["totaux"].update(
+        prix_total=1000.0,
+        nb_jeh_total=13,
+        nb_jeh_factures=11,
+        jeh_par_intervenant=[{"hubspot_contact_id": "C-2", "nb_jeh": 10}],
+    )
+
+    migre = M0058.normaliser(ancien)
+
+    assert migre is not None
+    assert [(p["numero"], p["offerte"], p["nb_jeh"]) for p in migre["phases"]] == [
+        (1, False, 10),
+        (2, True, 0),
+        (3, True, 0),
+        (4, True, 0),
+        (5, False, 3),
+    ]
+    assert migre["phases"][1]["intervenants"] == []
+    assert (migre["totaux"]["nb_jeh_total"], migre["totaux"]["nb_jeh_factures"]) == (10, 10)
+    assert valider_payload(migre).model_dump(mode="json") == migre
+    assert M0058.normaliser(migre) is None

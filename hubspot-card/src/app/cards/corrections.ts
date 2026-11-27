@@ -66,7 +66,6 @@ const LECTURE_NOMBRES: Lecture<Nombre> = {
 };
 
 export const {
-  conseilPhase,
   corrections,
   erreursPhase,
   nouveauLivrable,

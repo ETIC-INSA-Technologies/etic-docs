@@ -85,7 +85,6 @@ const LECTURE_TEXTE: Lecture<string> = {
 };
 
 export const {
-  conseilPhase,
   corrections,
   erreursPhase,
   nouveauLivrable,

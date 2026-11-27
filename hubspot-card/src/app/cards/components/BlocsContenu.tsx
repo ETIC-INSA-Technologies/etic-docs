@@ -272,10 +272,13 @@ export function BlocsContenu({
                   <Tag inline>{marqueDePhase(phase)}</Tag>
                 ) : null}
               </Flex>
-              <Text variant="microcopy">
-                {phase.nb_jeh} JEH × {montantConnu(phase.prix_jeh)} ={' '}
-                {montantConnu(phase.prix_phase)}
-              </Text>
+              {/* Une phase offerte est à 0 JEH (GEN-16) : sa marque suffit. */}
+              {phase.offerte ? null : (
+                <Text variant="microcopy">
+                  {phase.nb_jeh} JEH × {montantConnu(phase.prix_jeh)} ={' '}
+                  {montantConnu(phase.prix_phase)}
+                </Text>
+              )}
               <LigneFacultative
                 libelle="Calendrier"
                 valeur={semainesDePhase(phase)}

@@ -6,7 +6,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  CONSEIL_PHASE_A_ZERO,
   deplacer,
   elementsClientInitiaux,
   modeleCorrections,
@@ -204,38 +203,59 @@ describe('prix du JEH (aperçu d’une analyse et Contenu, PHA-04)', () => {
     ).toBeNull();
   });
 
-  it('refuse un prix négatif, au-delà du maximum ou illisible, pas un prix nul ni vide', () => {
+  it('refuse un prix nul, négatif, au-delà du maximum ou illisible, pas un prix vide', () => {
     expect(carte.erreursPhase({ ...PHASE, prixJeh: -1 })).toHaveLength(1);
     expect(carte.erreursPhase({ ...PHASE, prixJeh: 5000.01 })).toHaveLength(1);
     expect(admin.erreursPhase({ ...PHASE_TEXTE, prixJeh: 'abc' })).toHaveLength(
       1,
     );
-    // 0 = offert (GEN-16) : admis, avec le conseil de marquer la phase offerte.
-    expect(carte.erreursPhase({ ...PHASE, prixJeh: 0 })).toEqual([]);
+    // 0 = offert (GEN-16) : une phase gratuite est « Offerte », son prix ne se saisit pas.
+    expect(carte.erreursPhase({ ...PHASE, prixJeh: 0 })).toHaveLength(1);
     expect(carte.erreursPhase({ ...PHASE, prixJeh: null })).toEqual([]);
     expect(carte.erreursPhase({ ...PHASE, prixJeh: 450 })).toEqual([]);
   });
 });
 
-describe('phase à 0 (GEN-16)', () => {
-  it('conseille de passer en offerte une phase facturée à 0 JEH ou à 0 €', () => {
-    expect(carte.conseilPhase({ ...PHASE, nbJeh: 0 })).toBe(
-      CONSEIL_PHASE_A_ZERO,
-    );
-    expect(admin.conseilPhase({ ...PHASE_TEXTE, prixJeh: '0' })).toBe(
-      CONSEIL_PHASE_A_ZERO,
-    );
+const JEH_ATTENDUS =
+  'Le nombre de JEH est un entier d’au moins 1 ; une phase gratuite est « Offerte ».';
+
+describe('phase offerte (GEN-16)', () => {
+  it('refuse 0 JEH à une phase facturée ou optionnelle', () => {
+    expect(carte.erreursPhase({ ...PHASE, nbJeh: 0 })).toEqual([JEH_ATTENDUS]);
+    expect(
+      admin.erreursPhase({ ...PHASE_TEXTE, nbJeh: '0', statut: 'optionnelle' }),
+    ).toEqual([JEH_ATTENDUS]);
   });
 
-  it('ne dit rien d’une phase offerte ou optionnelle, ni d’une phase chiffrée', () => {
+  it('ne demande ni JEH ni prix à une phase offerte', () => {
     expect(
-      carte.conseilPhase({ ...PHASE, nbJeh: 0, statut: 'offerte' }),
-    ).toBeNull();
+      carte.erreursPhase({
+        ...PHASE,
+        statut: 'offerte',
+        nbJeh: null,
+        prixJeh: 0,
+      }),
+    ).toEqual([]);
     expect(
-      carte.conseilPhase({ ...PHASE, nbJeh: 0, statut: 'optionnelle' }),
+      carte.resteARepartir({ ...PHASE, statut: 'offerte', nbJeh: 6 }, [
+        '101',
+        '102',
+      ]),
     ).toBeNull();
-    expect(carte.conseilPhase(PHASE)).toBeNull();
-    expect(admin.conseilPhase({ ...PHASE_TEXTE, nbJeh: '' })).toBeNull();
+  });
+
+  it('l’envoie à 0 JEH, sans répartition ni prix', () => {
+    const corrigee = carte.phaseCorrigee(
+      { ...PHASE, statut: 'offerte', prixJeh: 300 },
+      ['101', '102'],
+      true,
+    );
+    expect(corrigee).toMatchObject({
+      offerte: true,
+      nb_jeh: 0,
+      intervenants: [],
+    });
+    expect(corrigee).not.toHaveProperty('prix_jeh');
   });
 });
 
@@ -243,10 +263,10 @@ describe('erreursPhase', () => {
   it('exige un titre et un nombre de JEH', () => {
     expect(carte.erreursPhase({ ...PHASE, titre: ' ', nbJeh: null })).toEqual([
       'Le titre est obligatoire.',
-      'Le nombre de JEH est un entier.',
+      JEH_ATTENDUS,
     ]);
     expect(admin.erreursPhase({ ...PHASE_TEXTE, nbJeh: '2.5' })).toEqual([
-      'Le nombre de JEH est un entier.',
+      JEH_ATTENDUS,
     ]);
   });
 
@@ -349,7 +369,7 @@ describe('phaseCorrigee', () => {
           titre: ' Cadrage ',
           description: '  ',
           nbJeh: '',
-          statut: 'offerte',
+          statut: 'optionnelle',
         },
         [],
       ),
@@ -357,7 +377,18 @@ describe('phaseCorrigee', () => {
       titre: 'Cadrage',
       description: null,
       nb_jeh: null,
-      offerte: true,
+      offerte: false,
+      optionnelle: true,
+      semaine_debut: 1,
+    });
+  });
+
+  it('garde inconnu le JEH vide d’une phase facturée', () => {
+    expect(
+      admin.phaseCorrigee({ ...PHASE_TEXTE, nbJeh: '' }, []),
+    ).toMatchObject({
+      nb_jeh: null,
+      offerte: false,
       optionnelle: false,
       semaine_debut: 1,
     });

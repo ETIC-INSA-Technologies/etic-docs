@@ -394,7 +394,7 @@ def test_une_resolution_construite_sans_vue_ne_fournit_aucun_element() -> None:
 
 
 def _phases_gen16(*, prix_jeh_facturee: float = 400.0, prix_jeh_offerte: float = 400.0):
-    """Une phase facturée, une offerte (calculée à 800 €), une optionnelle à 300 €."""
+    """Une phase facturée, une offerte (à 0 JEH), une optionnelle à 300 €."""
     return contexte(
         payload=_payload(
             phases=[
@@ -402,7 +402,7 @@ def _phases_gen16(*, prix_jeh_facturee: float = 400.0, prix_jeh_offerte: float =
                 {
                     "numero": 2,
                     "titre": "Formation",
-                    "nb_jeh": 2,
+                    "nb_jeh": 0,
                     "prix_jeh": prix_jeh_offerte,
                     "offerte": True,
                 },
@@ -438,15 +438,10 @@ def test_gen16_une_phase_offerte_s_imprime_offert_dans_tous_ses_formats() -> Non
     assert resolution.valeurs["chiffres"] == resolution_balises.LIBELLE_OFFERT == "OFFERT"
     assert resolution.valeurs["lettres"] == "OFFERT"
     assert resolution.valeurs["projection"].split("\n")[1] == "OFFERT"
-    assert (
-        resolution.valeurs["liste"].split("\n")[1]
-        == f"Phase 2 - Formation : 2{INSECABLE}JEH, OFFERT"
-    )
+    assert resolution.valeurs["liste"].split("\n")[1] == "Phase 2 - Formation : OFFERT"
     vue = resolution.vue
     assert texte_element("phases", 1, "prix_phase", vue) == "OFFERT"
     assert resolution.fournisseur().texte("phases", 1, "prix_phase") == "OFFERT"
-    # Seule la phase est offerte : son JEH garde son prix.
-    assert texte_element("phases", 1, "prix_jeh", vue) == montant_document(400.0)
 
 
 def test_gen16_une_phase_offerte_sans_prix_s_imprime_aussi_offert() -> None:
@@ -491,13 +486,12 @@ def test_15_26_une_phase_offerte_porte_offert_et_des_cases_vides_sans_donnee_man
     assert fournisseur.texte("phases", 1, "estimation") == "OFFERT"
     assert fournisseur.texte("phases", 1, "nb_jeh_budget") == ""
     assert fournisseur.texte("phases", 1, "prix_jeh_budget") == ""
-    # Les valeurs brutes restent celles de la phase : un RM imprime ses JEH.
-    assert fournisseur.texte("phases", 1, "nb_jeh") == "2"
-    assert fournisseur.texte("phases", 1, "prix_jeh") == montant_document(400.0)
+    # La valeur brute reste celle de la phase : une offerte est à 0 JEH.
+    assert fournisseur.texte("phases", 1, "nb_jeh") == "0"
 
 
 def test_gen16_une_phase_a_0_jeh_s_imprime_offerte() -> None:
-    """0 = offert (GEN-16) : une phase facturée à 0 JEH s'imprime comme une offerte —
+    """0 = offert (GEN-16) : une phase à 0 JEH est offerte, et s'imprime comme telle —
     « OFFERT » pour estimation, cases du budget vides —, jamais « 0 JEH »."""
     etude = contexte(
         payload=_payload(phases=[{"numero": 1, "titre": "Cadrage", "nb_jeh": 0}]),

@@ -70,7 +70,6 @@ from app.schemas.phasage import (
     DocumentAnalysableOut,
     LancementDocumentIn,
     RepartitionIn,
-    avertissement_phases_gratuites,
     champs_analyse,
 )
 from app.schemas.signature import SignatureDocumentOut
@@ -619,8 +618,6 @@ class ApercuCarteOut(ContenuCarteOut):
     #: Type de client tel que la confirmation l'écrirait (GEN-14) — `null` s'il n'est pas dit :
     #: l'éditeur de l'aperçu d'une convention cadre le pré-remplit (§5.6).
     type_client: TypeClient | None = None
-    #: Phases à 0 non offertes, à marquer offertes si elles sont gratuites (GEN-16) — rédigé.
-    avertissement_phases_gratuites: str | None = None
 
 
 class ContenuEtudeCarteOut(BaseModel):
@@ -712,7 +709,6 @@ def apercu_carte_out(
         montants_hubspot=montants,
         changements=changements,
         type_client=modele.type_client,
-        avertissement_phases_gratuites=avertissement_phases_gratuites(modele),
     )
 
 

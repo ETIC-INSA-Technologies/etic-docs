@@ -123,8 +123,8 @@ def test_la_nature_d_une_ligne(nom: str, numero: int | None, nature: str) -> Non
 
 
 def test_une_phase_suit_sa_ligne_modifiee_a_la_main() -> None:
-    """Titre, JEH, prix, remise de 100 % (offerte) et semaines : la ligne fait foi. Les
-    intervenants, eux, restent ceux du JSON."""
+    """Titre, JEH, prix, remise et semaines : la ligne fait foi. Les intervenants, eux, restent
+    ceux du JSON."""
     intervenants = [{"hubspot_contact_id": "C-1", "nb_jeh": 4}]
     payload = _payload(
         phases=[_phase(1, 4, hubspot_line_item_id="L1", intervenants=intervenants)],
@@ -135,7 +135,7 @@ def test_une_phase_suit_sa_ligne_modifiee_a_la_main() -> None:
                 numero_phase=1,
                 quantite=6.0,
                 prix=450.0,
-                remise=100.0,
+                remise=0.0,
                 semaine_debut=2,
                 semaines=3,
             ),
@@ -145,10 +145,26 @@ def test_une_phase_suit_sa_ligne_modifiee_a_la_main() -> None:
     (phase,) = lignes_hubspot.phases_suivant_lignes(payload)
 
     assert phase["titre"] == "Cadrage revu"
-    assert (phase["nb_jeh"], phase["prix_jeh"], phase["offerte"]) == (6, 450.0, True)
+    assert (phase["nb_jeh"], phase["prix_jeh"], phase["offerte"]) == (6, 450.0, False)
     assert (phase["semaine_debut"], phase["semaine_fin"]) == (2, 4)
     assert phase["intervenants"] == intervenants
     assert phase["hubspot_line_item_id"] == "L1"
+
+
+@pytest.mark.parametrize(
+    ("quantite", "prix", "remise"),
+    [(3.0, 450.0, 100.0), (0.0, 450.0, 0.0), (3.0, 0.0, 0.0)],
+    ids=["remise de 100 %", "0 JEH", "prix nul"],
+)
+def test_une_ligne_gratuite_fait_une_phase_offerte_a_0_jeh(quantite, prix, remise) -> None:
+    """La remise fait foi : une ligne remisée à 100 % est une phase offerte, à 0 JEH ; une ligne
+    à 0 JEH ou à un prix nul l'est aussi (GEN-16)."""
+    ligne = _ligne("L1", nom="Cadrage", numero_phase=1, quantite=quantite, prix=prix, remise=remise)
+
+    valeurs = lignes_hubspot.valeurs_de_la_ligne(ligne)
+
+    assert valeurs is not None
+    assert (valeurs["nb_jeh"], valeurs["offerte"]) == (0, True)
 
 
 def test_une_ligne_supprimee_dans_hubspot_retire_sa_phase() -> None:

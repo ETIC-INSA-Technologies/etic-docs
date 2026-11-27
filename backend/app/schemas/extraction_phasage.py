@@ -57,6 +57,7 @@ from app.schemas.etude_json.v7 import (
     LONGUEUR_MAX_COURTE,
     LONGUEUR_MAX_TEXTE,
     TypeClient,
+    normaliser_offerte,
     pourcentage_acompte_admis,
 )
 
@@ -292,8 +293,8 @@ class PhaseExtraite(_Bloc):
     offerte: bool = Field(
         default=False,
         description=(
-            "Vrai seulement si le document dit la phase offerte, ou gratuite : réalisée, "
-            "mais facturée 0 €."
+            "Vrai seulement si le document dit la phase offerte, ou gratuite : elle compte "
+            "alors 0 JEH."
         ),
     )
     optionnelle: bool = Field(
@@ -314,9 +315,17 @@ class PhaseExtraite(_Bloc):
         """Vrai si le document situe la phase dans le temps : ses deux semaines, ou une date."""
         return self.en_semaines or self.date_debut is not None or self.date_fin is not None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _offerte(cls, donnees: Any) -> Any:
+        """Offerte et 0 JEH vont ensemble, comme dans le JSON d'étude : une phase offerte n'a
+        pas de JEH à chercher."""
+        return normaliser_offerte(donnees)
+
     @model_validator(mode="after")
     def _coherence(self) -> PhaseExtraite:
-        """Mêmes invariants que le JSON d'étude : refuser ici, pas à l'application."""
+        """Mêmes invariants que le JSON d'étude : refuser ici, pas à l'application. Une
+        optionnelle à 0 JEH n'est pas refusée : c'est un manque (`phasage_resultat`)."""
         if self.offerte and self.optionnelle:
             raise ValueError("une phase ne peut pas être à la fois offerte et optionnelle")
         if self.date_debut and self.date_fin and self.date_fin < self.date_debut:

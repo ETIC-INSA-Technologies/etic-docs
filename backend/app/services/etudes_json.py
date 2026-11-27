@@ -1401,7 +1401,8 @@ def refuser_repartition_non_couvrante(
     (MET-17, `intervenant_non_associe`). Sans intervenant, l'incohérence de phasage le dit.
     """
     intervenants = set(coherence_json.identifiants_par_role(contacts)["intervenants"])
-    if len(intervenants) < 2:
+    # Rien à répartir — toutes les phases offertes, à 0 JEH (GEN-16) — : personne n'est omis.
+    if len(intervenants) < 2 or all(phase.get("nb_jeh") == 0 for phase in phases):
         return
     repartition = phasage_resultat.repartition_du_payload(phases)
     if phasage_resultat.intervenants_omis(repartition, intervenants):

@@ -1918,14 +1918,12 @@ def _lecture(attribut: str) -> Callable[[Any], Any]:
 
 
 def _prix_phase(phase: Phase) -> Any:
-    """Prix d'une phase tel que le budget l'imprime (GEN-16) : « OFFERT » pour une phase offerte
-    ou à 0 (`Phase.imprimee_offerte`), quel que soit son `prix_phase` calculé ; sinon son prix,
-    vide — non renseigné — si son prix du JEH n'est pas connu.
+    """Prix d'une phase tel que le budget l'imprime (GEN-16) : « OFFERT » pour une phase
+    offerte ; sinon son prix, vide — non renseigné — si son prix du JEH n'est pas connu.
 
     Une phase optionnelle garde son prix : proposée à ce prix, elle sort seulement des totaux.
-    Le prix du JEH d'une phase offerte reste le sien (`prix_jeh`) : seule la phase est offerte.
     """
-    return _PRIX_OFFERT if phase.imprimee_offerte else phase.prix_phase
+    return _PRIX_OFFERT if phase.offerte else phase.prix_phase
 
 
 # --- Livrables (GEN-09, MET-20) ----------------------------------------------------------
@@ -2236,8 +2234,8 @@ def _phases_lues(vue: _Vue) -> list[_PhaseLue]:
 def _phases_intervenant(vue: _Vue) -> list[_PhaseLue] | _Absence:
     """Les phases où figure l'intervenant désigné, dans l'ordre du JSON, avec ses JEH sur chacune.
 
-    Les seules phases **rétribuées** (`Phase.retribuee`) : une optionnelle, proposée sans être
-    commandée, et une offerte ou à 0, réalisée mais pas rétribuée, n'entrent pas dans ses JEH
+    Les seules phases **facturées** (`Phase.facturee`) : une optionnelle, proposée sans être
+    commandée, n'entre pas dans ses JEH, et une offerte n'a pas d'intervenant
     (`totaux.jeh_par_intervenant`, GEN-16) — la liste et le total d'un RM disent la même chose.
     """
     if vue.intervenant is None:
@@ -2251,7 +2249,7 @@ def _phases_intervenant(vue: _Vue) -> list[_PhaseLue] | _Absence:
             for participation in lue.phase.intervenants
             if participation.hubspot_contact_id == contact
         )
-        if jeh and lue.phase.retribuee:
+        if jeh and lue.phase.facturee:
             retenues.append(
                 dataclasses.replace(
                     lue, jeh_intervenant=jeh, taux_retribution=vue.intervenant.taux_retribution
@@ -2277,17 +2275,17 @@ def _duree(phase: Phase) -> str | None:
 
 def _estimation(phase: Phase) -> Any:
     """Estimation d'une phase sur sa diapositive (GEN-12, §15.26) : « N JEH » (« JEH »
-    invariable), « OFFERT » pour une phase offerte ou à 0 (`Phase.imprimee_offerte`) :
-    « 0 JEH » sur un document serait un défaut."""
-    if phase.imprimee_offerte:
+    invariable), « OFFERT » pour une phase offerte : « 0 JEH » sur un document serait un
+    défaut."""
+    if phase.offerte:
         return _PRIX_OFFERT
     return f"{phase.nb_jeh}{INSECABLE}JEH"
 
 
 def _du_budget(lecture: Callable[[Phase], Any]) -> Callable[[Phase], Any]:
-    """Une case du budget (§15.26) : **vide** pour une phase offerte ou gratuite, dont le montant
-    porte « OFFERT » (`_prix_phase`), sinon la valeur de la phase."""
-    return lambda phase: _VIDE_OFFERT if phase.imprimee_offerte else lecture(phase)
+    """Une case du budget (§15.26) : **vide** pour une phase offerte, dont le montant porte
+    « OFFERT » (`_prix_phase`), sinon la valeur de la phase."""
+    return lambda phase: _VIDE_OFFERT if phase.offerte else lecture(phase)
 
 
 #: Les livrables d'une phase qui n'en a pas : une liste **vide**, pas manquante (décision du

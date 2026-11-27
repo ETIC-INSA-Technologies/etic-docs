@@ -240,24 +240,6 @@ describe('Onglet Analyse — À compléter (PHA-10)', () => {
     expect(appliquer.props.disabled).toBe(true);
   });
 
-  it('avertit d’une phase à 0 € sans griser « Appliquer » (GEN-16)', () => {
-    const message =
-      'La phase 2 est à 0 € : si elle est gratuite, marquez-la offerte. Sinon, donnez ses JEH et son prix.';
-    const rendu = rendre(
-      etat({
-        analyse: {
-          ...PRETE,
-          apercu: { ...APERCU, avertissement_phases_gratuites: message },
-        },
-      }),
-    );
-
-    const alerte = rendu.find(Alert, { title: 'Phase à 0 €' });
-    expect(alerte.text).toContain(message);
-    const appliquer = rendu.find(LoadingButton, avecTexte('Appliquer'));
-    expect(appliquer.props.disabled).toBe(false);
-  });
-
   it('laisse « Appliquer » ouvert quand seuls des facultatifs restent', () => {
     const rendu = rendre(etat({ analyse: PRETE }));
 

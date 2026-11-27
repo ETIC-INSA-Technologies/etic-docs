@@ -74,7 +74,7 @@ filtres par plage.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Final, Literal
 
@@ -333,9 +333,8 @@ class Phase(_Bloc):
     #: qui fait quoi.
     intervenants: list[IntervenantPhase] = Field(default_factory=list)
 
-    #: Phase **offerte** (GEN-16, §15.17) : réalisée et comptée dans les JEH, les JEH par
-    #: intervenant et la rétribution, mais facturée 0 € — son prix n'entre pas dans le prix
-    #: total, et le budget l'affiche « OFFERT ». Son `prix_phase` reste calculé.
+    #: Phase **offerte** (GEN-16, §15.17) : à 0 JEH, sans intervenant, et le budget l'affiche
+    #: « OFFERT ». Offerte et 0 JEH vont ensemble (`normaliser_offerte`).
     offerte: bool = False
     #: Phase **optionnelle** (GEN-16, §15.17) : proposée en plus de la prestation de base, elle
     #: n'entre dans aucun total. Une phase n'est jamais offerte et optionnelle à la fois.
@@ -356,38 +355,21 @@ class Phase(_Bloc):
     @property
     def facturee(self) -> bool:
         """Phase facturée ordinaire : ni offerte ni optionnelle (GEN-16). C'est sur elles seules
-        que portent le prix total et la cohérence avec la transaction (PHA-04)."""
+        que portent le prix total, la rétribution et la cohérence avec la transaction
+        (PHA-04)."""
         return not (self.offerte or self.optionnelle)
 
-    @property
-    def a_zero(self) -> bool:
-        """Phase **à 0** : 0 JEH, ou un prix du JEH nul (GEN-16). « 0 = offert » : les documents
-        l'impriment comme une offerte, et elle n'est pas rétribuée."""
-        return self.prix_phase == 0
-
-    @property
-    def imprimee_offerte(self) -> bool:
-        """Les documents l'impriment « OFFERT » : marquée offerte, ou à 0 (GEN-16)."""
-        return self.offerte or self.a_zero
-
-    @property
-    def gratuite(self) -> bool:
-        """Phase **facturée** à 0 (GEN-16) : son enregistrement s'accompagne d'un avertissement qui
-        propose de la marquer offerte (`schemas/phasage.py::avertissement_phases_gratuites`).
-        Une optionnelle à 0 n'en reçoit pas : elle ne peut pas être aussi offerte."""
-        return self.a_zero and self.facturee
-
-    @property
-    def retribuee(self) -> bool:
-        """Ses JEH sont rétribués (GEN-08, GEN-16) : facturée, et pas à 0 — une phase offerte, ou
-        imprimée comme telle, ne l'est pas. Ce sont eux que comptent les JEH par intervenant."""
-        return self.facturee and not self.a_zero
+    @model_validator(mode="before")
+    @classmethod
+    def _offerte(cls, donnees: Any) -> Any:
+        return normaliser_offerte(donnees)
 
     @model_validator(mode="after")
     def _coherence(self) -> Phase:
         verifier_phase(
             offerte=self.offerte,
             optionnelle=self.optionnelle,
+            nb_jeh=self.nb_jeh,
             semaine_debut=self.semaine_debut,
             semaine_fin=self.semaine_fin,
         )
@@ -435,18 +417,41 @@ def intervenants_ecrits(
     return list(intervenants)
 
 
+def normaliser_offerte(donnees: Any) -> Any:
+    """Une phase offerte est à 0 JEH, et une phase à 0 — 0 JEH ou un prix du JEH nul — est
+    offerte (GEN-16) : marquée offerte, ramenée à 0 JEH et sans intervenant. Une phase
+    optionnelle n'est pas touchée : elle ne peut pas être offerte (`verifier_phase`). Appliquée
+    avant la validation de toute phase — JSON d'étude, correction, extraction d'un phasage."""
+    if not isinstance(donnees, Mapping) or donnees.get("optionnelle"):
+        return donnees
+    if not (donnees.get("offerte") or donnees.get("nb_jeh") == 0 or donnees.get("prix_jeh") == 0):
+        return donnees
+    normalisee = {**donnees, "offerte": True, "nb_jeh": 0}
+    if "intervenants" in normalisee:
+        normalisee["intervenants"] = []
+    return normalisee
+
+
 def verifier_phase(
-    *, offerte: bool, optionnelle: bool, semaine_debut: int | None, semaine_fin: int | None
+    *,
+    offerte: bool,
+    optionnelle: bool,
+    nb_jeh: int | None,
+    semaine_debut: int | None,
+    semaine_fin: int | None,
 ) -> None:
     """Les invariants d'une phase qui ne tiennent pas à ses dates : jamais offerte et optionnelle
-    à la fois, semaines de début et de fin données ensemble, dans l'ordre. Lus par `Phase` et par
-    la correction de la génération (`schemas/corrections.py`), qui les refuse au bord.
+    à la fois, une optionnelle chiffrée (au moins 1 JEH), semaines de début et de fin données
+    ensemble, dans l'ordre. Lus par `Phase` et par la correction de la génération
+    (`schemas/corrections.py`), qui les refuse au bord.
 
     Raises:
         ValueError: un invariant n'est pas tenu (422 sur le champ, sous Pydantic).
     """
     if offerte and optionnelle:
         raise ValueError("une phase ne peut pas être à la fois offerte et optionnelle")
+    if optionnelle and nb_jeh == 0:
+        raise ValueError("une phase optionnelle compte au moins 1 JEH")
     if (semaine_debut is None) != (semaine_fin is None):
         raise ValueError("une phase planifiée en semaines porte sa semaine de début et de fin")
     if semaine_debut is not None and semaine_fin is not None and semaine_fin < semaine_debut:
@@ -523,15 +528,15 @@ class Totaux(_Bloc):
     #: CALCULÉ = somme des `prix_phase` des phases **facturées** (ni offertes ni optionnelles,
     #: GEN-16) ; `None` si l'une n'a pas de prix connu.
     prix_total: MontantCalcule | None = 0.0
-    #: CALCULÉ = somme des `nb_jeh` des phases réalisées : facturées et offertes, pas les
-    #: optionnelles (GEN-16).
+    #: CALCULÉ = somme des `nb_jeh` des phases réalisées, pas les optionnelles (GEN-16) ; une
+    #: offerte y compte pour 0.
     nb_jeh_total: EntierCalcule = 0
     #: CALCULÉ = somme des `nb_jeh` des seules phases **facturées** : ce que la transaction
     #: vend, donc ce que la cohérence lui compare (PHA-04, GEN-16).
     nb_jeh_factures: EntierCalcule = 0
-    #: CALCULÉ = pour chaque intervenant cité par une phase **rétribuée** (`Phase.retribuee`),
-    #: la somme de ses JEH sur ces phases — ceux que la rétribution paie : une phase offerte, ou
-    #: à 0, ne l'est pas (GEN-16) ; absent si elle est nulle. Ordre de première apparition
+    #: CALCULÉ = pour chaque intervenant cité par une phase **facturée** (`Phase.facturee`),
+    #: la somme de ses JEH sur ces phases — ceux que la rétribution paie (GEN-16) ; absent si
+    #: elle est nulle. Ordre de première apparition
     #: dans les phases : le JSON persisté ne doit pas changer d'une écriture à l'autre sans que
     #: rien n'ait changé.
     jeh_par_intervenant: JehParIntervenant = Field(default_factory=list)
@@ -692,7 +697,7 @@ def _verifier_prix_jeh_au_centime(prix: float) -> float:
 
 
 #: Prix du JEH saisi, en euros, au centime : celui d'une phase corrigée dans l'aperçu d'une
-#: analyse (PHA-04). 0 est admis — une phase gratuite, imprimée « OFFERT » (GEN-16) — ; le prix
+#: analyse (PHA-04). 0 est admis : la phase est alors offerte (GEN-16) ; le prix
 #: par défaut des Paramètres, lui, est un nombre entier d'euros, de 1 au maximum (ADM-04).
 PrixJeh = Annotated[
     float, Field(ge=0, le=PRIX_JEH_MAXIMUM), AfterValidator(_verifier_prix_jeh_au_centime)
@@ -842,19 +847,17 @@ def appliquer_calculs(modele: EtudeJsonV7) -> None:
 
     `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` des phases facturées ·
     `nb_jeh_total = Σ nb_jeh` des phases réalisées · `nb_jeh_factures = Σ nb_jeh` des phases
-    facturées · `jeh_par_intervenant = Σ des JEH de chacun sur les phases rétribuées`
-    (`Phase.retribuee`) · dates d'une phase planifiée en semaines, depuis `dates.signature`
+    facturées · `jeh_par_intervenant = Σ des JEH de chacun sur les phases facturées`
+    · dates d'une phase planifiée en semaines, depuis `dates.signature`
     (`dates_des_semaines`).
 
     Prix inconnu (`prix_jeh` vide) : `prix_phase` vide, sauf à 0 JEH, où la phase vaut 0 quel
     que soit son prix ; `prix_total` vide dès qu'une phase facturée n'a pas de prix.
 
     Offertes et optionnelles (GEN-16, §15.17) : une phase **optionnelle** n'entre dans aucun
-    total — elle n'est que proposée ; une phase **offerte** est réalisée, donc comptée dans les
-    JEH réalisés, mais facturée 0 € : son prix n'entre pas dans `prix_total`, et ses JEH ne
-    sont pas rétribués — ils n'entrent pas dans les JEH par intervenant. Une phase facturée à 0
-    (0 = offert) ne l'est pas non plus. Le `prix_phase` de
-    l'une et de l'autre reste calculé.
+    total — elle n'est que proposée ; une phase **offerte** est à 0 JEH, sans intervenant
+    (`normaliser_offerte`) : elle n'entre pas dans `prix_total`. Le `prix_phase` de l'une et
+    de l'autre reste calculé.
 
     Les JEH par intervenant se déduisent des **intervenants des phases**, jamais du bloc
     Personnes : une personne associée à la transaction sans phase n'a pas de JEH, et l'y
@@ -889,8 +892,6 @@ def appliquer_calculs(modele: EtudeJsonV7) -> None:
         if prix_total is not None:
             prix_total = None if phase.prix_phase is None else prix_total + phase.prix_phase
         nb_jeh_factures += phase.nb_jeh
-        if not phase.retribuee:
-            continue
         for intervenant in phase.intervenants:
             identifiant = intervenant.hubspot_contact_id
             jeh_par_intervenant[identifiant] = (

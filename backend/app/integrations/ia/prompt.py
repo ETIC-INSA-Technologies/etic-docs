@@ -97,7 +97,8 @@ l'étude (colonnes « Start_week » et « Last_week », « semaines 2 à 4 ») :
 de semaine tels qu'ils sont écrits.
 - Une phase dont le document ne donne ni les semaines ni les dates fait l'objet d'un manque.
 - Une phase n'est offerte, ou optionnelle, que si le document le dit (« offerte », « gratuite », \
-« en option ») ; sinon, elle ne l'est pas, et ce n'est pas un manque. Jamais les deux à la fois.
+« en option ») ; sinon, elle ne l'est pas, et ce n'est pas un manque. Jamais les deux à la fois. \
+Une phase offerte compte 0 JEH : son nombre de JEH n'est pas un manque.
 
 LIVRABLES
 - Une mission ne remet pas toujours de livrable au client : si le document n'en cite aucun, \

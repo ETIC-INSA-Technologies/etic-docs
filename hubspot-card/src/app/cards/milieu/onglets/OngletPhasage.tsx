@@ -273,12 +273,6 @@ function DetailAnalyse({
                   {analyse.apercu.montants_hubspot.message}
                 </Text>
               ) : null}
-              {/* Une phase à 0 non offerte (GEN-16) : admise, mais peut-être une erreur. */}
-              {analyse.apercu?.avertissement_phases_gratuites ? (
-                <Alert title="Phase à 0 €" variant="warning">
-                  {analyse.apercu.avertissement_phases_gratuites}
-                </Alert>
-              ) : null}
               <Flex direction="row" gap="small" wrap="wrap">
                 <LoadingButton
                   variant="primary"

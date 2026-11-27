@@ -54,7 +54,6 @@ import {
   entierOuNul,
   erreursLivrable,
   nonRattache,
-  conseilPhase,
   erreursPhase,
   montantOuNul,
   nouveauLivrable,
@@ -547,14 +546,15 @@ function PhaseEditee({
   const erreurs = erreursPhase(phase);
   const reste = resteARepartir(phase, intervenants);
   const nom = `phase-${phase.numero}`;
-  const conseil = conseilPhase(phase);
+  // Une phase offerte est à 0 JEH (GEN-16) : ni JEH, ni prix, ni répartition à saisir.
+  const offerte = phase.statut === 'offerte';
   const statut = OPTIONS_STATUT_PHASE.find(
     (option) => option.value === phase.statut,
   );
   const resume = resumer(
     `Phase ${phase.numero}${phase.origine === null ? ' (ajoutée)' : ''}`,
     phase.titre.trim() || 'sans titre',
-    `${phase.nbJeh ?? '?'} JEH`,
+    offerte ? null : `${phase.nbJeh ?? '?'} JEH`,
     phase.semaineDebut !== null && phase.semaineFin !== null
       ? `sem. ${phase.semaineDebut} à ${phase.semaineFin}`
       : null,
@@ -603,20 +603,22 @@ function PhaseEditee({
             onModifier({ statut: valeur as StatutPhase });
           }}
         />
-        <StepperInput
-          label="JEH"
-          name={`${nom}-jeh`}
-          value={phase.nbJeh ?? undefined}
-          min={0}
-          precision={0}
-          stepSize={1}
-          readOnly={occupe}
-          error={phase.nbJeh === null}
-          onChange={(valeur) => {
-            onModifier({ nbJeh: entierOuNul(valeur) });
-          }}
-        />
-        {prix !== null ? (
+        {offerte ? null : (
+          <StepperInput
+            label="JEH"
+            name={`${nom}-jeh`}
+            value={phase.nbJeh ?? undefined}
+            min={1}
+            precision={0}
+            stepSize={1}
+            readOnly={occupe}
+            error={phase.nbJeh === null || phase.nbJeh < 1}
+            onChange={(valeur) => {
+              onModifier({ nbJeh: entierOuNul(valeur) });
+            }}
+          />
+        )}
+        {prix !== null && !offerte ? (
           <NumberInput
             label="Prix du JEH (€)"
             name={`${nom}-prix`}
@@ -658,12 +660,7 @@ function PhaseEditee({
           }}
         />
       </Flex>
-      {conseil ? (
-        <Text variant="microcopy" testId={`${nom}-gratuite`}>
-          {conseil}
-        </Text>
-      ) : null}
-      {intervenants.length >= 2 ? (
+      {intervenants.length >= 2 && !offerte ? (
         <Flex direction="row" gap="small" wrap="wrap">
           {intervenants.map((contact) => (
             <StepperInput

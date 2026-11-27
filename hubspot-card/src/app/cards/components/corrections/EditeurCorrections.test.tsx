@@ -23,7 +23,7 @@ const PHASE = {
   numero: 1,
   titre: 'Réalisation',
   description: null,
-  offerte: true,
+  offerte: false,
   optionnelle: false,
   nb_jeh: 30,
   semaine_debut: 1,
@@ -77,7 +77,7 @@ describe('blocs repliables de l’éditeur de corrections', () => {
   it('résume chaque bloc et n’ouvre que celui à corriger', () => {
     expect(titres(rendre())).toEqual([
       {
-        titre: 'Phase 1 · Réalisation · 30 JEH · sem. 1 à 6 · Offerte',
+        titre: 'Phase 1 · Réalisation · 30 JEH · sem. 1 à 6',
         ouvert: false,
       },
       { titre: 'L1 · Application · Code source · phase 1', ouvert: false },
@@ -140,19 +140,43 @@ describe('blocs repliables de l’éditeur de corrections', () => {
     expect(onEnregistrer.mock.calls[1][0].phases[0].prix_jeh).toBeNull();
   });
 
-  it('propose de passer en « Offerte » une phase mise à 0 JEH (GEN-16)', async () => {
-    const rendu = rendre();
-    const conseil = () => rendu.maybeFind(Text, { testId: 'phase-1-gratuite' });
-    // Offerte, la phase à 0 JEH ne dit rien ; facturée, elle propose de l'être.
-    rendu
-      .find(Select, { label: 'Statut' })
-      .trigger('onChange', 'facturee' as never);
-    rendu.find(StepperInput, { label: 'JEH' }).trigger('onChange', 0 as never);
-    await rendu.waitFor(() => expect(conseil()).not.toBeNull());
+  it('masque les JEH et le prix d’une phase passée en « Offerte », et l’envoie à 0 JEH (GEN-16)', async () => {
+    const onEnregistrer = vi.fn();
+    const rendu = rendre({ defaut: 450, phases: [] }, onEnregistrer);
+    const jeh = () => rendu.maybeFind(StepperInput, { label: 'JEH' });
+    const prix = () =>
+      rendu.maybeFind(NumberInput, { label: 'Prix du JEH (€)' });
+    expect(jeh()).not.toBeNull();
+    expect(prix()).not.toBeNull();
+
     rendu
       .find(Select, { label: 'Statut' })
       .trigger('onChange', 'offerte' as never);
-    await rendu.waitFor(() => expect(conseil()).toBeNull());
+    await rendu.waitFor(() => expect(jeh()).toBeNull());
+    expect(prix()).toBeNull();
+    expect(titres(rendu)[0].titre).toBe(
+      'Phase 1 · Réalisation · sem. 1 à 6 · Offerte',
+    );
+
+    rendu.find(LoadingButton).trigger('onClick');
+    expect(onEnregistrer.mock.calls[0][0].phases[0]).toMatchObject({
+      offerte: true,
+      nb_jeh: 0,
+      intervenants: [],
+    });
+  });
+
+  it('refuse 0 JEH à une phase facturée : une phase gratuite est « Offerte »', async () => {
+    const rendu = rendre();
+    rendu.find(StepperInput, { label: 'JEH' }).trigger('onChange', 0 as never);
+    await rendu.waitFor(() =>
+      expect(
+        rendu.maybeFind(Text, (noeud) =>
+          Boolean(noeud.text?.includes('une phase gratuite est « Offerte »')),
+        ),
+      ).not.toBeNull(),
+    );
+    expect(rendu.find(StepperInput, { label: 'JEH' }).props.error).toBe(true);
   });
 
   it('signale et ouvre un livrable rattaché à aucune phase (GEN-16)', () => {
@@ -228,8 +252,7 @@ describe('blocs repliables de l’éditeur de corrections', () => {
     );
 
     expect(titres(rendu)[0]).toEqual({
-      titre:
-        'Phase 1 · sans titre · 30 JEH · sem. 1 à 6 · Offerte · à corriger',
+      titre: 'Phase 1 · sans titre · 30 JEH · sem. 1 à 6 · à corriger',
       ouvert: false,
     });
   });

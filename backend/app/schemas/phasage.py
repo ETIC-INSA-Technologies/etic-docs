@@ -25,7 +25,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import libelles
 from app.core.constants import ECARTS_PHASAGE, ETAT_ANALYSE_INCOMPLETE
-from app.core.typographie import enumeration
 from app.integrations.drive import lien_fichier
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
@@ -202,15 +201,12 @@ class ApercuOut(BaseModel):
     totaux. Les intervenants n'y sont que des identifiants de contact : l'écran les nomme comme
     partout ailleurs, depuis HubSpot (MET-18). Rien n'est écrit tant que l'utilisateur n'a pas
     confirmé. `changements` dit ce qui change par rapport au JSON en vigueur et à HubSpot.
-    `avertissement_phases_gratuites` : les phases à 0 non offertes, à marquer offertes si elles
-    sont gratuites (GEN-16).
     """
 
     model_config = SORTIE_COMPLETE
 
     json_etude: EtudeJsonV7
     changements: ChangementsOut | None = None
-    avertissement_phases_gratuites: str | None = None
 
 
 class PhaseResultatOut(BaseModel):
@@ -578,32 +574,9 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
     }
 
 
-def avertissement_phases_gratuites(modele: EtudeJsonV7) -> str | None:
-    """L'avertissement d'un phasage qui porte des phases **gratuites** sans les marquer
-    offertes (GEN-16) : à 0 JEH ou à un prix du JEH nul. Rien n'est refusé — une phase gratuite
-    s'imprime « OFFERT » —, mais un 0 saisi par erreur ferait baisser le montant écrit dans
-    HubSpot : l'avertissement propose de la marquer offerte. `None` s'il n'y en a aucune."""
-    numeros = [str(phase.numero) for phase in modele.phases if phase.gratuite]
-    if not numeros:
-        return None
-    if len(numeros) == 1:
-        return (
-            f"La phase {numeros[0]} est à 0 € : si elle est gratuite, marquez-la offerte. "
-            "Sinon, donnez ses JEH et son prix."
-        )
-    return (
-        f"Les phases {enumeration(numeros)} sont à 0 € : si elles sont gratuites, marquez-les "
-        "offertes. Sinon, donnez leurs JEH et leur prix."
-    )
-
-
 def apercu_out(modele: EtudeJsonV7, changements: ChangementsOut | None = None) -> ApercuOut:
     """Aperçu servi à l'écran, à partir du payload projeté (PHA-06), et ce qui change (PHA-09)."""
-    return ApercuOut(
-        json_etude=modele,
-        changements=changements,
-        avertissement_phases_gratuites=avertissement_phases_gratuites(modele),
-    )
+    return ApercuOut(json_etude=modele, changements=changements)
 
 
 def _repartition_out(proposee: Any, extraction: Any) -> RepartitionOut | None:

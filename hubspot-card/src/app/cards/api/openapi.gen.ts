@@ -1126,8 +1126,6 @@ export interface components {
          *     Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
          */
         ApercuCarteOut: {
-            /** Avertissement Phases Gratuites */
-            avertissement_phases_gratuites?: string | null;
             changements?: components["schemas"]["ChangementsOut"] | null;
             /** Elements Client */
             elements_client: components["schemas"]["ElementClientOut"][];

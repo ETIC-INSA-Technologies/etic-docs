@@ -183,10 +183,10 @@ def _centimes(montant: float) -> int:
 
 def jeh_factures(modele: EtudeJsonV7) -> tuple[JehAcompte, ...]:
     """Les JEH que l'étude facture, regroupés par prix dans l'ordre de leur première phase :
-    ceux des phases facturées, ni offertes ni optionnelles, à un prix non nul (GEN-16)."""
+    ceux des phases facturées, ni offertes ni optionnelles (GEN-16)."""
     par_prix: dict[float, int] = {}
     for phase in modele.phases:
-        if phase.retribuee and phase.prix_jeh is not None:
+        if phase.facturee and phase.prix_jeh is not None:
             par_prix[phase.prix_jeh] = par_prix.get(phase.prix_jeh, 0) + phase.nb_jeh
     return tuple(JehAcompte(nb_jeh=nb, prix_jeh=prix) for prix, nb in par_prix.items())
 

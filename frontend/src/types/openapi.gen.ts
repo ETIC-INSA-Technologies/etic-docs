@@ -3410,8 +3410,6 @@ export interface components {
          *     Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
          */
         ApercuCarteOut: {
-            /** Avertissement Phases Gratuites */
-            avertissement_phases_gratuites?: string | null;
             changements?: components["schemas"]["ChangementsOut"] | null;
             /** Elements Client */
             elements_client: components["schemas"]["ElementClientOut"][];
@@ -3504,12 +3502,8 @@ export interface components {
          *     totaux. Les intervenants n'y sont que des identifiants de contact : l'écran les nomme comme
          *     partout ailleurs, depuis HubSpot (MET-18). Rien n'est écrit tant que l'utilisateur n'a pas
          *     confirmé. `changements` dit ce qui change par rapport au JSON en vigueur et à HubSpot.
-         *     `avertissement_phases_gratuites` : les phases à 0 non offertes, à marquer offertes si elles
-         *     sont gratuites (GEN-16).
          */
         ApercuOut: {
-            /** Avertissement Phases Gratuites */
-            avertissement_phases_gratuites: string | null;
             changements: components["schemas"]["ChangementsOut"] | null;
             json_etude: components["schemas"]["EtudeJsonV7"];
         };

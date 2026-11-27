@@ -262,15 +262,16 @@ def test_gen02_le_format_texte_rend_la_chaine_telle_quelle() -> None:
 
 
 def test_les_jeh_factures_excluent_les_phases_offertes() -> None:
-    """Le solde d'une CE rémunère les JEH facturés : une phase offerte est réalisée — comptée
-    dans le total des JEH — mais pas facturée."""
+    """Le solde d'une CE rémunère les JEH facturés : une phase offerte est à 0 JEH, et une
+    optionnelle n'entre dans aucun total."""
     phases = [
         {"numero": 1, "titre": "Étude", "nb_jeh": 4, "prix_jeh": 400.0, "offerte": True},
         {"numero": 2, "titre": "Développement", "nb_jeh": 6, "prix_jeh": 400.0},
+        {"numero": 3, "titre": "Option", "nb_jeh": 2, "prix_jeh": 400.0, "optionnelle": True},
     ]
     vue = contexte(payload=_payload(phases=phases))
 
-    assert valeur("totaux.nb_jeh_total", FORMAT_BALISE_TEXTE, contexte=vue) == "10"
+    assert valeur("totaux.nb_jeh_total", FORMAT_BALISE_TEXTE, contexte=vue) == "6"
     assert valeur("totaux.nb_jeh_factures", FORMAT_BALISE_TEXTE, contexte=vue) == "6"
 
 

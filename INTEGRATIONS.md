@@ -450,7 +450,7 @@ resynchronisation.
 | `description` | description de la phase |
 | `quantity` | nombre de JEH |
 | `price` | prix du JEH |
-| `hs_discount_percentage` | `100` pour une phase offerte, `0` sinon (une remise vide, qui vaut 0, est laissée) |
+| `hs_discount_percentage` | `100` pour une phase offerte, `0` sinon (une remise vide, qui vaut 0, est laissée). À la lecture, la remise fait foi : une ligne à 100 % est une phase offerte, à 0 JEH quelle que soit sa quantité ; une ligne à 0 JEH ou à un prix nul l'est aussi (cahier GEN-16) |
 | `hs_cost_of_goods_sold` | coût unitaire : **vide** sur toute ligne écrite, ETIC Docs n'en connaissant aucun (un coût de 0, qui vaut vide, est laissé) |
 | `numero_de_phase` | numéro de la phase ; **`0` pour une ligne de frais**. Propriété personnalisée |
 | `semaine_de_debut` | semaine de début de la phase, comptée depuis la signature. Propriété personnalisée, **créée sur le portail de production** |

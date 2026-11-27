@@ -116,7 +116,8 @@ export function TableauPhases({
                     <IntervenantsPhase
                       intervenants={phase.intervenants}
                       nomContact={nomContact}
-                      signalerSansIntervenant={signalerSansIntervenant}
+                      // Une phase offerte est à 0 JEH : elle n'a pas d'intervenant (GEN-16).
+                      signalerSansIntervenant={signalerSansIntervenant && !phase.offerte}
                     />
                   </TableCell>
                   <TableCell className={NUMERIQUE}>{formaterNombre(phase.nb_jeh)}</TableCell>
