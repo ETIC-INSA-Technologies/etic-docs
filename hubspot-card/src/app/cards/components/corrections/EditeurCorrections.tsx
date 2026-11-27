@@ -21,7 +21,8 @@
  *
  * Chaque phase, livrable ou élément est un bloc encadré et replié (2026-10-27) : son titre en
  * résume la saisie (nom, phase, JEH…) et signale « à corriger » ; un clic l'ouvre sur ses champs.
- * Un bloc à corriger dès l'ouverture de l'éditeur, ou ajouté, s'ouvre de lui-même.
+ * Un bloc ajouté, ou un livrable ou élément à corriger dès l'ouverture de l'éditeur, s'ouvre de
+ * lui-même ; une phase servie reste repliée.
  *
  * Les champs texte remontent à chaque frappe (`onInput`) ; les nombres, comme dans la fenêtre de
  * rétribution, par leurs boutons ou à la sortie du champ (comportement du SDK). L'éditeur s'affiche
@@ -482,18 +483,21 @@ export function EditeurCorrections({
 
 /**
  * Un bloc encadré et replié : `resume` en titre, les champs à l'ouverture. Ouvert d'emblée s'il est
- * à corriger quand il apparaît (une saisie servie fautive, un ajout encore vide).
+ * à corriger quand il apparaît (une saisie servie fautive, un ajout encore vide), sauf
+ * `ouvrirSiACorriger` faux : le titre seul le signale.
  */
 function BlocRepliable({
   resume,
   aCorriger,
   ouvert = false,
+  ouvrirSiACorriger = true,
   children,
 }: {
   resume: string;
   aCorriger: boolean;
   /** Ouvert d'emblée : l'éditeur ne montre que ce bloc. */
   ouvert?: boolean;
+  ouvrirSiACorriger?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -501,7 +505,7 @@ function BlocRepliable({
       <Accordion
         title={aCorriger ? `${resume} · à corriger` : resume}
         size="small"
-        defaultOpen={aCorriger || ouvert}
+        defaultOpen={(aCorriger && ouvrirSiACorriger) || ouvert}
       >
         <Flex direction="column" gap="extra-small">
           {children}
@@ -557,13 +561,15 @@ function PhaseEditee({
     // « Facturée », le cas courant, ne s'écrit pas.
     phase.statut !== 'facturee' && statut ? statut.label : null,
   );
-  // Une répartition qui ne tombe pas juste s'ouvre à corriger même là où elle n'empêche pas
-  // d'enregistrer (la correction du contenu) : c'est elle que le bandeau envoie reprendre.
+  // Une répartition qui ne tombe pas juste est « à corriger » même là où elle n'empêche pas
+  // d'enregistrer (la correction du contenu) : c'est elle que le bandeau envoie reprendre. Les
+  // phases servies restent repliées, à corriger ou non : on déplie celle qui intéresse.
   return (
     <BlocRepliable
       resume={resume}
       aCorriger={erreurs.length > 0 || reste !== null || aReprendre}
       ouvert={ouvert}
+      ouvrirSiACorriger={phase.origine === null}
     >
       <Input
         label="Titre"

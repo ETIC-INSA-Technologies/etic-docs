@@ -1,6 +1,7 @@
 /**
  * `EditeurCorrections` — chaque phase, livrable ou élément est un bloc replié dont le titre résume
- * la saisie ; un bloc à corriger, ou ajouté, s'ouvre de lui-même.
+ * la saisie ; un bloc ajouté, ou un livrable ou élément à corriger, s'ouvre de lui-même ; une
+ * phase servie reste repliée.
  */
 
 import {
@@ -205,6 +206,32 @@ describe('blocs repliables de l’éditeur de corrections', () => {
       rendu.find(Button, (noeud) => noeud.text === 'Toutes les phases').props
         .disabled,
     ).toBe(true);
+  });
+
+  it('laisse repliée une phase servie, même à corriger', () => {
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <EditeurCorrections
+        phases={[{ ...PHASE, titre: '', prix_jeh: 450 }]}
+        livrables={[]}
+        optionsPhases={[]}
+        intervenants={['101']}
+        nomsIntervenants={new Map()}
+        repartitionStricte
+        avertissement="Rien n’est écrit."
+        libelleEnregistrer="Corriger l’aperçu"
+        enregistrement={false}
+        occupe={false}
+        onEnregistrer={vi.fn()}
+        onAnnuler={vi.fn()}
+      />,
+    );
+
+    expect(titres(rendu)[0]).toEqual({
+      titre:
+        'Phase 1 · sans titre · 30 JEH · sem. 1 à 6 · Offerte · à corriger',
+      ouvert: false,
+    });
   });
 
   it('ouvre l’élément ajouté', async () => {

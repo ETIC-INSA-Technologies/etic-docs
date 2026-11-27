@@ -1475,7 +1475,7 @@ describe("phasage d'une étude", () => {
         name: "Corriger les phases, les livrables et les éléments client",
       }),
     );
-    const prix = screen.getAllByLabelText("Prix du JEH (€)") as HTMLInputElement[];
+    const prix = screen.getAllByLabelText("Prix du JEH") as HTMLInputElement[];
     expect(prix.map((champ) => champ.value)).toEqual(["450", ""]);
     expect(prix[1]?.placeholder).toContain("Par défaut");
 

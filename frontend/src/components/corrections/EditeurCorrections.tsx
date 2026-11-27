@@ -13,6 +13,7 @@ import {
   SubSection,
   Textarea,
   TooltipButton,
+  UnitInput,
   formaterMontant,
 } from "@etic-insa/ui";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
@@ -45,8 +46,8 @@ import {
 } from "../../lib/corrections";
 import type { CorrectionsEcriture, OptionPhase } from "../../types/api";
 
-/** Colonne chiffrée d'un champ : alignée à droite. */
-const CHIFFRE = "text-right tabular-nums";
+/** Largeur d'un champ de quelques chiffres suivis de leur unité (« 30 JEH »). */
+const CHIFFRE_COURT = "w-28";
 
 const OPTIONS_STATUT = (Object.keys(LIBELLES_STATUT_PHASE) as StatutPhase[]).map((statut) => ({
   valeur: statut,
@@ -524,7 +525,7 @@ function EditeurPhase({
       }
       erreurs={erreurs}
     >
-      <FormField libelle="Titre" className="sm:col-span-2">
+      <FormField libelle="Titre" className="sm:col-span-3">
         <Input
           value={phase.titre}
           disabled={occupe}
@@ -538,62 +539,66 @@ function EditeurPhase({
         desactive={occupe}
         onValeurChange={(statut) => onModifier({ statut })}
       />
-      <FormField
-        libelle="JEH"
-        description={conseilPhase(phase) ?? undefined}
-      >
-        <Input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          step={1}
-          className={CHIFFRE}
-          value={phase.nbJeh}
-          disabled={occupe}
-          onChange={(e) => onModifier({ nbJeh: e.target.value })}
-        />
-      </FormField>
-      {prix !== null && (
-        <FormField libelle="Prix du JEH (€)">
-          <Input
-            // Texte et non nombre : un nombre refusé par le navigateur (« 12,5 » selon la
-            // langue) arriverait vide, pris pour le prix par défaut sans un mot.
-            type="text"
-            inputMode="decimal"
-            className={CHIFFRE}
-            placeholder={
-              prix.defaut === null
-                ? "Prix par défaut"
-                : `Par défaut\xa0: ${formaterMontant(prix.defaut)}`
-            }
-            value={phase.prixJeh}
+      {/* Les chiffres tiennent en quelques caractères : des champs à leur mesure, en ligne. */}
+      <div className="flex flex-wrap items-start gap-3 sm:col-span-4">
+        <FormField libelle="JEH" className={CHIFFRE_COURT}>
+          <UnitInput
+            unite="JEH"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            step={1}
+            value={phase.nbJeh}
             disabled={occupe}
-            onChange={(e) => onModifier({ prixJeh: e.target.value })}
+            onChange={(e) => onModifier({ nbJeh: e.target.value })}
           />
         </FormField>
+        {prix !== null && (
+          <FormField libelle="Prix du JEH" className="w-52">
+            <UnitInput
+              unite="€"
+              // Texte et non nombre : un nombre refusé par le navigateur (« 12,5 » selon la
+              // langue) arriverait vide, pris pour le prix par défaut sans un mot.
+              type="text"
+              placeholder={
+                prix.defaut === null
+                  ? "Par défaut"
+                  : `Par défaut\xa0: ${formaterMontant(prix.defaut)}`
+              }
+              value={phase.prixJeh}
+              disabled={occupe}
+              onChange={(e) => onModifier({ prixJeh: e.target.value })}
+            />
+          </FormField>
+        )}
+        <FormField libelle="Semaine de début" className="w-36">
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            step={1}
+            className="tabular-nums"
+            value={phase.semaineDebut}
+            disabled={occupe}
+            onChange={(e) => onModifier({ semaineDebut: e.target.value })}
+          />
+        </FormField>
+        <FormField libelle="Semaine de fin" className="w-36">
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            step={1}
+            className="tabular-nums"
+            value={phase.semaineFin}
+            disabled={occupe}
+            onChange={(e) => onModifier({ semaineFin: e.target.value })}
+          />
+        </FormField>
+      </div>
+      {conseilPhase(phase) && (
+        <p className="text-sm text-muted-foreground sm:col-span-4">{conseilPhase(phase)}</p>
       )}
-      <FormField libelle="Semaine de début">
-        <Input
-          type="number"
-          inputMode="numeric"
-          min={1}
-          step={1}
-          value={phase.semaineDebut}
-          disabled={occupe}
-          onChange={(e) => onModifier({ semaineDebut: e.target.value })}
-        />
-      </FormField>
-      <FormField libelle="Semaine de fin">
-        <Input
-          type="number"
-          inputMode="numeric"
-          min={1}
-          step={1}
-          value={phase.semaineFin}
-          disabled={occupe}
-          onChange={(e) => onModifier({ semaineFin: e.target.value })}
-        />
-      </FormField>
       <FormField libelle="Description" className="sm:col-span-4">
         <Textarea
           rows={2}
@@ -613,13 +618,14 @@ function EditeurPhase({
                 libelle={nomContact(contact)}
                 className="w-40"
               >
-                <Input
+                <UnitInput
+                  unite="JEH"
                   type="number"
                   inputMode="numeric"
                   min={0}
                   step={1}
                   placeholder="0"
-                  className={CHIFFRE}
+                  className={CHIFFRE_COURT}
                   value={phase.repartition[contact] ?? ""}
                   disabled={occupe}
                   onChange={(e) =>

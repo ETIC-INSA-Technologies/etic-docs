@@ -78,7 +78,7 @@ describe("éditeur de corrections de l'admin", () => {
 
   it("envoie le prix saisi au centime, et `null` pour un champ vidé", () => {
     const onEnregistrer = rendre({ prixJeh: { defaut: 450, phases: [] } });
-    const champ = screen.getByLabelText("Prix du JEH (€)");
+    const champ = screen.getByLabelText("Prix du JEH");
 
     fireEvent.change(champ, { target: { value: "480,555" } });
     enregistrer();
@@ -90,7 +90,7 @@ describe("éditeur de corrections de l'admin", () => {
 
   it("n'a ni champ ni prix envoyé quand le prix ne se corrige pas", () => {
     const onEnregistrer = rendre();
-    expect(screen.queryByLabelText("Prix du JEH (€)")).toBeNull();
+    expect(screen.queryByLabelText("Prix du JEH")).toBeNull();
     enregistrer();
     expect(prixEnvoyes(onEnregistrer)).toEqual(["omis"]);
   });
