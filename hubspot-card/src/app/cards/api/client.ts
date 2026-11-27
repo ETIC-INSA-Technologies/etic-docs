@@ -912,12 +912,14 @@ export interface ChoixAcompte {
  * Les accords ne valent que pour les demandes de l'apercu : `confirmation`, la regeneration d'un
  * document envoye ou signe (GEN-06) — le remplacement d'un brouillon n'en demande pas ;
  * `sansPhoto`, la generation sans la photo ETIC Members d'un contact ETIC (GEN-19), l'image du
- * template restant a sa place.
+ * template restant a sa place ; `forcer`, la generation malgre des donnees manquantes, leurs
+ * balises laissees dans le document (GEN-21, `eticdocs.manage` seul) — le contexte rendu les
+ * liste dans `balises_non_remplacees`.
  */
 export function genererDocument(
   hubspotDealId: string,
   cible: CibleGeneration,
-  accords: { confirmation: boolean; sansPhoto: boolean },
+  accords: { confirmation: boolean; sansPhoto: boolean; forcer?: boolean },
 ): Promise<ContexteCarte> {
   return appeler<ContexteCarte>('/generation', {
     methode: 'POST',
@@ -926,6 +928,7 @@ export function genererDocument(
       ...corpsCible(hubspotDealId, cible),
       confirmation: accords.confirmation,
       sans_photo: accords.sansPhoto,
+      ...(accords.forcer ? { forcer: true } : {}),
     },
   });
 }

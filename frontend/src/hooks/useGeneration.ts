@@ -177,7 +177,7 @@ export function useGenererDocument(etudeId: string) {
   return useMutation<
     DocumentGenere,
     ErreurApi,
-    CibleGeneration & { confirmation: boolean; sans_photo?: true }
+    CibleGeneration & { confirmation: boolean; sans_photo?: true; forcer?: true }
   >({
     mutationKey: cleGeneration(etudeId, "generation"),
     mutationFn: (corps) =>

@@ -29,6 +29,7 @@ from app.core.constants import (
     ORIGINE_DOCUMENT_GENERE,
     ORIGINE_DONNEE_CONFIGURATION,
     ORIGINE_DONNEE_HUBSPOT,
+    PERMISSION_MANAGE,
 )
 from app.core.errors import AppError, conflict, external_service_unavailable, invalid_request
 from app.core.references import Designation
@@ -62,6 +63,7 @@ from app.services.generation import demandes
 from app.services.generation.demandes import Demande
 from app.services.rendus.commun import GeometrieImpossibleError
 from app.services.rendus.conditions import (
+    DecisionBlocs,
     DonneeConditionManquanteError,
     cles_retirees,
     decider_analyse,
@@ -76,6 +78,7 @@ from app.services.resolution_balises import (
     ContexteGeneration,
     ContexteLivrable,
     DonneeManquante,
+    ElementsTolerants,
     ProprietesPortail,
     Resolution,
 )
@@ -184,6 +187,15 @@ class Preparation:
         return self.resolution.complete
 
     @property
+    def forcable(self) -> bool:
+        """Des données manquent, et la génération peut les laisser en clair (`forcer`) : aucune
+        n'est de celles sans lesquelles le document n'a pas où aller — le dossier Drive d'un
+        intervenant sans nom (INT-03)."""
+        return not self.resolution.complete and all(
+            manquante.cle not in CLES_NON_FORCABLES for manquante in self.resolution.manquantes
+        )
+
+    @property
     def photos_absentes(self) -> tuple[DonneeManquante, ...]:
         """Photos que le template attend et que les fiches n'ont pas (GEN-19) : la génération
         demande `sans_photo`, puis garde l'image du template."""
@@ -213,12 +225,25 @@ class Apercu:
     document_parent_id: int | None = None
     #: Incohérences ouvertes qui refusent la génération, tolérées par l'aperçu (MET-10, GEN-17).
     incoherences_ouvertes: tuple[Incoherence, ...] = ()
+    #: Le demandeur détient `eticdocs.manage`, seul droit qui force une génération.
+    droit_de_forcer: bool = False
 
     @property
     def generation_possible(self) -> bool:
         return (
             self.preparation is not None
             and self.preparation.generation_possible
+            and not self.incoherences_ouvertes
+        )
+
+    @property
+    def generation_forcable(self) -> bool:
+        """Seules des données manquantes refusent la génération, le demandeur peut la forcer, et
+        aucune de ces données n'est indispensable au dépôt (`Preparation.forcable`)."""
+        return (
+            self.droit_de_forcer
+            and self.preparation is not None
+            and self.preparation.forcable
             and not self.incoherences_ouvertes
         )
 
@@ -835,6 +860,10 @@ _MANQUANTE_INTERVENANT_SANS_NOM: Final[DonneeManquante] = DonneeManquante(
     message=documents.message_intervenant_sans_nom("de générer"),
 )
 
+#: Données manquantes qu'une génération forcée ne contourne pas : sans elles, le document n'a
+#: pas de dossier où être déposé.
+CLES_NON_FORCABLES: Final[frozenset[str]] = frozenset({_MANQUANTE_INTERVENANT_SANS_NOM.cle})
+
 
 def _nom_dossier(intervenant: ContexteIntervenant) -> str | None:
     """Nom du dossier Drive de l'intervenant (INT-03), ou `None` s'il n'a ni prénom ni nom.
@@ -994,12 +1023,16 @@ def composer_a_blanc(
     obligatoire vide, une semaine de phase manquante. Une étude trop longue pour la zone de son
     échéancier refuse le template (`409 template_mal_forme`), avant la copie elle aussi.
 
-    Rejouée seulement sur une résolution complète : la première donnée qui manque suffit à
-    refuser, et une condition sur une donnée déjà manquante la redirait. La composition de la
-    copie reste le garde-fou, sur le même fournisseur et les mêmes valeurs.
+    Sur une résolution complète, rejouée stricte : la première donnée qui manque suffit à
+    refuser. Sur une résolution incomplète, rejouée **tolérante** (`relever_a_blanc`) : ce que
+    la composition laisserait en clair s'ajoute à la liste, qui est alors celle d'une génération
+    forcée. La composition de la copie reste le garde-fou, sur le même fournisseur et les mêmes
+    valeurs.
     """
-    if rendus is None or not resolution.complete or resolution.vue is None:
+    if rendus is None or resolution.vue is None:
         return resolution
+    if not resolution.complete:
+        return relever_a_blanc(resolution, rendus, echeancier)
     fournisseur = resolution.fournisseur()
     try:
         if isinstance(rendus, AnalysePresentation):
@@ -1015,6 +1048,52 @@ def composer_a_blanc(
     except GeometrieImpossibleError as erreur:
         raise refus_zone_trop_petite(type_document, erreur) from erreur
     return resolution
+
+
+def manquantes_composees(
+    resolution: Resolution, fournisseur: ElementsTolerants, decision: DecisionBlocs | None
+) -> tuple[DonneeManquante, ...]:
+    """Ce qu'une composition tolérante a relevé et que la résolution ne disait pas déjà : les
+    éléments de liste, puis les conditions qui ne se décident pas (une donnée déjà manquante
+    n'est pas répétée)."""
+    connues = {(m.cle, m.source) for m in resolution.manquantes}
+    cles = {m.cle for m in resolution.manquantes}
+    nouvelles = [m for cle, m in fournisseur.manquantes.items() if cle not in connues]
+    if decision is not None:
+        nouvelles += [
+            manquante_condition(DonneeConditionManquanteError(cible))
+            for cible in decision.indecidables
+            if cible not in cles
+        ]
+    return tuple(nouvelles)
+
+
+def relever_a_blanc(
+    resolution: Resolution,
+    rendus: AnalyseDocs | AnalysePresentation,
+    echeancier: ParametresEcheancier,
+) -> Resolution:
+    """La composition rejouée à blanc **en tolérant** (`ElementsTolerants`) : la résolution,
+    complétée de tout ce que la composition laisserait en clair — la liste entière d'une
+    génération forcée, et non plus la première donnée manquante.
+
+    Une géométrie impossible n'y est pas un refus : la liste est déjà un refus ; la composition
+    de la copie, si la génération est forcée, refusera le template comme d'habitude.
+    """
+    fournisseur = resolution.fournisseur_tolerant()
+    try:
+        _, decision = decider_analyse(
+            rendus, fournisseur, resolution.valeurs, tolerer_indecidables=True
+        )
+        if isinstance(rendus, AnalysePresentation):
+            requetes_slides(rendus, fournisseur, resolution.valeurs, echeancier)
+        else:
+            requetes_docs(rendus, fournisseur, resolution.valeurs)
+    except (ElementManquantError, GeometrieImpossibleError):
+        # Un garde-fou des exécuteurs (livrable rattaché à une phase absente), ou une étude
+        # trop longue pour son échéancier : ce qui a été relevé jusque-là suffit à l'aperçu.
+        decision = None
+    return resolution.avec_manquantes(*manquantes_composees(resolution, fournisseur, decision))
 
 
 # --------------------------------------------------------------------------------------
@@ -1284,4 +1363,5 @@ async def apercu(
         livrable_id=preparation.livrable_id,
         document_parent_id=None if preparation.parent is None else preparation.parent.id,
         incoherences_ouvertes=ouvertes,
+        droit_de_forcer=principal.a_permission(PERMISSION_MANAGE),
     )

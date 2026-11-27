@@ -55,8 +55,12 @@ class FauxElements:
         valeur = elements[index].get(champ) or ""
         return len([ligne for ligne in valeur.split("\n") if ligne.strip()])
 
-    def manquante_liste_vide(self, liste: str) -> DonneeManquante:
-        return _manquante(liste, f"Ajoutez au moins un élément aux {liste}.")
+    def liste_vide(self, liste: str) -> None:
+        raise ElementManquantError(_manquante(liste, f"Ajoutez au moins un élément aux {liste}."))
+
+    @property
+    def tolerant(self) -> bool:
+        return False
 
     def optionnel(self, liste: str, index: int) -> bool:
         """`"optionnelle": "oui"` dans l'élément : une phase optionnelle (GEN-16)."""

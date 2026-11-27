@@ -20,25 +20,35 @@ interface ProprietesDonneesManquantes {
   manquantes: DonneeManquante[];
   /** Action rendue sous une donnée (le réglage du taux), ou rien. */
   action: (manquante: DonneeManquante) => ReactNode;
+  /** GEN-21 : la génération peut être forcée, ces données restant en balise. */
+  forcable?: boolean;
 }
 
 export function DonneesManquantes({
   manquantes,
   action,
+  forcable = false,
 }: ProprietesDonneesManquantes) {
   if (manquantes.length === 0) {
     return null;
   }
+  const suite = forcable ? 'à compléter' : 'rien ne sera généré';
   return (
     <Alert
       title={
         manquantes.length === 1
-          ? 'Une donnée manque : rien ne sera généré'
-          : `${manquantes.length} données manquent : rien ne sera généré`
+          ? `Une donnée manque : ${suite}`
+          : `${manquantes.length} données manquent : ${suite}`
       }
       variant="warning"
     >
       <Flex direction="column" gap="extra-small">
+        {forcable ? (
+          <Text>
+            Vous pouvez aussi générer quand même : ces données resteront sous
+            forme de balise dans le document.
+          </Text>
+        ) : null}
         {manquantes.map((manquante, rang) => (
           <Flex key={`${rang}-${manquante.cle}`} direction="column" gap="flush">
             <Text format={{ fontWeight: 'demibold' }}>{manquante.libelle}</Text>

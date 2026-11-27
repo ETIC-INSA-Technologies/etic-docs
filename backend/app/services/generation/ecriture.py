@@ -20,9 +20,15 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import ORIGINE_DOCUMENT_GENERE
+from app.core.constants import ORIGINE_DOCUMENT_GENERE, PERMISSION_MANAGE
 from app.core.db import conflit_si_doublon, nom_contrainte
-from app.core.errors import TYPE_CONFIRMATION_REQUISE, AppError, champ_refuse, conflict
+from app.core.errors import (
+    TYPE_CONFIRMATION_REQUISE,
+    AppError,
+    champ_refuse,
+    conflict,
+    forbidden,
+)
 from app.integrations.docs_slides import DocsSlidesClient, client_docs_slides_partage
 from app.integrations.drive import (
     DriveClient,
@@ -165,16 +171,18 @@ def _refus_sans_photo(preparation: Preparation) -> AppError:
     )
 
 
-def _refuser_avant_copie(preparation: Preparation, *, confirmation: bool, sans_photo: bool) -> None:
+def _refuser_avant_copie(
+    preparation: Preparation, *, confirmation: bool, sans_photo: bool, forcer: bool
+) -> None:
     """Les refus qui restent après la préparation, dans l'ordre du cahier : ce qui manque
-    d'abord (GEN-04), l'accord pour une photo absente (GEN-19), la confirmation ensuite
-    (GEN-06) — inutile de faire confirmer une génération qui serait de toute façon refusée
-    faute de données.
+    d'abord (GEN-04) — sauf génération forcée qui peut l'être —, l'accord pour une photo absente
+    (GEN-19), la confirmation ensuite (GEN-06) — inutile de faire confirmer une génération qui
+    serait de toute façon refusée faute de données.
 
     La resynchronisation est déjà validée (`preparer`) ; la génération, elle, n'a rien écrit —
     elle n'a pas commencé.
     """
-    if not preparation.generation_possible:
+    if not preparation.generation_possible and not (forcer and preparation.forcable):
         raise _refus_donnees_manquantes(preparation)
     if preparation.photos_absentes and not sans_photo:
         raise _refus_sans_photo(preparation)
@@ -258,8 +266,12 @@ async def _remplir(
     *,
     docs_slides: DocsSlidesClient,
     composees: frozenset[str] | None = None,
+    forcee: bool = False,
 ) -> None:
     """Remplace les balises de la copie, puis contrôle que rien n'est resté en clair.
+
+    `forcee` : une génération forcée laisse en clair les balises sans valeur — c'est ce qu'elle
+    demande ; une balise **qui a une valeur** et que Google n'a pas trouvée reste un refus.
 
     Une forme **lue dans le template**, canonique comprise, que `replaceAllText` n'a trouvée
     nulle part : Google a découpé le paragraphe en `textRun` au milieu de la balise (une lettre
@@ -289,7 +301,7 @@ async def _remplir(
         | {
             forme
             for cle, formes in preparation.formes_template.items()
-            if cle not in preparation.resolution.valeurs
+            if cle not in preparation.resolution.valeurs and not forcee
             for forme in formes
             if composees is None or forme in composees
         }
@@ -353,9 +365,14 @@ async def _composer(
     copie: FichierDrive,
     *,
     docs_slides: DocsSlidesClient,
+    forcee: bool = False,
 ) -> Composee:
     """Compose les rendus de la copie, Google Docs ou Google Slides, avant le remplacement des
     balises. Les échéanciers se dessinent avec `Preparation.echeancier`, lu à la préparation.
+
+    `forcee` : composition tolérante (`resolution_balises.ElementsTolerants`) — ce qui manque
+    reste en clair au lieu de refuser. Ce qu'elle laisse est la liste de la préparation, qui a
+    rejoué la même composition à blanc (`preparation.relever_a_blanc`).
 
     La copie est **relue** (`types_document.analyser_structure`) plutôt que de reprendre ce qui
     a été lu sur le template avant la copie : un template retouché entre-temps décalerait des
@@ -385,8 +402,9 @@ async def _composer(
     )
     if analyse.constats:
         raise types_document.refus_template_mal_forme(type_document, analyse.constats)
-    fournisseur = preparation.resolution.fournisseur()
-    donnees = preparation.resolution.valeurs
+    resolution = preparation.resolution
+    fournisseur = resolution.fournisseur_tolerant() if forcee else resolution.fournisseur()
+    donnees = resolution.valeurs
     avertissements: tuple[Avertissement, ...] = ()
     try:
         if isinstance(analyse, AnalysePresentation):
@@ -510,8 +528,11 @@ def _referencer(
     remplace: Document | None,
     principal: Principal,
     request: Any,
+    non_remplacees: Sequence[DonneeManquante] = (),
 ) -> Document:
     """Référence le document généré (INT-04) et journalise la génération (NFR-04).
+
+    `non_remplacees` : une génération forcée journalise les balises laissées en clair.
 
     Un brouillon remplacé **garde sa ligne** : `drive_file_id` et `nom_fichier` passent au
     nouveau fichier, le PDF exporté de l'ancien est oublié — il ne reflète plus rien —, et
@@ -598,6 +619,8 @@ def _referencer(
             "drive_file_id_remplace": ancien_fichier,
             "pdf_drive_file_id_remplace": pdf_remplace,
             "nb_balises": len(preparation.resolution.valeurs),
+            "forcee": bool(non_remplacees),
+            "balises_non_remplacees": [manquante.cle for manquante in non_remplacees],
         },
         request=request,
     )
@@ -663,6 +686,8 @@ class Generation:
 
     document: Document
     avertissements: tuple[Avertissement, ...] = ()
+    #: Génération forcée : les données manquantes dont la balise est restée en clair.
+    balises_non_remplacees: tuple[DonneeManquante, ...] = ()
 
 
 async def generer(
@@ -673,6 +698,7 @@ async def generer(
     hubspot_contact_id: str | None = None,
     confirmation: bool = False,
     sans_photo: bool = False,
+    forcer: bool = False,
     principal: Principal,
     document_parent_id: int | None = None,
     livrable_id: str | None = None,
@@ -688,6 +714,12 @@ async def generer(
     `livrable_id` : le livrable que désigne un document de livrable (MET-20) — obligatoire pour
     un type qui a le livrable pour cible, refusé pour les autres (`422` sur ce champ,
     `documents.verifier_livrable`).
+
+    `forcer` (GEN-21, `eticdocs.manage` seul — `403` sinon, avant toute lecture) : les données
+    manquantes ne refusent plus, leurs balises restent en clair dans le document, et la
+    génération les rend (`Generation.balises_non_remplacees`). Une donnée sans laquelle le
+    document n'a pas de dossier (`preparation.CLES_NON_FORCABLES`) refuse toujours ; les autres
+    refus sont inchangés.
 
     Refus, tous **avant** la copie du template, donc sans qu'aucun fichier n'ait été créé :
 
@@ -722,6 +754,11 @@ async def generer(
     fichiers remplacés (`_corbeille_apres_commit`). Un template sans rendu ne passe pas par
     `_composer` : son chemin est celui d'avant la génération composée.
     """
+    if forcer and not principal.a_permission(PERMISSION_MANAGE):
+        raise forbidden(
+            "Seul un compte autorisé à gérer ETIC Docs peut générer malgré des données manquantes.",
+            required_permission=PERMISSION_MANAGE,
+        )
     preparation = await preparer(
         db,
         etude_id=etude_id,
@@ -735,7 +772,10 @@ async def generer(
         request=request,
     )
     await run_in_threadpool(_refuser_si_signature_en_cours, db, preparation)
-    _refuser_avant_copie(preparation, confirmation=confirmation, sans_photo=sans_photo)
+    _refuser_avant_copie(
+        preparation, confirmation=confirmation, sans_photo=sans_photo, forcer=forcer
+    )
+    forcee = forcer and not preparation.generation_possible
 
     regeneration = preparation.regeneration
     remplace = (
@@ -770,9 +810,12 @@ async def generer(
         )
         composee = Composee()
         if preparation.rendus is not None:
-            composee = await _composer(preparation, copie, docs_slides=client_docs)
-        await _remplir(preparation, copie, docs_slides=client_docs, composees=composee.formes)
+            composee = await _composer(preparation, copie, docs_slides=client_docs, forcee=forcee)
+        await _remplir(
+            preparation, copie, docs_slides=client_docs, composees=composee.formes, forcee=forcee
+        )
         photos_non_posees = await poser_photos(preparation, copie, docs_slides=client_docs)
+        non_remplacees = preparation.donnees_manquantes if forcee else ()
         document = await run_in_threadpool(
             _referencer,
             db,
@@ -781,6 +824,7 @@ async def generer(
             remplace=remplace,
             principal=principal,
             request=request,
+            non_remplacees=non_remplacees,
         )
         await run_in_threadpool(db.commit)
     except BaseException:
@@ -797,4 +841,8 @@ async def generer(
     await _corbeille_apres_commit(
         client_drive, ancien_fichier=ancien_fichier, ancien_pdf=ancien_pdf, etude_id=etude_id
     )
-    return Generation(document=document, avertissements=composee.avertissements + photos_non_posees)
+    return Generation(
+        document=document,
+        avertissements=composee.avertissements + photos_non_posees,
+        balises_non_remplacees=non_remplacees,
+    )

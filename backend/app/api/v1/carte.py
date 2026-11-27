@@ -1366,6 +1366,9 @@ async def generation_document(
     Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `sans_photo`
     (GEN-19), `422` sur `confirmation` (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
+
+    `forcer: true` (GEN-21) demande `eticdocs.manage` (`403` sinon) : les balises des données
+    manquantes restent en clair, et `balises_non_remplacees` les rend.
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
@@ -1376,6 +1379,7 @@ async def generation_document(
             **donnees.cible,
             confirmation=donnees.confirmation,
             sans_photo=donnees.sans_photo,
+            forcer=donnees.forcer,
             principal=principal,
             request=request,
         )
@@ -1386,6 +1390,9 @@ async def generation_document(
     sortie = await _identifier(request, sortie)
     sortie.avertissements = [
         AvertissementGenerationOut.model_validate(a) for a in generee.avertissements
+    ]
+    sortie.balises_non_remplacees = [
+        generation.donnee_manquante_out(m) for m in generee.balises_non_remplacees
     ]
     return sortie
 

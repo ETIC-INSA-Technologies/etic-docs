@@ -27,6 +27,7 @@ import type {
   OuvrirReparation,
 } from '../components/BandeauIncoherences.tsx';
 import { AlerteErreur } from '../components/erreurs.tsx';
+import { BalisesNonRemplacees } from '../components/generation/BalisesNonRemplacees.tsx';
 import {
   FournisseurEtude,
   type Onglet,
@@ -472,6 +473,9 @@ export function EtudeMilieu({
               ))}
             </Alert>
           ) : null}
+
+          {/* GEN-21 — génération forcée : ce qui n'a pas été rempli, et où le compléter. */}
+          <BalisesNonRemplacees donnees={contexte.balises_non_remplacees} />
 
           {sansContexte ? (
             <Alert title="Contexte manquant" variant="warning">

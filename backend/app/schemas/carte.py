@@ -52,7 +52,11 @@ from app.schemas.etude import (
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.etude_json.v7 import TypeClient
 from app.schemas.frais import MontantsHubSpotOut
-from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
+from app.schemas.generation import (
+    AvertissementGenerationOut,
+    DonneeManquanteOut,
+    TypeGenerableOut,
+)
 from app.schemas.incoherence import (
     ActionMet10,
     DestinationOut,
@@ -377,6 +381,9 @@ class CarteContexteOut(BaseModel):
     #: Avertissements de la génération que cette réponse conclut (GEN-12) : une diapositive à
     #: reprendre à la main. Vide pour toute autre réponse.
     avertissements: list[AvertissementGenerationOut] = []
+    #: Génération forcée que cette réponse conclut (GEN-21) : les données manquantes dont la
+    #: balise est restée en clair. Vide pour toute autre réponse.
+    balises_non_remplacees: list[DonneeManquanteOut] = []
 
 
 class DocumentResumeOut(BaseModel):

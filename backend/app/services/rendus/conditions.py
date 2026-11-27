@@ -153,6 +153,9 @@ class DecisionBlocs:
     #: Liste → pour chacun de ses éléments, dans l'ordre, les blocs par élément retirés de sa
     #: ligne ou de sa copie.
     par_element: Mapping[str, tuple[frozenset[str], ...]] = field(default_factory=dict)
+    #: Données ou listes des conditions qui ne se sont pas décidées, en mode tolérant : leur
+    #: bloc est gardé. Vide en mode strict, qui lève sur la première.
+    indecidables: tuple[str, ...] = ()
 
     def retires(self, liste: str, index: int) -> frozenset[str]:
         """Blocs retirés de la ligne ou de la copie de l'élément `index` de `liste` : ceux de
@@ -219,6 +222,7 @@ class _Decision:
         self.supprimes: set[str] = set()
         self.par_element: dict[str, list[set[str]]] = {}
         self.listes = {bloc.nom: bloc.element for bloc in blocs if bloc.element is not None}
+        self.indecidables: dict[str, None] = {}
 
     def retire_partout(self, nom: str) -> bool:
         """Le bloc `nom`, déjà décidé, est-il absent du document produit ?"""
@@ -233,18 +237,22 @@ class _Decision:
         retire rien sur une décision incertaine."""
         try:
             return evaluer(condition, valeurs)
-        except DonneeConditionManquanteError:
-            if not self.tolerer:
-                raise
+        except DonneeConditionManquanteError as erreur:
+            self._indecidable(erreur)
             return True
 
     def nombre(self, valeurs: ValeursResolues, liste: str) -> int | None:
         try:
             return _nombre(valeurs, liste)
-        except DonneeConditionManquanteError:
-            if not self.tolerer:
-                raise
+        except DonneeConditionManquanteError as erreur:
+            self._indecidable(erreur)
             return None
+
+    def _indecidable(self, erreur: DonneeConditionManquanteError) -> None:
+        """Relève la donnée d'une condition qui ne se décide pas, ou relève l'erreur en strict."""
+        if not self.tolerer:
+            raise erreur
+        self.indecidables[erreur.cible] = None
 
 
 def decider(
@@ -311,6 +319,7 @@ def decider(
             liste: tuple(frozenset(retires) for retires in decisions)
             for liste, decisions in decision.par_element.items()
         },
+        indecidables=tuple(decision.indecidables),
     )
 
 

@@ -346,7 +346,10 @@ def test_gen09_la_resolution_fournit_les_elements_sans_relire_le_contexte() -> N
 
     assert fournisseur.nombre("phases") == 2
     assert fournisseur.texte("phases", 1, "titre") == "Développement"
-    assert fournisseur.manquante_liste_vide("livrables") == manquante_liste_vide("livrables")
+    assert fournisseur.tolerant is False
+    with pytest.raises(ElementManquantError) as refus:
+        fournisseur.liste_vide("livrables")
+    assert refus.value.manquante == manquante_liste_vide("livrables")  # type: ignore[attr-defined]
 
 
 def test_gen04_l_adaptateur_leve_la_donnee_manquante_au_lieu_de_la_rendre() -> None:

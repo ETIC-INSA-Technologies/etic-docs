@@ -40,8 +40,11 @@ class FournisseurElements(Protocol):
     - `nombre_champ(liste, index, champ)` : éléments du champ liste d'un élément (les livrables
       d'une phase, `phase.livrables`), `0` pour une liste vide — ce qu'une condition évaluée
       pour chaque élément compte (GEN-14). Mêmes erreurs que `texte` ;
-    - `manquante_liste_vide(liste)` : la donnée manquante qui refuse une liste vide qu'aucun
-      bloc conditionnel n'encadre ;
+    - `liste_vide(liste)` : une liste vide qu'aucun bloc conditionnel n'encadre — lève
+      `ElementManquantError`, ou, en mode `tolerant`, relève la donnée manquante et rend la
+      main : l'appelant laisse alors le modèle de la liste tel quel ;
+    - `tolerant` : génération forcée (GEN-21). `texte` rend alors la balise d'élément au lieu
+      de lever, et les exécuteurs gardent le bloc d'une condition qui ne se décide pas ;
     - `optionnel(liste, index)` : l'élément est-il optionnel ? Une phase optionnelle (GEN-16)
       prend le style « option » d'une grille ou d'un échéancier (GEN-11, GEN-13) ; aucun
       élément d'une autre liste ne l'est. Ce n'est pas un champ imprimé : aucune balise ne le
@@ -54,6 +57,9 @@ class FournisseurElements(Protocol):
 
     def nombre_champ(self, liste: str, index: int, champ: str) -> int: ...
 
-    def manquante_liste_vide(self, liste: str) -> object: ...
+    def liste_vide(self, liste: str) -> None: ...
+
+    @property
+    def tolerant(self) -> bool: ...
 
     def optionnel(self, liste: str, index: int) -> bool: ...

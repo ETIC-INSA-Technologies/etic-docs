@@ -337,6 +337,12 @@ class Resolution:
             raise ValueError("Cette résolution n'a pas de vue : aucun élément à fournir.")
         return ElementsResolus(self.vue)
 
+    def fournisseur_tolerant(self) -> ElementsTolerants:
+        """Les éléments des listes pour une génération forcée (`ElementsTolerants`)."""
+        if self.vue is None:
+            raise ValueError("Cette résolution n'a pas de vue : aucun élément à fournir.")
+        return ElementsTolerants(self.vue)
+
 
 # --------------------------------------------------------------------------------------
 # Absences — pourquoi une donnée n'est pas là
@@ -3821,8 +3827,12 @@ class ElementsResolus:
             raise ElementManquantError(resultat)
         return resultat
 
-    def manquante_liste_vide(self, liste: str) -> DonneeManquante:
-        return manquante_liste_vide(liste)
+    def liste_vide(self, liste: str) -> None:
+        raise ElementManquantError(manquante_liste_vide(liste))
+
+    @property
+    def tolerant(self) -> bool:
+        return False
 
     def optionnel(self, liste: str, index: int) -> bool:
         """Une phase optionnelle (GEN-16) ; aucun élément d'une autre liste ne l'est. Lu dans
@@ -3830,6 +3840,56 @@ class ElementsResolus:
         if liste != "phases":
             return False
         return bool(self.vue.payload.phases[index].optionnelle)
+
+
+@dataclass(frozen=True, slots=True)
+class ElementsTolerants(ElementsResolus):
+    """Les éléments d'une génération **forcée** : ce qui manque est relevé au lieu de refuser.
+
+    - `texte` rend la balise d'élément elle-même (`{{phase.titre}}`) : elle reste en clair. Une
+      condition `is` par élément sur ce champ se décide donc sur la balise (fausse, en
+      pratique) au lieu d'être indécidable ; la donnée n'en est pas moins relevée ;
+    - `nombre` rend `0` pour une liste illisible ; la composition tolérante laisse alors le
+      modèle (ligne, diapositive, carte) tel quel, comme pour une liste obligatoire vide
+      (`liste_vide`, relevée elle aussi) ;
+    - `nombre_champ` lève toujours : il ne sert qu'aux conditions, et la décision tolérante
+      garde le bloc d'une condition qui ne se décide pas.
+
+    `manquantes` : ce qui a été relevé, sans doublon, dans l'ordre de la composition.
+    """
+
+    manquantes: dict[tuple[str, str | None], DonneeManquante] = field(default_factory=dict)
+
+    def _relever(self, manquante: DonneeManquante) -> None:
+        self.manquantes.setdefault((manquante.cle, manquante.source), manquante)
+
+    def nombre(self, liste: str) -> int:
+        resultat = elements(liste, self.vue)
+        if isinstance(resultat, DonneeManquante):
+            self._relever(resultat)
+            return 0
+        return resultat
+
+    def texte(self, liste: str, index: int, champ: str) -> str:
+        resultat = texte_element(liste, index, champ, self.vue)
+        if isinstance(resultat, DonneeManquante):
+            self._relever(resultat)
+            return marqueur(resultat.cle)
+        return resultat
+
+    def nombre_champ(self, liste: str, index: int, champ: str) -> int:
+        resultat = nombre_dans_element(liste, index, champ, self.vue)
+        if isinstance(resultat, DonneeManquante):
+            self._relever(resultat)
+            raise ElementManquantError(resultat)
+        return resultat
+
+    def liste_vide(self, liste: str) -> None:
+        self._relever(manquante_liste_vide(liste))
+
+    @property
+    def tolerant(self) -> bool:
+        return True
 
 
 def _verifier_les_elements() -> None:

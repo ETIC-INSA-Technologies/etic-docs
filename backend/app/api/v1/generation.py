@@ -261,6 +261,10 @@ async def generer_document(
     `avertissements` : ce qu'une génération aboutie laisse à reprendre à la main — une
     diapositive dont le texte déborde de son cadre (GEN-12), une photo que Google n'a pas pu
     lire (GEN-19) ; vide le plus souvent.
+
+    `forcer: true` (GEN-21) : les données manquantes ne refusent plus — sauf le nom d'un
+    intervenant, sans lequel son dossier n'existe pas —, leurs balises restent en clair, et
+    `balises_non_remplacees` les rend, avec où corriger chacune.
     """
     generee = await generation.generer(
         db,
@@ -268,6 +272,7 @@ async def generer_document(
         **donnees.cible,
         confirmation=donnees.confirmation,
         sans_photo=donnees.sans_photo,
+        forcer=donnees.forcer,
         principal=principal,
         request=request,
     )
@@ -276,5 +281,8 @@ async def generer_document(
         **sortie.model_dump(),
         avertissements=[
             AvertissementGenerationOut.model_validate(a) for a in generee.avertissements
+        ],
+        balises_non_remplacees=[
+            generation.donnee_manquante_out(m) for m in generee.balises_non_remplacees
         ],
     )

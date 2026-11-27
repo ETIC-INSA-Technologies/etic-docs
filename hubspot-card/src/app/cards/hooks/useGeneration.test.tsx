@@ -197,7 +197,7 @@ describe('génération sans photo ETIC Members (GEN-19)', () => {
     expect(genererDocument).toHaveBeenCalledWith(
       'DEAL-1',
       apercuSansPhoto().cible,
-      { confirmation: false, sansPhoto: true },
+      { confirmation: false, sansPhoto: true, forcer: false },
     );
   });
 
@@ -233,7 +233,7 @@ describe('génération sans photo ETIC Members (GEN-19)', () => {
     expect(genererDocument).toHaveBeenCalledWith(
       'DEAL-1',
       apercuGeneration().cible,
-      { confirmation: false, sansPhoto: false },
+      { confirmation: false, sansPhoto: false, forcer: false },
     );
   });
 
@@ -269,5 +269,59 @@ describe('génération sans photo ETIC Members (GEN-19)', () => {
     );
     expect(etat().erreur).toBe(refus);
     expect(etat().generable).toBe(false);
+  });
+});
+
+describe('génération forcée (GEN-21)', () => {
+  const MANQUANTE = {
+    cle: 'client_nom',
+    libelle: 'Nom du client',
+    message: 'Renseignez le nom du contact « Client.e » dans HubSpot.',
+    origine: 'hubspot',
+    origine_libelle: 'HubSpot',
+    source: 'client.nom',
+    destination: null,
+  };
+
+  it('ne propose de forcer que si le serveur le dit, et envoie forcer', async () => {
+    vi.mocked(simulerGeneration)
+      .mockReset()
+      .mockResolvedValue(
+        apercuGeneration({
+          generation_possible: false,
+          generation_forcable: true,
+          donnees_manquantes: [MANQUANTE],
+        }),
+      );
+    vi.mocked(genererDocument).mockReset().mockResolvedValue(contexteCarte());
+    const { etat } = rendreHook();
+
+    etat().choisirType(5);
+    await vi.waitFor(() => expect(etat().forcageDisponible).toBe(true));
+    expect(etat().generable).toBe(false);
+    expect(await etat().generer(true)).toBe(true);
+
+    expect(genererDocument).toHaveBeenCalledWith(
+      'DEAL-1',
+      apercuGeneration().cible,
+      { confirmation: false, sansPhoto: false, forcer: true },
+    );
+  });
+
+  it('ne propose pas de forcer un aperçu que le serveur ne dit pas forçable', async () => {
+    vi.mocked(simulerGeneration)
+      .mockReset()
+      .mockResolvedValue(
+        apercuGeneration({
+          generation_possible: false,
+          donnees_manquantes: [MANQUANTE],
+        }),
+      );
+    const { etat } = rendreHook();
+
+    etat().choisirType(5);
+    await vi.waitFor(() => expect(etat().apercu).not.toBeNull());
+    expect(etat().forcable).toBe(false);
+    expect(etat().forcageDisponible).toBe(false);
   });
 });

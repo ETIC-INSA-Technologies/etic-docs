@@ -375,7 +375,8 @@ async def _pdf_et_emplacements(
     request: Any,
 ) -> tuple[bytes, dict[str, EmplacementSignature]]:
     """Exporte le PDF à jour (GEN-05, validé par l'export) et cherche, dans les octets exportés,
-    les emplacements des signatures (SIG-03)."""
+    les emplacements des signatures (SIG-03). Un document qui porte encore une balise en clair
+    (GEN-21) est refusé par l'export, donc ne part pas chez le signataire."""
     exporte = await export_pdf.exporter_pdf(
         db, document_id=document_id, principal=principal, drive=drive, request=request
     )

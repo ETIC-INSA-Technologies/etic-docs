@@ -245,8 +245,12 @@ class _Memoire:
     def nombre_champ(self, liste: str, index: int, champ: str) -> int:
         return self._fournisseur.nombre_champ(liste, index, champ)
 
-    def manquante_liste_vide(self, liste: str) -> object:
-        return self._fournisseur.manquante_liste_vide(liste)
+    def liste_vide(self, liste: str) -> None:
+        self._fournisseur.liste_vide(liste)
+
+    @property
+    def tolerant(self) -> bool:
+        return self._fournisseur.tolerant
 
     def optionnel(self, liste: str, index: int) -> bool:
         return self._fournisseur.optionnel(liste, index)
@@ -313,9 +317,6 @@ class _Composition:
         self.ordre[rang:rang] = [page for page, _ in copies]
         return [(modele, {objet: objet for objet in objets}), *copies]
 
-    def manquante(self, liste: str) -> ElementManquantError:
-        return ElementManquantError(self.fournisseur.manquante_liste_vide(liste))
-
     def remplir_en_place(
         self, objet: str, debut: int, fin: int, liste: str, index: int, champ: str
     ) -> None:
@@ -337,7 +338,8 @@ class _Composition:
     def tableau(self, tableau: TableauSlidesRepete) -> None:
         nombre = self.nombres[tableau.liste]
         if nombre == 0:
-            raise self.manquante(tableau.liste)
+            self.fournisseur.liste_vide(tableau.liste)
+            return
         plan = planifier_tableau_slides(tableau.zone, nombre)
         self.ajouter(supprimer_objet(tableau.zone_objet))
         pages = self.dupliquer(tableau.diapositive, [tableau.tableau], len(plan.diapositives))
@@ -488,7 +490,8 @@ class _Composition:
         liste = repetition.liste
         nombre = self.nombres[liste]
         if nombre == 0:
-            raise self.manquante(liste)
+            self.fournisseur.liste_vide(liste)
+            return
         diapositive = repetition.diapositive
         groupes = [
             g
@@ -669,20 +672,28 @@ class _Composition:
     def echeancier(self, echeancier: EcheancierSlides, parametres: ParametresEcheancier) -> None:
         nombre = self.nombres["phases"]
         if nombre == 0:
-            raise self.manquante("phases")
-        phases = [
-            PhaseEcheancier(
-                numero=int(self.fournisseur.texte("phases", index, "numero")),
-                semaine_debut=int(self.fournisseur.texte("phases", index, "semaine_debut")),
-                semaine_fin=int(self.fournisseur.texte("phases", index, "semaine_fin")),
-                optionnelle=self.fournisseur.optionnel("phases", index),
-            )
-            for index in range(nombre)
-        ]
-        rangs = {phase.numero: index for index, phase in enumerate(phases)}
-        rattachements = [
-            self._phase_du_livrable(index, rangs) for index in range(self.nombres["livrables"])
-        ]
+            self.fournisseur.liste_vide("phases")
+            return
+        try:
+            phases = [
+                PhaseEcheancier(
+                    numero=int(self.fournisseur.texte("phases", index, "numero")),
+                    semaine_debut=int(self.fournisseur.texte("phases", index, "semaine_debut")),
+                    semaine_fin=int(self.fournisseur.texte("phases", index, "semaine_fin")),
+                    optionnelle=self.fournisseur.optionnel("phases", index),
+                )
+                for index in range(nombre)
+            ]
+            rangs = {phase.numero: index for index, phase in enumerate(phases)}
+            rattachements = [
+                self._phase_du_livrable(index, rangs) for index in range(self.nombres["livrables"])
+            ]
+        except ValueError:
+            # Seul le fournisseur tolérant rend une balise à la place d'un nombre — déjà relevée :
+            # l'échéancier ne se dessine pas, sa diapositive reste celle du template.
+            if not self.fournisseur.tolerant:
+                raise
+            return
         plan = planifier_echeancier(
             phases,
             rattachements,
@@ -873,10 +884,14 @@ class _Composition:
 
 
 def _plans_grilles(
-    analyse: AnalysePresentation, memoire: _Memoire, nombres: Mapping[str, int], retirees: set[str]
+    analyse: AnalysePresentation,
+    memoire: _Memoire,
+    nombres: Mapping[str, int],
+    retirees: set[str],
 ) -> tuple[dict[str, tuple[str, VarianteGrille, PlanGrille]], set[str]]:
     """Pour chaque grille, la variante retenue (par sa diapositive) et son plan ; et les
-    variantes à supprimer. Une variante retirée par sa condition (GEN-14) n'est pas candidate."""
+    variantes à supprimer. Une variante retirée par sa condition (GEN-14) n'est pas candidate.
+    Fournisseur `tolerant` : la grille d'une liste vide garde ses variantes telles quelles."""
     plans: dict[str, tuple[str, VarianteGrille, PlanGrille]] = {}
     supprimees: set[str] = set()
     for grille in analyse.grilles:
@@ -885,7 +900,8 @@ def _plans_grilles(
             continue
         nombre = nombres[grille.liste]
         if nombre == 0:
-            raise ElementManquantError(memoire.manquante_liste_vide(grille.liste))
+            memoire.liste_vide(grille.liste)
+            continue
         plan = planifier_grille(
             [Variante(nom, len(v.cartes)) for nom, v in variantes.items()],
             [memoire.optionnel(grille.liste, index) for index in range(nombre)],
@@ -905,6 +921,10 @@ def requetes_slides(
     """Le lot qui compose un Google Slides, diapositive après diapositive, puis sa pagination
     (GEN-10 à GEN-15).
 
+    Fournisseur `tolerant` : comme pour l'exécuteur Docs (génération forcée) — une condition
+    indécidable garde son bloc, le modèle d'une liste vide ou illisible reste tel quel, et un
+    échéancier dont une semaine manque ne se dessine pas.
+
     `donnees` : valeurs imprimées des balises ordinaires (la résolution), que les conditions
     `is` interrogent et que l'estimation de la place d'un texte remplace. `parametres` : ce que
     l'échéancier lit hors des listes, les réglages compris. Lève `ElementManquantError` (liste
@@ -915,7 +935,9 @@ def requetes_slides(
     avant la copie, il n'arrive jamais ici.
     """
     memoire = _Memoire(fournisseur)
-    nombres, decision = decider_analyse(analyse, memoire, donnees)
+    nombres, decision = decider_analyse(
+        analyse, memoire, donnees, tolerer_indecidables=memoire.tolerant
+    )
     supprimes = set(decision.supprimes)
     diapositives_retirees = {c.diapositive for c in analyse.conditions if c.nom in supprimes}
     groupes_retires = {g.groupe for g in analyse.groupes if g.nom in supprimes}

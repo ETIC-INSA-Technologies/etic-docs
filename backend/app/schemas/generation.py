@@ -346,6 +346,10 @@ class ApercuGenerationOut(BaseModel):
     #: Vrai si rien ne manque, que chaque désignation est répondue et qu'aucune incohérence
     #: ouverte ne la refuse : la génération aboutirait (une confirmation pouvant rester due).
     generation_possible: bool
+    #: Vrai si seules des données manquantes refusent la génération et que le demandeur
+    #: (`eticdocs.manage`) peut la forcer (GEN-21) : `donnees_manquantes` est alors la liste
+    #: des balises qui resteront en clair.
+    generation_forcable: bool = False
     donnees_manquantes: list[DonneeManquanteOut] = Field(default_factory=list)
     #: Incohérences ouvertes qui refusent la génération et que l'aperçu tolère (MET-10, GEN-17) —
     #: un phasage incohérent : la fenêtre s'ouvre pour servir la correction qui le répare, et
@@ -433,10 +437,14 @@ class GenerationConfirmeeIn(GenerationIn):
 
     `sans_photo` : l'accord de la demande `sans_photo` (GEN-19), générer en gardant l'image du
     template à la place des photos absentes. Posé sans être dû, il ne change rien.
+
+    `forcer` : générer malgré les données manquantes, leurs balises laissées en clair (GEN-21,
+    `eticdocs.manage` seul). Posé sans être dû, il ne change rien.
     """
 
     confirmation: bool = False
     sans_photo: bool = False
+    forcer: bool = False
 
 
 class AvertissementGenerationOut(BaseModel):
@@ -459,6 +467,8 @@ class DocumentGenereOut(DocumentGestionOut):
     model_config = ConfigDict(**SORTIE_COMPLETE, from_attributes=True)
 
     avertissements: list[AvertissementGenerationOut] = []
+    #: Génération forcée (GEN-21) : les données manquantes dont la balise est restée en clair.
+    balises_non_remplacees: list[DonneeManquanteOut] = []
 
 
 class ApercuGenerationCarteIn(_CibleIn, TransactionHubSpotIn):
@@ -470,6 +480,7 @@ class GenerationCarteIn(ApercuGenerationCarteIn):
 
     confirmation: bool = False
     sans_photo: bool = False
+    forcer: bool = False
 
 
 _DESCRIPTION_POURCENTAGE_ACOMPTE = (

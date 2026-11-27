@@ -359,6 +359,91 @@ def test_gen14_la_donnee_d_une_condition_dans_un_bloc_retire_n_est_pas_exigee(
     ]
 
 
+# --- GEN-21 — génération forcée d'un document composé ------------------------------------
+
+
+def test_gen21_l_apercu_liste_d_un_coup_les_balises_et_les_elements_manquants(
+    client, entetes_manage, etude, type_pvf, drive_simule, docs_slides_simule, db: Session
+):
+    """Une balise ordinaire sans valeur **et** un livrable sans format : l'aperçu les annonce
+    ensemble — la liste d'une génération forcée —, et la génération forcée laisse chacune en
+    clair, la balise d'élément à la place de la valeur dans sa ligne."""
+    _ecrire_livrables(
+        client, entetes_manage, etude, [{"nom": "Maquettes", "format": "Figma"}, {"nom": "Code"}]
+    )
+    structure = document(
+        paragraphe("Client {{oubliee}}"),
+        tableau_docs(
+            [["Livrable", "Pièce"], ["{{livrable.nom}}", "{{livrable.format}} — étude {{numero}}"]],
+            entete=1,
+        ),
+    )
+    type_document = type_pvf(structure)
+
+    apercu = _simuler(client, entetes_manage, etude, type_document).json()
+    reponse = _generer(client, entetes_manage, etude, type_document, forcer=True)
+
+    assert [d["cle"] for d in apercu["donnees_manquantes"]] == ["oubliee", "livrable.format"]
+    assert apercu["generation_forcable"] is True
+    assert reponse.status_code == 201, reponse.text
+    corps = reponse.json()
+    assert [d["cle"] for d in corps["balises_non_remplacees"]] == ["oubliee", "livrable.format"]
+    texte = docs_slides_simule.texte(corps["drive_file_id"]).split("\n")
+    assert "Client {{oubliee}}" in texte
+    assert texte[texte.index("Code") + 1] == "{{livrable.format}} — étude 0421"
+
+
+def test_gen21_une_liste_obligatoire_vide_laisse_sa_ligne_modele(
+    client, entetes_manage, etude, type_pvf, drive_simule, docs_slides_simule, db: Session
+):
+    structure = document(
+        paragraphe("PVF {{numero}}"),
+        tableau_docs([["Livrable"], ["{{livrable.nom}}"]], entete=1),
+        paragraphe("Fin"),
+    )
+    _ecrire_livrables(client, entetes_manage, etude, [])
+    type_document = type_pvf(structure)
+
+    reponse = _generer(client, entetes_manage, etude, type_document, forcer=True)
+
+    assert reponse.status_code == 201, reponse.text
+    corps = reponse.json()
+    assert [d["cle"] for d in corps["balises_non_remplacees"]] == ["livrables"]
+    assert docs_slides_simule.texte(corps["drive_file_id"]).split("\n") == [
+        "PVF 0421",
+        "Livrable",
+        "{{livrable.nom}}",
+        "Fin",
+    ]
+
+
+def test_gen21_une_condition_indecidable_garde_son_bloc(
+    client, entetes_manage, etude, type_pvf, drive_simule, docs_slides_simule, db: Session
+):
+    structure = document(
+        paragraphe("PVF {{numero}}"),
+        paragraphe("{{#if forme is SAS}}"),
+        paragraphe("Société par actions simplifiée."),
+        paragraphe("{{/if}}"),
+        paragraphe("Fin"),
+    )
+    type_document = type_pvf(structure)
+    rattacher_balise(db, type_document, "forme", "ancien.forme")
+
+    apercu = _simuler(client, entetes_manage, etude, type_document).json()
+    reponse = _generer(client, entetes_manage, etude, type_document, forcer=True)
+
+    assert apercu["generation_forcable"] is True, apercu
+    assert reponse.status_code == 201, reponse.text
+    corps = reponse.json()
+    assert "forme" in [d["cle"] for d in corps["balises_non_remplacees"]]
+    assert docs_slides_simule.texte(corps["drive_file_id"]).split("\n") == [
+        "PVF 0421",
+        "Société par actions simplifiée.",
+        "Fin",
+    ]
+
+
 def test_s2_une_valeur_qui_porte_une_balise_n_est_ni_reecrite_ni_laissee_en_balise(
     client, entetes_manage, etude, type_pvf, docs_slides_simule
 ):

@@ -479,6 +479,38 @@ describe('carte d’étude', () => {
     expect(alerteContexteManquant(rendu)).toBeUndefined();
   });
 
+  it('récapitule ce qu’une génération forcée n’a pas rempli (GEN-21)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        balises_non_remplacees: [
+          {
+            cle: 'client_nom',
+            libelle: 'Nom du client',
+            message: 'Renseignez le nom du contact « Client.e » dans HubSpot.',
+            origine: 'hubspot',
+            origine_libelle: 'HubSpot',
+            source: 'client.nom',
+            destination: null,
+          },
+        ],
+      }),
+    );
+
+    const rendu = await rendreEtude();
+
+    const alerte = rendu
+      .findAll(Alert)
+      .find(
+        (a) =>
+          a.props.title ===
+          'Document généré avec des informations non remplies',
+      );
+    expect(alerte).toBeDefined();
+    const textes = alerte!.findAll(Text).map((t) => t.text);
+    expect(textes).toContain('Nom du client');
+    expect(textes).toContain('{{client_nom}}');
+  });
+
   it('signale le contexte manquant sans bouton à qui ne peut pas écrire', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({ contexte_manquant: true, permissions: [] }),

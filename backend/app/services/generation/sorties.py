@@ -120,6 +120,7 @@ def apercu_out(apercu: Apercu) -> ApercuGenerationOut:
         nom_fichier=apercu.nom_fichier,
         demandes=[demande_out(demande) for demande in apercu.demandes],
         generation_possible=apercu.generation_possible,
+        generation_forcable=apercu.generation_forcable,
         donnees_manquantes=[]
         if preparation is None
         else [donnee_manquante_out(manquante) for manquante in preparation.donnees_manquantes],

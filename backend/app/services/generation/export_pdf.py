@@ -13,10 +13,12 @@ from app.auth.deps import Principal
 from app.core.constants import ORIGINE_DOCUMENT_GENERE
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, conflict
+from app.integrations.docs_slides import DocsSlidesClient, client_docs_slides_partage
 from app.integrations.drive import DriveClient, FichierDrive, client_drive_partage
 from app.models import Document
 from app.services import audit, documents
 from app.services.generation.ecriture import mettre_a_la_corbeille
+from app.services.resolution_balises import MOTIF_BALISE
 
 #: `details.raison` d'un export PDF refusé sur un document qu'ETIC Docs n'a pas produit (GEN-05).
 RAISON_EXPORT_IMPOSSIBLE: Final[str] = "export_impossible"
@@ -28,6 +30,24 @@ RAISON_DOCUMENT_ABSENT_DU_DRIVE: Final[str] = "document_absent_du_drive"
 #: fichier régénéré, ou un autre PDF rattaché par un export concurrent. Le PDF produit part à la
 #: corbeille ; relancer l'export suffit.
 RAISON_PDF_CONCURRENT: Final[str] = "pdf_concurrent"
+
+#: `details.raison` d'un export PDF refusé parce que le document porte encore des balises en
+#: clair — une génération forcée qu'on n'a pas complétée (GEN-21). L'envoi en signature, qui
+#: exporte d'abord, est refusé de même.
+RAISON_BALISES_NON_REMPLACEES: Final[str] = "balises_non_remplacees"
+
+
+def balises_restantes(texte: str) -> list[str]:
+    """Balises restées en clair dans le texte d'un document, les directives (`{{#signature …}}`,
+    `{{/if}}`) exceptées. Une valeur imprimée qui contient `{{` n'en est pas une : la génération
+    a neutralisé ses accolades."""
+    return sorted(
+        {
+            trouve.group(0)
+            for trouve in MOTIF_BALISE.finditer(texte)
+            if not trouve.group(1).startswith(("#", "/"))
+        }
+    )
 
 
 def refus_document_absent_du_drive(
@@ -67,6 +87,7 @@ async def exporter_pdf(
     document_id: int,
     principal: Principal,
     drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
     request: Any = None,
 ) -> PdfExporte:
     """Exporte un document généré en PDF, **à côté de lui**, et le rattache à lui (GEN-05) ; rend
@@ -84,7 +105,9 @@ async def exporter_pdf(
     Refus : `404` document introuvable ; `409 export_impossible` sur un document **importé** —
     un `.docx` ou un PDF déposé par un membre n'est pas un document natif Google, et l'API
     Drive répondrait `403 fileNotExportable` ; `409 document_absent_du_drive` si le fichier a
-    disparu du Drive partagé depuis son référencement ; `409 pdf_concurrent` si le document a
+    disparu du Drive partagé depuis son référencement ; `409 balises_non_remplacees` si son texte
+    porte encore une balise en clair (GEN-21), contrôlé avant tout export ; `409 pdf_concurrent`
+    si le document a
     changé pendant l'export (régénéré, ou exporté en même temps), le PDF produit à la
     corbeille ; `502` si le Drive est indisponible (NFR-06).
 
@@ -95,6 +118,12 @@ async def exporter_pdf(
     # L'état lu avant l'export, que le rattachement exige inchangé (`_referencer_pdf`).
     drive_file_id, ancien_pdf = document.drive_file_id, document.pdf_drive_file_id
     client = drive or client_drive_partage()
+    await _refuser_si_balises(
+        client,
+        docs_slides or client_docs_slides_partage(),
+        document_id=document_id,
+        drive_file_id=drive_file_id,
+    )
 
     try:
         fichier, contenu = await client.exporter_pdf(
@@ -139,6 +168,29 @@ async def exporter_pdf(
             client, file_id=ancien_pdf, etude_id=etude_id, raison="PDF remplacé"
         )
     return PdfExporte(document, contenu)
+
+
+async def _refuser_si_balises(
+    drive: DriveClient, docs_slides: DocsSlidesClient, *, document_id: int, drive_file_id: str
+) -> None:
+    """`409 balises_non_remplacees` si le document porte encore une balise en clair (GEN-21) :
+    lu dans le document Google lui-même, avant l'export, pour que rien ne soit déposé."""
+    fichier = await drive.fichier(drive_file_id)
+    if fichier is None:
+        raise refus_document_absent_du_drive(
+            document_id, drive_file_id, consigne="Restaurez-le, régénérez-le, ou réimportez-le."
+        )
+    texte = await docs_slides.texte(file_id=drive_file_id, mime_type=str(fichier.mime_type))
+    restantes = balises_restantes(texte)
+    if restantes:
+        raise conflict(
+            "Ce document porte encore des informations non remplies "
+            f"({', '.join(restantes)}) : complétez-les dans le document, ou régénérez-le, "
+            "avant de l'exporter en PDF ou de l'envoyer en signature.",
+            raison=RAISON_BALISES_NON_REMPLACEES,
+            document_id=document_id,
+            balises=restantes,
+        )
 
 
 def _document_exportable(db: Session, document_id: int) -> Document:

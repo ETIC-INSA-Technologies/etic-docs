@@ -890,6 +890,9 @@ export interface paths {
          *     Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
          *     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `sans_photo`
          *     (GEN-19), `422` sur `confirmation` (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
+         *
+         *     `forcer: true` (GEN-21) demande `eticdocs.manage` (`403` sinon) : les balises des données
+         *     manquantes restent en clair, et `balises_non_remplacees` les rend.
          */
         post: operations["generation_document_api_v1_carte_generation_post"];
         delete?: never;
@@ -2206,6 +2209,10 @@ export interface paths {
          *     `avertissements` : ce qu'une génération aboutie laisse à reprendre à la main — une
          *     diapositive dont le texte déborde de son cadre (GEN-12), une photo que Google n'a pas pu
          *     lire (GEN-19) ; vide le plus souvent.
+         *
+         *     `forcer: true` (GEN-21) : les données manquantes ne refusent plus — sauf le nom d'un
+         *     intervenant, sans lequel son dossier n'existe pas —, leurs balises restent en clair, et
+         *     `balises_non_remplacees` les rend, avec où corriger chacune.
          */
         post: operations["generer_document_api_v1_generation_post"];
         delete?: never;
@@ -3460,6 +3467,11 @@ export interface components {
             famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
             /** Famille Libelle */
             famille_libelle: string;
+            /**
+             * Generation Forcable
+             * @default false
+             */
+            generation_forcable: boolean;
             /** Generation Possible */
             generation_possible: boolean;
             /** Incoherences Ouvertes */
@@ -3829,6 +3841,11 @@ export interface components {
              * @default []
              */
             avertissements: components["schemas"]["AvertissementGenerationOut"][];
+            /**
+             * Balises Non Remplacees
+             * @default []
+             */
+            balises_non_remplacees: components["schemas"]["DonneeManquanteOut"][];
             /**
              * Canal Slack Disponible
              * @default false
@@ -4708,6 +4725,11 @@ export interface components {
              * @default []
              */
             avertissements: components["schemas"]["AvertissementGenerationOut"][];
+            /**
+             * Balises Non Remplacees
+             * @default []
+             */
+            balises_non_remplacees: components["schemas"]["DonneeManquanteOut"][];
             /**
              * Created At
              * Format: date-time
@@ -5760,6 +5782,11 @@ export interface components {
              * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
              */
             document_parent_id?: number | null;
+            /**
+             * Forcer
+             * @default false
+             */
+            forcer: boolean;
             /** Hubspot Contact Id */
             hubspot_contact_id?: string | null;
             /** Hubspot Deal Id */
@@ -5783,6 +5810,9 @@ export interface components {
          *
          *     `sans_photo` : l'accord de la demande `sans_photo` (GEN-19), générer en gardant l'image du
          *     template à la place des photos absentes. Posé sans être dû, il ne change rien.
+         *
+         *     `forcer` : générer malgré les données manquantes, leurs balises laissées en clair (GEN-21,
+         *     `eticdocs.manage` seul). Posé sans être dû, il ne change rien.
          */
         GenerationConfirmeeIn: {
             /**
@@ -5797,6 +5827,11 @@ export interface components {
             document_parent_id?: number | null;
             /** Etude Id */
             etude_id: number;
+            /**
+             * Forcer
+             * @default false
+             */
+            forcer: boolean;
             /** Hubspot Contact Id */
             hubspot_contact_id?: string | null;
             /** Livrable Id */

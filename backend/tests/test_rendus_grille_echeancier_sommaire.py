@@ -468,6 +468,33 @@ def test_gen13_le_garde_fou_refuse_un_livrable_sans_phase_a_la_composition():
     assert refus.value.manquante.cle == "livrable.phase"  # type: ignore[attr-defined]
 
 
+class _ElementsForces(FauxElements):
+    """Comme `resolution_balises.ElementsTolerants` : une valeur absente rend sa balise."""
+
+    @property
+    def tolerant(self) -> bool:
+        return True
+
+    def texte(self, liste: str, index: int, champ: str) -> str:
+        try:
+            return super().texte(liste, index, champ)
+        except ElementManquantError:
+            return f"{{{{{liste}.{champ}}}}}"
+
+
+def test_gen21_un_echeancier_sans_semaine_ne_se_dessine_pas_en_generation_forcee():
+    """Une semaine manque : en génération forcée, l'échéancier n'est pas dessiné — sa diapositive
+    reste celle du template — au lieu d'échouer sur la balise laissée à la place du nombre."""
+    analyse = analyser_presentation(lire_presentation(presentation(_planning())))
+    listes = _etude([(1, 2)])
+    listes["phases"][0]["semaine_fin"] = ""
+
+    composition = requetes_slides(analyse, _ElementsForces(listes), {}, parametres_echeancier())
+
+    assert composition.diapositives == ("planning",)
+    assert not any("deleteObject" in requete for requete in composition.requetes)
+
+
 def test_gen13_une_zone_trop_etroite_est_signalee():
     brute = presentation(_planning())
     brute["slides"][0]["pageElements"][1]["size"]["width"]["magnitude"] = 3_000_000

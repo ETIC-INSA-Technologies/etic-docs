@@ -178,11 +178,16 @@ export function GenerationEtude({
     acompte.mutate({ ...apercu.cible, ...choix }, { onSuccess: setApercu });
   }
 
-  function generer(confirmation: boolean, sansPhoto: boolean) {
+  function generer(confirmation: boolean, sansPhoto: boolean, forcer: boolean) {
     if (apercu === null) return;
     const aGenerer = apercu.cible;
     generation.mutate(
-      { ...aGenerer, confirmation, ...(sansPhoto ? { sans_photo: true as const } : {}) },
+      {
+        ...aGenerer,
+        confirmation,
+        ...(sansPhoto ? { sans_photo: true as const } : {}),
+        ...(forcer ? { forcer: true as const } : {}),
+      },
       {
         // Seul reste le document produit : l'aperçu qui l'a précédé, avec son bouton actif,
         // ferait remplacer au second clic le brouillon tout juste créé.
@@ -209,6 +214,7 @@ export function GenerationEtude({
         <DocumentProduit
           document={documentGenere}
           avertissements={generation.data?.avertissements}
+          balisesNonRemplacees={generation.data?.balises_non_remplacees}
           onExporte={setDocumentGenere}
           actions={
             <>

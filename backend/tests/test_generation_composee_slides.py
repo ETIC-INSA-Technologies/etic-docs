@@ -313,6 +313,50 @@ def test_gen16_le_budget_imprime_offert_sur_la_phase_offerte(
     ]
 
 
+def test_gen21_une_diapositive_repetee_garde_la_balise_d_un_element_manquant(
+    client, entetes_manage, etude, type_pc, drive_simule, db: Session
+):
+    """Génération forcée d'un Slides, de bout en bout : la phase sans description garde
+    `{{phase.description}}` sur sa diapositive répétée, l'autre est remplie, et la balise laissée
+    ne passe pas pour une balise d'élément perdue."""
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Réalisation",
+                    "description": "Le cœur du projet.",
+                    "nb_jeh": 4,
+                    "prix_jeh": 400.0,
+                },
+                {"numero": 2, "titre": "Formation", "nb_jeh": 2, "prix_jeh": 400.0},
+            ]
+        },
+    )
+    structure = presentation(
+        diapositive(
+            "phase",
+            forme("phase_titre", "Phase {{phase.numero}} — {{phase.titre}}", taille_pt=24),
+            forme("phase_description", "{{phase.description}}", taille_pt=14, y=1_200_000),
+            notes="{{#repeat phases}}",
+        )
+    )
+
+    reponse = _generer(client, entetes_manage, etude, type_pc(structure), forcer=True)
+
+    assert reponse.status_code == 201, reponse.text
+    corps = reponse.json()
+    assert [d["cle"] for d in corps["balises_non_remplacees"]] == ["phase.description"]
+    composee = _composee(drive_simule, corps["drive_file_id"])
+    assert [_textes(d) for d in composee.diapositives] == [
+        ["Phase 1 — Réalisation", "Le cœur du projet."],
+        ["Phase 2 — Formation", "{{phase.description}}"],
+    ]
+
+
 def _template_ce() -> dict[str, Any]:
     """Une convention réduite : sommaire, grille des phases à une variante de quatre cartes,
     échéancier, budget."""

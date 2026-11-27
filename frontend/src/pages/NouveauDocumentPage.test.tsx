@@ -36,6 +36,7 @@ const APERCU: ApercuGeneration = {
   nom_fichier: "0421_CE.gdoc",
   demandes: [],
   generation_possible: true,
+  generation_forcable: false,
   donnees_manquantes: [],
   regeneration: null,
   sources_indisponibles: [],

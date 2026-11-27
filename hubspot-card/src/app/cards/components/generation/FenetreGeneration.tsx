@@ -215,6 +215,7 @@ export function FenetreGeneration({
               <DonneesManquantes
                 manquantes={manquantes}
                 action={actionDonneeManquante}
+                forcable={generation.forcable}
               />
 
               {manquantes.length > 0 || incoherences.length > 0 ? (
@@ -290,6 +291,22 @@ export function FenetreGeneration({
         >
           Générer le document
         </LoadingButton>
+        {/* GEN-21 — proposé par le serveur à un compte `manage` seul : les données manquantes
+            restent en balise dans le document, et la carte les récapitule. */}
+        {generation.forcable ? (
+          <LoadingButton
+            variant="secondary"
+            disabled={!generation.forcageDisponible || saisies.enCours}
+            loading={actionEnCours === 'generation'}
+            onClick={async () => {
+              if (await generation.generer(true)) {
+                closeOverlay(idFenetre);
+              }
+            }}
+          >
+            Générer quand même
+          </LoadingButton>
+        ) : null}
         <Button
           variant="secondary"
           disabled={occupe}

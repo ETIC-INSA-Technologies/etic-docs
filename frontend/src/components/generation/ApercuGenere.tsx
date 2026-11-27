@@ -80,7 +80,8 @@ export function ApercuGenere({
   /** Vrai pendant une vérification : l'aperçu affiché est en passe d'être remplacé. */
   verification: boolean;
   enCours: boolean;
-  onGenerer: (confirmation: boolean, sansPhoto: boolean) => void;
+  /** `forcer` : générer malgré les données manquantes, leurs balises laissées en clair. */
+  onGenerer: (confirmation: boolean, sansPhoto: boolean, forcer: boolean) => void;
   onRevalider: () => void;
   refusManquantes: DonneeManquante[];
   refusConfirmation: RefusConfirmation | null;
@@ -106,6 +107,10 @@ export function ApercuGenere({
   const saisies = useSaisies();
   const pret = !perime && !occupe && apercu.generation_possible;
   const generationPossible = pret && accordsDonnes && !saisies.enCours;
+  // GEN-21 : le serveur dit si seules des données manquantes retiennent la génération, et si
+  // le compte (`manage`) peut la forcer ; le refus d'une génération rend cet aperçu périmé.
+  const forcable = apercu.generation_forcable && !perime;
+  const forcagePossible = forcable && !occupe && accordsDonnes && !saisies.enCours;
   const designationAttendue =
     demandes.some(
       (demande) =>
@@ -126,6 +131,11 @@ export function ApercuGenere({
           : occupe
             ? "Une action est en cours."
             : undefined;
+  const verrouForcage = saisies.enCours
+    ? MOTIF_SAISIE_EN_COURS
+    : !accordsDonnes
+      ? "Faites d'abord les choix demandés."
+      : undefined;
 
   return (
     <SectionCard
@@ -195,6 +205,7 @@ export function ApercuGenere({
             etudeId={etudeId}
             donnees={manquantes}
             perime={perime}
+            forcable={forcable}
             onRevalider={onRevalider}
           />
         )}
@@ -213,10 +224,22 @@ export function ApercuGenere({
             // `confirmation` n'est posée que lorsque la régénération l'exige : la poser sans
             // qu'elle soit due ne change rien, mais laisserait croire qu'elle a été demandée.
             // `sans_photo` de même, posé seulement quand l'aperçu le demande.
-            onClick={() => onGenerer(confirmationDue, sansPhotoDue)}
+            onClick={() => onGenerer(confirmationDue, sansPhotoDue, false)}
           >
             Générer le document
           </TooltipButton>
+          {forcable && (
+            <TooltipButton
+              variant="outline"
+              verrou={forcagePossible ? undefined : (verrouForcage ?? "Une action est en cours.")}
+              disabled={!forcagePossible}
+              enCours={enCours}
+              infobulle="Les données manquantes resteront sous forme de balise dans le document."
+              onClick={() => onGenerer(confirmationDue, sansPhotoDue, true)}
+            >
+              Générer quand même
+            </TooltipButton>
+          )}
         </div>
       </div>
     </SectionCard>
@@ -234,11 +257,14 @@ function DonneesManquantes({
   etudeId,
   donnees,
   perime,
+  forcable,
   onRevalider,
 }: {
   etudeId: string;
   donnees: DonneeManquante[];
   perime: boolean;
+  /** GEN-21 : la génération peut être forcée, ces données restant en balise. */
+  forcable: boolean;
   onRevalider: () => void;
 }) {
   return (
@@ -246,10 +272,18 @@ function DonneesManquantes({
       <AlertTitle>
         {perime
           ? "La génération a été refusée\xa0: des données manquent"
-          : "Ce document ne peut pas être généré en l'état"}
+          : forcable
+            ? "Des données manquent pour ce document"
+            : "Ce document ne peut pas être généré en l'état"}
       </AlertTitle>
       <AlertDescription>
         {perime && <p>Les données ont changé depuis la vérification. Aucun fichier n'a été créé.</p>}
+        {forcable && (
+          <p>
+            Vous pouvez aussi le générer quand même&nbsp;: ces données resteront sous forme de
+            balise dans le document.
+          </p>
+        )}
         <div className="mt-2 flex w-full flex-col gap-3">
           {grouperDonneesManquantes(donnees).map((groupe) => (
             <div key={groupe.cle}>

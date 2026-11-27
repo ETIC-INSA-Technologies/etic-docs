@@ -514,6 +514,9 @@ export interface paths {
          *     Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
          *     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `sans_photo`
          *     (GEN-19), `422` sur `confirmation` (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
+         *
+         *     `forcer: true` (GEN-21) demande `eticdocs.manage` (`403` sinon) : les balises des données
+         *     manquantes restent en clair, et `balises_non_remplacees` les rend.
          */
         post: operations["generation_document_api_v1_carte_generation_post"];
         delete?: never;
@@ -1182,6 +1185,11 @@ export interface components {
             famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
             /** Famille Libelle */
             famille_libelle: string;
+            /**
+             * Generation Forcable
+             * @default false
+             */
+            generation_forcable: boolean;
             /** Generation Possible */
             generation_possible: boolean;
             /** Incoherences Ouvertes */
@@ -1263,6 +1271,11 @@ export interface components {
              * @default []
              */
             avertissements: components["schemas"]["AvertissementGenerationOut"][];
+            /**
+             * Balises Non Remplacees
+             * @default []
+             */
+            balises_non_remplacees: components["schemas"]["DonneeManquanteOut"][];
             /**
              * Canal Slack Disponible
              * @default false
@@ -2258,6 +2271,11 @@ export interface components {
              * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
              */
             document_parent_id?: number | null;
+            /**
+             * Forcer
+             * @default false
+             */
+            forcer: boolean;
             /** Hubspot Contact Id */
             hubspot_contact_id?: string | null;
             /** Hubspot Deal Id */

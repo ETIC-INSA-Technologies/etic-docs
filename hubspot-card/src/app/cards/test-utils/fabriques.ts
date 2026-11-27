@@ -43,6 +43,7 @@ export function contexteCarte(
     canal_slack_disponible: false,
     verifie: true,
     avertissements: [],
+    balises_non_remplacees: [],
     ...surcharges,
   };
 }
@@ -178,6 +179,7 @@ export function apercuGeneration(
     nom_fichier: '3732_RM',
     demandes: [],
     generation_possible: true,
+    generation_forcable: false,
     donnees_manquantes: [],
     incoherences_ouvertes: [],
     regeneration: null,

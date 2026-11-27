@@ -926,6 +926,165 @@ def test_gen04_un_apercu_sans_manque_annonce_la_generation_possible(
 
     assert apercu["generation_possible"] is True
     assert apercu["donnees_manquantes"] == []
+    assert apercu["generation_forcable"] is False
+    assert drive_simule.parametres("copy") == []
+
+
+# --- GEN-21 — génération forcée -----------------------------------------------------------
+
+
+def _ce_a_trou(db: Session, type_ce, drive_simule) -> None:
+    """Une CE dont une balise n'a pas de valeur : sa source n'existe plus."""
+    rattacher_balise(db, type_ce, "a_configurer", "ancien.chemin")
+    drive_simule.textes[type_ce.template_drive_file_id] += " Signé par {{a_configurer}}."
+
+
+def test_gen21_un_manage_force_la_generation_et_la_balise_reste_en_clair(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
+):
+    """L'aperçu propose de forcer, la génération forcée produit le document, la balise sans
+    valeur reste telle quelle, et la réponse liste ce qui n'a pas été rempli, avec où le
+    corriger. Le journal dit que la génération a été forcée."""
+    _ce_a_trou(db, type_ce, drive_simule)
+
+    apercu = _simuler(client, entetes_manage, etude, type_ce).json()
+    assert apercu["generation_possible"] is False
+    assert apercu["generation_forcable"] is True
+
+    reponse = _generer(client, entetes_manage, etude, type_ce, forcer=True)
+
+    assert reponse.status_code == 201, reponse.text
+    corps = reponse.json()
+    assert docs_slides_simule.texte(corps["drive_file_id"]) == (
+        "Convention de l'étude 0421. Signé par {{a_configurer}}."
+    )
+    (manquante,) = corps["balises_non_remplacees"]
+    assert manquante["cle"] == "a_configurer"
+    assert manquante["message"] == apercu["donnees_manquantes"][0]["message"]
+    (entree,) = evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)
+    assert entree.details["forcee"] is True
+    assert entree.details["balises_non_remplacees"] == ["a_configurer"]
+
+
+def test_gen21_un_document_aux_balises_en_clair_ne_s_exporte_pas_en_pdf(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
+):
+    """La génération forcée a laissé `{{a_configurer}}` : l'export PDF — et donc l'envoi en
+    signature, qui exporte d'abord — est refusé sans rien déposer. Le document complété à la
+    main s'exporte."""
+    _ce_a_trou(db, type_ce, drive_simule)
+    document = _generer(client, entetes_manage, etude, type_ce, forcer=True).json()
+
+    refus = client.post(f"{DOCUMENTS}/{document['id']}/pdf", headers=entetes_manage)
+
+    details = _erreur(refus, 409)["details"]
+    assert details["raison"] == "balises_non_remplacees"
+    assert details["balises"] == ["{{a_configurer}}"]
+    assert [nom for nom, _ in drive_simule.appels if nom == "export_media"] == []
+
+    drive_simule.textes[document["drive_file_id"]] = "Convention de l'étude 0421. Signé par X."
+    reponse = client.post(f"{DOCUMENTS}/{document['id']}/pdf", headers=entetes_manage)
+    assert reponse.status_code == 200, reponse.text
+
+
+def test_gen21_sans_forcer_les_donnees_manquantes_refusent_toujours(
+    client, entetes_manage, etude, type_ce, drive_simule, db: Session
+):
+    _ce_a_trou(db, type_ce, drive_simule)
+
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert _erreur(reponse, 409)["details"]["raison"] == "donnees_manquantes"
+    assert drive_simule.parametres("copy") == []
+
+
+def test_gen21_forcer_une_generation_complete_ne_change_rien(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
+):
+    reponse = _generer(client, entetes_manage, etude, type_ce, forcer=True)
+
+    assert reponse.status_code == 201, reponse.text
+    assert reponse.json()["balises_non_remplacees"] == []
+    (entree,) = evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)
+    assert entree.details["forcee"] is False
+
+
+def test_gen21_un_write_ne_force_pas_depuis_la_carte(
+    client, requete_carte, liaison_carte, entetes_write, etude, type_ce, drive_simule, db: Session
+):
+    """Forcer est réservé à `eticdocs.manage` : l'aperçu ne le propose pas à un `write`, et la
+    génération forcée lui est refusée avant toute lecture."""
+    _ce_a_trou(db, type_ce, drive_simule)
+    corps = {"hubspot_deal_id": etude.hubspot_deal_id, "type_document_id": type_ce.id}
+
+    apercu = requete_carte(CHEMIN_CARTE_SIMULATION, corps=corps, entetes_droits=entetes_write)
+    reponse = requete_carte(
+        CHEMIN_CARTE_GENERATION, corps={**corps, "forcer": True}, entetes_droits=entetes_write
+    )
+
+    assert apercu.status_code == 200, apercu.text
+    assert apercu.json()["generation_forcable"] is False
+    assert _statut(reponse, 403)
+    assert drive_simule.parametres("copy") == []
+
+
+def test_gen21_un_manage_force_depuis_la_carte(
+    client,
+    requete_carte,
+    liaison_carte,
+    entetes_manage,
+    etude,
+    type_ce,
+    drive_simule,
+    docs_slides_simule,
+    db: Session,
+):
+    _ce_a_trou(db, type_ce, drive_simule)
+    corps = {"hubspot_deal_id": etude.hubspot_deal_id, "type_document_id": type_ce.id}
+
+    apercu = requete_carte(CHEMIN_CARTE_SIMULATION, corps=corps, entetes_droits=entetes_manage)
+    reponse = requete_carte(
+        CHEMIN_CARTE_GENERATION, corps={**corps, "forcer": True}, entetes_droits=entetes_manage
+    )
+
+    assert apercu.json()["generation_forcable"] is True
+    assert reponse.status_code == 200, reponse.text
+    contexte = reponse.json()
+    assert [d["statut"] for d in contexte["documents"]["contractuels"]] == ["brouillon"]
+    assert [d["cle"] for d in contexte["balises_non_remplacees"]] == ["a_configurer"]
+
+
+def test_gen21_un_intervenant_sans_nom_refuse_meme_force(
+    client,
+    entetes_manage,
+    etude,
+    type_reference,
+    contacts_hubspot,
+    drive_simule,
+    db: Session,
+):
+    """Sans nom, l'intervenant n'a pas de dossier (INT-03) : forcer le déposerait ailleurs."""
+    contacts_hubspot(
+        (
+            (INTERVENANT, ("Intervenant.e",), {"firstname": "", "lastname": ""}),
+            (SIGNATAIRE, ("Signataire",), {"firstname": "Paul", "lastname": "Durand"}),
+        )
+    )
+    type_document = type_reference(
+        "RM",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle RM", racine=RACINE_DRIVE, texte="Mission sur l'étude {{numero}}."
+        ),
+    )
+    rattacher_balise(db, type_document, "numero", "etude.numero")
+
+    apercu = _simuler(client, entetes_manage, etude, type_document, hubspot_contact_id=INTERVENANT)
+    reponse = _generer(
+        client, entetes_manage, etude, type_document, hubspot_contact_id=INTERVENANT, forcer=True
+    )
+
+    assert apercu.json()["generation_forcable"] is False
+    assert _erreur(reponse, 409)["details"]["raison"] == "donnees_manquantes"
     assert drive_simule.parametres("copy") == []
 
 

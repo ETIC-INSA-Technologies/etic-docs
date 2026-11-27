@@ -97,6 +97,13 @@ export interface EtatGeneration {
   sansPhotoAccepte: boolean;
   /** Vrai quand « Générer » peut aboutir : aperçu obtenu, rien qui manque, accords donnés. */
   generable: boolean;
+  /**
+   * GEN-21 — le serveur dit que seules des données manquantes retiennent la génération et que le
+   * compte (`manage`) peut la forcer : « Générer quand même » est proposé.
+   */
+  forcable: boolean;
+  /** Vrai quand « Générer quand même » peut partir : forçable, accords donnés, rien en vol. */
+  forcageDisponible: boolean;
   /** Remet la fenêtre dans son état initial : à l'ouverture comme à la fermeture. */
   reinitialiser: () => void;
   /**
@@ -147,9 +154,10 @@ export interface EtatGeneration {
   accepterSansPhoto: (accepte: boolean) => void;
   /**
    * Génère (GEN-03). Rend `true` si le document a été créé — c'est ce qui referme la fenêtre ; un
-   * refus la laisse ouverte, avec son message et un aperçu rafraîchi.
+   * refus la laisse ouverte, avec son message et un aperçu rafraîchi. `forcer` (GEN-21) : malgré
+   * les données manquantes, leurs balises laissées dans le document.
    */
-  generer: () => Promise<boolean>;
+  generer: (forcer?: boolean) => Promise<boolean>;
 }
 
 interface OptionsGeneration {
@@ -481,45 +489,57 @@ export function useGeneration(
    * ignoré (`generationEnVol`, posé de façon synchrone) : deux requêtes signées distinctes
    * seraient toutes deux acceptées, et le document doublé.
    */
-  const generer = useCallback(async (): Promise<boolean> => {
-    if (apercu === null || generationEnVol.current) {
+  const generer = useCallback(
+    async (forcer = false): Promise<boolean> => {
+      if (apercu === null || generationEnVol.current) {
+        return false;
+      }
+      generationEnVol.current = true;
+      const aGenerer = apercu.cible;
+      // `executer` ne lève jamais : un refus est rendu, et le verrou toujours relâché.
+      const refus = await executer('generation', async () => {
+        onContexte(
+          await genererDocument(hubspotDealId, aGenerer, {
+            confirmation: confirmationDue && outrepasserConfirmation,
+            sansPhoto: sansPhotoDue && sansPhotoAccepte,
+            forcer,
+          }),
+        );
+      });
+      generationEnVol.current = false;
+      if (refus === null) {
+        return true;
+      }
+      if (refusARevoir(refus)) {
+        // L'aperçu est rafraîchi, puis le refus est remis au premier plan : la simulation, qui
+        // efface l'erreur courante, ne doit pas emporter le message que l'utilisateur doit lire.
+        await simuler(aGenerer);
+        setErreur(refus);
+      } else {
+        setManquantesDuRefus(donneesManquantesDuRefus(refus));
+      }
       return false;
-    }
-    generationEnVol.current = true;
-    const aGenerer = apercu.cible;
-    // `executer` ne lève jamais : un refus est rendu, et le verrou toujours relâché.
-    const refus = await executer('generation', async () => {
-      onContexte(
-        await genererDocument(hubspotDealId, aGenerer, {
-          confirmation: confirmationDue && outrepasserConfirmation,
-          sansPhoto: sansPhotoDue && sansPhotoAccepte,
-        }),
-      );
-    });
-    generationEnVol.current = false;
-    if (refus === null) {
-      return true;
-    }
-    if (refusARevoir(refus)) {
-      // L'aperçu est rafraîchi, puis le refus est remis au premier plan : la simulation, qui
-      // efface l'erreur courante, ne doit pas emporter le message que l'utilisateur doit lire.
-      await simuler(aGenerer);
-      setErreur(refus);
-    } else {
-      setManquantesDuRefus(donneesManquantesDuRefus(refus));
-    }
-    return false;
-  }, [
-    apercu,
-    confirmationDue,
-    executer,
-    hubspotDealId,
-    onContexte,
-    outrepasserConfirmation,
-    sansPhotoAccepte,
-    sansPhotoDue,
-    simuler,
-  ]);
+    },
+    [
+      apercu,
+      confirmationDue,
+      executer,
+      hubspotDealId,
+      onContexte,
+      outrepasserConfirmation,
+      sansPhotoAccepte,
+      sansPhotoDue,
+      simuler,
+    ],
+  );
+
+  const accordsDonnes =
+    (!confirmationDue || outrepasserConfirmation) &&
+    (!sansPhotoDue || sansPhotoAccepte);
+  const forcable =
+    apercu !== null &&
+    apercu.generation_forcable &&
+    manquantesDuRefus.length === 0;
 
   return {
     typeChoisiId: cible?.type_document_id ?? null,
@@ -534,9 +554,10 @@ export function useGeneration(
       apercu !== null &&
       apercu.generation_possible &&
       manquantesDuRefus.length === 0 &&
-      (!confirmationDue || outrepasserConfirmation) &&
-      (!sansPhotoDue || sansPhotoAccepte) &&
+      accordsDonnes &&
       actionEnCours === null,
+    forcable,
+    forcageDisponible: forcable && accordsDonnes && actionEnCours === null,
     reinitialiser,
     choisirType,
     choisirIntervenant,

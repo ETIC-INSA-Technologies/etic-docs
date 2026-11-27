@@ -105,6 +105,7 @@ function apercu(modifications: Partial<ApercuGeneration> = {}): ApercuGeneration
     nom_fichier: "0421_CE.gdoc",
     demandes: [],
     generation_possible: true,
+    generation_forcable: false,
     donnees_manquantes: [],
     regeneration: null,
     sources_indisponibles: [],
@@ -723,6 +724,41 @@ describe("données manquantes (GEN-04)", () => {
       name: "Générer le document",
     })) as HTMLButtonElement;
     expect(inactif(bouton)).toBe(true);
+    // Le serveur ne la dit pas forçable : rien ne permet de passer outre.
+    expect(screen.queryByRole("button", { name: "Générer quand même" })).toBeNull();
+  });
+
+  it("force la génération quand le serveur le permet, et récapitule ce qui manque (GEN-21)", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson({ ...MANQUANTES, generation_forcable: true }),
+        generation: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(
+            {
+              ...documentGenere(),
+              avertissements: [],
+              balises_non_remplacees: MANQUANTES.donnees_manquantes,
+            },
+            201,
+          );
+        },
+      }),
+    );
+    await verifier(TYPE_CE);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Générer quand même" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({ forcer: true });
+    expect(await screen.findByText(/Informations non remplies/)).toBeDefined();
+    const tableau = screen.getByRole("table");
+    expect(within(tableau).getByText("Nom du client")).toBeDefined();
+    expect(within(tableau).getByText("{{client_nom}}")).toBeDefined();
+    expect(
+      within(tableau).getByText("Déposez le phasage technique et appliquez son analyse."),
+    ).toBeDefined();
   });
 
   it("affiche de la même façon un refus survenu après la vérification", async () => {

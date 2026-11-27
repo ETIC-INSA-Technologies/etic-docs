@@ -205,9 +205,10 @@ export type SyntheseCcGeneration = S["SyntheseCcGenerationIn"];
 export type GenerationSimulation = S["GenerationIn"];
 /** Corps de la génération : la simulation, plus la confirmation qu'exige la régénération
  *  d'un document envoyé ou signé (GEN-06) et, quand l'aperçu le demande, l'accord de générer
- *  sans une photo (GEN-19) — omis sinon, comme le permet son défaut côté serveur. */
-export type GenerationEcriture = Omit<S["GenerationConfirmeeIn"], "sans_photo"> &
-  Partial<Pick<S["GenerationConfirmeeIn"], "sans_photo">>;
+ *  sans une photo (GEN-19), ou de générer malgré des données manquantes (GEN-21) — omis
+ *  sinon, comme le permet leur défaut côté serveur. */
+export type GenerationEcriture = Omit<S["GenerationConfirmeeIn"], "sans_photo" | "forcer"> &
+  Partial<Pick<S["GenerationConfirmeeIn"], "sans_photo" | "forcer">>;
 /** Le document généré, et ce qu'une génération aboutie laisse à reprendre à la main. */
 export type DocumentGenere = S["DocumentGenereOut"];
 /** Une diapositive à reprendre (GEN-12) : le message, rédigé par le serveur, s'affiche tel quel. */

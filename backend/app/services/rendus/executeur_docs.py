@@ -67,7 +67,7 @@ from app.integrations.docs_slides_requetes import (
 from app.integrations.drive import MIME_DOCUMENT
 from app.services.rendus.commun import longueur_utf16
 from app.services.rendus.conditions import DecisionBlocs, decider_analyse
-from app.services.rendus.elements import ElementManquantError, FournisseurElements
+from app.services.rendus.elements import FournisseurElements
 from app.services.rendus.marqueurs import (
     AnalyseDocs,
     BlocDocs,
@@ -217,6 +217,10 @@ def requetes_docs(
 ) -> CompositionDocs:
     """Requêtes qui composent un Google Docs, de la fin du document vers son début.
 
+    Fournisseur `tolerant` (génération forcée, `resolution_balises.ElementsTolerants`) : une
+    condition qui ne se décide pas garde son bloc, et le tableau d'une liste vide ou illisible
+    garde sa ligne modèle telle quelle, balises d'élément en clair.
+
     `donnees` : valeurs imprimées des balises ordinaires (la résolution), que les conditions
     `is` interrogent. Lève `ElementManquantError` (liste obligatoire vide, élément sans
     valeur requise) et `DonneeConditionManquanteError` (condition sur une donnée absente) :
@@ -228,7 +232,9 @@ def requetes_docs(
     Pure, sans appel : l'aperçu la rejoue à blanc sur le template, pour annoncer avant la copie
     ce que la composition refuserait (`generation.preparation`).
     """
-    nombres, decision = decider_analyse(analyse, fournisseur, donnees)
+    nombres, decision = decider_analyse(
+        analyse, fournisseur, donnees, tolerer_indecidables=fournisseur.tolerant
+    )
     supprimes = [bloc for bloc in analyse.blocs if bloc.nom in decision.supprimes]
 
     def retire(onglet: str, position: int, *, sauf: BlocDocs | None = None) -> bool:
@@ -276,7 +282,8 @@ def requetes_docs(
             continue
         nombre = nombres[tableau.liste]
         if nombre == 0:
-            raise ElementManquantError(fournisseur.manquante_liste_vide(tableau.liste))
+            fournisseur.liste_vide(tableau.liste)
+            continue
         operations.append(
             _Operation(
                 tableau.onglet,
