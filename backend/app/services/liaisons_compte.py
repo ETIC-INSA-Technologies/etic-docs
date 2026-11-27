@@ -70,6 +70,7 @@ def preparer_confirmation(request: Request) -> tuple[liage_carte.DemandeLiage, s
     """
     en_attente = liage_carte.preparer_confirmation(request)
     if en_attente is None:
+        abandonner_liage(request)
         return None
     jeton_id, jeton_confirmation = en_attente
     demande = liage_carte.demande_en_attente(jeton_id)
@@ -106,6 +107,7 @@ def finaliser_liage(db: Session, *, request: Request, membre_id: str) -> Liaison
     """
     jeton_id = liage_carte.consommer_confirme(request)
     if jeton_id is None:
+        abandonner_liage(request)
         return None
     demande = liage_carte.clore(jeton_id)
     if demande is None:

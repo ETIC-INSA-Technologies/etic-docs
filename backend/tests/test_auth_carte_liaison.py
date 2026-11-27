@@ -14,6 +14,7 @@ import importlib
 import json
 import logging
 import re
+import time
 from datetime import timedelta
 from urllib.parse import quote
 
@@ -369,11 +370,16 @@ def _derouler_sso(client, url_liage: str, *, membre_id: str, sso: SSOSimule) -> 
     `/auth/login`, `/auth/callback` et la page de confirmation, et **jamais** sur les requêtes
     signées de la carte, qui partent des serveurs de HubSpot. Rend la page de confirmation.
     """
-    sso.membre(membre_id, email=EMAIL_MEMBRE, nom="Clara")
     depart = _ouvrir_lien(client, url_liage)
     assert depart.status_code == 302, depart.text
     assert depart.headers["location"] == CONNEXION_DU_LIAGE
+    return _retour_du_sso(client, membre_id=membre_id, sso=sso)
 
+
+def _retour_du_sso(client, *, membre_id: str, sso: SSOSimule) -> httpx.Response:
+    """Troisième temps seul, le lien déjà ouvert : connexion, retour du SSO, page de
+    confirmation."""
+    sso.membre(membre_id, email=EMAIL_MEMBRE, nom="Clara")
     retour = sso.retour(client, client.get(CONNEXION_DU_LIAGE, follow_redirects=False))
     assert retour.headers["location"] == "https://docs.test/api/v1/auth/liage/confirmation"
 
@@ -870,6 +876,7 @@ def test_auth05_email_hubspot_efface_a_la_consommation_definitive(
     route_me.mock(return_value=httpx.Response(200, json={}))
     url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
     page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, sso=sso)
+    _jeton_confirmation(page)
     assert base_contient(EMAIL_HUBSPOT), "l'e-mail doit être gardé jusqu'à la confirmation"
 
     if issue == "confirmation":
@@ -881,6 +888,56 @@ def test_auth05_email_hubspot_efface_a_la_consommation_definitive(
 
     assert not base_contient(EMAIL_HUBSPOT)
     assert _lignes_jetons_liage(db) == []
+
+
+@pytest.fixture
+def horloge_liage(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Horloge murale du liage en attente (`liage_carte._maintenant`), réglée par le test."""
+    horloge = [float(int(time.time()))]
+    monkeypatch.setattr(liage_carte, "_maintenant", lambda: horloge[0])
+    return horloge
+
+
+def test_auth05_un_recul_de_l_horloge_ne_fait_pas_echouer_le_liage(
+    client, demarrer_liage, sso: SSOSimule, route_me, horloge_liage: list[float], db: Session
+) -> None:
+    """AUTH-05 : l'horloge murale recule d'une fraction de seconde quand le système la
+    resynchronise (une VM WSL le fait toutes les 30 s environ). Le début du liage, mémorisé à
+    la seconde, paraît alors dans le futur : le liage aboutit quand même."""
+    route_me.mock(return_value=httpx.Response(200, json={}))
+    url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
+    horloge_liage[0] += 0.05
+    assert _ouvrir_lien(client, url_liage).status_code == 302
+    horloge_liage[0] -= 0.9
+
+    page = _retour_du_sso(client, membre_id=MEMBRE_ID, sso=sso)
+    fin = _confirmer(client, page)
+
+    assert "Compte lié" in fin.text
+    assert not base_contient(EMAIL_HUBSPOT)
+    db.expire_all()
+    assert db.query(LiaisonCompte).one().hubspot_user_id == "83871199"
+
+
+@pytest.mark.parametrize(
+    "decalage",
+    [-60.0, liage_carte.DUREE_LIAGE_EN_ATTENTE_SECONDES + 1.0],
+    ids=["recul", "echeance"],
+)
+def test_auth05_liage_echu_au_retour_du_sso_efface_sa_ligne(
+    client, demarrer_liage, sso: SSOSimule, horloge_liage: list[float], decalage: float
+) -> None:
+    """NFR-05 : un liage que la page de confirmation juge échu — délai du SSO dépassé, ou
+    début daté du futur au-delà de la tolérance d'horloge — est abandonné **ligne comprise** :
+    le cookie oublié, l'e-mail HubSpot ne survit pas en base, où plus rien ne le désigne."""
+    url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
+    assert _ouvrir_lien(client, url_liage).status_code == 302
+    horloge_liage[0] += decalage
+
+    page = _retour_du_sso(client, membre_id=MEMBRE_ID, sso=sso)
+
+    assert 'name="jeton_confirmation"' not in page.text
+    assert not base_contient(EMAIL_HUBSPOT)
 
 
 def test_auth05_email_hubspot_efface_a_l_echeance(

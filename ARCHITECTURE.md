@@ -660,9 +660,10 @@ sans `write` et le lien « Ouvrir l'admin » sans `manage` (HUB-05). Chaque liag
 >    rien lier.
 >
 > Un échec du SSO dans cet onglet atterrit, comme toute connexion, sur `/login?erreur=<code>` de
-> l'admin ; sans session, la page de confirmation refuse ensuite et abandonne le liage. La
-> déconnexion vide le cookie, liage en attente compris, sans supprimer la ligne : elle part à son
-> échéance (10 min), purgée à la première écriture suivante.
+> l'admin ; sans session, ou passé l'échéance du liage, la page de confirmation refuse ensuite et
+> abandonne le liage, ligne comprise. La déconnexion vide le cookie, liage en attente compris,
+> sans supprimer la ligne : elle part à son échéance (10 min), purgée à la première écriture
+> suivante.
 >
 > La confirmation n'est pas décorative : le jeton est un porteur, et sans elle un lien transmis
 > par un tiers liait son compte HubSpot au compte ETIC Members de celui qui l'ouvrait. L'e-mail

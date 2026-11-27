@@ -89,6 +89,10 @@ DUREE_JETON_SECONDES: Final = 5 * 60
 #: l'utilisateur relance le liage depuis la carte.
 DUREE_LIAGE_EN_ATTENTE_SECONDES: Final = int(DUREE_FLUX_SSO.total_seconds())
 
+#: Avance admise du début d'un liage sur l'horloge murale : celle-ci recule quand le système la
+#: resynchronise (NTP, VM), et le début, à la seconde près, paraît alors dans le futur.
+TOLERANCE_HORLOGE_SECONDES: Final = 5
+
 #: Chemins du liage (`api/v1/auth.py`) : entrée depuis la carte, puis page de confirmation, où
 #: la connexion renvoie (`suivant`).
 CHEMIN_LIAGE: Final = "/api/v1/auth/liage"
@@ -208,13 +212,19 @@ def url_liage(jeton: str) -> str:
 # --------------------------------------------------------------------------------------
 
 
+def _maintenant() -> float:
+    """Heure murale du liage en attente, en secondes : `time.time()`, l'horloge que lit
+    `itsdangerous` pour le cookie qui le porte — pas `core/horloge.maintenant`."""
+    return time.time()
+
+
 def memoriser(request: Request, jeton_id: int) -> None:
     """Dépose la référence du liage réclamé dans le cookie, le temps du SSO.
 
     Écrase une tentative précédente : un seul liage est en cours à la fois dans un navigateur
     donné — l'appelant a déjà clos la précédente (`services/liaisons_compte.abandonner_liage`).
     """
-    request.session[CLE_LIAGE] = {"jeton_id": jeton_id, "debut": int(time.time())}
+    request.session[CLE_LIAGE] = {"jeton_id": jeton_id, "debut": int(_maintenant())}
 
 
 def oublier(request: Request) -> int | None:
@@ -229,15 +239,21 @@ def oublier(request: Request) -> int | None:
 
 
 def _en_attente(request: Request) -> dict[str, Any] | None:
-    """Liage en cours, s'il est bien formé et non échu ; sinon retiré, et `None`."""
+    """Liage en cours, s'il est bien formé et non échu ; sinon `None`.
+
+    Le cookie n'est pas touché : l'appelant abandonne le liage, ligne comprise
+    (`services/liaisons_compte.abandonner_liage`) — vider le cookie ici perdrait la référence de
+    la ligne, et l'e-mail HubSpot attendrait sa purge.
+    """
     liage = request.session.get(CLE_LIAGE)
     if (
         not isinstance(liage, dict)
         or not isinstance(liage.get("jeton_id"), int)
         or not isinstance(liage.get("debut"), int)
-        or not 0 <= time.time() - liage["debut"] <= DUREE_LIAGE_EN_ATTENTE_SECONDES
     ):
-        request.session.pop(CLE_LIAGE, None)
+        return None
+    age = _maintenant() - liage["debut"]
+    if not -TOLERANCE_HORLOGE_SECONDES <= age <= DUREE_LIAGE_EN_ATTENTE_SECONDES:
         return None
     return liage
 
@@ -277,13 +293,12 @@ def confirmer(request: Request, jeton: str | None) -> bool:
 def consommer_confirme(request: Request) -> int | None:
     """Retire du cookie et rend la référence d'un liage **confirmé**, ou `None`.
 
-    **Usage unique** : la clé est retirée que le liage aboutisse ou non. Un liage non confirmé
-    (`confirmer`) ne rend rien : aucune liaison ne s'écrit sans le « Lier » explicite de la
-    page de confirmation. Un échec (conflit d'association) se rejoue depuis la carte, qui
-    émettra un nouveau jeton.
+    **Usage unique** : un liage confirmé quitte le cookie, que la liaison aboutisse ou non. Un
+    liage non confirmé (`confirmer`) ou échu ne rend rien et reste à abandonner par l'appelant.
+    Un échec (conflit d'association) se rejoue depuis la carte, qui émettra un nouveau jeton.
     """
     liage = _en_attente(request)
-    oublier(request)
     if liage is None or liage.get("confirme") is not True:
         return None
+    oublier(request)
     return int(liage["jeton_id"])
