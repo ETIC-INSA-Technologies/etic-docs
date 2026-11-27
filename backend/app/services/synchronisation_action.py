@@ -17,11 +17,11 @@ Deux refus, deux natures :
 - la resynchronisation elle-même refuse une transaction **renommée**, d'un **type
   contradictoire** ou **introuvable** (MET-15, §5.1.1), et consigne l'incohérence avant de lever
   (`etudes_json.resynchroniser`) ; un CRM indisponible sort en `502` (NFR-06) ;
-- une incohérence qui **survit** à la resynchronisation — en pratique un phasage incohérent avec
+- une incohérence qui **survit** à la resynchronisation — en pratique un contenu incohérent avec
   la transaction (§5.6), que la resynchronisation ne réécrit pas — fait refuser l'action ici.
 
 **Exception : le phasage face à sa propre incohérence** (MET-10, 2026-10-04). Une incohérence
-`phasage_incoherent` **seule** ne refuse pas les actions de phasage (`ACTION_PHASAGE` : dépôt,
+`contenu_incoherent` **seule** ne refuse pas les actions de phasage (`ACTION_PHASAGE` : dépôt,
 revérification, complément, application). Elle s'ouvre dès que HubSpot change sous un phasage
 appliqué — un avenant qui modifie le nombre de JEH, un intervenant remplacé —, et c'est en
 reprenant le phasage qu'on la corrige. La refuser enfermerait l'étude : plus de dépôt, plus
@@ -41,7 +41,7 @@ fait foi ; un JSON qui ne concorde pas avec HubSpot — total des JEH facturés,
 intervenant non associé — ou avec lui-même — la répartition des JEH d'une phase — refuse la
 **génération** (`ACTION_GENERATION`), comme toute action. Mais la fenêtre de correction écrit ces
 phases : refuser de l'ouvrir enfermerait l'étude dans l'incohérence qu'elle vient d'enregistrer.
-Une incohérence `phasage_incoherent` seule ne refuse donc ni **l'enregistrement d'une
+Une incohérence `contenu_incoherent` seule ne refuse donc ni **l'enregistrement d'une
 correction** (`ACTION_CORRECTION`, la fenêtre comme l'onglet « Contenu » de la carte : le
 commercial ne perd jamais son travail, et une correction qui rétablit la concordance la lève),
 ni celui de **l'acompte** (`ACTION_ACOMPTE`) ou du **type
@@ -53,7 +53,7 @@ demandes de la fenêtre, mais annonce la génération impossible, avec l'incohé
 
 **Contrôles internes** (décision du 2026-10-20, GEN-16 : « tous les contrôles internes
 sont bloquants »). Un livrable sans phase, un élément à fournir par le client sans aucune, ou un
-rattachement à une phase que l'étude n'a pas, sont des contrôles de `phasage_incoherent`
+rattachement à une phase que l'étude n'a pas, sont des contrôles de `contenu_incoherent`
 (`coherence_json.controles_rattachement_en_echec`) : ils refusent toute génération, et la
 fenêtre de correction, qui les répare, reste ouverte avec son aperçu, comme pour la
 répartition des JEH.
@@ -87,9 +87,9 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core import libelles
 from app.core.constants import (
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_MONTANT_INCOHERENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
 )
 from app.core.errors import AppError, conflict
 from app.core.logging import HORS_JOURNAL_ERREURS
@@ -150,7 +150,7 @@ ACTIONS_FENETRE_GENERATION: Final[frozenset[str]] = frozenset(
 #: (§15.37) refuse la génération, la rétribution et l'import, mais pas la fixation des frais :
 #: des frais mal fixés la causent, et c'est en les refixant qu'on la corrige.
 ACTIONS_TOLERANTES: Final[dict[str, frozenset[str]]] = {
-    INCOHERENCE_PHASAGE_INCOHERENT: frozenset({ACTION_PHASAGE, *ACTIONS_FENETRE_GENERATION}),
+    INCOHERENCE_CONTENU_INCOHERENT: frozenset({ACTION_PHASAGE, *ACTIONS_FENETRE_GENERATION}),
     INCOHERENCE_LIVRABLES_A_RATTACHER: frozenset(ACTIONS),
     INCOHERENCE_MONTANT_INCOHERENT: frozenset(
         {ACTION_FRAIS, ACTION_PHASAGE, *ACTIONS_FENETRE_GENERATION}

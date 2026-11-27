@@ -50,18 +50,18 @@ MOTIF_NOM_PROPRIETE_HUBSPOT: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-
 # contredit la forme de son nom. `transaction_introuvable` : la transaction d'une etude a ete
 # supprimee de HubSpot ou fusionnee dans une autre — l'etude ne designe plus rien.
 # `json_divergent` : un bloc du JSON d'etude dont HubSpot fait foi a ete corrige par un
-# administrateur et ne correspond plus a la transaction (MET-17). `phasage_incoherent` : un bloc
-# issu du phasage echoue aux controles de coherence avec la transaction (PHA-04).
+# administrateur et ne correspond plus a la transaction (MET-17). `contenu_incoherent` : les
+# phases de l'etude echouent aux controles de coherence avec la transaction (PHA-04).
 INCOHERENCE_IDENTIFIANT_EN_DOUBLE: Final[str] = "identifiant_en_double"
 INCOHERENCE_NUMERO_DIVERGENT: Final[str] = "numero_divergent"
 INCOHERENCE_TYPE_CONTRADICTOIRE: Final[str] = "type_contradictoire"
 INCOHERENCE_TRANSACTION_INTROUVABLE: Final[str] = "transaction_introuvable"
 INCOHERENCE_JSON_DIVERGENT: Final[str] = "json_divergent"
-INCOHERENCE_PHASAGE_INCOHERENT: Final[str] = "phasage_incoherent"
+INCOHERENCE_CONTENU_INCOHERENT: Final[str] = "contenu_incoherent"
 # `livrables_a_rattacher` (2026-10-19, MET-20) : un document de livrable (le PVFR) designe un
 # livrable que le JSON ne porte plus. Seule nature **non bloquante** : elle ne refuse que la
 # regeneration de ce document, jamais les actions de MET-10. Un livrable sans phase n'en est
-# plus (2026-10-20) : c'est un controle de `phasage_incoherent`, bloquant.
+# plus (2026-10-20) : c'est un controle de `contenu_incoherent`, bloquant.
 INCOHERENCE_LIVRABLES_A_RATTACHER: Final[str] = "livrables_a_rattacher"
 # `montant_incoherent` (2026-10-31, §15.37) : le montant du bloc `transaction` ne vaut pas le
 # total signe sans frais plus les frais de la transaction. Bloquante pour la generation, mais pas
@@ -73,7 +73,7 @@ NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
     INCOHERENCE_TYPE_CONTRADICTOIRE,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
     INCOHERENCE_JSON_DIVERGENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_MONTANT_INCOHERENT,
 )
@@ -95,7 +95,7 @@ CHAMPS_JSON_HUBSPOT: Final[tuple[str, ...]] = (
     "personnes.clients",
 )
 
-# Controles de coherence du phasage (§5.6), cites par une incoherence `phasage_incoherent`.
+# Controles de coherence du phasage (§5.6), cites par une incoherence `contenu_incoherent`.
 # `repartition_jeh_phase` est interne au JSON (2026-10-04) : dans chaque phase, la somme des JEH
 # des intervenants egale les JEH de la phase, et un intervenant n'y figure qu'une fois.
 # `livrable_sans_phase` et `element_client_sans_phase` sont internes aussi (GEN-16, 2026-10-20) :

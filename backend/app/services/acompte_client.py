@@ -5,7 +5,7 @@ Les mêmes choix que les fenêtres de la génération (`generation/acompte.py`,
 type. La lecture et l'écriture proposent ce que la fenêtre proposerait
 (`demandes.acompte_propose`, `demandes.type_client_propose`) ; l'écriture suit la séquence des
 fenêtres (`fenetre.ecrire_apres_resynchronisation` : MET-10 au nom des mêmes actions, qui
-tolèrent un phasage incohérent seul, puis validation) et leurs écritures journalisées
+tolèrent un contenu incohérent seul, puis validation) et leurs écritures journalisées
 (`etudes_json.appliquer_acompte`, `etudes_json.appliquer_type_client`).
 """
 

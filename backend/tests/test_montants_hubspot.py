@@ -300,7 +300,7 @@ def _detail(db: Session, ligne: EtudeJson, *ouvertes: Incoherence) -> str | None
 
 def test_le_detail_dit_tout_ce_qui_part_dans_hubspot(db: Session) -> None:
     phasage = _incoherence(
-        "phasage_incoherent",
+        "contenu_incoherent",
         {
             "total_jeh": {"etic_docs": 35, "hubspot": 30.0},
             "prix_total": {"etic_docs": 14350.0, "hubspot": 12300.0},
@@ -368,10 +368,10 @@ def test_un_json_sans_reflet_des_jeh_les_annonce(db: Session) -> None:
     )
 
 
-def test_un_phasage_incoherent_pour_un_intervenant_ne_propose_rien(db: Session) -> None:
+def test_un_contenu_incoherent_pour_un_intervenant_ne_propose_rien(db: Session) -> None:
     """Réécrire un montant ne règle ni un intervenant non associé ni une répartition."""
     phasage = _incoherence(
-        "phasage_incoherent", {"intervenant_non_associe": {"etic_docs": ["7"], "hubspot": None}}
+        "contenu_incoherent", {"intervenant_non_associe": {"etic_docs": ["7"], "hubspot": None}}
     )
     ligne = _ligne(TRANSACTION_CONCORDANTE, _phases(10, 20, 5), REGLES_EN_MONTANT)
 
@@ -487,7 +487,7 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     Proposée et appliquée depuis la carte ou depuis l'admin (ADM-06) : même libellé, mêmes
     écritures dans HubSpot, même audit."""
     etude, ecritures = etude_en_ecart
-    assert _ouvertes(db) == {"phasage_incoherent"}
+    assert _ouvertes(db) == {"contenu_incoherent"}
     detail_attendu = (
         "Sera écrit dans HubSpot : montant total sans frais 12 300 € → 14 350 €, "
         "nombre de JEH 30 → 35, montant total 13 790 € → 15 840 € ; "
@@ -593,7 +593,7 @@ def test_un_ecart_de_totaux_se_corrige_dans_un_sens_ou_dans_l_autre(
     ).json()
 
     (phasage,) = contexte["incoherences"]
-    assert phasage["nature_libelle"] == "Phasage incohérent"
+    assert phasage["nature_libelle"] == "Nombre de JEH et prix des phases différents de HubSpot"
     reparation = phasage["reparation_contenu"]
     assert _espaces(reparation.pop("cible")) == (
         "HubSpot : 30 JEH facturés et 12 300 € sans frais."
@@ -604,6 +604,9 @@ def test_un_ecart_de_totaux_se_corrige_dans_un_sens_ou_dans_l_autre(
         "phases": [],
     }
     assert _espaces(phasage["message"]) == (
+        "Le nombre de JEH facturés des phases diffère de la propriété « Nombre de JEH » de la "
+        "transaction. Le prix des phases facturées diffère de la propriété « Montant total sans "
+        "frais » de la transaction. "
         "Si les phases sont justes, réécrivez « Nombre de JEH » et « Montant total sans frais » "
         "de la transaction depuis la carte (« Écrire dans HubSpot »). Si HubSpot est juste, "
         "reprenez ses totaux dans les phases : « Reprendre HubSpot dans les phases » sur la "

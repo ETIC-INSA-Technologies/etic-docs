@@ -5,7 +5,7 @@ client (`demandes.type_client_demande`), pré-remplie d'après l'entreprise asso
 transaction (`services/type_client`). Comme l'acompte (`acompte.py`), elle **s'enregistre à
 part, avant la génération**, par la même séquence (`fenetre.enregistrer_fenetre`) : le type
 d'abord — il doit demander le type de client, ce que dit son template —, puis la
-resynchronisation (MET-10, `ACTION_TYPE_CLIENT`, qui tolère un phasage incohérent seul),
+resynchronisation (MET-10, `ACTION_TYPE_CLIENT`, qui tolère un contenu incohérent seul),
 l'écriture du champ `type_client` du JSON journalisée (`type_client.confirmation`), validée
 aussitôt, et l'aperçu de la même cible sur la ligne écrite et la transaction déjà lue.
 

@@ -17,7 +17,7 @@ export interface paths {
          * Enregistre l'acompte de l'étude (GEN-18)
          * @description L'acompte de l'onglet Trésorerie : le même bloc `acompte` que la fenêtre de génération
          *     d'une PC, CE ou BC, sans type de document. Refus : `422` sur `pourcentage`, `502` / `409`
-         *     de MET-10, qui tolère un phasage incohérent seul.
+         *     de MET-10, qui tolère un contenu incohérent seul.
          */
         post: operations["acompte_fixation_api_v1_carte_acompte_post"];
         delete?: never;
@@ -126,7 +126,7 @@ export interface paths {
          *     `eticdocs.write` requis. Refus : `422` sur `confirmation`, `liste_non_corrigee` (aucune
          *     liste, ou étude sans phase), `nombre_de_phases`, `json_schema_invalid` ; `409
          *     correction_incoherente` (répartition qui omet un intervenant, rien d'écrit) ; `502` / `409`
-         *     de MET-10, un phasage incohérent seul excepté ; `502` si HubSpot refuse l'écriture.
+         *     de MET-10, un contenu incohérent seul excepté ; `502` si HubSpot refuse l'écriture.
          */
         post: operations["contenu_correction_api_v1_carte_contenu_correction_post"];
         delete?: never;
@@ -567,7 +567,7 @@ export interface paths {
          * @description La fenêtre de correction confirmée : écrit les phases ou les livrables corrigés dans le
          *     JSON d'étude, journalise (`json.correction`), annonce les incohérences créées (MET-17), et
          *     rend l'**aperçu recalculé** — la fenêtre de génération reste ouverte dessus, non générable
-         *     tant qu'un phasage incohérent reste ouvert.
+         *     tant qu'un contenu incohérent reste ouvert.
          *
          *     Mêmes refus que `POST /generation/correction` de l'admin. `eticdocs.write` requis.
          */
@@ -992,7 +992,7 @@ export interface paths {
          * Enregistre le type de client de l'étude (GEN-14)
          * @description Le type de client de l'onglet Trésorerie : le même champ que la fenêtre de génération,
          *     sans type de document. Refus : `422` sur `type_client`, `502` / `409` de MET-10, qui
-         *     tolère un phasage incohérent seul.
+         *     tolère un contenu incohérent seul.
          */
         post: operations["type_client_fixation_api_v1_carte_type_client_post"];
         delete?: never;
@@ -2359,7 +2359,7 @@ export interface components {
              * Nature
              * @enum {string}
              */
-            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher" | "montant_incoherent";
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "contenu_incoherent" | "livrables_a_rattacher" | "montant_incoherent";
             /**
              * Nature Libelle
              * @description Nature telle qu'elle s'affiche (`libelles.libelle_incoherence`).

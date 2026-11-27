@@ -7,7 +7,7 @@
  * Repliée derrière « Corriger » : la fenêtre reste lisible tant qu'on ne corrige rien. Enregistrer
  * écrit le JSON d'étude **avant** la génération (§5.7) — l'avertissement le dit — et remplace
  * l'aperçu par celui que le serveur recalcule ; les incohérences créées s'affichent ensuite
- * (MET-17). La correction est toujours enregistrée ; un phasage incohérent rend ensuite l'aperçu
+ * (MET-17). La correction est toujours enregistrée ; un contenu incohérent rend ensuite l'aperçu
  * non générable — il le dit parmi ses incohérences ouvertes —, et « Générer » reste désactivé
  * jusqu'à ce qu'une correction ou HubSpot rétablisse la concordance (MET-10).
  *

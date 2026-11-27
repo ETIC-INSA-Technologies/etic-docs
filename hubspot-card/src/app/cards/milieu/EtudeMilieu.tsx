@@ -244,7 +244,7 @@ export function EtudeMilieu({
   });
   // Les saisies de l'acompte et du type de client vivent dans leurs composants : rien n'y est
   // « enregistrable » au sens d'une lecture qui les écraserait. Ouverts comme les fenêtres de
-  // génération, qu'un phasage incohérent seul ne ferme pas (MET-10).
+  // génération, qu'un contenu incohérent seul ne ferme pas (MET-10).
   const lireAcompteClient = useLectureEnPlace(
     versionSynchro,
     generationOuverte,

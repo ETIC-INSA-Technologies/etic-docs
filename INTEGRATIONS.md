@@ -427,7 +427,7 @@ resynchronisation.
   **propriétés de la transaction** (§1.2) ; puis la validation du geste dans la base ; enfin les
   suppressions — la seule écriture qui ne se défait pas vient après la validation. Une panne y
   laisse d'anciennes lignes en trop, auditées (`restes_dans_hubspot.lignes_non_supprimees`) :
-  la resynchronisation qui suit les relit, les contrôles les signalent (`phasage_incoherent`,
+  la resynchronisation qui suit les relit, les contrôles les signalent (`contenu_incoherent`,
   `montant_incoherent`) et l'alignement les retire — mieux qu'une transaction vidée de ses lignes.
 - **Tout ou rien** : un refus de HubSpot en route, ou une validation en échec, est **défait** —
   lignes créées supprimées, lignes et propriétés modifiées rétablies à leur valeur lue — avant que

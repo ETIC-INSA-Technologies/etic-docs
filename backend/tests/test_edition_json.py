@@ -437,8 +437,8 @@ def test_met17_un_intervenant_de_phase_non_associe_est_une_incoherence_de_phasag
     annonce = _simuler(client, entetes_manage, etude.id, corrige)
 
     prevues = annonce.json()["incoherences_prevues"]
-    assert "phasage_incoherent" in [p["nature"] for p in prevues]
-    phasage = next(p for p in prevues if p["nature"] == "phasage_incoherent")
+    assert "contenu_incoherent" in [p["nature"] for p in prevues]
+    phasage = next(p for p in prevues if p["nature"] == "contenu_incoherent")
     assert "intervenant_non_associe" in phasage["details"]["controles"]
 
 
@@ -458,7 +458,7 @@ def test_met17_un_prix_total_different_du_total_signe_est_une_incoherence_de_pha
     annonce = _simuler(client, entetes_manage, etude.id, corrige)
 
     phasage = next(
-        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
+        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "contenu_incoherent"
     )
     assert phasage["details"]["controles"] == ["prix_total"]
 
@@ -478,7 +478,7 @@ def test_un_prix_total_egal_au_montant_mais_pas_au_total_signe_est_incoherent(
     annonce = _simuler(client, entetes_manage, etude.id, corrige)
 
     phasage = next(
-        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
+        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "contenu_incoherent"
     )
     assert "prix_total" in phasage["details"]["controles"]
 
@@ -521,7 +521,7 @@ def test_la_tolerance_du_prix_total_est_l_arrondi_au_centime_du_prix_du_jeh(
     controles = [
         controle
         for p in annonce.json()["incoherences_prevues"]
-        if p["nature"] == "phasage_incoherent"
+        if p["nature"] == "contenu_incoherent"
         for controle in p["details"]["controles"]
     ]
     assert ("prix_total" in controles) is attendu
@@ -550,7 +550,7 @@ def test_sans_jeh_le_prix_total_se_compare_au_centime(
     controles = [
         controle
         for p in annonce.json()["incoherences_prevues"]
-        if p["nature"] == "phasage_incoherent"
+        if p["nature"] == "contenu_incoherent"
         for controle in p["details"]["controles"]
     ]
     assert ("prix_total" in controles) is attendu
@@ -584,7 +584,7 @@ def test_un_total_de_jeh_different_de_la_transaction_est_une_incoherence_de_phas
     )
 
     phasage = next(
-        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
+        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "contenu_incoherent"
     )
     assert phasage["details"]["controles"] == ["total_jeh"]
 
@@ -624,12 +624,14 @@ def test_une_phase_mal_repartie_entre_ses_intervenants_est_annoncee_puis_listee(
     annonce = _simuler(client, entetes_manage, etude.id, payload)
 
     (phasage,) = [
-        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
+        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "contenu_incoherent"
     ]
     assert phasage["details"]["controles"] == ["repartition_jeh_phase"]
     # Interne au JSON, la répartition n'a rien en regard dans HubSpot : elle se dit en phrase.
     assert phasage["comparaison"] == []
     assert phasage["message"] == (
+        "Dans chaque phase, les JEH des intervenants doivent faire exactement les JEH de la "
+        "phase, et chaque intervenant n'y figure qu'une fois. "
         "Phase 1 : 8 JEH répartis sur 10 et intervenant cité plusieurs fois. "
         "Reprenez la répartition des JEH : « Corriger la répartition des JEH » sur la carte ou "
         "dans l'admin, « Corriger » dans la fenêtre de génération."
@@ -639,7 +641,7 @@ def test_une_phase_mal_repartie_entre_ses_intervenants_est_annoncee_puis_listee(
     (ouverte,) = [
         o
         for o in _ouvertes(client, entetes_manage, etude.id)
-        if o["nature"] == "phasage_incoherent"
+        if o["nature"] == "contenu_incoherent"
     ]
     assert ouverte["message"] == phasage["message"]
 
@@ -662,7 +664,7 @@ def test_une_repartition_exacte_ou_pas_encore_connue_n_est_pas_incoherente(
 
     assert annonce.status_code == 200, annonce.text
     natures = [p["nature"] for p in annonce.json()["incoherences_prevues"]]
-    assert "phasage_incoherent" not in natures
+    assert "contenu_incoherent" not in natures
 
 
 # --- HubSpot indisponible : l'édition reste possible ---------------------------------------
@@ -712,13 +714,13 @@ def test_gen16_hubspot_indisponible_n_empeche_pas_les_controles_de_rattachement_
     assert simulation.status_code == 200, simulation.text
     assert simulation.json()["sources_indisponibles"] == ["hubspot"]
     (prevue,) = simulation.json()["incoherences_prevues"]
-    assert prevue["nature"] == "phasage_incoherent"
+    assert prevue["nature"] == "contenu_incoherent"
     assert ecriture.status_code == 200, ecriture.text
     (ouverte,) = _ouvertes(client, entetes_manage, etude.id)
-    assert ouverte["nature"] == "phasage_incoherent"
+    assert ouverte["nature"] == "contenu_incoherent"
     (entree,) = evenements_audit(db, action="json.edition")
     assert entree.details["coherence_verifiee"] is False
-    assert entree.details["incoherences"] == ["phasage_incoherent"]
+    assert entree.details["incoherences"] == ["contenu_incoherent"]
 
 
 def test_15_37_hubspot_indisponible_n_empeche_pas_le_controle_du_montant(

@@ -4,7 +4,7 @@ Critère d'acceptation de GEN-17 : « PVF avec un livrable renommé et un ajout�
 portent les deux changements, l'écriture est journalisée ; PC avec une phase passée à 5 JEH →
 correction enregistrée, incohérence annoncée, génération refusée jusqu'à ce que JSON et
 transaction concordent, JSON recalculé. » S'y ajoutent les listes que fixe la nature (§5.7), les
-identifiants de livrable conservés (MET-20), l'aperçu ouvert sur un phasage incohérent (MET-10)
+identifiants de livrable conservés (MET-20), l'aperçu ouvert sur un contenu incohérent (MET-10)
 et les refus.
 
 Même dispositif que `test_generation.py` : HubSpot mocké au niveau HTTP, vrais clients Drive et
@@ -351,10 +351,10 @@ def _generer(client, entetes, etude, type_document):
 
 
 def _discordance(apercu: dict[str, Any]) -> dict[str, Any]:
-    """L'incohérence ouverte par laquelle l'aperçu dit un phasage incohérent (MET-10, GEN-17) —
+    """L'incohérence ouverte par laquelle l'aperçu dit un contenu incohérent (MET-10, GEN-17) —
     jamais déguisée en donnée manquante."""
     (ouverte,) = apercu["incoherences_ouvertes"]
-    assert ouverte["nature"] == "phasage_incoherent"
+    assert ouverte["nature"] == "contenu_incoherent"
     assert not [m for m in apercu["donnees_manquantes"] if m["cle"].startswith("phasage.")]
     return ouverte
 
@@ -411,7 +411,7 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
     assert annoncee["nature_libelle"]
     assert annoncee["message"]
     ouvertes = [i.nature for i in incoherences.ouvertes_pour_transaction(db, DEAL)]
-    assert ouvertes == ["phasage_incoherent"]
+    assert ouvertes == ["contenu_incoherent"]
     # … et l'aperçu recalculé la dit : génération impossible, avec le motif, et la fenêtre de
     # correction toujours servie pour la réparer.
     apercu = corps["apercu"]
@@ -437,14 +437,14 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
     assert payload["transaction"]["montant_total_sans_frais"] == 2050.0
     assert payload["transaction"]["nombre_de_jeh"] == 5
     (entree,) = evenements_audit(db, action=audit.ACTION_JSON_CORRECTION)
-    assert entree.details["incoherences"] == ["phasage_incoherent"]
+    assert entree.details["incoherences"] == ["contenu_incoherent"]
 
     # La génération est refusée comme toute action sur une étude incohérente (MET-10) : rien
     # n'est créé.
     refus = _generer(client, entetes_manage, etude, type_pc)
     assert refus.status_code == 409, refus.text
     assert erreur(refus)["details"]["raison"] == "etude_incoherente"
-    assert erreur(refus)["details"]["natures"] == ["phasage_incoherent"]
+    assert erreur(refus)["details"]["natures"] == ["contenu_incoherent"]
     # L'aperçu, lui, se rouvre sur l'incohérence : la page ouverte ne change rien à la règle.
     rouvert = simulation_reussie(client, entetes_manage, etude, type_pc)
     assert rouvert["generation_possible"] is False
@@ -504,15 +504,15 @@ def test_gen17_seules_les_incoherences_de_l_etude_sont_annoncees() -> None:
     from app.services.generation import correction
 
     ouvertes = [
-        SimpleNamespace(nature="phasage_incoherent", etude_id=None, details={"x": 1}),
-        SimpleNamespace(nature="phasage_incoherent", etude_id=7, details=None),
+        SimpleNamespace(nature="contenu_incoherent", etude_id=None, details={"x": 1}),
+        SimpleNamespace(nature="contenu_incoherent", etude_id=7, details=None),
         SimpleNamespace(nature="montant_incoherent", etude_id=7, details={}),
     ]
-    creees = [incoherences.Constat(nature="phasage_incoherent", etude_id=7, details={})]
+    creees = [incoherences.Constat(nature="contenu_incoherent", etude_id=7, details={})]
 
     restees = correction._restees(ouvertes, etude_id=7, creees=creees)  # type: ignore[arg-type]
 
-    assert restees == [incoherences.Constat(nature="phasage_incoherent", etude_id=7, details={})]
+    assert restees == [incoherences.Constat(nature="contenu_incoherent", etude_id=7, details={})]
 
 
 def test_gen17_une_phase_offerte_change_les_totaux(client, entetes_manage, etude, type_pc):
@@ -650,7 +650,7 @@ def test_met17_une_repartition_fausse_garde_ses_zeros_et_reste_signalee(
 
     assert reponse.status_code == 200, reponse.text
     (annoncee,) = reponse.json()["incoherences_creees"]
-    assert annoncee["nature"] == "phasage_incoherent"
+    assert annoncee["nature"] == "contenu_incoherent"
     assert _lire(client, entetes_manage, etude.id)["phases"][0]["intervenants"] == envoyes
     (ouverte,) = incoherences.ouvertes_pour_transaction(db, DEAL)
     assert "repartition_jeh_phase" in ouverte.details["controles"]
@@ -736,7 +736,7 @@ def test_gen17_un_contact_hors_transaction_qui_realise_des_jeh_est_enregistre_pu
 
     assert reponse.status_code == 200, reponse.text
     (annoncee,) = reponse.json()["incoherences_creees"]
-    assert annoncee["nature"] == "phasage_incoherent"
+    assert annoncee["nature"] == "contenu_incoherent"
     assert len(evenements_audit(db, action=audit.ACTION_JSON_CORRECTION)) == 1
 
 
@@ -919,7 +919,7 @@ def test_gen16_hubspot_illisible_n_empeche_pas_les_controles_de_rattachement(
 
     assert reponse.status_code == 200, reponse.text
     (annoncee,) = reponse.json()["incoherences_creees"]
-    assert annoncee["nature"] == "phasage_incoherent"
+    assert annoncee["nature"] == "contenu_incoherent"
     assert reponse.json()["apercu"]["generation_possible"] is False
     (ouverte,) = incoherences.ouvertes_pour_transaction(db, DEAL)
     assert ouverte.details["controles"] == ["livrable_sans_phase"]
@@ -999,7 +999,7 @@ def test_gen17_un_pvf_ne_corrige_pas_les_elements_client(client, entetes_manage,
     assert (motif["loc"], motif["type"]) == (["body", "elements_client"], "liste_non_corrigee")
 
 
-def test_gen17_l_apercu_s_ouvre_sur_un_phasage_incoherent_que_hubspot_a_contredit(
+def test_gen17_l_apercu_s_ouvre_sur_un_contenu_incoherent_que_hubspot_a_contredit(
     client, entetes_manage, etude, type_pc, transaction_hubspot
 ):
     """Un avenant change le prix dans HubSpot : le JSON ne concorde plus. L'aperçu sert la
@@ -1024,7 +1024,7 @@ def test_gen17_l_apercu_s_ouvre_sur_un_phasage_incoherent_que_hubspot_a_contredi
 def test_met10_une_autre_incoherence_refuse_l_apercu_et_la_correction(
     client, entetes_manage, etude, type_pc, db: Session
 ):
-    """La tolérance vaut pour un phasage incohérent **seul** : une étude qui ne désigne plus la
+    """La tolérance vaut pour un contenu incohérent **seul** : une étude qui ne désigne plus la
     bonne transaction refuse tout, aperçu et correction compris."""
     incoherences.synchroniser(
         db,
@@ -1425,7 +1425,7 @@ def test_gen17_la_carte_corrige_un_bc_rectificatif_sur_son_bc(
     assert reponse.json()["apercu"]["cible"]["document_parent_id"] == parent.id
 
 
-def test_gen17_la_carte_garde_la_fenetre_de_generation_ouverte_sur_un_phasage_incoherent(
+def test_gen17_la_carte_garde_la_fenetre_de_generation_ouverte_sur_un_contenu_incoherent(
     client, requete_carte, liaison_carte, entetes_write, entetes_manage, etude, type_pc
 ):
     """Même règle que l'admin : la carte ferme ses écritures (`actions_fermees`), mais pas la
@@ -1605,7 +1605,7 @@ def test_gen17_une_phase_corrigee_depuis_le_contenu_part_dans_hubspot(
 
     assert reponse.status_code == 200, reponse.text
     (annoncee,) = reponse.json()["incoherences_creees"]
-    assert annoncee["nature"] == "phasage_incoherent"
+    assert annoncee["nature"] == "contenu_incoherent"
     assert reponse.json()["contenu"]["phases"][0]["nb_jeh"] == 5
     (ligne,) = [ligne for ligne in lignes_hubspot[DEAL].values() if ligne["numero_de_phase"] == "1"]
     assert ligne["quantity"] == "5"

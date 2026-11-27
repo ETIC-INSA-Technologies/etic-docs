@@ -12,7 +12,7 @@
  * tout s'enregistre en une fois. Une étude au phasage appliqué
  * se corrige sans relancer d'analyse ni générer de document. Mêmes règles que la fenêtre —
  * phases à leur place, enregistrer puis bloquer —, et mêmes droits que le phasage
- * (`phasageOuvert`) : un phasage incohérent laisse la correction ouverte, c'est elle qui le
+ * (`phasageOuvert`) : un contenu incohérent laisse la correction ouverte, c'est elle qui le
  * répare (MET-10).
  *
  * Le bouton d'une incohérence qui se répare ici — répartition des JEH, rattachement aux phases

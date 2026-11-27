@@ -62,8 +62,8 @@ from app.core.constants import (
     CONTROLE_LIGNES_PHASES,
     CONTROLE_PRIX_TOTAL,
     CONTROLE_TOTAL_JEH,
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_MONTANT_INCOHERENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
     PROPRIETE_NB_JEH,
     PROPRIETE_PRIX_TOTAL,
 )
@@ -507,12 +507,12 @@ _CONTROLES_REPARABLES: Final[frozenset[str]] = frozenset(
 
 def incoherences_reparees(ouvertes: Collection[Incoherence]) -> list[Incoherence]:
     """Les incohérences ouvertes que l'alignement des montants répare : un `montant_incoherent`,
-    un `phasage_incoherent` sur le prix, les JEH ou les lignes."""
+    un `contenu_incoherent` sur le prix, les JEH ou les lignes."""
 
     def _reparee(incoherence: Incoherence) -> bool:
         if incoherence.nature == INCOHERENCE_MONTANT_INCOHERENT:
             return True
-        if incoherence.nature != INCOHERENCE_PHASAGE_INCOHERENT:
+        if incoherence.nature != INCOHERENCE_CONTENU_INCOHERENT:
             return False
         controles = (incoherence.details or {}).get("controles") or ()
         return bool(set(controles) & _CONTROLES_REPARABLES)

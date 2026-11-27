@@ -598,7 +598,7 @@ def valeurs_comparees(payload: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def controles_phasage(payload: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    """Contrôle `lignes_phases` (`phasage_incoherent`, §15.41) : une phase vendue sans ligne, ou
+    """Contrôle `lignes_phases` (`contenu_incoherent`, §15.41) : une phase vendue sans ligne, ou
     une ligne de phase reliée à aucune phase — héritée, en double ou illisible.
 
     **Une transaction sans ligne n'est pas contrôlée** : les lignes ne sont pas obligatoires, et

@@ -367,7 +367,7 @@ def test_gen16_sans_phase_ou_tout_rattache_rien_n_est_controle() -> None:
     assert coherence_json.constats_livrables(a_rattacher, etude=etude) == []
 
 
-def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None:
+def test_gen16_le_rattachement_absent_est_un_contenu_incoherent_redige() -> None:
     """Une incohérence de phasage (bloquante), sans comparaison : les éléments en cause en
     phrase, puis le bouton de la carte qui les rattache — jamais HubSpot. Son titre dit le
     rattachement, et elle sert à la carte ce que ce bouton ouvre."""
@@ -380,7 +380,7 @@ def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None
     )
     details = {"controles": list(controles), "valeurs": controles}
 
-    redaction = redaction_incoherences.rediger("phasage_incoherent", details)
+    redaction = redaction_incoherences.rediger("contenu_incoherent", details)
 
     assert redaction.comparaison == []
     assert redaction.message == (
@@ -390,7 +390,7 @@ def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None
         "fenêtre de génération."
     )
     assert "HubSpot" not in redaction.message
-    assert libelles.libelle_incoherence("phasage_incoherent", details) == (
+    assert libelles.libelle_incoherence("contenu_incoherent", details) == (
         "Rattachement aux phases incomplet"
     )
     reparation = redaction.correction
@@ -403,21 +403,90 @@ def test_gen16_le_rattachement_absent_est_un_phasage_incoherent_redige() -> None
 
 def test_gen16_un_seul_element_a_rattacher_se_dit_au_singulier() -> None:
     """Un seul élément : la consigne le dit au singulier. Avec un autre contrôle en échec, le
-    titre reste celui du phasage incohérent."""
+    titre redevient le général."""
     controles = coherence_json.controles_rattachement_en_echec(
         {"phases": [_phase(1, 2)], "elements_client": [{"nom": "Charte", "phases": [4]}]}
     )
     details = {"controles": list(controles), "valeurs": controles}
 
-    redaction = redaction_incoherences.rediger("phasage_incoherent", details)
+    redaction = redaction_incoherences.rediger("contenu_incoherent", details)
 
     assert redaction.message.endswith(
         "Rattachez-le à une phase : « Rattacher aux phases » sur la carte ou dans l'admin, "
         "« Corriger » dans la fenêtre de génération."
     )
     avec_jeh = {**details, "controles": [*details["controles"], "total_jeh"]}
-    assert libelles.libelle_incoherence("phasage_incoherent", avec_jeh) == "Phasage incohérent"
+    assert libelles.libelle_incoherence("contenu_incoherent", avec_jeh) == (
+        "Contenu de l'étude incohérent"
+    )
     assert redaction_incoherences.rediger("montant_incoherent", details).correction is None
+
+
+def _repartition(*phases: tuple[int, int, list[str]]) -> dict[str, Any]:
+    """Détails d'un contenu incohérent dont seule la répartition des JEH est en échec ; une
+    phase : (JEH de la phase, JEH répartis, intervenants cités deux fois)."""
+    fautives = [
+        {"numero": numero, "nb_jeh": nb_jeh, "nb_jeh_repartis": repartis, "doublons": doublons}
+        for numero, (nb_jeh, repartis, doublons) in enumerate(phases, start=1)
+    ]
+    controle = "repartition_jeh_phase"
+    return {"controles": [controle], "valeurs": {controle: {"phases": fautives}}}
+
+
+@pytest.mark.parametrize(
+    ("valeurs", "attendu"),
+    [
+        ({"total_jeh": {}}, "Nombre de JEH des phases différent de HubSpot"),
+        ({"prix_total": {}}, "Prix des phases différent de HubSpot"),
+        (
+            {"total_jeh": {}, "prix_total": {}},
+            "Nombre de JEH et prix des phases différents de HubSpot",
+        ),
+        (
+            {"intervenant_non_associe": {"etic_docs": ["7"]}},
+            "Intervenant des phases non associé à la transaction",
+        ),
+        (
+            {"intervenant_non_associe": {"etic_docs": ["7", "8"]}},
+            "Intervenants des phases non associés à la transaction",
+        ),
+        ({"lignes_phases": {}}, "Lignes de la transaction différentes des phases"),
+        ({"prix_total": {}, "lignes_phases": {}}, "Contenu de l'étude incohérent"),
+        ({}, "Contenu de l'étude incohérent"),
+    ],
+)
+def test_un_seul_controle_en_cause_titre_l_incoherence(
+    valeurs: dict[str, Any], attendu: str
+) -> None:
+    """Le titre nomme ce qui est en cause, quelle que soit la source des phases ; plusieurs
+    causes mêlées, ou aucune consignée : le titre général, sans parler de phasage."""
+    details = {"controles": list(valeurs), "valeurs": valeurs}
+
+    assert libelles.libelle_incoherence("contenu_incoherent", details) == attendu
+
+
+def test_aucun_jeh_reparti_se_titre_jeh_a_repartir() -> None:
+    """Aucun JEH réparti, la saisie attendue des commerciaux : le titre et le message le disent.
+    Des JEH déjà répartis, ou un autre contrôle en échec, ont un autre titre."""
+    titre = libelles.libelle_incoherence
+    message = redaction_incoherences.rediger("contenu_incoherent", _repartition((5, 0, []))).message
+    assert message.startswith(
+        "Les JEH des phases ne sont pas encore répartis entre les intervenants"
+    )
+    assert "Saisissez la répartition des JEH" in message
+
+    assert titre("contenu_incoherent", _repartition((5, 0, []), (3, 0, []))) == (
+        "JEH à répartir entre les intervenants"
+    )
+    assert titre("contenu_incoherent", _repartition((5, 0, []), (3, 2, []))) == (
+        "JEH mal répartis entre les intervenants"
+    )
+    assert titre("contenu_incoherent", _repartition((5, 0, ["7"]))) == (
+        "JEH mal répartis entre les intervenants"
+    )
+    avec_total = _repartition((5, 0, []))
+    avec_total["controles"].append("total_jeh")
+    assert titre("contenu_incoherent", avec_total) == "Contenu de l'étude incohérent"
 
 
 def test_gen16_le_rattachement_n_est_pas_un_ecart_d_analyse() -> None:
@@ -523,11 +592,11 @@ def test_met20_un_livrable_a_rattacher_ne_refuse_aucune_action(db: Session, make
             db, etude_id=etude.id, hubspot_deal_id="DEAL-0421", numero="0421", action=action
         )
 
-    phasage = Constat(nature="phasage_incoherent", etude_id=etude.id, details={})
+    phasage = Constat(nature="contenu_incoherent", etude_id=etude.id, details={})
     incoherences.synchroniser(
         db,
         hubspot_deal_id="DEAL-0421",
-        natures_verifiees=("phasage_incoherent",),
+        natures_verifiees=("contenu_incoherent",),
         constats=[phasage],
         request=None,
     )
@@ -539,7 +608,7 @@ def test_met20_un_livrable_a_rattacher_ne_refuse_aucune_action(db: Session, make
             numero="0421",
             action=synchronisation_action.ACTION_GENERATION,
         )
-    assert capture.value.details["natures"] == ["phasage_incoherent"]
+    assert capture.value.details["natures"] == ["contenu_incoherent"]
 
 
 async def test_gen16_signale_a_l_edition_refuse_la_generation_et_se_leve_au_rattachement(
@@ -570,7 +639,7 @@ async def test_gen16_signale_a_l_edition_refuse_la_generation_et_se_leve_au_ratt
     assert reponse.status_code == 200, reponse.text
 
     (ouverte,) = incoherences.ouvertes_pour_transaction(db, "DEAL-0421")
-    assert ouverte.nature == "phasage_incoherent"
+    assert ouverte.nature == "contenu_incoherent"
     assert ouverte.details["controles"] == ["livrable_sans_phase", "element_client_sans_phase"]
     carte = requete_carte(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id="DEAL-0421", entetes_droits=entetes_read
@@ -605,7 +674,7 @@ async def test_gen16_signale_a_l_edition_refuse_la_generation_et_se_leve_au_ratt
         f"L'étude {etude.numero} est incohérente avec sa transaction HubSpot (Rattachement aux "
         "phases incomplet) : suivez d'abord sa consigne, puis relancez cette action."
     )
-    assert capture.value.details["natures"] == ["phasage_incoherent"]
+    assert capture.value.details["natures"] == ["contenu_incoherent"]
     await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude.id,

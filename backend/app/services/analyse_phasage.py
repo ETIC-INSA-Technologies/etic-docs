@@ -896,7 +896,7 @@ async def deposer(
     2. une analyse déjà ouverte refuse le dépôt (`409`), sauf reprise de zéro (PHA-05) ;
     3. **MET-10** : le JSON d'étude est resynchronisé, et le dépôt refusé si HubSpot est
        indisponible ou l'étude incohérente. Au titre d'une action de **phasage** : déposer un
-       phasage, c'est reprendre le phasage, et un `phasage_incoherent` seul ne le refuse pas ;
+       phasage, c'est reprendre le phasage, et un `contenu_incoherent` seul ne le refuse pas ;
     4. le PDF est déposé dans le dossier Drive de l'étude (INT-03) sous le nom standardisé de
        sa nature (`nommage.nom_fichier_depot`), titre relu à l'étape 3 — sans ligne
        `documents` : un fichier déposé n'est pas un document d'étude (§15.11) ;
@@ -1694,7 +1694,7 @@ def controler(
     lu ici dans les paramètres (ADM-04), intervenants et répartition —, propre à l'analyse
     (`services/phasage_resultat.py`), puis les comparaisons de totaux de
     `services/coherence_json.py` — les mêmes, exactement, que celles qui ouvriront une
-    incohérence `phasage_incoherent` si le JSON s'en écarte plus tard (MET-17). Elles sont
+    incohérence `contenu_incoherent` si le JSON s'en écarte plus tard (MET-17). Elles sont
     appliquées au payload que l'application **produirait**, et à la transaction qu'elle
     **laissera** — ses montants écrits (§15.39) —, pas aux courants : c'est ce qui garantit
     qu'une analyse déclarée prête n'ouvre pas une incohérence en étant appliquée. Le prix et
@@ -2645,7 +2645,7 @@ async def appliquer(
     4. l'écriture, par le chemin unique du JSON d'étude, et la clôture de l'analyse en
        `appliquee` — dans la transaction de la base, **pas encore validée**. Les incohérences
        du JSON sont rétablies sur le payload écrit et la transaction projetée — montants
-       écrits : un phasage incohérent que l'analyse corrige est levé, et aucun ne s'ouvre pour
+       écrits : un contenu incohérent que l'analyse corrige est levé, et aucun ne s'ouvre pour
        le prix ou les JEH qu'elle va écrire. Les documents déjà générés ne sont pas touchés :
        ils vivent sur le Drive et ne sont pas régénérés par une écriture du JSON ;
     5. **les lignes et les montants dans HubSpot** (§15.39, §15.41) : une ligne par phase
@@ -2815,7 +2815,7 @@ def _ecrire_application(
     reprise.
 
     Le payload écrit est ensuite confronté à la transaction comme une édition (MET-17) :
-    l'application peut avoir lieu malgré un phasage incohérent ouvert (exception de MET-10),
+    l'application peut avoir lieu malgré un contenu incohérent ouvert (exception de MET-10),
     et c'est elle qui le corrige — l'incohérence est donc levée dans la même transaction.
     """
     ligne = _verrouiller(db, analyse_id)

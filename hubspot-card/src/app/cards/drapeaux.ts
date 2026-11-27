@@ -42,14 +42,14 @@ export interface DrapeauxEcriture {
   ecritureOuverte: boolean;
   /**
    * `peutEcrire` et aucune incohérence ouverte qui ferme l'aperçu (`ACTION_APERCU`) : les
-   * fenêtres de génération s'ouvrent. Un phasage incohérent ne les ferme pas — leur correction
+   * fenêtres de génération s'ouvrent. Un contenu incohérent ne les ferme pas — leur correction
    * peut le réparer, et leur aperçu dit la génération refusée (MET-10, GEN-17) —, tandis qu'il
    * ferme la rétribution, les frais et le reste (`ecritureOuverte`).
    */
   generationOuverte: boolean;
   /**
    * `peutEcrire` et aucune incohérence ouverte qui ferme le phasage (`ACTION_PHASAGE`) : dépôt,
-   * revérification, complément et application restent proposés. Un phasage incohérent ne les
+   * revérification, complément et application restent proposés. Un contenu incohérent ne les
    * ferme pas : c'est en reprenant le phasage qu'on le corrige (MET-10).
    */
   phasageOuvert: boolean;

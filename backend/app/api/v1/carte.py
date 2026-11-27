@@ -716,7 +716,7 @@ async def contexte(
                 db, hubspot_deal_id=hubspot_deal_id, etude=lecture.etude, request=request
             )
 
-    # Les contacts cités le sont par un phasage incohérent, que la vérification ne touche pas
+    # Les contacts cités le sont par un contenu incohérent, que la vérification ne touche pas
     # (elle ne revoit que l'identité) : lus avec les intervenants, pendant qu'elle tourne.
     contacts = [
         *(intervenant.hubspot_contact_id for intervenant in lecture.intervenants),
@@ -984,7 +984,7 @@ async def contenu_correction(
     `eticdocs.write` requis. Refus : `422` sur `confirmation`, `liste_non_corrigee` (aucune
     liste, ou étude sans phase), `nombre_de_phases`, `json_schema_invalid` ; `409
     correction_incoherente` (répartition qui omet un intervenant, rien d'écrit) ; `502` / `409`
-    de MET-10, un phasage incohérent seul excepté ; `502` si HubSpot refuse l'écriture.
+    de MET-10, un contenu incohérent seul excepté ; `502` si HubSpot refuse l'écriture.
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
@@ -1249,7 +1249,7 @@ async def generation_correction(
     """La fenêtre de correction confirmée : écrit les phases ou les livrables corrigés dans le
     JSON d'étude, journalise (`json.correction`), annonce les incohérences créées (MET-17), et
     rend l'**aperçu recalculé** — la fenêtre de génération reste ouverte dessus, non générable
-    tant qu'un phasage incohérent reste ouvert.
+    tant qu'un contenu incohérent reste ouvert.
 
     Mêmes refus que `POST /generation/correction` de l'admin. `eticdocs.write` requis.
     """
@@ -1507,7 +1507,7 @@ async def acompte_fixation(
 ) -> AcompteClientCarteOut:
     """L'acompte de l'onglet Trésorerie : le même bloc `acompte` que la fenêtre de génération
     d'une PC, CE ou BC, sans type de document. Refus : `422` sur `pourcentage`, `502` / `409`
-    de MET-10, qui tolère un phasage incohérent seul.
+    de MET-10, qui tolère un contenu incohérent seul.
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
@@ -1528,7 +1528,7 @@ async def type_client_fixation(
 ) -> AcompteClientCarteOut:
     """Le type de client de l'onglet Trésorerie : le même champ que la fenêtre de génération,
     sans type de document. Refus : `422` sur `type_client`, `502` / `409` de MET-10, qui
-    tolère un phasage incohérent seul.
+    tolère un contenu incohérent seul.
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)

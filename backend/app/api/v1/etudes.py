@@ -387,7 +387,7 @@ async def corriger_contenu(
 
     Refus : `422` sur `confirmation`, `liste_non_corrigee` (aucune liste, ou étude sans phase),
     `nombre_de_phases`, `json_schema_invalid` ; `409 correction_incoherente` (répartition qui
-    omet un intervenant, rien d'écrit) ; `502` / `409` de MET-10, un phasage incohérent seul
+    omet un intervenant, rien d'écrit) ; `502` / `409` de MET-10, un contenu incohérent seul
     excepté ; `502` si HubSpot refuse l'écriture.
     """
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)

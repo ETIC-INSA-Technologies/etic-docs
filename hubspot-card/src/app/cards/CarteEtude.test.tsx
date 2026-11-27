@@ -658,7 +658,8 @@ describe('carte d’étude', () => {
         incoherences: [
           {
             ...incoherence(['generation_document']),
-            nature_libelle: 'Phasage incohérent',
+            nature_libelle:
+              'Intervenant des phases non associé à la transaction',
             contacts_a_associer: [
               { hubspot_contact_id: '7', nom: 'Marie Dupont' },
               { hubspot_contact_id: '8', nom: null },
@@ -671,7 +672,9 @@ describe('carte d’étude', () => {
     const rendu = await rendreEtude();
 
     rendu
-      .find(Alert, { title: 'Phasage incohérent' })
+      .find(Alert, {
+        title: 'Intervenant des phases non associé à la transaction',
+      })
       .find(Text, avecTexte('À associer : Marie Dupont, Contact 8'));
   });
 
@@ -687,7 +690,8 @@ describe('carte d’étude', () => {
           {
             ...incoherence(['generation_document']),
             id: 2,
-            nature_libelle: 'Phasage incohérent',
+            nature_libelle:
+              'Nombre de JEH et prix des phases différents de HubSpot',
           },
         ],
         corrections: [
@@ -702,10 +706,12 @@ describe('carte d’étude', () => {
     );
     const rendu = await rendreEtude();
 
-    const phasage = rendu.find(Alert, { title: 'Phasage incohérent' });
-    expect(phasage.maybeFind(LoadingButton)).toBeNull();
+    const contenu = rendu.find(Alert, {
+      title: 'Nombre de JEH et prix des phases différents de HubSpot',
+    });
+    expect(contenu.maybeFind(LoadingButton)).toBeNull();
     expect(
-      phasage.find(
+      contenu.find(
         Text,
         avecTexte('Levée aussi par « Écrire dans HubSpot », plus haut.'),
       ),
@@ -1638,7 +1644,7 @@ describe('carte d’étude', () => {
     expect(rendu.maybeFindByTestId(Text, 'motif-actions')).toBeNull();
   });
 
-  it('laisse le phasage et la fenêtre de génération ouverts sur un phasage incohérent (MET-10)', async () => {
+  it('laisse le phasage et la fenêtre de génération ouverts sur un contenu incohérent (MET-10)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({
         incoherences: [incoherence(['retribution', 'frais_etude'])],
@@ -2275,7 +2281,7 @@ describe('fenêtre de génération unique', () => {
   });
 
   it('ne mène pas aux taux quand leur réglage est fermé (MET-10)', async () => {
-    // Un phasage incohérent laisse la génération ouverte, mais ferme la colonne Taux.
+    // Un contenu incohérent laisse la génération ouverte, mais ferme la colonne Taux.
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({
         intervenants: [ALICE],

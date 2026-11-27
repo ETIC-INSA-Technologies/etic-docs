@@ -364,8 +364,8 @@ def peupler(base: Path) -> dict[str, int]:
     from sqlalchemy import func, select
 
     from app.core.constants import (
+        INCOHERENCE_CONTENU_INCOHERENT,
         INCOHERENCE_NUMERO_DIVERGENT,
-        INCOHERENCE_PHASAGE_INCOHERENT,
         INCOHERENCE_TRANSACTION_INTROUVABLE,
     )
     from app.core.db import SessionLocal
@@ -605,7 +605,7 @@ def peupler(base: Path) -> dict[str, int]:
         db.add_all(
             [
                 Incoherence(
-                    nature=INCOHERENCE_PHASAGE_INCOHERENT,
+                    nature=INCOHERENCE_CONTENU_INCOHERENT,
                     hubspot_deal_id=_deal("2601"),
                     etude_id=etudes["2601"].id,
                     details={

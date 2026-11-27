@@ -112,7 +112,7 @@ def test_type_contradictoire_montre_les_deux_types() -> None:
             ],
         ),
         (
-            "phasage_incoherent",
+            "contenu_incoherent",
             {
                 "controles": ["total_jeh", "intervenant_non_associe"],
                 "valeurs": {
@@ -216,7 +216,7 @@ def test_un_nombre_de_jeh_corrige_dans_le_json_renvoie_aux_phases() -> None:
     assert "ils viennent des phases" in message
 
 
-def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> None:
+def test_le_contenu_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> None:
     details = {
         "controles": ["total_jeh", "intervenant_non_associe"],
         "valeurs": {
@@ -228,10 +228,11 @@ def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> Non
     # Associer les contacts dans HubSpot ne lève l'incohérence qu'à la resynchronisation, que la
     # consigne nomme ; s'ils n'interviennent pas, la correction du contenu les retire. Le total
     # se corrige dans un sens ou dans l'autre ; un seul bouton du contenu, nommé pour les deux.
-    assert rediger("phasage_incoherent", details).message == (
-        "2 contacts cités dans les phases ne sont pas associés à la transaction. Si les phases "
-        "sont justes, réécrivez « Nombre de JEH » de la transaction depuis la carte (« Écrire "
-        "dans HubSpot »). Associez à la transaction les "
+    assert rediger("contenu_incoherent", details).message == (
+        "Le nombre de JEH facturés des phases diffère de la propriété « Nombre de JEH » de la "
+        "transaction. 2 contacts cités dans les phases ne sont pas associés à la transaction. "
+        "Si les phases sont justes, réécrivez « Nombre de JEH » de la transaction depuis la "
+        "carte (« Écrire dans HubSpot »). Associez à la transaction les "
         "contacts cités dans les phases, avec le libellé « Intervenant.e », puis "
         "resynchronisez (« Rafraîchir la synchro » sur la carte, « Synchroniser » dans "
         "l'admin). S'ils n'interviennent pas, enregistrez la répartition des JEH, "
@@ -239,7 +240,7 @@ def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> Non
         "carte ou dans l'admin, « Corriger » dans la fenêtre de génération. Si HubSpot est "
         "juste, ce bouton reprend aussi ses totaux dans les phases."
     )
-    reparation = correction_contenu("phasage_incoherent", details)
+    reparation = correction_contenu("contenu_incoherent", details)
     assert reparation == CorrectionContenu(
         "Corriger le contenu", [("phase", None)], [], f"HubSpot : 13{INSECABLE}JEH facturés."
     )
@@ -251,7 +252,7 @@ def test_un_contact_non_associe_seul_se_dit_au_singulier() -> None:
         "valeurs": {"intervenant_non_associe": {"etic_docs": ["7"], "hubspot": None}},
     }
 
-    assert rediger("phasage_incoherent", details).message.endswith(
+    assert rediger("contenu_incoherent", details).message.endswith(
         "S'il n'intervient pas, enregistrez la répartition des JEH, qui ne cite que les "
         "intervenants de la transaction : « Corriger la répartition des JEH » sur la carte ou "
         "dans l'admin, « Corriger » dans la fenêtre de génération."
@@ -269,14 +270,16 @@ def test_un_total_et_un_rattachement_ouvrent_les_phases_en_un_seul_bouton() -> N
         },
     }
 
-    assert rediger("phasage_incoherent", details).message == (
-        "Le livrable L1 « Site » n'est rattaché à aucune phase de l'étude. Si les phases sont "
+    assert rediger("contenu_incoherent", details).message == (
+        "Le nombre de JEH facturés des phases diffère de la propriété « Nombre de JEH » de la "
+        "transaction. Le livrable L1 « Site » n'est rattaché à aucune phase de l'étude. Si les "
+        "phases sont "
         "justes, réécrivez « Nombre de JEH » de la transaction depuis la carte (« Écrire dans "
         "HubSpot »). Rattachez-le à une phase : « Corriger le contenu » sur la carte ou dans "
         "l'admin, « Corriger » dans la fenêtre de génération. Si HubSpot est juste, ce bouton "
         "reprend aussi ses totaux dans les phases."
     )
-    assert correction_contenu("phasage_incoherent", details) == CorrectionContenu(
+    assert correction_contenu("contenu_incoherent", details) == CorrectionContenu(
         "Corriger le contenu",
         [("phase", None), ("livrable", 0)],
         [],
@@ -286,12 +289,12 @@ def test_un_total_et_un_rattachement_ouvrent_les_phases_en_un_seul_bouton() -> N
 
 def test_un_episode_sans_controles_ne_renvoie_pas_a_la_repartition() -> None:
     """Rien ne dit où est l'écart : la consigne reste générale plutôt que fausse."""
-    assert rediger("phasage_incoherent", {}).message == (
+    assert rediger("contenu_incoherent", {}).message == (
         "Corrigez la transaction dans HubSpot, puis resynchronisez (« Rafraîchir la synchro » "
         "sur la carte, « Synchroniser » dans l'admin), ou corrigez les phases "
         "depuis l'onglet « Contenu » de la carte."
     )
-    assert correction_contenu("phasage_incoherent", {}) is None
+    assert correction_contenu("contenu_incoherent", {}) is None
 
 
 @pytest.mark.parametrize(
@@ -299,11 +302,11 @@ def test_un_episode_sans_controles_ne_renvoie_pas_a_la_repartition() -> None:
     [
         ("json_divergent", [], True),
         ("montant_incoherent", [], False),
-        ("phasage_incoherent", ["intervenant_non_associe"], True),
-        ("phasage_incoherent", ["total_jeh", "repartition_jeh_phase"], False),
-        ("phasage_incoherent", [], True),
-        ("phasage_incoherent", ["repartition_jeh_phase"], False),
-        ("phasage_incoherent", ["livrable_sans_phase"], False),
+        ("contenu_incoherent", ["intervenant_non_associe"], True),
+        ("contenu_incoherent", ["total_jeh", "repartition_jeh_phase"], False),
+        ("contenu_incoherent", [], True),
+        ("contenu_incoherent", ["repartition_jeh_phase"], False),
+        ("contenu_incoherent", ["livrable_sans_phase"], False),
         ("numero_divergent", [], False),
     ],
 )
@@ -471,15 +474,17 @@ def test_la_repartition_se_dit_une_phrase_par_phase_sans_renvoyer_a_hubspot() ->
         "valeurs": controles_phasage_en_echec(payload, {}, INTERVENANT),
     }
 
-    redaction = rediger("phasage_incoherent", details)
+    redaction = rediger("contenu_incoherent", details)
 
     assert redaction.comparaison == []
     assert redaction.message == (
+        "Dans chaque phase, les JEH des intervenants doivent faire exactement les JEH de la "
+        "phase, et chaque intervenant n'y figure qu'une fois. "
         "Phase 1 : 4 JEH répartis sur 10. Phase 2 : intervenant cité plusieurs fois. "
         "Reprenez la répartition des JEH : « Corriger la répartition des JEH » sur la carte ou "
         "dans l'admin, « Corriger » dans la fenêtre de génération."
     )
-    reparation = correction_contenu("phasage_incoherent", details)
+    reparation = correction_contenu("contenu_incoherent", details)
     assert reparation is not None
     # Les deux phases à reprendre, l'intervenant cité deux fois compris : l'éditeur ne le voit
     # pas, l'incohérence le lui dit.
@@ -498,9 +503,12 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
         "valeurs": {"total_jeh": {"etic_docs": 12, "hubspot": 13.0}},
     }
 
-    assert _lignes("phasage_incoherent", details) == [("Nombre total de JEH", "12", "13")]
-    assert rediger("phasage_incoherent", details).message == (
-        "Répartition des JEH d'une phase incohérente. Si les phases sont justes, réécrivez "
+    assert _lignes("contenu_incoherent", details) == [("Nombre total de JEH", "12", "13")]
+    assert rediger("contenu_incoherent", details).message == (
+        "Le nombre de JEH facturés des phases diffère de la propriété « Nombre de JEH » de la "
+        "transaction. Dans chaque phase, les JEH des intervenants doivent faire exactement les "
+        "JEH de la phase, et chaque intervenant n'y figure qu'une fois. "
+        "Si les phases sont justes, réécrivez "
         "« Nombre de JEH » de la transaction depuis la carte (« Écrire dans HubSpot »). "
         "Reprenez la répartition des JEH : « Corriger le contenu » sur la carte ou dans "
         "l'admin, « Corriger » dans la fenêtre de génération. Si HubSpot est juste, ce bouton "
@@ -519,13 +527,16 @@ def test_un_total_seul_propose_de_reprendre_hubspot_dans_les_phases() -> None:
         },
     }
 
-    assert rediger("phasage_incoherent", details).message == (
+    assert rediger("contenu_incoherent", details).message == (
+        "Le nombre de JEH facturés des phases diffère de la propriété « Nombre de JEH » de la "
+        "transaction. Le prix des phases facturées diffère de la propriété « Montant total sans "
+        "frais » de la transaction. "
         "Si les phases sont justes, réécrivez « Nombre de JEH » et « Montant total sans "
         "frais » de la transaction depuis la carte (« Écrire dans HubSpot »). Si HubSpot est "
         "juste, reprenez ses totaux dans les phases : « Reprendre HubSpot dans les phases » "
         "sur la carte ou dans l'admin."
     )
-    assert correction_contenu("phasage_incoherent", details) == CorrectionContenu(
+    assert correction_contenu("contenu_incoherent", details) == CorrectionContenu(
         "Reprendre HubSpot dans les phases",
         [("phase", None)],
         [],
@@ -534,7 +545,7 @@ def test_un_total_seul_propose_de_reprendre_hubspot_dans_les_phases() -> None:
 
 
 def test_un_total_consigne_sans_valeurs_n_invente_pas_de_cible() -> None:
-    reparation = correction_contenu("phasage_incoherent", {"controles": ["total_jeh"]})
+    reparation = correction_contenu("contenu_incoherent", {"controles": ["total_jeh"]})
 
     assert reparation == CorrectionContenu(
         "Reprendre HubSpot dans les phases", [("phase", None)], [], None
@@ -547,11 +558,11 @@ def test_la_repartition_et_le_rattachement_ouvrent_tout_le_contenu() -> None:
         "valeurs": {"livrable_sans_phase": {"livrables": [{"nom": "Site", "position": 2}]}},
     }
 
-    assert rediger("phasage_incoherent", details).message.endswith(
+    assert rediger("contenu_incoherent", details).message.endswith(
         "Reprenez la répartition des JEH et rattachez-le à une phase : « Corriger le contenu » "
         "sur la carte ou dans l'admin, « Corriger » dans la fenêtre de génération."
     )
-    reparation = correction_contenu("phasage_incoherent", details)
+    reparation = correction_contenu("contenu_incoherent", details)
     assert reparation is not None
     assert (reparation.libelle, reparation.elements) == (
         "Corriger le contenu",

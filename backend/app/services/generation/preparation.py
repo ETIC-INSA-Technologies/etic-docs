@@ -1115,7 +1115,7 @@ async def _resynchroniser(
     Son JSON rafraîchi et son entrée d'audit (MET-09) survivent ainsi à n'importe quel refus ou
     panne qui suit — dans la préparation comme après la copie —, une seule règle, comme
     `synchronisation_action._refuser_si_incoherente`. La génération, elle, n'a encore rien
-    écrit. `action` : la génération, ou l'aperçu, qui tolère un phasage incohérent seul.
+    écrit. `action` : la génération, ou l'aperçu, qui tolère un contenu incohérent seul.
     """
     resynchronisation = await synchronisation_action.resynchroniser_avant(
         db,
@@ -1294,7 +1294,7 @@ async def apercu(
     (`demandes.py`) n'est pas refusée mais **demandée** — l'aperçu s'arrête alors avant toute
     lecture externe, et ne sert que ses demandes.
 
-    Et à une tolérance près (MET-10, GEN-17) : un phasage incohérent **seul** n'empêche pas
+    Et à une tolérance près (MET-10, GEN-17) : un contenu incohérent **seul** n'empêche pas
     l'aperçu, qui sert la correction capable de le réparer ; il le sert dans
     `Apercu.incoherences_ouvertes`, et la génération reste impossible. Toute autre incohérence
     ouverte le refuse, comme elle refuse la génération.

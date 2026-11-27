@@ -1532,8 +1532,8 @@ describe("correction du contenu sans analyse (GEN-17 depuis l'admin)", () => {
           corrections: CONTENU,
           incoherences_creees: [
             {
-              nature: "phasage_incoherent",
-              nature_libelle: "Phasage incohérent",
+              nature: "contenu_incoherent",
+              nature_libelle: "JEH mal répartis entre les intervenants",
               comparaison: [],
               message: "La répartition ne tombe pas juste.",
               constats: [],
@@ -1615,7 +1615,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
   function aRattacher(elements: { type: string; rang: number }[]) {
     return {
       id: 7,
-      nature: "phasage_incoherent",
+      nature: "contenu_incoherent",
       nature_libelle: "Rattachement aux phases incomplet",
       hubspot_deal_id: "DEAL-0421",
       etude_id: 42,
@@ -1712,7 +1712,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
       incoherences: [
         {
           ...aRattacher([]),
-          nature_libelle: "Phasage incohérent",
+          nature_libelle: "JEH mal répartis entre les intervenants",
           reparation_contenu: {
             libelle: "Corriger la répartition des JEH",
             elements: [{ type: "phase", rang: null }],
@@ -1741,7 +1741,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
       incoherences: [
         {
           ...aRattacher([]),
-          nature_libelle: "Phasage incohérent",
+          nature_libelle: "Nombre de JEH et prix des phases différents de HubSpot",
           reparation_contenu: {
             libelle: "Reprendre HubSpot dans les phases",
             elements: [{ type: "phase", rang: null }],
@@ -1767,7 +1767,7 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
       incoherences: [
         {
           ...aRattacher([]),
-          nature_libelle: "Phasage incohérent",
+          nature_libelle: "Intervenant des phases non associé à la transaction",
           reparation_contenu: null,
           resynchronisable: true,
           contacts_a_associer: ["999"],

@@ -1582,11 +1582,11 @@ describe("correction des phases et des livrables (GEN-17)", () => {
       ],
     });
 
-  it("enregistre la correction avant la génération, puis la refuse sur un phasage incohérent", async () => {
+  it("enregistre la correction avant la génération, puis la refuse sur un contenu incohérent", async () => {
     const motif = "Corrigez le prix dans HubSpot, ou les phases dans la fenêtre.";
     const incoherence = {
-      nature: "phasage_incoherent" as const,
-      nature_libelle: "Phasage incohérent",
+      nature: "contenu_incoherent" as const,
+      nature_libelle: "Prix des phases différent de HubSpot",
       comparaison: [{ libelle: "Prix total", etic_docs: "2 050 €", hubspot: "12 300 €" }],
       message: motif,
       details: {},
@@ -1628,7 +1628,7 @@ describe("correction des phases et des livrables (GEN-17)", () => {
     });
     // Annoncée par la correction, puis servie par l'aperçu recalculé, qui dit pourquoi la
     // génération est refusée — jamais déguisée en donnée manquante.
-    expect(await screen.findAllByText("Phasage incohérent")).toHaveLength(2);
+    expect(await screen.findAllByText("Prix des phases différent de HubSpot")).toHaveLength(2);
     expect(screen.getByText("Incohérence à corriger")).toBeDefined();
     expect(
       screen.getByText("Ce document ne peut pas être généré tant que l'étude est incohérente"),

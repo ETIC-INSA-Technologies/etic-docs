@@ -21,7 +21,7 @@ import { ListeIncoherencesPrevues } from "../etude/ListeIncoherencesPrevues";
  *
  * Elle s'enregistre À PART et AVANT la génération (§5.7) : la réponse porte l'aperçu
  * recalculé, qui remplace celui de l'écran (`onApercu`), et les incohérences que la correction
- * crée — annoncées ici (MET-17). Un phasage incohérent rend ensuite l'aperçu recalculé non
+ * crée — annoncées ici (MET-17). Un contenu incohérent rend ensuite l'aperçu recalculé non
  * générable, qui le dit parmi ses incohérences ouvertes (MET-10).
  *
  * Seule exception, refusée sans rien écrire : une répartition qui omet un intervenant de la

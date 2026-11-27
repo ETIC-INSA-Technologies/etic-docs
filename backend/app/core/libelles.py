@@ -22,8 +22,13 @@ from typing import Any, Final
 
 from app.core import natures
 from app.core.constants import (
+    CONTROLE_INTERVENANT_NON_ASSOCIE,
+    CONTROLE_LIGNES_PHASES,
+    CONTROLE_PRIX_TOTAL,
+    CONTROLE_REPARTITION_JEH_PHASE,
+    CONTROLE_TOTAL_JEH,
     CONTROLES_RATTACHEMENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
+    INCOHERENCE_CONTENU_INCOHERENT,
     SOURCE_ANALYSE_PHASAGE,
 )
 
@@ -240,7 +245,7 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
         "type_contradictoire": "Type de contrat incohérent",
         "transaction_introuvable": "Transaction supprimée de HubSpot",
         "json_divergent": "JSON d'étude corrigé, divergent de HubSpot",
-        "phasage_incoherent": "Phasage incohérent",
+        "contenu_incoherent": "Contenu de l'étude incohérent",
         "livrables_a_rattacher": "Livrables à rattacher",
         "montant_incoherent": "Montant total incohérent",
     }
@@ -651,7 +656,7 @@ def libelle(table: Mapping[str, str], valeur: str) -> str:
     return table.get(valeur, valeur)
 
 
-#: Titre d'un phasage incohérent dont seuls les rattachements à une phase sont en échec
+#: Titre d'un contenu incohérent dont seuls les rattachements à une phase sont en échec
 #: (GEN-16) : les phases, leurs JEH et leurs prix sont justes, il manque un rattachement.
 TITRE_RATTACHEMENT_INCOMPLET: Final[str] = "Rattachement aux phases incomplet"
 
@@ -663,15 +668,74 @@ BOUTON_ECRIRE_HUBSPOT: Final[str] = "Écrire dans HubSpot"
 DETAIL_ECRIRE_HUBSPOT: Final[str] = "Sera écrit dans HubSpot"
 
 
+#: Titre d'un contenu incohérent dont seule la répartition des JEH entre les intervenants est
+#: en échec, sans aucun JEH réparti : la saisie attendue des commerciaux, pas une erreur.
+TITRE_JEH_A_REPARTIR: Final[str] = "JEH à répartir entre les intervenants"
+#: Titre d'un contenu incohérent dont seuls les totaux diffèrent de la transaction.
+TITRE_TOTAUX_HUBSPOT: Final[str] = "Nombre de JEH et prix des phases différents de HubSpot"
+#: Titre d'un contenu incohérent dont seuls des intervenants non associés sont en cause :
+#: un contact, plusieurs.
+TITRES_INTERVENANT_NON_ASSOCIE: Final[tuple[str, str]] = (
+    "Intervenant des phases non associé à la transaction",
+    "Intervenants des phases non associés à la transaction",
+)
+#: Titre d'un contenu incohérent dont un seul contrôle est en échec, quand il ne dépend pas de
+#: ses valeurs (la répartition et les intervenants en dépendent : `libelle_incoherence`).
+TITRES_CONTROLE_SEUL: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        CONTROLE_TOTAL_JEH: "Nombre de JEH des phases différent de HubSpot",
+        CONTROLE_PRIX_TOTAL: "Prix des phases différent de HubSpot",
+        CONTROLE_LIGNES_PHASES: "Lignes de la transaction différentes des phases",
+    }
+)
+
+
 def libelle_incoherence(nature: str, details: Mapping[str, Any]) -> str:
-    """Titre d'une incohérence : le libellé de sa nature, sauf pour un phasage incohérent
-    dont tous les contrôles en échec sont des rattachements (`TITRE_RATTACHEMENT_INCOMPLET`)."""
+    """Titre d'une incohérence : le libellé de sa nature, sauf pour un contenu incohérent,
+    titré par ce qui est en cause quand c'est une seule chose — les rattachements
+    (`TITRE_RATTACHEMENT_INCOMPLET`), la répartition des JEH, les intervenants, les totaux ou
+    les lignes de la transaction. Plusieurs causes mêlées : le libellé de la nature."""
     controles = details.get("controles")
-    if (
-        nature == INCOHERENCE_PHASAGE_INCOHERENT
-        and isinstance(controles, list)
-        and controles
-        and set(controles) <= CONTROLES_RATTACHEMENT
-    ):
-        return TITRE_RATTACHEMENT_INCOMPLET
+    if nature == INCOHERENCE_CONTENU_INCOHERENT and isinstance(controles, list) and controles:
+        en_cause = set(controles)
+        if en_cause <= CONTROLES_RATTACHEMENT:
+            return TITRE_RATTACHEMENT_INCOMPLET
+        if en_cause == {CONTROLE_TOTAL_JEH, CONTROLE_PRIX_TOTAL}:
+            return TITRE_TOTAUX_HUBSPOT
+        if len(en_cause) == 1:
+            (seul,) = en_cause
+            if seul == CONTROLE_REPARTITION_JEH_PHASE:
+                if aucun_jeh_reparti(details):
+                    return TITRE_JEH_A_REPARTIR
+                return libelle(ECARTS_PHASAGE, CONTROLE_REPARTITION_JEH_PHASE)
+            if seul == CONTROLE_INTERVENANT_NON_ASSOCIE:
+                cites = (valeurs_controle(details, seul) or {}).get("etic_docs")
+                singulier, pluriel = TITRES_INTERVENANT_NON_ASSOCIE
+                return pluriel if isinstance(cites, list) and len(cites) > 1 else singulier
+            if seul in TITRES_CONTROLE_SEUL:
+                return TITRES_CONTROLE_SEUL[seul]
     return libelle(NATURES_INCOHERENCE, nature)
+
+
+def valeurs_controle(details: Mapping[str, Any], controle: str) -> dict[str, Any] | None:
+    """Ce qu'un contrôle en échec a consigné (`coherence_json`) — pour un total, ses deux côtés
+    (`etic_docs`, `hubspot`) —, ou `None` pour un épisode consigné sans elles."""
+    valeurs = details.get("valeurs")
+    paire = valeurs.get(controle) if isinstance(valeurs, dict) else None
+    return paire if isinstance(paire, dict) else None
+
+
+def aucun_jeh_reparti(details: Mapping[str, Any]) -> bool:
+    """Vrai quand aucune phase mal répartie n'a de JEH réparti ni d'intervenant cité deux
+    fois : la répartition n'a pas encore été saisie, elle n'est pas fausse."""
+    phases = (valeurs_controle(details, CONTROLE_REPARTITION_JEH_PHASE) or {}).get("phases")
+    return (
+        isinstance(phases, list)
+        and bool(phases)
+        and all(
+            isinstance(phase, Mapping)
+            and not phase.get("nb_jeh_repartis")
+            and not phase.get("doublons")
+            for phase in phases
+        )
+    )

@@ -7,7 +7,7 @@ fusionnée dans HubSpot : l'étude ne désigne plus rien), un JSON d'étude **di
 phasage **incohérent** (les deux nés d'une correction d'administrateur, MET-17 —
 `services/coherence_json.py`), plus des livrables **à rattacher** (2026-10-19, MET-20 : un
 PVFR dont le livrable a disparu du JSON ; un livrable sans phase relève, lui, de
-`phasage_incoherent`), seule nature non bloquante — elle ne refuse aucune action de MET-10
+`contenu_incoherent`), seule nature non bloquante — elle ne refuse aucune action de MET-10
 (`synchronisation_action`) —, et un **montant** qui ne vaut pas le total signé plus les frais
 (§15.37). Elles se corrigent **dans HubSpot**, ou par une action explicite de la carte ou de
 l'admin, dans le sens que l'utilisateur choisit quand les deux ont un sens
@@ -51,12 +51,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_MONTANT_INCOHERENT,
     INCOHERENCE_NUMERO_DIVERGENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
 )
@@ -141,7 +141,7 @@ ORDRE_DE_TRAITEMENT: tuple[str, ...] = (
     INCOHERENCE_TYPE_CONTRADICTOIRE,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_MONTANT_INCOHERENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
 )
 

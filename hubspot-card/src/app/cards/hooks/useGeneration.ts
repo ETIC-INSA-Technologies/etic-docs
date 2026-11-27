@@ -141,7 +141,7 @@ export interface EtatGeneration {
   corriger: (corps: CorrectionsEnvoyees) => Promise<boolean>;
   /**
    * Incohérences créées par la dernière correction, annoncées (MET-17) ; `null` tant qu'aucune
-   * correction n'est enregistrée. Un phasage incohérent rend l'aperçu non générable : c'est lui
+   * correction n'est enregistrée. Un contenu incohérent rend l'aperçu non générable : c'est lui
    * qui le dit, parmi ses incohérences ouvertes (MET-10).
    */
   incoherencesCreees: IncoherencePrevue[] | null;

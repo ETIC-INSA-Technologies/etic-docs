@@ -1407,7 +1407,7 @@ def test_15_40_un_prix_different_de_hubspot_n_ouvre_aucune_incoherence(
 ):
     """L'analyse et l'application se contrôlent contre la transaction que l'écriture des
     montants laissera : 20 JEH à 320 € contre 30 JEH pour 9 000 € dans HubSpot n'ouvrent pas
-    de `phasage_incoherent` — ni ouvert puis levé, ni consigné dans l'audit (PHA-04, MET-17)."""
+    de `contenu_incoherent` — ni ouvert puis levé, ni consigné dans l'audit (PHA-04, MET-17)."""
     hubspot(proprietes=SANS_FRAIS)
     transaction_hubspot_modifiable({**PROPRIETES_CONCORDANTES, **SANS_FRAIS})
     ia_factice.programmer(_avec_prix_ecrit(320.0))

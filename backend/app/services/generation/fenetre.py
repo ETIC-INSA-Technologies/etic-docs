@@ -11,7 +11,7 @@ séquence pour toutes, dans cet ordre :
    **désignation** fournie (intervenant, livrable), sur le JSON en base, comme l'aperçu. Rien
    n'est lu dans HubSpot ni écrit : un BC rectificatif sans son BC, ou une CE envoyée avec un
    livrable, est refusé avant la resynchronisation, pas après l'écriture ;
-2. la **resynchronisation** (MET-10) au nom de la fenêtre, qui tolère un phasage incohérent
+2. la **resynchronisation** (MET-10) au nom de la fenêtre, qui tolère un contenu incohérent
    seul (`synchronisation_action.ACTIONS_TOLERANTES`) : la fenêtre reste utilisable, c'est la
    génération qui le refuse ;
 3. l'**écriture** du JSON, journalisée, **validée aussitôt** : l'aperçu qui suit lit des

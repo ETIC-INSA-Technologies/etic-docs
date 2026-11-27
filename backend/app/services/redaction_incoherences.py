@@ -41,12 +41,12 @@ from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
     ETAT_ANALYSE_EN_ATTENTE,
     ETAT_ANALYSE_INCOMPLETE,
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_MONTANT_INCOHERENT,
     INCOHERENCE_NUMERO_DIVERGENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
     ISSUE_COMPLETER,
     ISSUE_REPARTIR,
@@ -81,7 +81,7 @@ _SUIVRE_OU_CORRIGER: Final[str] = (
 )
 
 #: Les boutons de la resynchronisation, nommés comme ils s'affichent. Une incohérence portée par
-#: le JSON (`json_divergent`, `phasage_incoherent`, `montant_incoherent`) se recalcule à chaque
+#: le JSON (`json_divergent`, `contenu_incoherent`, `montant_incoherent`) se recalcule à chaque
 #: écriture du JSON, resynchronisation comprise, mais pas à l'ouverture de la carte
 #: (`incoherences.NATURES_ETUDE_EXISTANTE`) : une correction faite dans HubSpot ne la lève qu'à
 #: la resynchronisation suivante.
@@ -97,7 +97,7 @@ _ECRIRE: Final[str] = f"depuis la carte (« {libelles.BOUTON_ECRIRE_HUBSPOT} »)
 
 @dataclass(frozen=True, slots=True)
 class CorrectionContenu:
-    """Ce qu'un phasage incohérent, ou un montant face aux phases, se répare dans la correction
+    """Ce qu'un contenu incohérent, ou un montant face aux phases, se répare dans la correction
     du contenu (GEN-17), sans HubSpot : le libellé du bouton de la carte, les éléments à
     ouvrir — `(type, rang)`, rang à partir de 0, `None` pour la liste entière —, et les
     numéros des phases dont la répartition des JEH est à reprendre, que l'éditeur signale même
@@ -198,12 +198,7 @@ def _type(code: object) -> str | None:
     return libelles.TYPES_CONTRAT.get(str(code)) if code else None
 
 
-def _valeurs(details: Mapping[str, Any], cle: str) -> dict[str, Any] | None:
-    """Valeurs consignées des deux côtés pour `cle` (`etic_docs`, `hubspot`), ou `None` pour un
-    épisode consigné sans elles."""
-    valeurs = details.get("valeurs")
-    paire = valeurs.get(cle) if isinstance(valeurs, dict) else None
-    return paire if isinstance(paire, dict) else None
+_valeurs = libelles.valeurs_controle
 
 
 def _cles(details: Mapping[str, Any], cle: str) -> list[str]:
@@ -383,10 +378,10 @@ _PROPRIETE_DU_TOTAL: Final[Mapping[str, str]] = {
 
 
 def contacts_a_associer(nature: str, details: Mapping[str, Any]) -> list[str]:
-    """Identifiants des contacts qu'un phasage incohérent cite dans ses phases sans qu'ils
+    """Identifiants des contacts qu'un contenu incohérent cite dans ses phases sans qu'ils
     soient associés à la transaction : la carte les nomme, lus dans HubSpot à l'affichage
     (MET-18), jamais stockés. Vide pour toute autre incohérence."""
-    if nature != INCOHERENCE_PHASAGE_INCOHERENT:
+    if nature != INCOHERENCE_CONTENU_INCOHERENT:
         return []
     cites = (_valeurs(details, CONTROLE_INTERVENANT_NON_ASSOCIE) or {}).get("etic_docs")
     return [str(contact) for contact in cites] if isinstance(cites, list) else []
@@ -405,19 +400,44 @@ def _non_associes(etic_docs: object) -> str:
     return f"{sujet} cités dans les phases ne sont pas associés à la transaction."
 
 
-def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
+#: Ce qu'est une répartition des JEH, dit avant les phases en cause : aucune saisie encore, ou
+#: une saisie fausse.
+_REPARTITION_A_SAISIR: Final[str] = (
+    "Les JEH des phases ne sont pas encore répartis entre les intervenants : aucun document ne "
+    "le dit, il faut indiquer combien de JEH chacun réalise dans chaque phase."
+)
+_REPARTITION_ATTENDUE: Final[str] = (
+    "Dans chaque phase, les JEH des intervenants doivent faire exactement les JEH de la phase, "
+    "et chaque intervenant n'y figure qu'une fois."
+)
+#: Ce que doivent être les lignes de la transaction, dit avant celles en cause (§15.41).
+_LIGNES_ATTENDUES: Final[str] = (
+    "Les lignes de la transaction doivent reprendre les phases vendues, une ligne par phase."
+)
+#: Début du constat d'un écart de totaux, suivi de la propriété de la transaction.
+_TOTAL_DES_PHASES: Final[Mapping[str, str]] = {
+    CONTROLE_TOTAL_JEH: "Le nombre de JEH facturés des phases diffère de",
+    CONTROLE_PRIX_TOTAL: "Le prix des phases facturées diffère de",
+}
+
+
+def _contenu_incoherent(details: Mapping[str, Any]) -> Redaction:
     """Seuls les totaux se comparent ; le reste se dit en phrases, avant la consigne, qui nomme
     ce qu'il faut corriger dans HubSpot."""
     comparaison: list[LigneComparaison] = []
     constats: list[str] = []
-    sans_valeurs: list[str] = []
     a_corriger: list[str] = []
     controles = _cles(details, "controles")
     for controle in controles:
         libelle = libelles.libelle(libelles.CONTROLES_PHASAGE, controle)
         paire = _valeurs(details, controle) or {}
         if controle == CONTROLE_REPARTITION_JEH_PHASE:
-            constats.extend(_phrases_repartition(paire) or [_phrase(libelle + " incohérente")])
+            constats.append(
+                _REPARTITION_A_SAISIR
+                if libelles.aucun_jeh_reparti(details)
+                else _REPARTITION_ATTENDUE
+            )
+            constats.extend(_phrases_repartition(paire))
         elif controle == CONTROLE_INTERVENANT_NON_ASSOCIE:
             constats.append(_non_associes(paire.get("etic_docs")))
         elif controle == CONTROLE_LIVRABLE_SANS_PHASE:
@@ -425,14 +445,18 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
         elif controle == CONTROLE_ELEMENT_CLIENT_SANS_PHASE:
             constats.append(_elements_client_sans_phase(paire.get("elements_client")))
         elif controle == CONTROLE_LIGNES_PHASES:
+            constats.append(_LIGNES_ATTENDUES)
             constats.extend(_lignes_phases(paire))
         elif controle in _PROPRIETE_DU_TOTAL:
-            a_corriger.append(_propriete(_PROPRIETE_DU_TOTAL[controle]))
+            propriete = _propriete(_PROPRIETE_DU_TOTAL[controle])
+            constats.append(
+                f"{_TOTAL_DES_PHASES[controle]} la propriété {propriete} de la transaction."
+            )
+            a_corriger.append(propriete)
+            # Sans valeurs consignées, le constat ci-dessus dit déjà ce qui diffère.
             if paire:
                 totaux = _totaux(controle, paire.get("etic_docs"), paire.get("hubspot"))
                 comparaison.append(_ligne(libelle, *totaux))
-            else:
-                sans_valeurs.append(libelle)
     if CONTROLE_LIGNES_PHASES in controles:
         a_corriger.append("les lignes")
     actions = []
@@ -471,7 +495,7 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
     if totaux:
         correction, consigne = _reprendre_hubspot(details, totaux, correction)
         consignes.append(consigne)
-    message = " ".join([*constats, *_sans_valeurs(sans_valeurs), *consignes])
+    message = " ".join([*constats, *consignes])
     return Redaction(comparaison, message, correction)
 
 
@@ -561,7 +585,7 @@ _LIBELLE_CONTENU: Final[str] = "Corriger le contenu"
 def _reparation_contenu(
     details: Mapping[str, Any], controles: list[str], *, libelle: str | None = None
 ) -> tuple[CorrectionContenu, str] | None:
-    """La correction du contenu qui répare un phasage incohérent, et sa consigne — `None` s'il
+    """La correction du contenu qui répare un contenu incohérent, et sa consigne — `None` s'il
     ne se répare qu'avec HubSpot. La répartition des JEH (une phase mal répartie, un contact
     cité qui n'est pas associé à la transaction) s'ouvre sur les phases, où chacune à reprendre
     est signalée ; le rattachement, sur les seuls éléments en cause (GEN-16). La consigne nomme
@@ -571,7 +595,11 @@ def _reparation_contenu(
     repartir = rattacher = False
     if CONTROLE_REPARTITION_JEH_PHASE in controles:
         repartir = True
-        gestes.append("reprenez la répartition des JEH")
+        gestes.append(
+            "saisissez la répartition des JEH"
+            if libelles.aucun_jeh_reparti(details)
+            else "reprenez la répartition des JEH"
+        )
         fautives = (_valeurs(details, CONTROLE_REPARTITION_JEH_PHASE) or {}).get("phases")
         phases = [
             phase["numero"]
@@ -582,7 +610,7 @@ def _reparation_contenu(
         # L'éditeur ne répartit qu'entre les intervenants de la transaction : la répartition
         # enregistrée là n'en cite plus d'autre. La reprendre couvre donc aussi ce cas.
         repartir = True
-        un_seul = len(contacts_a_associer(INCOHERENCE_PHASAGE_INCOHERENT, details)) == 1
+        un_seul = len(contacts_a_associer(INCOHERENCE_CONTENU_INCOHERENT, details)) == 1
         sujet = "s'il n'intervient pas" if un_seul else "s'ils n'interviennent pas"
         gestes.append(
             f"{sujet}, enregistrez la répartition des JEH, qui ne cite que les intervenants de "
@@ -969,7 +997,7 @@ def rediger_ecart(ecart: str, valeurs: Mapping[str, Any]) -> RedactionEcart:
     """Un écart d'analyse (PHA-04) rédigé pour l'affichage : un tableau seulement quand il
     compare deux valeurs, une consigne toujours.
 
-    Les écarts de totaux sont les contrôles mêmes de `phasage_incoherent` (MET-17) : leurs
+    Les écarts de totaux sont les contrôles mêmes de `contenu_incoherent` (MET-17) : leurs
     valeurs se mettent en forme par les mêmes fonctions que la comparaison de l'incohérence
     qu'ils ouvriraient. Les autres disent ce qui manque pour compléter le phasage, et où le
     régler. L'admin et la carte affichent le tout tel quel.
@@ -1047,8 +1075,8 @@ def rediger(
         return _transaction_introuvable(details, hubspot_deal_id)
     if nature == INCOHERENCE_JSON_DIVERGENT:
         return _json_divergent(details)
-    if nature == INCOHERENCE_PHASAGE_INCOHERENT:
-        return _phasage_incoherent(details)
+    if nature == INCOHERENCE_CONTENU_INCOHERENT:
+        return _contenu_incoherent(details)
     if nature == INCOHERENCE_LIVRABLES_A_RATTACHER:
         return _livrables_a_rattacher(details)
     if nature == INCOHERENCE_MONTANT_INCOHERENT:

@@ -352,7 +352,7 @@ class ApercuGenerationOut(BaseModel):
     generation_forcable: bool = False
     donnees_manquantes: list[DonneeManquanteOut] = Field(default_factory=list)
     #: Incohérences ouvertes qui refusent la génération et que l'aperçu tolère (MET-10, GEN-17) —
-    #: un phasage incohérent : la fenêtre s'ouvre pour servir la correction qui le répare, et
+    #: un contenu incohérent : la fenêtre s'ouvre pour servir la correction qui le répare, et
     #: dit ici pourquoi la génération est refusée.
     incoherences_ouvertes: list[IncoherencePrevue] = Field(default_factory=list)
     #: `null` si l'étude n'a pas encore de document de ce type (et de cet intervenant).
@@ -577,7 +577,7 @@ class ExportPdfCarteIn(DocumentCarteIn):
 #
 # La fenêtre de correction écrit le JSON d'étude : elle s'enregistre **avant** la génération,
 # par sa route, qui rend l'aperçu recalculé. Les incohérences que la correction crée sont
-# enregistrées avec elle et annoncées (MET-17) ; un phasage incohérent refuse ensuite la
+# enregistrées avec elle et annoncées (MET-17) ; un contenu incohérent refuse ensuite la
 # génération (MET-10), ce que l'aperçu recalculé dit déjà.
 
 

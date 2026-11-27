@@ -160,8 +160,9 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # civilité d'un contact (`CIVILITES_CONTACT`, correspondance HubSpot). Trente-trois avec le
     # journal des erreurs (ADM-07) : niveau, domaine et service d'une erreur. Trente-quatre avec
     # le type de la cible d'un événement d'audit (`CIBLES_AUDIT`). Trente-cinq avec la sorte
-    # d'une correction d'incohérence proposée (`ACTIONS_CORRECTION`).
-    assert len(tables) == 35
+    # d'une correction d'incohérence proposée (`ACTIONS_CORRECTION`). Trente-six avec le titre
+    # d'une incohérence des phases qu'un seul contrôle met en cause (`TITRES_CONTROLE_SEUL`).
+    assert len(tables) == 36
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

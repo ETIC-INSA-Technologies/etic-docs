@@ -570,7 +570,7 @@ def test_une_phase_corrigee_dans_l_admin_diverge_de_sa_ligne() -> None:
 
 def test_les_ecarts_de_lignes_se_disent_en_clair() -> None:
     phasage = redaction_incoherences.rediger(
-        "phasage_incoherent",
+        "contenu_incoherent",
         {
             "controles": [CONTROLE_LIGNES_PHASES],
             "valeurs": {
@@ -598,6 +598,7 @@ def test_les_ecarts_de_lignes_se_disent_en_clair() -> None:
     )
 
     assert phasage.message.startswith(
+        "Les lignes de la transaction doivent reprendre les phases vendues, une ligne par phase. "
         "Les phases 1 et 2 n'ont pas de ligne dans la transaction. La ligne « Phase 1 » "
         "(phase 1) n'est reliée à aucune phase"
     )
@@ -699,7 +700,7 @@ def test_l_alignement_ecrit_les_lignes_d_une_etude_qui_n_en_a_pas(
         },
     )
     _resynchroniser(client, entetes_manage, etude)
-    assert set(_ouvertes(db)) == {"phasage_incoherent", "montant_incoherent"}
+    assert set(_ouvertes(db)) == {"contenu_incoherent", "montant_incoherent"}
 
     reponse = _aligner(requete_carte, entetes_write)
 
@@ -735,7 +736,7 @@ def test_une_modification_a_la_main_est_adoptee_et_ce_qu_elle_rompt_se_signale(
     # Le montant ne vaut plus la somme des lignes, ni les JEH ceux de la transaction.
     ouvertes = _ouvertes(db)
     assert CONTROLE_MONTANT_LIGNES in ouvertes["montant_incoherent"]["controles"]
-    assert "total_jeh" in ouvertes["phasage_incoherent"]["controles"]
+    assert "total_jeh" in ouvertes["contenu_incoherent"]["controles"]
     # L'alignement reporte ce que portent maintenant les phases.
     assert _aligner(requete_carte, entetes_write).status_code == 200
     assert _ouvertes(db) == {}

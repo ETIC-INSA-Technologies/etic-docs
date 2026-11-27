@@ -67,7 +67,7 @@ async def corriger_avant_generation(
     recalculés (MET-06) et l'écriture est journalisée (`json.correction`).
 
     Les incohérences créées sont enregistrées avec la correction et **annoncées**
-    (`incoherences_creees`) ; un phasage incohérent rend ensuite l'aperçu non générable, avec
+    (`incoherences_creees`) ; un contenu incohérent rend ensuite l'aperçu non générable, avec
     son motif, et la génération le refuse (MET-10) tant que JSON et transaction ne concordent
     pas. Une correction qui rétablit la concordance le lève.
 
@@ -77,7 +77,7 @@ async def corriger_avant_generation(
     d'origine d'un avenant
     (`document_parent_id`, le BC d'un BC rectificatif) comme à la génération — type et document
     d'origine sont contrôlés avant HubSpot ; `502` / `409
-    etude_incoherente` (MET-10 — un phasage incohérent seul n'en est pas : c'est la correction
+    etude_incoherente` (MET-10 — un contenu incohérent seul n'en est pas : c'est la correction
     qui le répare) ; `422` sur `phases` si leur nombre a changé (`nombre_de_phases`) ; `409
     correction_incoherente` (`ecarts = ["repartition_a_saisir"]`) si, à plusieurs
     intervenants, la répartition en omet un de la transaction relue — seule incohérence
@@ -121,7 +121,7 @@ async def simuler_generation(
     Aucun fichier n'est créé, aucun document référencé. La **resynchronisation a lieu**
     (MET-10) : l'aperçu annonce ce que la génération ferait maintenant, pas ce qu'elle aurait
     fait sur un JSON périmé — d'où les mêmes `502` et `409 etude_incoherente` qu'elle, sauf
-    pour un phasage incohérent seul : l'aperçu sert alors la correction qui le répare (GEN-17)
+    pour un contenu incohérent seul : l'aperçu sert alors la correction qui le répare (GEN-17)
     et le rend dans `incoherences_ouvertes`, génération impossible. `cible` est ce que la
     génération renvoie, telle quelle.
     """

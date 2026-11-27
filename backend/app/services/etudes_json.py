@@ -62,9 +62,9 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_MONTANT_INCOHERENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
 )
 from app.core.errors import (
@@ -1579,18 +1579,18 @@ def _internes_sans_hubspot(
     quand la transaction ne s'est pas relue. Rend les constats créés, à annoncer.
 
     Le rattachement à une phase (GEN-16) est asymétrique, comme `_lire_pour_coherence` le veut :
-    en échec, il ouvre ou met à jour `phasage_incoherent` — dont les `details` ne portent alors
+    en échec, il ouvre ou met à jour `contenu_incoherent` — dont les `details` ne portent alors
     que les contrôles internes, jusqu'à la prochaine resynchronisation —, mais réparé, il ne lève
     rien, la part HubSpot du contrôle restant inconnue. Le montant (§15.37), lui, se décide
     entier sur le payload : il s'ouvre et se lève ici comme à toute écriture.
     """
     apres, crees = _internes_crees(etude=etude, precedent=precedent, charge=charge)
-    rattachement = [c for c in apres if c.nature == INCOHERENCE_PHASAGE_INCOHERENT]
+    rattachement = [c for c in apres if c.nature == INCOHERENCE_CONTENU_INCOHERENT]
     if rattachement:
         incoherences.synchroniser(
             db,
             hubspot_deal_id=etude.hubspot_deal_id,
-            natures_verifiees=(INCOHERENCE_PHASAGE_INCOHERENT,),
+            natures_verifiees=(INCOHERENCE_CONTENU_INCOHERENT,),
             constats=rattachement,
             request=request,
         )

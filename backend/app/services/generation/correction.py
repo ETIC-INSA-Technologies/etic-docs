@@ -29,7 +29,7 @@ Séquence de `enregistrer` — la confirmation, puis celle des autres fenêtres
 5. l'**aperçu recalculé** de la même cible, sur la ligne écrite et la transaction déjà lue :
    sans seconde resynchronisation ni lecture de HubSpot, seul le contrôle d'incohérence de
    l'aperçu est rejoué (`synchronisation_action.admettre`) — la correction a pu ouvrir ou lever
-   un phasage incohérent.
+   un contenu incohérent.
 
 **Enregistrer, puis bloquer** (décision du 2026-10-19). Une incohérence de phasage que
 la correction crée est enregistrée avec elle et annoncée ; l'aperçu recalculé dit alors la

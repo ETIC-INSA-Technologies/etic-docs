@@ -15,7 +15,7 @@ Quatre natures d'incohérence en sortent (§5.1.1) :
   correspond plus à la transaction : montants, dates, personnes. Elle se lève d'elle-même dès
   que la donnée cesse de diverger — typiquement à la resynchronisation suivante, qui réécrit
   ces blocs ;
-- `phasage_incoherent` — un bloc de provenance phasage échoue aux contrôles de cohérence
+- `contenu_incoherent` — les phases de l'étude échouent aux contrôles de cohérence
   (§5.6) : intervenant non associé à la transaction, total de JEH, prix total — sur les seules
   phases facturées (GEN-16) —, et contrôles internes au JSON : répartition des JEH d'une phase
   entre ses intervenants, livrable ou élément à fournir par le client rattaché à aucune phase
@@ -48,10 +48,10 @@ from app.core.constants import (
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_MONTANT_INCOHERENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
     PROPRIETE_NB_JEH,
     TYPE_CONTRAT_CC,
 )
@@ -426,7 +426,7 @@ def controles_phasage_en_echec(
     et sur la transaction que l'écriture de ses montants laissera
     (`montants_hubspot.transaction_projetee`, §15.39), avant d'écrire quoi que ce soit : un
     écart met l'analyse en attente. Le contrôle d'incohérence l'appelle sur le payload déjà
-    persisté, pour ouvrir ou lever `phasage_incoherent` — à l'application, sur la même
+    persisté, pour ouvrir ou lever `contenu_incoherent` — à l'application, sur la même
     transaction projetée. Les deux comparent la même chose, au même arrondi près — c'est ce qui
     fait qu'une analyse déclarée « prête » n'ouvre pas une incohérence dès qu'elle est
     appliquée.
@@ -543,7 +543,7 @@ def constats(
     entrée, même sortie : une resynchronisation qui rétablit les blocs HubSpot rend la liste
     vide, donc lève les épisodes ouverts.
 
-    `phasage_incoherent` réunit les écarts avec la transaction (`controles_phasage_en_echec`)
+    `contenu_incoherent` réunit les écarts avec la transaction (`controles_phasage_en_echec`)
     et les contrôles du rattachement à une phase (`controles_rattachement_en_echec`).
 
     `documents_livrable` : les documents de l'étude qui désignent un livrable (MET-20), pour le
@@ -563,7 +563,7 @@ def constats(
         )
 
     phasage = _constat(
-        INCOHERENCE_PHASAGE_INCOHERENT,
+        INCOHERENCE_CONTENU_INCOHERENT,
         etude,
         {
             **controles_phasage_en_echec(payload, proprietes, contacts),
@@ -593,19 +593,19 @@ def _constat(nature: str, etude: Etude, controles: Mapping[str, Any]) -> Constat
 
 
 def _controles_internes(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Contrôles `phasage_incoherent` internes au payload, en échec : rattachement à une phase
+    """Contrôles `contenu_incoherent` internes au payload, en échec : rattachement à une phase
     (`controles_rattachement_en_echec`), phases face à leurs lignes reflétées
     (`lignes_hubspot.controles_phasage`)."""
     return {**controles_rattachement_en_echec(payload), **lignes_hubspot.controles_phasage(payload)}
 
 
 def constat_rattachement(payload: Mapping[str, Any], *, etude: Etude) -> Constat | None:
-    """`phasage_incoherent` des seuls contrôles internes au payload (`_controles_internes`),
+    """`contenu_incoherent` des seuls contrôles internes au payload (`_controles_internes`),
     `None` s'ils passent.
 
     Pour une écriture qui n'a pas pu relire la transaction (`etudes_json._lire_pour_coherence`) :
     les contrôles avec HubSpot sont sautés, ceux-là ne dépendent que du payload."""
-    return _constat(INCOHERENCE_PHASAGE_INCOHERENT, etude, _controles_internes(payload))
+    return _constat(INCOHERENCE_CONTENU_INCOHERENT, etude, _controles_internes(payload))
 
 
 def constats_sans_hubspot(payload: Mapping[str, Any], *, etude: Etude) -> list[Constat]:
@@ -659,7 +659,7 @@ def controles_rattachement_en_echec(payload: Mapping[str, Any]) -> dict[str, Any
     et `element_client_sans_phase` — un élément à fournir par le client qui n'en cite aucune,
     ou en cite une absente. Chacun nomme ses éléments en `{"position": n, "nom": …}`.
 
-    Ils rejoignent l'incohérence `phasage_incoherent` du JSON (`constats`), **bloquante** comme
+    Ils rejoignent l'incohérence `contenu_incoherent` du JSON (`constats`), **bloquante** comme
     elle : la génération est refusée, la fenêtre de correction et l'aperçu restent ouverts
     (`synchronisation_action.ACTIONS_TOLERANTES`). Sans HubSpot, et hors des écarts d'une
     analyse (`controles_phasage_en_echec`, PHA-04) : dans une analyse, la même règle est un
@@ -721,11 +721,11 @@ def constats_livrables(
 ) -> list[Constat]:
     """Incohérence `livrables_a_rattacher` du payload — sans HubSpot, qu'elle ne compare pas.
 
-    Elle porte un **contrôle nommé**, comme `phasage_incoherent` : `livrable_pvfr_orphelin`.
+    Elle porte un **contrôle nommé**, comme `contenu_incoherent` : `livrable_pvfr_orphelin`.
     Non bloquante (`synchronisation_action.ACTIONS_TOLERANTES`) : signalée avec les autres
     (MET-17), elle ne refuse que la régénération du document orphelin
     (`documents.verifier_livrable`). Un livrable sans phase n'en est plus (2026-10-20) : c'est
-    un contrôle bloquant de `phasage_incoherent` (`controles_rattachement_en_echec`).
+    un contrôle bloquant de `contenu_incoherent` (`controles_rattachement_en_echec`).
 
     Le contrôle se vérifie **toujours** : `documents_livrable` sont les documents de l'étude
     qui désignent un livrable ; ceux dont le livrable a quitté le JSON sont nommés. Il se lève
@@ -880,7 +880,7 @@ def constat_montant(payload: Mapping[str, Any], *, etude: Etude) -> Constat | No
 #: Natures que `constats` sait établir : ce que l'appelant peut lever quand la liste est vide.
 NATURES_JSON: Final[tuple[str, ...]] = (
     INCOHERENCE_JSON_DIVERGENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
+    INCOHERENCE_CONTENU_INCOHERENT,
     INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_MONTANT_INCOHERENT,
 )
@@ -888,7 +888,7 @@ NATURES_JSON: Final[tuple[str, ...]] = (
 #: Clé des détails d'un constat qui énumère ses écarts : champs divergents, contrôles en échec.
 _CLES_ECARTS: Final[dict[str, str]] = {
     INCOHERENCE_JSON_DIVERGENT: "champs",
-    INCOHERENCE_PHASAGE_INCOHERENT: "controles",
+    INCOHERENCE_CONTENU_INCOHERENT: "controles",
     INCOHERENCE_LIVRABLES_A_RATTACHER: "controles",
     INCOHERENCE_MONTANT_INCOHERENT: "controles",
 }

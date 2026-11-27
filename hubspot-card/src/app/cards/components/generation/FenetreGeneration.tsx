@@ -121,7 +121,7 @@ export function FenetreGeneration({
     onClose: () => {
       // Relu à la fermeture, pas au refus : le bandeau d'incohérence retire ce bouton, et
       // avec lui la fenêtre encore ouverte qui affiche le refus. Une correction enregistrée
-      // aussi : elle a pu ouvrir ou lever un phasage incohérent, que le bandeau doit suivre.
+      // aussi : elle a pu ouvrir ou lever un contenu incohérent, que le bandeau doit suivre.
       if (
         generation.refusIncoherence ||
         generation.incoherencesCreees !== null

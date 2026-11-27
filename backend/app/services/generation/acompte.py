@@ -10,7 +10,7 @@ déjà enregistré.
 
 Séquence commune aux fenêtres (`fenetre.enregistrer_fenetre`) : le type d'abord — il doit
 demander l'acompte —, puis la resynchronisation (MET-10) — refus `502` / `409 etude_incoherente`
-— au nom de l'acompte, qui tolère un phasage incohérent seul
+— au nom de l'acompte, qui tolère un contenu incohérent seul
 (`synchronisation_action.ACTION_ACOMPTE`), l'écriture journalisée (`acompte.confirmation`) et
 validée aussitôt, et l'aperçu recalculé, sans seconde lecture de la transaction.
 

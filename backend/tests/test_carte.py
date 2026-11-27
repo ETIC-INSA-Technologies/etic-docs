@@ -791,7 +791,7 @@ def test_les_contacts_a_associer_sont_nommes_avec_les_intervenants(
     contacts_hubspot,
     db: Session,
 ) -> None:
-    """Un phasage incohérent qui cite un contact non associé le nomme dans le bandeau : lu dans
+    """Un contenu incohérent qui cite un contact non associé le nomme dans le bandeau : lu dans
     la même lecture que les intervenants (MET-18), jamais stocké."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(proprietes={"amount": ""})
@@ -811,10 +811,10 @@ def test_les_contacts_a_associer_sont_nommes_avec_les_intervenants(
     incoherences.synchroniser(
         db,
         hubspot_deal_id=etude.hubspot_deal_id,
-        natures_verifiees=("phasage_incoherent",),
+        natures_verifiees=("contenu_incoherent",),
         constats=[
             incoherences.Constat(
-                nature="phasage_incoherent",
+                nature="contenu_incoherent",
                 etude_id=etude.id,
                 details={
                     "controles": ["intervenant_non_associe"],
@@ -830,9 +830,7 @@ def test_les_contacts_a_associer_sont_nommes_avec_les_intervenants(
     )
 
     assert reponse.status_code == 200, reponse.text
-    (incoherence,) = [
-        i for i in reponse.json()["incoherences"] if i["nature_libelle"] == "Phasage incohérent"
-    ]
+    (incoherence,) = [i for i in reponse.json()["incoherences"] if i["contacts_a_associer"]]
     assert incoherence["contacts_a_associer"] == [{"hubspot_contact_id": "C-9", "nom": "Marc Roux"}]
     assert lecture_noms is not None
     corps = json.loads(lecture_noms.calls.last.request.content)

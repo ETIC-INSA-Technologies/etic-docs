@@ -1,6 +1,6 @@
 /**
  * Incohérences de la fenêtre de génération, rédigées par le serveur comme le bandeau : celles que
- * l'aperçu sert parce qu'elles refusent la génération (MET-10 — un phasage incohérent, que la
+ * l'aperçu sert parce qu'elles refusent la génération (MET-10 — un contenu incohérent, que la
  * correction de la fenêtre peut réparer), et celles qu'une correction vient de créer (MET-17).
  * Rien n'est reformulé : la nature, l'écart côte à côte, puis quoi faire.
  */

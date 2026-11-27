@@ -195,7 +195,7 @@ def test_incoherences_triees_dans_l_ordre_ou_les_traiter(
         [
             Incoherence(nature=nature, hubspot_deal_id=f"D-{rang}", etude_id=etude.id)
             for rang, nature in enumerate(
-                ("livrables_a_rattacher", "phasage_incoherent", "numero_divergent")
+                ("livrables_a_rattacher", "contenu_incoherent", "numero_divergent")
             )
         ]
     )
@@ -210,7 +210,7 @@ def test_incoherences_triees_dans_l_ordre_ou_les_traiter(
     assert reponse.status_code == 200, reponse.text
     assert [item["nature"] for item in reponse.json()["items"]] == [
         "numero_divergent",
-        "phasage_incoherent",
+        "contenu_incoherent",
         "livrables_a_rattacher",
     ]
 

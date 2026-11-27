@@ -4,7 +4,7 @@
  *
  * Une action interdite n'est pas désactivée mais **masquée** ; l'en-tête dit pourquoi, une fois
  * pour toute la carte : compte en lecture seule, ou écritures suspendues par une incohérence —
- * sauf la synchro, le phasage et la fenêtre de génération, qu'un phasage incohérent laisse
+ * sauf la synchro, le phasage et la fenêtre de génération, qu'un contenu incohérent laisse
  * ouverts, sans génération possible (§7.1, MET-10).
  *
  * « Rafraîchir la synchro » ne demande que le droit d'écrire, comme côté serveur : c'est elle qui

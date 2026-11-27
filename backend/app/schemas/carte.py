@@ -243,10 +243,10 @@ class IncoherenceCarteOut(BaseModel):
     message: str
     #: Actions que l'incohérence, ouverte, refuse (MET-10, `synchronisation_action.refuse`) : la
     #: carte ferme les fenêtres correspondantes avant même de les ouvrir. Vide pour un livrable
-    #: à rattacher, qui se signale sans retirer aucun bouton ; un phasage incohérent n'y met ni
+    #: à rattacher, qui se signale sans retirer aucun bouton ; un contenu incohérent n'y met ni
     #: le phasage ni les fenêtres de la génération (aperçu, correction, acompte).
     actions_fermees: list[ActionMet10]
-    #: Phasage incohérent qui se répare dans l'onglet Contenu — répartition des JEH, éléments
+    #: Contenu incohérent qui se répare dans l'onglet Contenu — répartition des JEH, éléments
     #: rattachés à aucune phase (GEN-16) : le bandeau propose son bouton. `null` sinon.
     reparation_contenu: ReparationContenuOut | None
     #: L'onglet où elle se corrige (un document à rattacher : « Documents ») : le bandeau

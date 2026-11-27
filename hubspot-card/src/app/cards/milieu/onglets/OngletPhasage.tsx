@@ -5,7 +5,7 @@
  * Une étape (`StepIndicator`) situe l'analyse : Dépôt → Analyse → À vérifier → Appliqué. Le suivi
  * tourne dans `usePhasage`, monté par la carte : l'onglet peut être quitté pendant l'analyse.
  *
- * Les actions suivent `phasageOuvert` : un phasage incohérent seul les laisse ouvertes, c'est en
+ * Les actions suivent `phasageOuvert` : un contenu incohérent seul les laisse ouvertes, c'est en
  * le reprenant qu'on le corrige (MET-10). Sans droit d'écriture, l'état et l'aperçu restent
  * lisibles, sans bouton.
  *

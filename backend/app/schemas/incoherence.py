@@ -15,7 +15,7 @@ NatureIncoherence = Literal[
     "type_contradictoire",
     "transaction_introuvable",
     "json_divergent",
-    "phasage_incoherent",
+    "contenu_incoherent",
     "livrables_a_rattacher",
     "montant_incoherent",
 ]
@@ -108,7 +108,7 @@ class IncoherenceOut(BaseModel):
     comparaison: list[LigneComparaison]
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
-    #: Phasage incohérent qui se répare dans le contenu — répartition des JEH, éléments
+    #: Contenu incohérent qui se répare dans le contenu — répartition des JEH, éléments
     #: rattachés à aucune phase (GEN-16) : la fiche de l'étude propose son bouton. `null` sinon.
     reparation_contenu: ReparationContenuOut | None
     #: L'onglet où elle se corrige (un document à rattacher : « Documents ») ; `null` sinon.

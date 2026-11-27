@@ -358,7 +358,7 @@ export function OngletTresorerie({
           <Divider distance="flush" />
         </>
       ) : null}
-      {/* Ouverts comme les fenêtres de génération : un phasage incohérent seul ne les ferme
+      {/* Ouverts comme les fenêtres de génération : un contenu incohérent seul ne les ferme
           pas (MET-10). */}
       {generationOuverte ? (
         <>
