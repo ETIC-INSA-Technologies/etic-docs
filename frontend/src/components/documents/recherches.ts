@@ -9,8 +9,7 @@ export interface EtudeDesignee {
   titre?: string | null;
 }
 
-/** Études proposées : début de numéro ou fragment du nom de la transaction, les plus récentes
- *  d'abord. */
+/** Études proposées : fragment du numéro ou du titre, les plus récentes d'abord. */
 export function rechercherEtudes(texte: string, signal: AbortSignal): Promise<EtudeDesignee[]> {
   return listerEtudes(
     { recherche: texte.trim() || undefined, tri: "numero", sens: "desc", limit: 20 },

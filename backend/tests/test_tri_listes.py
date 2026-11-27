@@ -21,7 +21,7 @@ from app.schemas.document import TriDocuments
 from app.schemas.etude import TriEtudes
 from app.schemas.incoherence import NatureIncoherence, TriIncoherences
 from app.services import audit, documents, etudes, incoherences
-from app.services.tri import motif_recherche, ordonner
+from app.services.tri import ACCENTUEES, SANS_ACCENT, motif_recherche, ordonner
 from tests.aides import erreur, requetes_sql
 
 
@@ -46,7 +46,13 @@ def test_les_cles_du_contrat_et_du_service_sont_les_memes(contrat, service) -> N
 
 def test_motif_de_recherche_neutralise_les_jokers() -> None:
     assert motif_recherche("100%") == "%100\\%%"
-    assert motif_recherche("a_b", prefixe=True) == "a\\_b%"
+    assert motif_recherche("a_b") == "%a\\_b%"
+
+
+def test_table_sans_accent_rang_pour_rang() -> None:
+    """`translate()` supprimerait les lettres sans correspondante : les deux chaînes vont
+    ensemble, sans doublon (PostgreSQL garderait la première, Python la dernière)."""
+    assert len(ACCENTUEES) == len(SANS_ACCENT) == len(set(ACCENTUEES))
 
 
 # --- Études -------------------------------------------------------------------------------
@@ -81,18 +87,21 @@ def test_etudes_cle_de_tri_inconnue_refusee(client, entetes_manage) -> None:
     assert erreur(reponse)["code"] == "validation_error"
 
 
-def test_etudes_recherche_par_debut_d_identifiant_ou_transaction(
+def test_etudes_recherche_par_fragment_du_numero_ou_du_titre(
     client, entetes_manage, make_etude
 ) -> None:
-    make_etude(numero="4117", hubspot_deal_id="1001")
-    make_etude(numero="41171", hubspot_deal_id="2002")
-    make_etude(numero="0421", hubspot_deal_id="3003")
+    make_etude(numero="4036", hubspot_deal_id="1001", titre="Application de transition")
+    make_etude(numero="3645", hubspot_deal_id="2002", titre="Flacons pour L’Oréal")
+    make_etude(numero="4198", hubspot_deal_id="9936")
 
-    par_numero = client.get("/api/v1/etudes", params={"recherche": "41"}, headers=entetes_manage)
-    par_deal = client.get("/api/v1/etudes", params={"recherche": "300"}, headers=entetes_manage)
+    def chercher(saisie: str) -> list[str]:
+        reponse = client.get("/api/v1/etudes", params={"recherche": saisie}, headers=entetes_manage)
+        return sorted(_numeros(reponse))
 
-    assert sorted(_numeros(par_numero)) == ["4117", "41171"]
-    assert _numeros(par_deal) == ["0421"]
+    assert chercher("36") == ["3645", "4036"]
+    assert chercher("FLACON") == ["3645"]
+    assert chercher("l'oreal") == ["3645"]
+    assert chercher("1001") == []
 
 
 # --- Documents ----------------------------------------------------------------------------
@@ -135,6 +144,18 @@ def test_documents_recherche_sur_le_nom_de_fichier(client, entetes_manage, make_
     )
 
     assert [item["nom_fichier"] for item in reponse.json()["items"]] == ["Convention 0421.pdf"]
+
+
+def test_documents_recherche_sans_accents(client, entetes_manage, make_document) -> None:
+    make_document(nom_fichier="Procès-verbal Étude 0421.pdf")
+    make_document(nom_fichier="Facture 12.pdf")
+
+    for saisie in ("proces-verbal etude", "PROCÈS", "Étude"):
+        reponse = client.get(
+            "/api/v1/documents", params={"recherche": saisie}, headers=entetes_manage
+        )
+        noms = [item["nom_fichier"] for item in reponse.json()["items"]]
+        assert noms == ["Procès-verbal Étude 0421.pdf"], saisie
 
 
 # --- Incohérences -------------------------------------------------------------------------

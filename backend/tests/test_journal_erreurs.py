@@ -561,6 +561,11 @@ def test_api_liste_et_filtre_les_erreurs(client, entetes_manage, trois_erreurs) 
     ).json()
     assert [erreur["domaine"] for erreur in erreurs["items"]] == ["signature"]
 
+    sans_accent = client.get(
+        "/api/v1/erreurs", params={"recherche": "NON ENVOYEE"}, headers=entetes_manage
+    ).json()
+    assert [erreur["domaine"] for erreur in sans_accent["items"]] == ["slack"]
+
 
 def test_api_marque_traitees_par_ids_puis_par_filtre(
     client, entetes_manage, trois_erreurs, db: Session

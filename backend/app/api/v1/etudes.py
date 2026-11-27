@@ -83,7 +83,7 @@ def lister_etudes(
         str | None,
         Query(
             max_length=128,
-            description="Saisie libre : début d'identifiant d'étude ou fragment de transaction.",
+            description="Saisie libre : fragment du numéro ou du titre de l'étude.",
         ),
     ] = None,
     signature_du: Annotated[

@@ -352,7 +352,7 @@ export function DialogueImport({
       <FormField
         libelle="Étude"
         obligatoire
-        description={etude ? undefined : "Par son numéro ou le nom de sa transaction."}
+        description={etude ? undefined : "Par son numéro ou son nom."}
       >
         <SearchSelect<EtudeImport>
           valeur={etude}

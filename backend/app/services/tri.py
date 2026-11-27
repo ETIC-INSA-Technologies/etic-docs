@@ -96,11 +96,27 @@ def paginer(
     return lignes, int(total or 0)
 
 
-def motif_recherche(texte: str, *, prefixe: bool = False) -> str:
-    """Motif `ILIKE` « contient » (ou « commence par »), les jokers de la saisie neutralisés.
+#: Lettres accentuées et leur lettre de base, rang pour rang, pour `translate()` (fonction de
+#: PostgreSQL, déclarée aussi à SQLite par `app.core.db`). `ILIKE` ignore déjà la casse ;
+#: l'apostrophe typographique devient droite (« L’Oréal » comme « L'Oréal »).
+ACCENTUEES = "àâäáãåçéèêëíìîïñóòôöõúùûüýÿÀÂÄÁÃÅÇÉÈÊËÍÌÎÏÑÓÒÔÖÕÚÙÛÜÝŸ’"
+SANS_ACCENT = "aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUYY'"
+_SANS_ACCENT = str.maketrans(ACCENTUEES, SANS_ACCENT)
+
+
+def motif_recherche(texte: str) -> str:
+    """Motif `ILIKE` « contient », les jokers de la saisie neutralisés.
 
     Un membre qui tape `100%` cherche ce texte-là, pas « tout ce qui commence par 100 ».
     À utiliser avec `ilike(motif, escape="\\\\")`.
     """
     echappe = texte.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"{echappe}%" if prefixe else f"%{echappe}%"
+    return f"%{echappe}%"
+
+
+def contient(colonne: ColumnElement[Any], saisie: str) -> ColumnElement[bool]:
+    """Vrai si `colonne` contient la saisie, sans tenir compte de la casse ni des accents :
+    « oreal » trouve « L'Oréal ». La recherche libre de toutes les listes."""
+    motif = motif_recherche(saisie.strip().translate(_SANS_ACCENT))
+    sans_accent = func.translate(colonne, ACCENTUEES, SANS_ACCENT)
+    return sans_accent.ilike(motif, escape="\\")

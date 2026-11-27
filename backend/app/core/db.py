@@ -26,6 +26,15 @@ from app.core.config import get_settings
 from app.core.errors import conflict
 
 
+def _translate(texte: str | None, depuis: str, vers: str) -> str | None:
+    """`translate()` de PostgreSQL : chaque caractère de `depuis` remplacé par celui de même
+    rang dans `vers`, supprimé s'il n'en a pas."""
+    if texte is None:
+        return None
+    table = {ord(c): (vers[rang] if rang < len(vers) else None) for rang, c in enumerate(depuis)}
+    return texte.translate(table)
+
+
 def creer_engine(url: str) -> Engine:
     """Construit un moteur adapte au SGBD vise.
 
@@ -57,6 +66,9 @@ def creer_engine(url: str) -> Engine:
             curseur = dbapi_connection.cursor()
             curseur.execute("PRAGMA foreign_keys=ON")
             curseur.close()
+            # `translate()` de PostgreSQL, qu'ignore SQLite : la recherche sans accents
+            # (`services/tri.contient`) s'en sert.
+            dbapi_connection.create_function("translate", 3, _translate, deterministic=True)
 
         return moteur
 

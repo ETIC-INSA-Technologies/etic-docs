@@ -155,7 +155,7 @@ const VISIBLES_PAR_DEFAUT = ["titre", "type_contrat", "incoherences"];
 const MOBILE = ["titre"];
 
 /**
- * Études — page d'accueil de l'admin : retrouver une étude (numéro, nom de la transaction) et
+ * Études — page d'accueil de l'admin : retrouver une étude (numéro, titre) et
  * l'ouvrir (cahier §5.1, §5.1.1). Recherche et type de contrat en vue ; intervenant et périodes
  * repliés dans « Plus de filtres » (R18). Filtres, tri et page vivent dans l'URL (R4).
  *

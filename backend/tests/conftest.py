@@ -1205,6 +1205,7 @@ def make_etude(db: Session) -> Callable[..., Etude]:
         hubspot_deal_id: str | None = None,
         type_contrat: str = "CE",
         convention_cadre: Etude | None = None,
+        titre: str | None = None,
     ) -> Etude:
         rang = next(compteur)
         numero_effectif = numero if numero is not None else f"{400 + rang:04d}"
@@ -1212,6 +1213,7 @@ def make_etude(db: Session) -> Callable[..., Etude]:
             numero=numero_effectif,
             hubspot_deal_id=hubspot_deal_id or f"DEAL-{numero_effectif}",
             type_contrat=type_contrat,
+            titre=titre,
             convention_cadre_id=None if convention_cadre is None else convention_cadre.id,
         )
         db.add(etude)

@@ -14112,7 +14112,7 @@ export interface operations {
                 hubspot_deal_id?: string | null;
                 /** @description Types de contrat à inclure (répétable) : exclut les autres. */
                 type_contrat?: ("CE" | "CC" | "BC")[] | null;
-                /** @description Saisie libre : début d'identifiant d'étude ou fragment de transaction. */
+                /** @description Saisie libre : fragment du numéro ou du titre de l'étude. */
                 recherche?: string | null;
                 /** @description Signée ce jour-là ou après (date HubSpot). */
                 signature_du?: string | null;

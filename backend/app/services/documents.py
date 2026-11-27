@@ -67,7 +67,7 @@ from app.services import (
 )
 from app.services.resolution_balises import ContexteLivrable, livrables_numerotes
 from app.services.signature import sortie as sortie_signature
-from app.services.tri import motif_recherche, ordonner, paginer
+from app.services.tri import contient, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
@@ -492,9 +492,7 @@ def _filtrer(
         requete = requete.where(Document.hubspot_contact_id == intervenant)
     if recherche:
         # Saisie libre sur le nom de fichier : c'est ce qu'un membre voit dans le Drive.
-        requete = requete.where(
-            Document.nom_fichier.ilike(motif_recherche(recherche.strip()), escape="\\")
-        )
+        requete = requete.where(contient(Document.nom_fichier, recherche))
     return requete
 
 

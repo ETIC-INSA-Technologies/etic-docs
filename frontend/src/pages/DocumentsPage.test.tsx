@@ -87,7 +87,7 @@ function liste(items: Document[]) {
   return reponseJson({ items, total: items.length, limit: 25, offset: 0 });
 }
 
-/** Deux études : le faux `/etudes` répond selon `numero` ou `recherche` (début du numéro),
+/** Deux études : le faux `/etudes` répond selon `numero` ou `recherche` (fragment du numéro ou du titre),
  *  et sert aussi `/etudes/intervenants`, comme le vrai. */
 type EtudeMinimale = { id: number; numero: string; hubspot_deal_id: string; titre: string | null };
 const ETUDES: EtudeMinimale[] = [
@@ -101,7 +101,7 @@ function etudes(url: string) {
   const numero = params.get("numero");
   const recherche = params.get("recherche") ?? "";
   const items = ETUDES.filter((etude) =>
-    numero !== null ? etude.numero === numero : etude.numero.startsWith(recherche),
+    numero !== null ? etude.numero === numero : etude.numero.includes(recherche) || (etude.titre ?? "").includes(recherche),
   ).map((etude) => ({
     ...etude,
     type_contrat: "CE",

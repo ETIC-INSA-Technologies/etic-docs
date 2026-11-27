@@ -65,7 +65,7 @@ from app.services.numero_etude import (
     constater_ecarts,
     deriver_identifiant,
 )
-from app.services.tri import motif_recherche, ordonner, paginer
+from app.services.tri import contient, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
@@ -211,12 +211,9 @@ def _filtrer(
         # Tri et exclusion par type de contrat (§5.1.1) : « CE et BC » exclut les CC.
         requete = requete.where(Etude.type_contrat.in_(list(types_contrat)))
     if recherche:
-        # Saisie libre : un début d'identifiant (`41` trouve 4117 et 41171) ou un fragment
-        # de l'identifiant de transaction — les deux façons dont un membre désigne une étude.
-        saisie = recherche.strip()
+        # Saisie libre : un fragment du numéro (`36` trouve 3645 et 4036) ou du titre.
         requete = requete.where(
-            Etude.numero.ilike(motif_recherche(saisie, prefixe=True), escape="\\")
-            | Etude.hubspot_deal_id.ilike(motif_recherche(saisie), escape="\\")
+            contient(Etude.numero, recherche) | contient(Etude.titre, recherche)
         )
     if conditions_json:
         # Jointure 1 ↔ 1 : une étude sans JSON n'a ni date ni intervenant, elle est écartée

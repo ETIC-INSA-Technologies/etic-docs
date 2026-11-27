@@ -66,7 +66,7 @@ from app.core.logging import (
 )
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_DRIVE
 from app.models import Erreur
-from app.services.tri import motif_recherche, ordonner, paginer
+from app.services.tri import contient, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
@@ -503,11 +503,10 @@ def _conditions(
     if service:
         conditions.append(Erreur.service == service)
     if recherche:
-        motif = motif_recherche(recherche)
         conditions.append(
             or_(
                 *(
-                    colonne.ilike(motif, escape="\\")
+                    contient(colonne, recherche)
                     for colonne in (Erreur.message, Erreur.logger, Erreur.code)
                 ),
                 Erreur.correlation_id == recherche.strip(),
