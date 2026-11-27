@@ -73,6 +73,10 @@ class ReparationContenuOut(BaseModel):
     #: Numéros des phases dont la répartition des JEH est à reprendre : l'éditeur les ouvre « à
     #: corriger », même quand il ne voit pas l'écart (un intervenant cité deux fois).
     phases: list[int]
+    #: Les totaux de HubSpot que les phases doivent atteindre, rédigés (« HubSpot : 12 JEH
+    #: facturés et 4 200 € sans frais. ») : l'éditeur les affiche au-dessus des phases quand la
+    #: correction reprend HubSpot dans les phases. `null` sinon.
+    cible: str | None = None
 
 
 #: Onglets de la carte d'étude où une correction se fait. L'admin n'a pas les mêmes : il ouvre

@@ -49,6 +49,11 @@ def entre_guillemets(texte: str) -> str:
     return f"{GUILLEMET}{texte}{GUILLEMET}"
 
 
+def minuscule_initiale(libelle: str) -> str:
+    """Un libellé cité dans une phrase : « Montant total » → « montant total »."""
+    return libelle[:1].lower() + libelle[1:]
+
+
 def nom_de_famille(nom: Any) -> Any:
     """`Busillet` → `BUSILLET` : un nom de famille s'imprime en majuscules dans un document,
     accents compris (« BÉRARD »). Lettre à lettre : une lettre sans majuscule d'une seule lettre

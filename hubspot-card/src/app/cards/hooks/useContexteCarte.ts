@@ -57,7 +57,7 @@ export interface EtatContexteCarte
    * §5.1.1 — correction proposée par le serveur (aligner l'étude sur HubSpot, ou la rattacher à
    * cette transaction). Servie aux seuls comptes `eticdocs.write` : `null` sinon, ou si aucune.
    */
-  correction: CorrectionCarte | null;
+  corrections: CorrectionCarte[];
   /**
    * Relit le contexte **sans masquer la carte**, contrairement à `recharger` : une écriture
    * faite ailleurs dans la carte (l'application d'un phasage, qui réécrit le JSON d'étude et
@@ -132,7 +132,7 @@ export function useContexteCarte(hubspotDealId: string): EtatContexteCarte {
     })();
   }, [hubspotDealId, appliquer]);
 
-  const correction = contexte?.correction ?? null;
+  const corrections = useMemo(() => contexte?.corrections ?? [], [contexte]);
 
   const drapeaux = useMemo(() => drapeauxEcriture(contexte), [contexte]);
 
@@ -213,7 +213,7 @@ export function useContexteCarte(hubspotDealId: string): EtatContexteCarte {
       typesGenerables,
       erreurRafraichissement,
       incoherences,
-      correction,
+      corrections,
       ...drapeaux,
       rafraichirContexte,
       appliquerContexte,
@@ -231,7 +231,7 @@ export function useContexteCarte(hubspotDealId: string): EtatContexteCarte {
       typesGenerables,
       erreurRafraichissement,
       incoherences,
-      correction,
+      corrections,
       drapeaux,
       rafraichirContexte,
       appliquerContexte,

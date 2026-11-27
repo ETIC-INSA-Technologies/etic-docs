@@ -81,6 +81,10 @@ ACTION_RETRIBUTION_CONFIRMATION: Final[str] = "retribution.confirmation"
 ACTION_FRAIS_FIXATION: Final[str] = "frais.fixation"
 #: Prix, JEH et montant d'ETIC Docs reportés dans la transaction HubSpot (§15.39).
 ACTION_TRANSACTION_ALIGNEMENT_MONTANTS: Final[str] = "transaction.alignement_montants"
+#: Type de contrat de l'étude écrit dans la transaction HubSpot, qui se trompait (§5.1.1).
+ACTION_TRANSACTION_ECRITURE_TYPE: Final[str] = "transaction.ecriture_type"
+#: Dates et garantie du JSON d'étude écrites dans la transaction HubSpot (§5.1.1).
+ACTION_TRANSACTION_ECRITURE_DATES: Final[str] = "transaction.ecriture_dates"
 #: Acompte enregistré dans la fenêtre de génération d'une PC, CE ou BC (GEN-18).
 ACTION_ACOMPTE_CONFIRMATION: Final[str] = "acompte.confirmation"
 #: Type de client enregistré dans la fenêtre de génération (GEN-14).
@@ -176,6 +180,8 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_ETUDE_CREATION,
     ACTION_ETUDE_ALIGNEMENT_HUBSPOT,
     ACTION_TRANSACTION_ALIGNEMENT_MONTANTS,
+    ACTION_TRANSACTION_ECRITURE_TYPE,
+    ACTION_TRANSACTION_ECRITURE_DATES,
     ACTION_ETUDE_RATTACHEMENT,
     ACTION_ETUDE_SUPPRESSION,
     ACTION_INCOHERENCE_DETECTION,

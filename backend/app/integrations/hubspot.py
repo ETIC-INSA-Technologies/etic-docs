@@ -677,13 +677,20 @@ class HubSpotClient:
         Écrit les montants de l'étude, dont HubSpot est le seul stockage
         (`services/montants_hubspot.py`, §15.39), avec eux les dates de signature et de fin et
         la durée de la garantie qu'un document analysé écrit (PHA-09), et l'identifiant du canal
-        Slack des intervenants (`services/canal_intervenants.py`, HUB-14). Les noms sont traduits
-        vers le
-        portail comme à la lecture. Les lectures gardées de cette transaction sont oubliées :
-        la suivante relit ce qui vient d'être écrit. Une propriété inconnue du portail fait
-        lever `ProprieteInconnueError`.
+        Slack des intervenants (`services/canal_intervenants.py`, HUB-14), et le type de contrat
+        de l'étude quand c'est HubSpot qui se trompe (`services/alignement_hubspot.py`). Les noms
+        sont traduits vers le portail comme à la lecture, le type de contrat aussi : un code
+        (`CE`, `CC`, `BC`) part sous la valeur du portail. Les lectures gardées de cette
+        transaction sont oubliées : la suivante relit ce qui vient d'être écrit. Une propriété
+        inconnue du portail fait lever `ProprieteInconnueError`.
         """
         table = self._correspondance.proprietes_transaction
+        if PROPRIETE_TYPE_CONTRAT in proprietes:
+            code = proprietes[PROPRIETE_TYPE_CONTRAT]
+            proprietes = {
+                **proprietes,
+                PROPRIETE_TYPE_CONTRAT: self._correspondance.valeur_type_contrat(code),
+            }
         try:
             await self._appeler(
                 "PATCH",

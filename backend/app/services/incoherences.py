@@ -9,11 +9,12 @@ phasage **incohérent** (les deux nés d'une correction d'administrateur, MET-17
 PVFR dont le livrable a disparu du JSON ; un livrable sans phase relève, lui, de
 `phasage_incoherent`), seule nature non bloquante — elle ne refuse aucune action de MET-10
 (`synchronisation_action`) —, et un **montant** qui ne vaut pas le total signé plus les frais
-(§15.37). Elles se corrigent **dans HubSpot** — ou, quand HubSpot est déjà
-juste, en faisant **suivre l'étude** sur une action explicite de la carte
-(`services/alignement_hubspot.py`) : l'étude s'aligne sur le CRM, elle ne le contredit jamais.
-Les deux dernières se corrigent en outre depuis l'éditeur JSON, ou par une resynchronisation,
-qui réécrit les blocs corrigés.
+(§15.37). Elles se corrigent **dans HubSpot**, ou par une action explicite de la carte ou de
+l'admin, dans le sens que l'utilisateur choisit quand les deux ont un sens
+(`services/alignement_hubspot.py`) : l'étude suit HubSpot, ou HubSpot reçoit ce que porte
+l'étude (montants, type de contrat, dates) ; un écart de totaux du phasage se reprend aussi
+dans les phases. Les blocs du JSON se corrigent en outre depuis l'éditeur JSON, ou par une
+resynchronisation, qui réécrit les blocs corrigés.
 
 Cycle de vie d'une incohérence, porté par ce module seul :
 
@@ -230,6 +231,7 @@ def reparation_contenu(
             for type_, rang in correction.elements
         ],
         phases=correction.phases,
+        cible=correction.cible,
     )
 
 

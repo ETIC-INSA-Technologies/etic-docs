@@ -40,7 +40,7 @@ export function useDossierDrive(id: string) {
   });
 }
 
-/** Corrections d'incohérence que le serveur propose pour l'étude, une par transaction. */
+/** Corrections d'incohérence proposées pour l'étude : une par transaction et par sens. */
 export function useCorrections(id: string, actif: boolean) {
   return useQuery<CorrectionEtude[], ErreurApi>({
     queryKey: cleCorrections(id),
@@ -68,7 +68,7 @@ function useActionSynchronisee<R, V = void>(
   });
 }
 
-/** Applique la correction proposée pour une transaction (son identifiant). */
+/** Applique une correction proposée (sa transaction et son action). */
 export const useCorriger = (id: string) => useActionSynchronisee(id, corrigerEtude);
 /** GEN-17 hors génération — écrit les phases, livrables et éléments client corrigés. */
 export const useCorrigerContenu = (id: string) => useActionSynchronisee(id, corrigerContenu);

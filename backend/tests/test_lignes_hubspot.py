@@ -642,7 +642,9 @@ def _json(client, entetes, etude) -> dict[str, Any]:
 
 def _aligner(requete_carte, entetes_write) -> Any:
     return requete_carte(
-        CHEMIN_CARTE_CORRIGER, corps={"hubspot_deal_id": DEAL}, entetes_droits=entetes_write
+        CHEMIN_CARTE_CORRIGER,
+        corps={"hubspot_deal_id": DEAL, "action": "aligner_montants"},
+        entetes_droits=entetes_write,
     )
 
 

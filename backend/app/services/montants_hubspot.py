@@ -69,7 +69,7 @@ from app.core.constants import (
 )
 from app.core.errors import AppError
 from app.core.nombres import ecrire_nombre
-from app.core.typographie import date_courte, duree_en_mois, montant_ecran
+from app.core.typographie import date_courte, duree_en_mois, minuscule_initiale, montant_ecran
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.integrations.hubspot import HubSpotClient
 from app.models import EtudeJson, Incoherence
@@ -425,10 +425,6 @@ def rediger_valeur(nom: str, valeur: Any) -> str | None:
 # --- Rédaction ------------------------------------------------------------------------------
 
 
-def _minuscule(libelle: str) -> str:
-    return libelle[:1].lower() + libelle[1:]
-
-
 def rediger(
     ecrites: Mapping[str, float | str],
     avant: Mapping[str, float | str | None] | None = None,
@@ -444,7 +440,7 @@ def rediger(
         return f"{rediger_valeur(nom, avant.get(nom)) or 'non renseigné'} → {nouvelle}"
 
     termes = [
-        f"{_minuscule(propriete.libelle)} {_valeur(nom, propriete)}"
+        f"{minuscule_initiale(propriete.libelle)} {_valeur(nom, propriete)}"
         for nom, propriete in PROPRIETES_ECRITES.items()
         if nom in ecrites
     ]

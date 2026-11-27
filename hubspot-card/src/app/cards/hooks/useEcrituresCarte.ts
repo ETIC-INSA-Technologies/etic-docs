@@ -25,6 +25,7 @@ import {
   CODE_CONFLICT,
   type ActionSignature,
   type ContexteCarte,
+  type CorrectionCarte,
 } from '../api/types.ts';
 import type { EtatContexteCarte } from './useContexteCarte.ts';
 
@@ -47,8 +48,8 @@ export interface EtatEcrituresCarte {
   creationEnCours: boolean;
   /** Échec de la dernière création, affiché dans l'état vide avec la conduite à tenir. */
   erreurCreation: ErreurApi | null;
-  /** Vrai pendant l'application de la correction. */
-  correctionEnCours: boolean;
+  /** L'action de la correction en cours d'application ; `null` : aucune. */
+  correctionEnCours: CorrectionCarte['action'] | null;
   /** Échec de la dernière correction, affiché sous le bandeau d'incohérence. */
   erreurCorrection: ErreurApi | null;
   /**
@@ -83,7 +84,7 @@ export interface EtatEcrituresCarte {
     livrableId: string,
   ) => Promise<ErreurApi | null>;
   lancerCreation: () => void;
-  lancerCorrection: () => void;
+  lancerCorrection: (action: CorrectionCarte['action']) => void;
   /**
    * Le `recharger` de la lecture, qui efface aussi les échecs de resynchronisation et de
    * correction affichés au-dessus des onglets : ils ne survivent pas au rechargement.
@@ -101,7 +102,9 @@ export function useEcrituresCarte(
     useState<ErreurApi | null>(null);
   const [creationEnCours, setCreationEnCours] = useState(false);
   const [erreurCreation, setErreurCreation] = useState<ErreurApi | null>(null);
-  const [correctionEnCours, setCorrectionEnCours] = useState(false);
+  const [correctionEnCours, setCorrectionEnCours] = useState<
+    CorrectionCarte['action'] | null
+  >(null);
   const [erreurCorrection, setErreurCorrection] = useState<ErreurApi | null>(
     null,
   );
@@ -159,25 +162,28 @@ export function useEcrituresCarte(
   }, [hubspotDealId, appliquerContexte, rafraichirContexte]);
 
   /**
-   * §5.1.1 — applique la correction proposée (l'étude suit HubSpot) ; la réponse est le contexte
+   * §5.1.1 — applique la correction choisie (l'étude suit HubSpot, ou l'inverse) ; la réponse est le contexte
    * corrigé : l'incohérence levée, le bandeau disparaît et les écritures se débloquent.
    *
    * Un refus (identifiant pris entre-temps, convention cadre introuvable…) est affiché sous le
    * bandeau avec la conduite à tenir, sans rien effacer.
    */
-  const lancerCorrection = useCallback(() => {
-    void (async () => {
-      setCorrectionEnCours(true);
-      setErreurCorrection(null);
-      try {
-        appliquerContexte(await corriger(hubspotDealId));
-      } catch (cause) {
-        setErreurCorrection(normaliserErreur(cause));
-      } finally {
-        setCorrectionEnCours(false);
-      }
-    })();
-  }, [hubspotDealId, appliquerContexte]);
+  const lancerCorrection = useCallback(
+    (action: CorrectionCarte['action']) => {
+      void (async () => {
+        setCorrectionEnCours(action);
+        setErreurCorrection(null);
+        try {
+          appliquerContexte(await corriger(hubspotDealId, action));
+        } catch (cause) {
+          setErreurCorrection(normaliserErreur(cause));
+        } finally {
+          setCorrectionEnCours(null);
+        }
+      })();
+    },
+    [hubspotDealId, appliquerContexte],
+  );
 
   /**
    * HUB-10 — export PDF d'un document généré (GEN-05). La réponse est le contexte relu après

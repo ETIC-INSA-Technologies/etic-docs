@@ -78,7 +78,7 @@ def test_hub06_transaction_sans_etude_etat_vide_explicite(
     assert charge["intervenants"] == []
     assert charge["lien_admin"] is None
     assert charge["incoherences"] == []
-    assert charge["correction"] is None
+    assert charge["corrections"] == []
     assert charge["documents"] == SANS_DOCUMENT
     assert charge["phasage_attendu"] is False
     assert not [requete for requete in requetes if "FROM documents" in requete]
@@ -326,7 +326,7 @@ def test_la_recherche_de_correction_a_sa_propre_etape(
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["correction"] is not None
+    assert reponse.json()["corrections"] != []
     etapes = {
         mesure.split(";")[0].strip() for mesure in reponse.headers["Server-Timing"].split(",")
     }
@@ -347,7 +347,7 @@ def test_contexte_en_base_seule_sans_hubspot_ni_correction(
     ).json()
     assert verifie["verifie"] is True
     assert verifie["incoherences"]
-    assert verifie["correction"] is not None
+    assert verifie["corrections"] != []
     respx_router.calls.clear()
 
     reponse = requete_carte(
@@ -361,7 +361,7 @@ def test_contexte_en_base_seule_sans_hubspot_ni_correction(
     en_base = reponse.json()
     assert en_base["verifie"] is False
     assert en_base["incoherences"] == verifie["incoherences"]
-    assert en_base["correction"] is None
+    assert en_base["corrections"] == []
     assert en_base["etude"] == verifie["etude"]
     assert "coherence" not in en_base["chronometrage"]["etapes"]
     assert respx_router.calls.call_count == 0

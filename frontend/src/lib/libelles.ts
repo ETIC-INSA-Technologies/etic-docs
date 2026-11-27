@@ -142,6 +142,8 @@ const LIBELLES_ACTION_AUDIT: Record<string, string> = {
   "etude.creation": "Création d'étude",
   "etude.alignement_hubspot": "Alignement de l'étude sur HubSpot",
   "transaction.alignement_montants": "Montants de l'analyse reportés dans HubSpot",
+  "transaction.ecriture_type": "Type de contrat écrit dans HubSpot",
+  "transaction.ecriture_dates": "Dates écrites dans HubSpot",
   "etude.rattachement": "Rattachement à une transaction",
   "etude.suppression": "Suppression d'étude",
   "incoherence.detection": "Incohérence détectée",

@@ -500,11 +500,13 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
             hubspot_deal_id=etude.hubspot_deal_id,
             entetes_droits=entetes_write,
         ).json()
-        assert contexte["correction"]["libelle"] == "Écrire dans HubSpot"
-        assert _espaces(contexte["correction"]["detail"]) == detail_attendu
+        (proposee,) = contexte["corrections"]
+        assert proposee["action"] == "aligner_montants"
+        assert proposee["libelle"] == "Écrire dans HubSpot"
+        assert _espaces(proposee["detail"]) == detail_attendu
         reponse = requete_carte(
             CHEMIN_CARTE_CORRIGER,
-            corps={"hubspot_deal_id": etude.hubspot_deal_id},
+            corps={"hubspot_deal_id": etude.hubspot_deal_id, "action": "aligner_montants"},
             entetes_droits=entetes_write,
         )
     else:
@@ -518,7 +520,7 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
         assert proposee["incoherences_levees"] == [phasage.id]
         reponse = client.post(
             f"{chemin_admin}/corriger",
-            json={"hubspot_deal_id": etude.hubspot_deal_id},
+            json={"hubspot_deal_id": etude.hubspot_deal_id, "action": "aligner_montants"},
             headers=entetes_manage,
         )
 
@@ -528,7 +530,7 @@ def test_la_correction_reporte_le_phasage_dans_hubspot_et_leve_l_incoherence(
     ]
     assert _ouvertes(db) == set()
     if surface == "carte":
-        assert reponse.json()["correction"] is None
+        assert reponse.json()["corrections"] == []
     assert client.get(f"{chemin_admin}/corrections", headers=entetes_manage).json() == []
     # Deux entrées : les lignes, validées dès leur écriture, puis les montants.
     lignes, montants = evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS)
@@ -561,20 +563,57 @@ def test_un_montant_faux_dans_hubspot_se_recalcule_depuis_la_carte(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
     ).json()
     # Sans phase, pas de ligne à tenir (§15.41) : seul le montant part.
-    assert contexte["correction"]["libelle"] == "Écrire dans HubSpot"
-    assert _espaces(contexte["correction"]["detail"]) == (
+    (proposee,) = contexte["corrections"]
+    assert (proposee["action"], proposee["libelle"]) == ("aligner_montants", "Écrire dans HubSpot")
+    assert _espaces(proposee["detail"]) == (
         "Sera écrit dans HubSpot : montant total 14 000 € → 13 790 €."
     )
 
     reponse = requete_carte(
         CHEMIN_CARTE_CORRIGER,
-        corps={"hubspot_deal_id": etude.hubspot_deal_id},
+        corps={"hubspot_deal_id": etude.hubspot_deal_id, "action": "aligner_montants"},
         entetes_droits=entetes_write,
     )
 
     assert reponse.status_code == 200, reponse.text
     assert ecritures == [{"amount": "13790"}]
     assert _ouvertes(db) == set()
+
+
+def test_un_ecart_de_totaux_se_corrige_dans_un_sens_ou_dans_l_autre(
+    requete_carte, entetes_write, etude_en_ecart
+) -> None:
+    """Phases à 35 JEH et 14 350 €, HubSpot à 30 JEH et 12 300 € : les phases partent dans
+    HubSpot (« Écrire dans HubSpot »), ou HubSpot se reprend dans les phases — le bouton du
+    contenu ouvre les phases avec les totaux de HubSpot à atteindre."""
+    etude, ecritures = etude_en_ecart
+
+    contexte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
+    ).json()
+
+    (phasage,) = contexte["incoherences"]
+    assert phasage["nature_libelle"] == "Phasage incohérent"
+    reparation = phasage["reparation_contenu"]
+    assert _espaces(reparation.pop("cible")) == (
+        "HubSpot : 30 JEH facturés et 12 300 € sans frais."
+    )
+    assert reparation == {
+        "libelle": "Reprendre HubSpot dans les phases",
+        "elements": [{"type": "phase", "rang": None}],
+        "phases": [],
+    }
+    assert _espaces(phasage["message"]) == (
+        "Si les phases sont justes, réécrivez « Nombre de JEH » et « Montant total sans frais » "
+        "de la transaction depuis la carte (« Écrire dans HubSpot »). Si HubSpot est juste, "
+        "reprenez ses totaux dans les phases : « Reprendre HubSpot dans les phases » sur la "
+        "carte ou dans l'admin."
+    )
+    # L'identité concorde : l'autre sens reste proposé.
+    assert [(c["action"], c["libelle"]) for c in contexte["corrections"]] == [
+        ("aligner_montants", "Écrire dans HubSpot")
+    ]
+    assert ecritures == []
 
 
 # --- Remise en état d'une écriture interrompue ----------------------------------------------

@@ -579,6 +579,8 @@ async def test_gen16_signale_a_l_edition_refuse_la_generation_et_se_leve_au_ratt
         "libelle": "Rattacher aux phases",
         "elements": [{"type": "livrable", "rang": 0}, {"type": "element_client", "rang": 0}],
         "phases": [],
+        # Aucun total en écart : rien de HubSpot à reprendre dans les phases.
+        "cible": None,
     }
     # La fiche de l'étude, dans l'admin, sert la même correction.
     (dans_l_admin,) = client.get(

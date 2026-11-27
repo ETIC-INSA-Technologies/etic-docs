@@ -45,6 +45,7 @@ from app.schemas.document import (
 )
 from app.schemas.elements_etude import ElementClientOut, LivrableOut, SyntheseOut
 from app.schemas.etude import (
+    ActionCorrection,
     IncoherencePrevue,
     TransactionHubSpotIn,
     VerificationMontantsOut,
@@ -263,11 +264,13 @@ class IncoherenceCarteOut(BaseModel):
 class CorrectionOut(BaseModel):
     """Correction d'incohérence qu'un utilisateur `eticdocs.write` peut déclencher (§5.1.1).
 
-    L'étude reprend ce que porte HubSpot — elle ne le contredit jamais. `libelle` est le texte
-    du bouton, rédigé par le serveur ; `POST /carte/corriger` recalcule la correction et
-    l'applique, la carte n'a donc rien d'autre à connaître.
+    L'étude reprend ce que porte HubSpot, ou HubSpot ce que porte l'étude ; une même
+    incohérence peut en proposer une dans chaque sens. `libelle` est le texte du bouton, rédigé
+    par le serveur ; la carte renvoie `action` à `POST /carte/corriger`, qui recalcule les
+    corrections et applique celle-là.
     """
 
+    action: ActionCorrection
     libelle: str
     #: Ce qu'elle écrira, quand le libellé, court, ne le dit pas (montants et lignes écrits dans
     #: HubSpot) : affiché au-dessus du bouton.
@@ -337,10 +340,11 @@ class CarteContexteOut(BaseModel):
     #: manque, sans étude, et pour une convention cadre.
     verification_montants: VerificationMontantsOut | None = None
 
-    #: Correction proposée quand HubSpot est juste et que l'étude doit le suivre : identifiant ou
-    #: type de contrat à reprendre, ou étude à rattacher à cette transaction. Servie aux seuls
-    #: comptes `eticdocs.write`, qui peuvent l'appliquer ; `null` sinon.
-    correction: CorrectionOut | None
+    #: Corrections proposées, au choix : l'étude suit HubSpot (identifiant ou type de contrat à
+    #: reprendre, étude à rattacher à cette transaction), ou HubSpot reçoit ce que porte l'étude
+    #: (montants, type de contrat, dates). Servies aux seuls comptes `eticdocs.write`, qui
+    #: peuvent les appliquer ; vide sinon.
+    corrections: list[CorrectionOut]
 
     #: Documents d'étude, déjà répartis par section (HUB-01, HUB-02) — ceux des intervenants
     #: sont portés par `intervenants` (HUB-03). Embarqués ici pour que

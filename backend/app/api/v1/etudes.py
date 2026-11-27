@@ -31,6 +31,7 @@ from app.schemas.etude import (
     CorrectionContenuIn,
     CorrectionContenuOut,
     CorrectionEtudeOut,
+    CorrectionTransactionIn,
     EtudeJsonEditionIn,
     EtudeJsonIn,
     EtudeJsonOut,
@@ -336,9 +337,10 @@ def lister_corrections(
     db: SessionDb, principal: Gestion, etude_id: IdEtude
 ) -> list[CorrectionEtudeOut]:
     """Ce que la carte de chaque transaction concernée proposerait pour cette étude : l'aligner
-    sur sa transaction, aligner ses montants, ou la rattacher à une transaction qui en revendique
-    l'identifiant. Chacune nomme les incohérences qu'elle lève. Lu dans les incohérences
-    consignées, sans appel à HubSpot ; vide si rien n'est proposé."""
+    sur sa transaction, aligner ses montants, écrire dans HubSpot son type de contrat ou ses
+    dates, ou la rattacher à une transaction qui en revendique l'identifiant. Une incohérence
+    peut en avoir deux, une dans chaque sens. Chacune nomme les incohérences qu'elle lève. Lu
+    dans les incohérences consignées, sans appel à HubSpot ; vide si rien n'est proposé."""
     proposees = alignement_hubspot.corrections_de_l_etude(db, etude_id)
     return [
         CorrectionEtudeOut(
@@ -348,7 +350,7 @@ def lister_corrections(
             detail=correction.detail,
             incoherences_levees=list(correction.levees),
         )
-        for hubspot_deal_id, correction in proposees.items()
+        for hubspot_deal_id, correction in proposees
     ]
 
 
@@ -411,19 +413,21 @@ async def corriger(
     principal: Gestion,
     request: Request,
     etude_id: IdEtude,
-    donnees: TransactionHubSpotIn,
+    donnees: CorrectionTransactionIn,
 ) -> EtudeOut:
-    """Recalcule la correction proposée pour cette transaction et l'applique, comme
-    `POST /carte/corriger` : identifiant, type et convention cadre relus dans HubSpot,
-    rattachement à la transaction désignée, ou montants écrits dans HubSpot.
+    """Recalcule les corrections proposées pour cette transaction et applique celle choisie
+    (`action`), comme `POST /carte/corriger` : identifiant, type et convention cadre relus dans
+    HubSpot, rattachement à la transaction désignée, ou montants, type de contrat, dates écrits
+    dans HubSpot.
 
-    `409 conflict` si aucune correction de cette transaction ne fait suivre l'étude (déjà
-    alignée, correction devenue impossible), et les refus de la correction appliquée.
+    `409 conflict` si cette correction n'est pas proposée pour cette étude et cette transaction
+    (déjà alignée, correction devenue impossible), et les refus de la correction appliquée.
     """
     etude = await alignement_hubspot.corriger_etude(
         db,
         etude_id=etude_id,
         hubspot_deal_id=donnees.hubspot_deal_id,
+        action=donnees.action,
         principal=principal,
         request=request,
     )

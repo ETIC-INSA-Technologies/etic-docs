@@ -46,6 +46,7 @@ import {
   type CibleGeneration,
   type ContenuEtudeCarte,
   type ContexteCarte,
+  type CorrectionCarte,
   type CorrectionContenuCarte,
   type CorrectionGeneration,
   type DonneeManquante,
@@ -501,12 +502,16 @@ export function creerEtude(hubspotDealId: string): Promise<ContexteCarte> {
 
 /**
  * Applique la correction proposee par le serveur (§5.1.1) : aligner l'etude sur sa transaction,
- * ou la rattacher a celle-ci. Le serveur la recalcule et choisit lui-meme. Action d'ecriture.
+ * la rattacher a celle-ci, ou ecrire dans HubSpot. `action` est celle du bouton clique ; le
+ * serveur recalcule les corrections et applique celle-la. Action d'ecriture.
  */
-export function corriger(hubspotDealId: string): Promise<ContexteCarte> {
+export function corriger(
+  hubspotDealId: string,
+  action: CorrectionCarte['action'],
+): Promise<ContexteCarte> {
   return appeler<ContexteCarte>('/corriger', {
     methode: 'POST',
-    corps: { hubspot_deal_id: hubspotDealId },
+    corps: { hubspot_deal_id: hubspotDealId, action: action },
   });
 }
 

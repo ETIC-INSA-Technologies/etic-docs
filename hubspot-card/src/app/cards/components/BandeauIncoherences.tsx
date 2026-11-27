@@ -5,11 +5,12 @@
  * type de contrat contradictoire. Chacune montre côte à côte ce qui se compare (HubSpot /
  * ETIC Docs) puis le message : ce qui n'a qu'un côté (le nom de la transaction, une phase mal
  * répartie), et quoi corriger ; tout est rédigé par le serveur. Quand HubSpot
- * est déjà juste, le serveur propose aussi une **correction** — faire suivre l'étude (identifiant,
- * type de contrat) ou la rattacher à cette transaction, écrire les montants dans HubSpot — dont il
- * rédige le libellé, court, le détail de ce qu'elle écrira s'il y a lieu, et dit quelles
- * incohérences elle lève : la carte place le détail et le bouton dans l'alerte de la première,
- * sous toutes à défaut. Une incohérence portée par le JSON
+ * est déjà juste, le serveur propose aussi des **corrections**, parfois une dans chaque sens pour
+ * une même incohérence — faire suivre l'étude (identifiant, type de contrat) ou la rattacher à
+ * cette transaction, écrire dans HubSpot (montants, type de contrat, dates) — dont il rédige le
+ * libellé, court, le détail de ce qu'elle écrira s'il y a lieu, et dit quelles incohérences elle
+ * lève : la carte place le détail et le bouton de chacune dans l'alerte de la première des
+ * siennes, sous toutes à défaut ; chaque bouton applique sa propre action. Une incohérence portée par le JSON
  * (`resynchronisable`) ne se lève qu'à la synchronisation qui suit une correction dans HubSpot :
  * son alerte porte « Rafraîchir la synchro ».
  *
@@ -61,14 +62,15 @@ interface ProprietesBandeauIncoherences {
   /** Vérification des montants impossible (§15.37) ; `null` si rien ne manque. */
   verificationMontants: VerificationMontants | null;
   /**
-   * Correction proposée par le serveur. AUTH-06 : c'est une écriture, servie aux seuls comptes
-   * `eticdocs.write`.
+   * Corrections proposées par le serveur, vide si aucune. AUTH-06 : ce sont des écritures,
+   * servies aux seuls comptes `eticdocs.write`.
    */
-  correction: CorrectionCarte | null;
-  correctionEnCours: boolean;
+  corrections: CorrectionCarte[];
+  /** L'action de la correction en cours ; `null` : aucune. */
+  correctionEnCours: CorrectionCarte['action'] | null;
   /** Échec de la dernière correction, avec la conduite à tenir. */
   erreurCorrection: ErreurApi | null;
-  onCorriger: () => void;
+  onCorriger: (action: CorrectionCarte['action']) => void;
   /** Ouvre la correction du contenu ; `null` : elle n'est pas offerte ici. */
   onReparer: OuvrirReparation | null;
   /** La correction du contenu est fermée par une autre incohérence : son bouton reste, grisé. */
@@ -83,7 +85,7 @@ interface ProprietesBandeauIncoherences {
 export function BandeauIncoherences({
   incoherences,
   verificationMontants,
-  correction,
+  corrections,
   correctionEnCours,
   erreurCorrection,
   onCorriger,
@@ -96,26 +98,41 @@ export function BandeauIncoherences({
   if (incoherences.length === 0 && !erreurCorrection && !verificationMontants) {
     return null;
   }
-  // La correction du serveur va dans l'alerte de la première incohérence qu'elle lève ; aucune
-  // affichée, sous toutes.
-  const levees = new Set(correction?.incoherences_levees ?? []);
-  const porteuse = incoherences.find((incoherence) =>
-    levees.has(incoherence.id),
-  )?.id;
-  const boutonCorrection = correction ? (
+  // Chaque correction du serveur va dans l'alerte de la première incohérence qu'elle lève ;
+  // aucune affichée, sous toutes.
+  const porteuses = corrections.map(
+    (correction) =>
+      incoherences.find((incoherence) =>
+        correction.incoherences_levees.includes(incoherence.id),
+      )?.id,
+  );
+  const sansPorteuse = corrections.filter(
+    (_, rang) => porteuses[rang] === undefined,
+  );
+  const boutonCorrection = (correction: CorrectionCarte) => (
     <LoadingButton
+      key={correction.action}
       variant="primary"
       size="sm"
-      loading={correctionEnCours}
-      onClick={onCorriger}
+      testId={`corriger-${correction.action}`}
+      loading={correctionEnCours === correction.action}
+      disabled={
+        correctionEnCours !== null && correctionEnCours !== correction.action
+      }
+      onClick={() => {
+        onCorriger(correction.action);
+      }}
     >
       {correction.libelle}
     </LoadingButton>
-  ) : null;
+  );
   // Ce que la correction écrira : en texte, le libellé d'un bouton ne passant pas à la ligne.
-  const detailCorrection = correction?.detail ? (
-    <Text variant="microcopy">{correction.detail}</Text>
-  ) : null;
+  const detailCorrection = (correction: CorrectionCarte) =>
+    correction.detail ? (
+      <Text key={correction.action} variant="microcopy">
+        {correction.detail}
+      </Text>
+    ) : null;
   // Ce qui grise la correction du contenu : les incohérences qui ferment le phasage, nommées
   // sous le titre de leur alerte, déjà servies dans l'ordre où les traiter.
   const bloquantes = incoherences
@@ -135,7 +152,15 @@ export function BandeauIncoherences({
           onReparer || reparationBloquee
             ? incoherence.reparation_contenu
             : null;
-        const corrigee = incoherence.id === porteuse ? boutonCorrection : null;
+        const portees = corrections.filter(
+          (_, rang) => porteuses[rang] === incoherence.id,
+        );
+        const aussi = corrections.filter(
+          (correction, rang) =>
+            porteuses[rang] !== undefined &&
+            porteuses[rang] !== incoherence.id &&
+            correction.incoherences_levees.includes(incoherence.id),
+        );
         const resynchroniser =
           onResynchroniser && incoherence.resynchronisable
             ? onResynchroniser
@@ -161,16 +186,16 @@ export function BandeauIncoherences({
                     .join(', ')}`}
                 </Text>
               ) : null}
-              {corrigee ? detailCorrection : null}
-              {correction &&
-              porteuse !== undefined &&
-              incoherence.id !== porteuse &&
-              levees.has(incoherence.id) ? (
-                <Text variant="microcopy">
+              {portees.map(detailCorrection)}
+              {aussi.map((correction) => (
+                <Text key={correction.action} variant="microcopy">
                   {`Levée aussi par « ${correction.libelle} », plus haut.`}
                 </Text>
-              ) : null}
-              {reparation || corrigee || resynchroniser || destination ? (
+              ))}
+              {reparation ||
+              portees.length > 0 ||
+              resynchroniser ||
+              destination ? (
                 <Flex direction="row" gap="small" wrap="wrap">
                   {reparation ? (
                     <Button
@@ -185,7 +210,7 @@ export function BandeauIncoherences({
                       {reparation.libelle}
                     </Button>
                   ) : null}
-                  {corrigee}
+                  {portees.map(boutonCorrection)}
                   {destination ? (
                     <Button
                       variant="primary"
@@ -223,10 +248,12 @@ export function BandeauIncoherences({
           {verificationMontants.message}
         </Alert>
       ) : null}
-      {porteuse === undefined && boutonCorrection ? (
+      {sansPorteuse.length > 0 ? (
         <Flex direction="column" gap="small">
-          {detailCorrection}
-          {boutonCorrection}
+          {sansPorteuse.map(detailCorrection)}
+          <Flex direction="row" gap="small" wrap="wrap">
+            {sansPorteuse.map(boutonCorrection)}
+          </Flex>
         </Flex>
       ) : null}
       {erreurCorrection ? <AlerteErreur erreur={erreurCorrection} /> : null}

@@ -20,6 +20,10 @@ interface CorrectionPlacee {
   incoherenceId: number | null;
 }
 
+/** Identité d'une correction : une transaction peut en porter une par sens. */
+const cleCorrection = (correction: CorrectionEtude) =>
+  `${correction.hubspot_deal_id}:${correction.action}`;
+
 /**
  * Chaque correction proposée va sur **une** ligne (R16) : celle de la première incohérence
  * affichée parmi celles que le serveur dit qu'elle lève ; aucune affichée, la première de sa
@@ -107,7 +111,7 @@ export function ATraiter({
   const placees = placerCorrections(incoherences, corrections);
   const bouton = (placee: CorrectionPlacee) => (
     <Button
-      key={placee.correction.hubspot_deal_id}
+      key={cleCorrection(placee.correction)}
       variant="outline"
       size="sm"
       onClick={() => {
@@ -119,11 +123,11 @@ export function ATraiter({
     </Button>
   );
   /** Les boutons d'une ligne : la correction du contenu et la correction placée, ou rien. */
-  const actionsLigne = (incoherence: Incoherence, placee: CorrectionPlacee | undefined) => {
+  const actionsLigne = (incoherence: Incoherence, placees: readonly CorrectionPlacee[]) => {
     const reparation = onReparer === null ? null : incoherence.reparation_contenu;
     const synchroniser = incoherence.resynchronisable;
     const destination = ongletDeDestination(incoherence.destination);
-    if (!placee && !reparation && !synchroniser && !destination) return null;
+    if (placees.length === 0 && !reparation && !synchroniser && !destination) return null;
     return (
       <div className="flex flex-wrap gap-2">
         {reparation && onReparer && (
@@ -131,7 +135,7 @@ export function ATraiter({
             {reparation.libelle}
           </Button>
         )}
-        {placee && bouton(placee)}
+        {placees.map(bouton)}
         {destination && (
           <ButtonLink
             href={adresseOnglet(etude.id, destination.onglet)}
@@ -177,7 +181,7 @@ export function ATraiter({
                 titre={incoherence.nature_libelle}
                 action={actionsLigne(
                   incoherence,
-                  placees.find((placee) => placee.incoherenceId === incoherence.id),
+                  placees.filter((placee) => placee.incoherenceId === incoherence.id),
                 )}
               >
                 <EcartIncoherence incoherence={incoherence} />
@@ -190,7 +194,7 @@ export function ATraiter({
                   )
                   .map((placee) => (
                     <p
-                      key={placee.correction.hubspot_deal_id}
+                      key={cleCorrection(placee.correction)}
                       className="text-sm text-muted-foreground"
                     >
                       Levée aussi par «&nbsp;{placee.correction.action_libelle}&nbsp;», plus haut.

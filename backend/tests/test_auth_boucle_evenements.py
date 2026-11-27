@@ -388,7 +388,7 @@ def test_correction_depuis_la_carte_hors_de_la_boucle(
     _hors_de_la_boucle(
         lambda: requete_carte(
             CHEMIN_CARTE_CORRIGER,
-            corps={"hubspot_deal_id": "DEAL-0421"},
+            corps={"hubspot_deal_id": "DEAL-0421", "action": "aligner_etude"},
             entetes_droits=entetes_write,
         ),
         200,

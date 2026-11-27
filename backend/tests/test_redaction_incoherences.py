@@ -19,6 +19,7 @@ from app.services.redaction_incoherences import (
     rediger,
     rediger_ecart,
     rediger_prix_jeh_defaut,
+    type_ecrivable,
 )
 
 
@@ -151,6 +152,70 @@ def test_le_nom_de_la_transaction_se_cite_dans_la_consigne() -> None:
     )
 
 
+def test_un_type_que_le_nom_permet_propose_aussi_de_l_ecrire_dans_hubspot() -> None:
+    """« 4117 - EDF » en CE dérive l'étude 4117 : HubSpot peut recevoir son type."""
+    details = {
+        "type_en_base": "CE",
+        "type_hubspot": "CC",
+        "dealname": "4117 - EDF",
+        "numero_en_base": "4117",
+    }
+
+    assert rediger("type_contradictoire", details).message == (
+        "Si HubSpot est juste, alignez l'étude depuis la carte HubSpot. Si c'est ETIC Docs qui "
+        "est juste, écrivez « Convention d'étude » dans HubSpot : « Écrire dans HubSpot »."
+    )
+    # Même nom, mais l'étude est un BC : « 4117 - EDF » n'est pas un nom de BC.
+    bon_de_commande = {**details, "type_en_base": "BC", "numero_en_base": "41171"}
+    assert "Écrire dans HubSpot" not in rediger("type_contradictoire", bon_de_commande).message
+
+
+@pytest.mark.parametrize(
+    ("details", "ecrivable"),
+    [
+        ({"dealname": "4117 - EDF", "type_en_base": "CE", "numero_en_base": "4117"}, True),
+        ({"dealname": "4117 - BC 1 - X", "type_en_base": "BC", "numero_en_base": "41171"}, True),
+        # Le nom avec ce type dérive un autre identifiant.
+        ({"dealname": "4118 - EDF", "type_en_base": "CE", "numero_en_base": "4117"}, False),
+        ({"dealname": "4117 - EDF", "type_en_base": "BC", "numero_en_base": "41171"}, False),
+        ({"dealname": None, "type_en_base": "CE", "numero_en_base": "4117"}, False),
+    ],
+)
+def test_le_type_n_est_ecrivable_que_si_le_nom_derive_l_etude(
+    details: dict[str, Any], ecrivable: bool
+) -> None:
+    assert type_ecrivable(details) is ecrivable
+
+
+def test_des_dates_corrigees_dans_le_json_se_reportent_dans_hubspot() -> None:
+    details = {
+        "champs": ["dates.signature", "transaction.garantie_mois"],
+        "valeurs": {
+            "dates.signature": {"etic_docs": "2027-01-20", "hubspot": "2027-01-15"},
+            "transaction.garantie_mois": {"etic_docs": 6, "hubspot": 3},
+        },
+    }
+
+    assert rediger("json_divergent", details).message == (
+        "Si HubSpot est juste, reprenez ses valeurs : « Rafraîchir la synchro » sur la carte, "
+        "« Synchroniser » dans l'admin. Si c'est ETIC Docs qui est juste (date de signature et "
+        "durée de la garantie), écrivez ses valeurs dans HubSpot : « Écrire dans HubSpot »."
+    )
+
+
+def test_un_nombre_de_jeh_corrige_dans_le_json_renvoie_aux_phases() -> None:
+    """Le nombre de JEH ne s'écrit pas depuis le JSON : il vient des phases (§15.39)."""
+    details = {
+        "champs": ["transaction.nombre_de_jeh"],
+        "valeurs": {"transaction.nombre_de_jeh": {"etic_docs": 12, "hubspot": 13}},
+    }
+
+    message = rediger("json_divergent", details).message
+
+    assert "Écrire dans HubSpot" not in message
+    assert "ils viennent des phases" in message
+
+
 def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> None:
     details = {
         "controles": ["total_jeh", "intervenant_non_associe"],
@@ -161,22 +226,22 @@ def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> Non
     }
 
     # Associer les contacts dans HubSpot ne lève l'incohérence qu'à la resynchronisation, que la
-    # consigne nomme ; s'ils n'interviennent pas, la correction du contenu les retire.
+    # consigne nomme ; s'ils n'interviennent pas, la correction du contenu les retire. Le total
+    # se corrige dans un sens ou dans l'autre ; un seul bouton du contenu, nommé pour les deux.
     assert rediger("phasage_incoherent", details).message == (
-        "2 contacts cités dans les phases ne sont pas associés à la transaction. Réécrivez "
-        "« Nombre de JEH » de la transaction depuis la carte (« Écrire dans HubSpot ») et "
-        "associez à la transaction les "
+        "2 contacts cités dans les phases ne sont pas associés à la transaction. Si les phases "
+        "sont justes, réécrivez « Nombre de JEH » de la transaction depuis la carte (« Écrire "
+        "dans HubSpot »). Associez à la transaction les "
         "contacts cités dans les phases, avec le libellé « Intervenant.e », puis "
         "resynchronisez (« Rafraîchir la synchro » sur la carte, « Synchroniser » dans "
         "l'admin). S'ils n'interviennent pas, enregistrez la répartition des JEH, "
-        "qui ne cite que les intervenants de la transaction : « Corriger la répartition des "
-        "JEH » sur la carte ou dans l'admin, « Corriger » dans la fenêtre de génération."
+        "qui ne cite que les intervenants de la transaction : « Corriger le contenu » sur la "
+        "carte ou dans l'admin, « Corriger » dans la fenêtre de génération. Si HubSpot est "
+        "juste, ce bouton reprend aussi ses totaux dans les phases."
     )
     reparation = correction_contenu("phasage_incoherent", details)
-    assert reparation is not None
-    assert (reparation.libelle, reparation.elements) == (
-        "Corriger la répartition des JEH",
-        [("phase", None)],
+    assert reparation == CorrectionContenu(
+        "Corriger le contenu", [("phase", None)], [], f"HubSpot : 13{INSECABLE}JEH facturés."
     )
 
 
@@ -193,8 +258,9 @@ def test_un_contact_non_associe_seul_se_dit_au_singulier() -> None:
     )
 
 
-def test_un_total_et_un_rattachement_gardent_l_issue_des_phases() -> None:
-    """« Rattacher aux phases » n'ouvre pas les phases : l'autre issue du total reste dite."""
+def test_un_total_et_un_rattachement_ouvrent_les_phases_en_un_seul_bouton() -> None:
+    """« Rattacher aux phases » n'ouvrait pas les phases : reprendre le total de HubSpot les y
+    ajoute, et le bouton prend le nom de la correction du contenu tout entière."""
     details = {
         "controles": ["total_jeh", "livrable_sans_phase"],
         "valeurs": {
@@ -203,10 +269,19 @@ def test_un_total_et_un_rattachement_gardent_l_issue_des_phases() -> None:
         },
     }
 
-    assert (
-        "(« Écrire dans HubSpot »), ou corrigez les phases depuis l'onglet « Contenu » de la "
-        "carte. Rattachez-le à une phase : « Rattacher aux phases »"
-    ) in rediger("phasage_incoherent", details).message
+    assert rediger("phasage_incoherent", details).message == (
+        "Le livrable L1 « Site » n'est rattaché à aucune phase de l'étude. Si les phases sont "
+        "justes, réécrivez « Nombre de JEH » de la transaction depuis la carte (« Écrire dans "
+        "HubSpot »). Rattachez-le à une phase : « Corriger le contenu » sur la carte ou dans "
+        "l'admin, « Corriger » dans la fenêtre de génération. Si HubSpot est juste, ce bouton "
+        "reprend aussi ses totaux dans les phases."
+    )
+    assert correction_contenu("phasage_incoherent", details) == CorrectionContenu(
+        "Corriger le contenu",
+        [("phase", None), ("livrable", 0)],
+        [],
+        f"HubSpot : 13{INSECABLE}JEH facturés.",
+    )
 
 
 def test_un_episode_sans_controles_ne_renvoie_pas_a_la_repartition() -> None:
@@ -425,24 +500,45 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
 
     assert _lignes("phasage_incoherent", details) == [("Nombre total de JEH", "12", "13")]
     assert rediger("phasage_incoherent", details).message == (
-        "Répartition des JEH d'une phase incohérente. Réécrivez « Nombre de JEH » de la "
-        "transaction depuis la carte (« Écrire dans HubSpot »). Reprenez la répartition des "
-        "JEH : « Corriger la répartition des JEH » sur la carte ou dans l'admin, « Corriger » "
-        "dans la fenêtre de génération."
+        "Répartition des JEH d'une phase incohérente. Si les phases sont justes, réécrivez "
+        "« Nombre de JEH » de la transaction depuis la carte (« Écrire dans HubSpot »). "
+        "Reprenez la répartition des JEH : « Corriger le contenu » sur la carte ou dans "
+        "l'admin, « Corriger » dans la fenêtre de génération. Si HubSpot est juste, ce bouton "
+        "reprend aussi ses totaux dans les phases."
     )
 
 
-def test_un_total_seul_propose_aussi_de_corriger_les_phases() -> None:
+def test_un_total_seul_propose_de_reprendre_hubspot_dans_les_phases() -> None:
+    """Les deux sens : les phases partent dans HubSpot, ou HubSpot se reprend dans les phases
+    — un bouton qui les ouvre, avec les totaux de HubSpot à atteindre."""
     details = {
-        "controles": ["total_jeh"],
-        "valeurs": {"total_jeh": {"etic_docs": 12, "hubspot": 13.0}},
+        "controles": ["total_jeh", "prix_total"],
+        "valeurs": {
+            "total_jeh": {"etic_docs": 12, "hubspot": 13.0},
+            "prix_total": {"etic_docs": 4000, "hubspot": 4200.0},
+        },
     }
 
     assert rediger("phasage_incoherent", details).message == (
-        "Réécrivez « Nombre de JEH » de la transaction depuis la carte (« Écrire dans "
-        "HubSpot »), ou corrigez les phases depuis l'onglet « Contenu » de la carte."
+        "Si les phases sont justes, réécrivez « Nombre de JEH » et « Montant total sans "
+        "frais » de la transaction depuis la carte (« Écrire dans HubSpot »). Si HubSpot est "
+        "juste, reprenez ses totaux dans les phases : « Reprendre HubSpot dans les phases » "
+        "sur la carte ou dans l'admin."
     )
-    assert correction_contenu("phasage_incoherent", details) is None
+    assert correction_contenu("phasage_incoherent", details) == CorrectionContenu(
+        "Reprendre HubSpot dans les phases",
+        [("phase", None)],
+        [],
+        f"HubSpot : 13{INSECABLE}JEH facturés et {montant_ecran(4200)} sans frais.",
+    )
+
+
+def test_un_total_consigne_sans_valeurs_n_invente_pas_de_cible() -> None:
+    reparation = correction_contenu("phasage_incoherent", {"controles": ["total_jeh"]})
+
+    assert reparation == CorrectionContenu(
+        "Reprendre HubSpot dans les phases", [("phase", None)], [], None
+    )
 
 
 def test_la_repartition_et_le_rattachement_ouvrent_tout_le_contenu() -> None:

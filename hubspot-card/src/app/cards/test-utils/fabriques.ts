@@ -28,7 +28,7 @@ export function contexteCarte(
     permissions: [PERMISSION_WRITE],
     incoherences: [],
     verification_montants: null,
-    correction: null,
+    corrections: [],
     documents: {
       commerciaux: [],
       contractuels: [],

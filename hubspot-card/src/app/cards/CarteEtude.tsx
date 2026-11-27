@@ -110,7 +110,7 @@ export function CarteEtude({
     <BandeauIncoherences
       incoherences={carte.incoherences}
       verificationMontants={carte.contexte?.verification_montants ?? null}
-      correction={carte.correction}
+      corrections={carte.corrections}
       correctionEnCours={carte.correctionEnCours}
       erreurCorrection={carte.erreurCorrection}
       onCorriger={carte.lancerCorrection}

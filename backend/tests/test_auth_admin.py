@@ -53,7 +53,11 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("POST", "/api/v1/etudes/{etude}/resynchroniser", {}),
     ("GET", "/api/v1/etudes/{etude}/corrections", {}),
     ("GET", "/api/v1/etudes/{etude}/dossier-drive", {}),
-    ("POST", "/api/v1/etudes/{etude}/corriger", {"json": {"hubspot_deal_id": "DEAL-X"}}),
+    (
+        "POST",
+        "/api/v1/etudes/{etude}/corriger",
+        {"json": {"hubspot_deal_id": "DEAL-X", "action": "aligner_etude"}},
+    ),
     ("POST", "/api/v1/etudes/{etude}/frais/lecture", {}),
     (
         "PUT",

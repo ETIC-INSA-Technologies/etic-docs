@@ -21,12 +21,15 @@ const NOMS_SOURCES: Record<string, string> = { hubspot: "HubSpot" };
 export function BarreConfirmationJson({
   annonce,
   champsRecalcules,
+  champsHubspot,
   occupe,
   onConfirmer,
   onAbandonner,
 }: {
   annonce: SimulationEtudeJson;
   champsRecalcules: string[];
+  /** Champs modifiés sous un bloc que HubSpot réécrit à la synchronisation. */
+  champsHubspot: string[];
   occupe: boolean;
   onConfirmer: () => void;
   onAbandonner: () => void;
@@ -62,6 +65,27 @@ export function BarreConfirmationJson({
               </p>
               <ListeIncoherencesPrevues incoherences={incoherences} className="mt-2" />
               <p className="mt-1">Vous pouvez enregistrer malgré tout.</p>
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {champsHubspot.length > 0 && (
+          <Alert variant="warning" role="status">
+            <AlertDescription>
+              <p>
+                Ces valeurs viennent de HubSpot et seront réécrites à la prochaine
+                synchronisation&nbsp;:
+              </p>
+              <ul className="mt-1 flex flex-col gap-0.5 font-mono text-xs">
+                {champsHubspot.map((chemin) => (
+                  <li key={chemin}>{chemin}</li>
+                ))}
+              </ul>
+              <p className="mt-1">
+                Le nombre de JEH et les montants se corrigent dans les phases (onglet
+                «&nbsp;Aperçu&nbsp;», bouton «&nbsp;Corriger&nbsp;»). Les dates et la garantie peuvent ensuite être écrites
+                dans HubSpot depuis l'incohérence ouverte («&nbsp;Écrire dans HubSpot&nbsp;»).
+              </p>
             </AlertDescription>
           </Alert>
         )}

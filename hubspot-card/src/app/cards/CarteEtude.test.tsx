@@ -31,6 +31,7 @@ import {
   chargerDossierDrive,
   chargerPhasage,
   confirmerRetribution,
+  corriger,
   corrigerContenu,
   creerCanalSlack,
   creerEtude,
@@ -102,6 +103,7 @@ vi.mock('./api/client.ts', async (importOriginal) => ({
   chargerContexteEnBase: vi.fn(),
   chargerDossierDrive: vi.fn(),
   chargerPhasage: vi.fn(),
+  corriger: vi.fn(),
   creerEtude: vi.fn(),
   demanderLienDepot: vi.fn(),
   resynchroniser: vi.fn(),
@@ -688,11 +690,14 @@ describe('carte d’étude', () => {
             nature_libelle: 'Phasage incohérent',
           },
         ],
-        correction: {
-          libelle: 'Écrire dans HubSpot',
-          detail: null,
-          incoherences_levees: [1, 2],
-        },
+        corrections: [
+          {
+            action: 'aligner_montants',
+            libelle: 'Écrire dans HubSpot',
+            detail: null,
+            incoherences_levees: [1, 2],
+          },
+        ],
       }),
     );
     const rendu = await rendreEtude();
@@ -730,12 +735,15 @@ describe('carte d’étude', () => {
             nature_libelle: 'Montant total incohérent',
           },
         ],
-        correction: {
-          libelle: 'Écrire dans HubSpot',
-          detail:
-            'Sera écrit dans HubSpot : montant total 13 670 € → 15 840 €.',
-          incoherences_levees: [2],
-        },
+        corrections: [
+          {
+            action: 'aligner_montants',
+            libelle: 'Écrire dans HubSpot',
+            detail:
+              'Sera écrit dans HubSpot : montant total 13 670 € → 15 840 €.',
+            incoherences_levees: [2],
+          },
+        ],
       }),
     );
     const rendu = await rendreEtude();
@@ -768,6 +776,92 @@ describe('carte d’étude', () => {
         ),
       ),
     ).toBeNull();
+  });
+
+  it('propose les deux sens d’une même incohérence, chaque bouton avec sa propre action', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          {
+            ...incoherence(['generation_document']),
+            id: 1,
+            nature_libelle: 'Type de contrat contradictoire',
+          },
+        ],
+        corrections: [
+          {
+            action: 'aligner_etude',
+            libelle: 'Passer l’étude en convention d’étude',
+            detail: null,
+            incoherences_levees: [1],
+          },
+          {
+            action: 'ecrire_type_hubspot',
+            libelle: 'Écrire dans HubSpot',
+            detail: 'Sera écrit dans HubSpot : type de contrat → Étude.',
+            incoherences_levees: [1],
+          },
+        ],
+      }),
+    );
+    vi.mocked(corriger).mockResolvedValue(contexteCarte());
+    const rendu = await rendreEtude();
+
+    const alerte = rendu.find(Alert, {
+      title: 'Type de contrat contradictoire',
+    });
+    expect(alerte.findAll(LoadingButton).map((bouton) => bouton.text)).toEqual([
+      'Passer l’étude en convention d’étude',
+      'Écrire dans HubSpot',
+    ]);
+    expect(
+      alerte.find(
+        Text,
+        avecTexte('Sera écrit dans HubSpot : type de contrat → Étude.'),
+      ),
+    ).toBeDefined();
+
+    rendu
+      .findByTestId(LoadingButton, 'corriger-ecrire_type_hubspot')
+      .trigger('onClick');
+    await vi.waitFor(() =>
+      expect(corriger).toHaveBeenCalledWith(
+        expect.any(String),
+        'ecrire_type_hubspot',
+      ),
+    );
+    expect(corriger).toHaveBeenCalledTimes(1);
+  });
+
+  it('affiche ce que porte HubSpot au-dessus des phases quand la réparation les y reprend', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          incoherence(['generation_document'], {
+            libelle: 'Reprendre HubSpot dans les phases',
+            elements: [{ type: 'phase', rang: null }],
+            phases: [],
+            cible: 'HubSpot : 12 JEH facturés, 4 200 € sans frais.',
+          }),
+        ],
+      }),
+    );
+    vi.mocked(chargerContenu).mockResolvedValue({
+      contenu: CONTENU,
+      corrections: CORRECTIONS,
+    });
+    const rendu = await rendreEtude();
+    rendu.findByTestId(Button, 'reparer-contenu').trigger('onClick');
+
+    await rendu.waitFor(() =>
+      rendu.find(LoadingButton, avecTexte('Enregistrer la correction')),
+    );
+    expect(
+      rendu.find(
+        Text,
+        avecTexte('HubSpot : 12 JEH facturés, 4 200 € sans frais.'),
+      ),
+    ).toBeDefined();
   });
 
   it('cherche de nouveau un dossier Drive absent quand les documents changent', async () => {

@@ -28,7 +28,13 @@ TriEtudes = Literal["numero", "type_contrat", "hubspot_deal_id", "created_at", "
 #: Sorte de correction d'incohérence proposée (§5.1.1, ADM-06) : aligner l'étude sur sa
 #: transaction, la rattacher à celle-ci, ou écrire ses montants dans HubSpot. Seul vocabulaire :
 #: `services/alignement_hubspot.py` en tire ses constantes `ACTION_*`.
-ActionCorrection = Literal["aligner_etude", "rattacher_etude", "aligner_montants"]
+ActionCorrection = Literal[
+    "aligner_etude",
+    "rattacher_etude",
+    "aligner_montants",
+    "ecrire_type_hubspot",
+    "ecrire_dates_hubspot",
+]
 
 #: Identifiant de transaction HubSpot reçu du client — en corps (`TransactionHubSpotIn`) comme
 #: en paramètre de requête (`api/v1/carte.py`), borné de la même façon, jamais interprété.
@@ -88,10 +94,19 @@ class TransactionHubSpotIn(BaseModel):
     hubspot_deal_id: IdentifiantTransaction
 
 
+class CorrectionTransactionIn(TransactionHubSpotIn):
+    """Corps d'une correction d'incohérence (carte et admin) : la transaction, et la correction
+    choisie parmi celles que le serveur propose — il les recalcule, et refuse (`409`) une
+    action qu'il ne propose plus."""
+
+    action: ActionCorrection
+
+
 class CorrectionEtudeOut(BaseModel):
     """Correction d'incohérence proposée pour une étude (§5.1.1, ADM-06) : celle que la carte de
-    `hubspot_deal_id` proposerait. L'étude y reprend ce que porte HubSpot, sauf l'alignement des
-    montants, qui écrit dans HubSpot ; `POST /etudes/{id}/corriger` la recalcule et l'applique.
+    `hubspot_deal_id` proposerait. L'étude y reprend ce que porte HubSpot, ou HubSpot ce que
+    porte l'étude (montants, type de contrat, dates) ; une incohérence peut en proposer une dans
+    chaque sens. `POST /etudes/{id}/corriger` les recalcule et applique celle de son `action`.
 
     `hubspot_deal_id` est la transaction de l'étude, ou, pour un rattachement, celle qui en
     revendique l'identifiant et à laquelle l'étude passerait.

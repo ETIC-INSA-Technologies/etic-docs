@@ -592,6 +592,38 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     expect(ecritures[0]?.payload).toEqual(CORRIGE);
   });
 
+  it("avertit qu'une valeur venue de HubSpot sera réécrite, sans bloquer", async () => {
+    const { ecritures } = simulerEtude();
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
+
+    const modifie = {
+      ...JSON_ETUDE.payload,
+      transaction: { ...JSON_ETUDE.payload.transaction, montant: 4200 },
+    };
+    await saisir(modifie);
+    enregistrer();
+
+    expect(
+      await screen.findByText(/Ces valeurs viennent de HubSpot et seront réécrites/),
+    ).toBeDefined();
+    expect(screen.getByText("transaction.montant")).toBeDefined();
+    expect(screen.getByText(/Écrire dans HubSpot/)).toBeDefined();
+
+    await confirmer();
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+  });
+
+  it("n'avertit pas d'une modification hors des blocs HubSpot", async () => {
+    simulerEtude();
+    rendrePage(<EtudeDetailPage />, "/etudes/42", MOTIF);
+
+    await saisir(CORRIGE);
+    enregistrer();
+
+    await screen.findByRole("button", { name: "Confirmer l'enregistrement" });
+    expect(screen.queryByText(/Ces valeurs viennent de HubSpot/)).toBeNull();
+  });
+
   it("annonce les incohérences que la modification créerait, sans bloquer (MET-17)", async () => {
     const { ecritures } = simulerEtude({
       simulation: (corps) =>
@@ -1289,7 +1321,39 @@ describe("correction d'une incohérence depuis « À traiter » (ADM-06)", () =>
     fireEvent.click(dialogue.getByRole("button", { name: "Aligner sur HubSpot" }));
 
     expect(await screen.findByText("Correction appliquée.")).toBeDefined();
-    expect(simulation.correctionsAppliquees).toEqual([{ hubspot_deal_id: "DEAL-0421" }]);
+    expect(simulation.correctionsAppliquees).toEqual([
+      { hubspot_deal_id: "DEAL-0421", action: "aligner_etude" },
+    ]);
+  });
+
+  it("porte plusieurs boutons sur une ligne, chacun avec sa propre action", async () => {
+    const ECRIRE = {
+      hubspot_deal_id: "DEAL-0421",
+      action: "ecrire_type_hubspot",
+      action_libelle: "Écrire le type dans HubSpot",
+      libelle: "Écrire le type CE dans HubSpot",
+      detail: "Sera écrit dans HubSpot : type de contrat CE.",
+      incoherences_levees: [1],
+    };
+    const simulation = simulerEtude({
+      incoherences: [RENOMMEE],
+      corrections: [PROPOSEE, ECRIRE],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    await within(aTraiter).findByRole("button", { name: "Aligner sur HubSpot" });
+    fireEvent.click(within(aTraiter).getByRole("button", { name: "Écrire le type dans HubSpot" }));
+    const dialogue = within(
+      await screen.findByRole("alertdialog", { name: "Écrire le type dans HubSpot" }),
+    );
+    expect(dialogue.getByText("Sera écrit dans HubSpot : type de contrat CE.")).toBeDefined();
+    fireEvent.click(dialogue.getByRole("button", { name: "Écrire le type dans HubSpot" }));
+
+    expect(await screen.findByText("Correction appliquée.")).toBeDefined();
+    expect(simulation.correctionsAppliquees).toEqual([
+      { hubspot_deal_id: "DEAL-0421", action: "ecrire_type_hubspot" },
+    ]);
   });
 
   it("dit d'une autre ligne qu'elle est levée par la même correction", async () => {
@@ -1669,6 +1733,32 @@ describe("« Rattacher aux phases » depuis « À traiter » (GEN-16, ADM-06)", 
     expect(editeur.getByText("Phase 2")).toBeDefined();
     expect(editeur.getAllByText("Répartition des JEH à reprendre.")).toHaveLength(1);
     expect(editeur.queryByRole("heading", { name: "Livrables" })).toBeNull();
+  });
+
+  it("affiche ce que HubSpot porte au-dessus des phases quand la réparation le reprend", async () => {
+    simulerEtude({
+      contenu: CONTENU,
+      incoherences: [
+        {
+          ...aRattacher([]),
+          nature_libelle: "Phasage incohérent",
+          reparation_contenu: {
+            libelle: "Reprendre HubSpot dans les phases",
+            elements: [{ type: "phase", rang: null }],
+            phases: [],
+            cible: "HubSpot : 12 JEH facturés, 4 200 € sans frais.",
+          },
+        },
+      ],
+    });
+    rendrePageEtude();
+
+    const aTraiter = await screen.findByRole("list", { name: "À traiter" });
+    fireEvent.click(
+      await within(aTraiter).findByRole("button", { name: "Reprendre HubSpot dans les phases" }),
+    );
+    await screen.findByRole("heading", { name: TITRE_EDITEUR });
+    expect(screen.getByText("HubSpot : 12 JEH facturés, 4 200 € sans frais.")).toBeDefined();
   });
 
   it("propose « Synchroniser » sur la ligne et nomme les contacts à associer", async () => {

@@ -7,7 +7,11 @@ la carte, jamais automatiquement.
 Propriétés vérifiées :
 
 - ce que l'étude adopte est **relu dans HubSpot**, jamais transmis par la carte : `/corriger`
-  ne reçoit que la transaction et recalcule la correction proposée ; `write` suffit ;
+  ne reçoit que la transaction et l'action choisie, recalcule les corrections proposées et
+  refuse une action qui n'en est pas ; `write` suffit ;
+- une même incohérence peut proposer les deux sens : l'étude suit HubSpot, ou HubSpot reçoit
+  le type de contrat de l'étude (si son nom le permet), ou les dates et la garantie corrigées
+  dans le JSON d'étude ;
 - identifiant, type, convention cadre, JSON et dossier Drive suivent ; l'incohérence est levée ;
 - une étude dont la transaction a disparu se rattache à celle qui en revendique l'identifiant ;
 - les refus certains ne sont pas proposés : identifiant pris, convention cadre avec des BC,
@@ -24,8 +28,10 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import PERMISSION_WRITE
 from app.core.errors import AppError
+from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspondance
 from app.models import Etude, Incoherence
-from app.services import alignement_hubspot, audit, etudes
+from app.services import alignement_hubspot, audit, etudes, etudes_json
+from app.services.redaction_incoherences import CHEMINS_ECRIVABLES
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_CORRIGER, CHEMIN_CARTE_ETUDES
 
@@ -44,7 +50,7 @@ def _relire(db: Session, etude_id: int) -> Etude:
 def _refus_du_service(action) -> AppError:
     """Refus levé par le service lui-même, appelé sans passer par la proposition.
 
-    `/corriger` n'applique que ce que `proposer_correction` propose : un refus certain n'y
+    `/corriger` n'applique que ce que `proposer_corrections` propose : un refus certain n'y
     arrive donc plus. Le service **revérifie** pourtant tout — HubSpot a pu changer depuis la
     dernière ouverture de la carte — et c'est ce garde-fou que ces appels directs éprouvent.
     """
@@ -55,18 +61,38 @@ def _refus_du_service(action) -> AppError:
 
 @pytest.fixture
 def corriger(requete_carte, entetes_write):
-    """Clic sur le bouton de correction : seule la transaction est transmise.
+    """Clic sur l'un des boutons de correction : la transaction et l'`action` choisie sont
+    transmises, rien d'autre.
 
-    La correction appliquée est celle que la dernière ouverture de la carte a consignée : un
-    test ouvre donc la carte (`carte`) avant de corriger, comme le fait un utilisateur.
+    Les corrections parmi lesquelles choisir sont celles que la dernière ouverture de la carte
+    a consignées : un test ouvre donc la carte (`carte`) avant de corriger, comme le fait un
+    utilisateur.
     """
 
-    def _corriger(deal_id: str, entetes: dict[str, str] = entetes_write):
+    def _corriger(
+        deal_id: str,
+        entetes: dict[str, str] = entetes_write,
+        *,
+        action: str = alignement_hubspot.ACTION_ALIGNER,
+    ):
         return requete_carte(
-            CHEMIN_CARTE_CORRIGER, corps={"hubspot_deal_id": deal_id}, entetes_droits=entetes
+            CHEMIN_CARTE_CORRIGER,
+            corps={"hubspot_deal_id": deal_id, "action": action},
+            entetes_droits=entetes,
         )
 
     return _corriger
+
+
+def _actions(contexte: dict[str, Any]) -> list[str]:
+    """Les actions des corrections proposées par la carte, dans l'ordre servi."""
+    return [correction["action"] for correction in contexte["corrections"]]
+
+
+def _proposee(contexte: dict[str, Any], action: str) -> dict[str, Any]:
+    """La correction `action` proposée par la carte — qui doit l'être."""
+    (correction,) = [c for c in contexte["corrections"] if c["action"] == action]
+    return correction
 
 
 @pytest.fixture
@@ -99,16 +125,19 @@ def test_une_ce_devient_la_cc_que_porte_hubspot(
 
     contexte = carte("DEAL-4117")
     assert [i["nature_libelle"] for i in contexte["incoherences"]] == ["Type de contrat incohérent"]
-    assert contexte["correction"]["libelle"] == "Passer l'étude en Convention cadre"
+    # « 4117 - EDF » dérive aussi 4117 en CE : l'autre sens, écrire CE dans HubSpot, est offert.
+    assert _actions(contexte) == ["aligner_etude", "ecrire_type_hubspot"]
+    alignement = _proposee(contexte, "aligner_etude")
+    assert alignement["libelle"] == "Passer l'étude en Convention cadre"
     # La correction se place dans l'alerte de l'incohérence qu'elle lève.
-    assert contexte["correction"]["incoherences_levees"] == [contexte["incoherences"][0]["id"]]
+    assert alignement["incoherences_levees"] == [contexte["incoherences"][0]["id"]]
 
     reponse = corriger("DEAL-4117")
 
     assert reponse.status_code == 200, reponse.text
     rendu = reponse.json()
     assert rendu["etude"] == {"numero": "4117"}
-    assert (rendu["incoherences"], rendu["correction"]) == ([], None)
+    assert (rendu["incoherences"], rendu["corrections"]) == ([], [])
     assert rendu["documents"]["total"] == 0
     assert _relire(db, etude.id).type_contrat == "CC"
     assert db.query(Incoherence).one().levee_at is not None
@@ -116,7 +145,7 @@ def test_une_ce_devient_la_cc_que_porte_hubspot(
     assert entree.acteur_type == "membre"
     assert (entree.details["ancien_type"], entree.details["nouveau_type"]) == ("CE", "CC")
     apres = carte("DEAL-4117")
-    assert (apres["incoherences"], apres["correction"]) == ([], None)
+    assert (apres["incoherences"], apres["corrections"]) == ([], [])
 
 
 def test_le_json_d_etude_reprend_la_nouvelle_identite(
@@ -158,14 +187,27 @@ def test_sans_correction_proposee_rien_n_est_applique(
     jamais une écriture « au cas où »."""
     etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117")
     transaction_hubspot("4117 - EDF")
-    assert carte("DEAL-4117")["correction"] is None
+    assert carte("DEAL-4117")["corrections"] == []
 
-    reponse = corriger("DEAL-4117")
+    for action in ("aligner_etude", "ecrire_type_hubspot", "ecrire_dates_hubspot"):
+        reponse = corriger("DEAL-4117", action=action)
 
-    assert reponse.status_code == 409
-    assert erreur(reponse)["code"] == "conflict"
+        assert reponse.status_code == 409, action
+        assert erreur(reponse)["code"] == "conflict"
     assert _relire(db, etude.id).numero == "4117"
-    assert evenements_audit(db, action="etude.alignement_hubspot") == []
+    assert evenements_audit(db) == []
+
+
+def test_une_action_hors_vocabulaire_est_invalide(corriger, carte, transaction_hubspot, make_etude):
+    """L'action est validée par le schéma : une action inconnue n'atteint pas le recalcul."""
+    make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
+    transaction_hubspot("4117 - EDF", type_contrat="CC")
+    carte("DEAL-4117")
+
+    reponse = corriger("DEAL-4117", action="supprimer_etude")
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["code"] == "validation_error"
 
 
 # --- Identifiant -----------------------------------------------------------------------------
@@ -177,7 +219,10 @@ def test_une_etude_creee_sous_un_mauvais_numero_se_renumerote(
     etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117")
     transaction_hubspot("4118 - EDF")
 
-    assert carte("DEAL-4117")["correction"]["libelle"] == "Renuméroter l'étude en 4118"
+    contexte = carte("DEAL-4117")
+    # L'identifiant ne s'écrit jamais dans HubSpot (MET-13) : un seul sens.
+    assert _actions(contexte) == ["aligner_etude"]
+    assert contexte["corrections"][0]["libelle"] == "Renuméroter l'étude en 4118"
 
     reponse = corriger("DEAL-4117")
 
@@ -281,7 +326,7 @@ def test_un_identifiant_deja_pris_n_est_ni_propose_ni_applique(
         transactions={"DEAL-4117": ("4118 - EDF", "CE"), "DEAL-4118": ("4118 - Autre", "CE")}
     )
 
-    assert carte("DEAL-4117")["correction"] is None
+    assert carte("DEAL-4117")["corrections"] == []
 
     reponse = corriger("DEAL-4117")
 
@@ -295,14 +340,15 @@ def test_un_identifiant_deja_pris_n_est_ni_propose_ni_applique(
     assert evenements_audit(db, action="etude.alignement_hubspot") == []
 
 
-def test_une_transaction_non_conforme_ne_propose_rien(
+def test_une_transaction_non_conforme_ne_propose_que_d_ecrire_le_type(
     corriger, carte, transaction_hubspot, make_etude, principal_write, db: Session
 ):
-    """Type BC sans nom de BC : c'est la transaction qui est fausse, pas l'étude."""
+    """Type BC sans nom de BC : c'est la transaction qui est fausse, pas l'étude. L'étude ne
+    la suit pas ; HubSpot peut recevoir son type, que le nom permet."""
     etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117")
     transaction_hubspot("4117 - EDF", type_contrat="BC")
 
-    assert carte("DEAL-4117")["correction"] is None
+    assert _actions(carte("DEAL-4117")) == ["ecrire_type_hubspot"]
 
     reponse = corriger("DEAL-4117")
 
@@ -331,7 +377,9 @@ def test_une_ce_qui_etait_un_bc_rejoint_sa_convention_cadre(
     )
     recherche_hubspot((("DEAL-CC", "4117 - EDF", "CC"),))
 
-    assert carte("DEAL-BC")["correction"]["libelle"] == "Passer l'étude en 41171 (Bon de commande)"
+    contexte = carte("DEAL-BC")
+    assert _actions(contexte) == ["aligner_etude"]
+    assert contexte["corrections"][0]["libelle"] == "Passer l'étude en 41171 (Bon de commande)"
 
     reponse = corriger("DEAL-BC")
 
@@ -369,11 +417,12 @@ def test_un_bc_change_de_convention_cadre(
 def test_une_cc_qui_encadre_des_bc_ne_bouge_pas(
     corriger, carte, transaction_hubspot, make_etude, principal_write, db: Session
 ):
+    """L'étude ne peut pas suivre HubSpot ; HubSpot peut recevoir « Convention cadre »."""
     convention = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CC")
     make_etude(numero="41171", type_contrat="BC", convention_cadre=convention)
     transaction_hubspot(transactions={"DEAL-4117": ("4117 - EDF", "CE")})
 
-    assert carte("DEAL-4117")["correction"] is None
+    assert _actions(carte("DEAL-4117")) == ["ecrire_type_hubspot"]
 
     reponse = corriger("DEAL-4117")
 
@@ -404,15 +453,17 @@ def test_une_etude_orpheline_se_rattache_a_la_transaction_qui_la_revendique(
 
     contexte = carte("DEAL-B")
     assert contexte["etude"] is None
-    assert contexte["correction"]["libelle"] == "Rattacher l'étude 4117 à cette transaction"
+    (rattachement,) = contexte["corrections"]
+    assert rattachement["action"] == "rattacher_etude"
+    assert rattachement["libelle"] == "Rattacher l'étude 4117 à cette transaction"
     assert "rattachez-la" in contexte["incoherences"][0]["message"]
 
-    reponse = corriger("DEAL-B")
+    reponse = corriger("DEAL-B", action="rattacher_etude")
 
     assert reponse.status_code == 200, reponse.text
     rendu = reponse.json()
     assert rendu["etude"] == {"numero": "4117"}
-    assert (rendu["incoherences"], rendu["correction"]) == ([], None)
+    assert (rendu["incoherences"], rendu["corrections"]) == ([], [])
     etude = _relire(db, etude.id)
     assert (etude.hubspot_deal_id, etude.numero, etude.type_contrat) == ("DEAL-B", "4117", "CC")
     (rattachement,) = evenements_audit(db, action="etude.rattachement")
@@ -420,7 +471,7 @@ def test_une_etude_orpheline_se_rattache_a_la_transaction_qui_la_revendique(
     assert len(evenements_audit(db, action="etude.alignement_hubspot")) == 1
     apres = carte("DEAL-B")
     assert apres["etude"]["numero"] == "4117"
-    assert (apres["incoherences"], apres["correction"]) == ([], None)
+    assert (apres["incoherences"], apres["corrections"]) == ([], [])
 
 
 def test_pas_de_rattachement_tant_que_l_autre_transaction_revendique_l_etude(
@@ -441,9 +492,9 @@ def test_pas_de_rattachement_tant_que_l_autre_transaction_revendique_l_etude(
         CHEMIN_CARTE_ETUDES, corps={"hubspot_deal_id": "DEAL-B"}, entetes_droits=entetes_write
     )
 
-    assert carte("DEAL-B")["correction"] is None
+    assert carte("DEAL-B")["corrections"] == []
 
-    reponse = corriger("DEAL-B")
+    reponse = corriger("DEAL-B", action="rattacher_etude")
 
     assert reponse.status_code == 409
     assert erreur(reponse)["code"] == "conflict"
@@ -477,7 +528,7 @@ def test_un_read_ne_corrige_rien(
     """Une correction proposable n'en est pas moins une écriture : `eticdocs.write` requis."""
     etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117")
     transaction_hubspot("4118 - EDF", type_contrat="CC")
-    assert carte("DEAL-4117")["correction"] is not None
+    assert carte("DEAL-4117")["corrections"] != []
 
     reponse = corriger("DEAL-4117", entetes=entetes_read)
 
@@ -489,7 +540,7 @@ def test_un_read_ne_corrige_rien(
 def test_la_correction_n_est_proposee_qu_a_qui_peut_l_appliquer(
     carte, entetes_read, entetes_write, transaction_hubspot, make_etude
 ):
-    """Un `read` voit le bandeau, pas le bouton : `correction` ne lui est pas servie.
+    """Un `read` voit le bandeau, pas les boutons : `corrections` lui est servie vide.
 
     Même transaction, même incohérence ouverte : seul le droit du compte lié change la
     réponse — c'est bien la permission qui masque la correction, pas les données.
@@ -501,8 +552,9 @@ def test_la_correction_n_est_proposee_qu_a_qui_peut_l_appliquer(
     redacteur = carte("DEAL-4117", entetes=entetes_write)
 
     assert [i["nature_libelle"] for i in lecteur["incoherences"]] == ["Type de contrat incohérent"]
-    assert lecteur["correction"] is None
-    assert redacteur["correction"]["libelle"] == "Passer l'étude en Convention cadre"
+    assert lecteur["corrections"] == []
+    assert _actions(redacteur) == ["aligner_etude", "ecrire_type_hubspot"]
+    assert redacteur["corrections"][0]["libelle"] == "Passer l'étude en Convention cadre"
 
 
 def test_corriger_une_transaction_sans_etude_ni_incoherence(corriger, db: Session):
@@ -526,10 +578,17 @@ def admin(client, entetes_manage):
         def corrections(self, etude_id: int, entetes: dict[str, str] = entetes_manage):
             return client.get(f"/api/v1/etudes/{etude_id}/corrections", headers=entetes)
 
-        def corriger(self, etude_id: int, deal_id: str, entetes: dict[str, str] = entetes_manage):
+        def corriger(
+            self,
+            etude_id: int,
+            deal_id: str,
+            entetes: dict[str, str] = entetes_manage,
+            *,
+            action: str = alignement_hubspot.ACTION_ALIGNER,
+        ):
             return client.post(
                 f"/api/v1/etudes/{etude_id}/corriger",
-                json={"hubspot_deal_id": deal_id},
+                json={"hubspot_deal_id": deal_id, "action": action},
                 headers=entetes,
             )
 
@@ -559,7 +618,8 @@ def test_la_carte_et_l_admin_corrigent_a_l_identique(
     )
     par_la_carte = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
     par_l_admin = make_etude(numero="5117", hubspot_deal_id="DEAL-5117", type_contrat="CE")
-    proposee_carte = carte("DEAL-4117")["correction"]
+    # « 4118 - EDF » en CE ne dérive pas 4117 : le type ne s'écrit pas dans HubSpot.
+    (proposee_carte,) = carte("DEAL-4117")["corrections"]
     carte("DEAL-5117")
     (proposee_admin,) = admin.corrections(par_l_admin.id).json()
     a_lever = [
@@ -605,6 +665,7 @@ def test_l_admin_aligne_une_etude_sans_passer_par_la_carte(
 
     # Les identifiants seuls : la session ne garde pas une incohérence que l'admin lèvera.
     (contradiction,) = db.query(Incoherence.id).all()
+    # Les deux sens, pour la même transaction : l'étude suit HubSpot, ou HubSpot reçoit CE.
     assert admin.corrections(etude.id).json() == [
         {
             "hubspot_deal_id": "DEAL-4117",
@@ -613,7 +674,17 @@ def test_l_admin_aligne_une_etude_sans_passer_par_la_carte(
             "libelle": "Passer l'étude en Convention cadre",
             "detail": None,
             "incoherences_levees": [contradiction.id],
-        }
+        },
+        {
+            "hubspot_deal_id": "DEAL-4117",
+            "action": "ecrire_type_hubspot",
+            "action_libelle": "Écrire le type dans HubSpot",
+            "libelle": "Écrire dans HubSpot",
+            "detail": (
+                "Sera écrit dans HubSpot : type de contrat Convention cadre → Convention d'étude."
+            ),
+            "incoherences_levees": [contradiction.id],
+        },
     ]
     reponse = admin.corriger(etude.id, "DEAL-4117")
 
@@ -651,7 +722,7 @@ def test_l_admin_rattache_l_etude_a_la_transaction_qui_la_revendique(
             "incoherences_levees": [doublon.id],
         }
     ]
-    reponse = admin.corriger(etude.id, "DEAL-B")
+    reponse = admin.corriger(etude.id, "DEAL-B", action="rattacher_etude")
 
     assert reponse.status_code == 200, reponse.text
     etude = _relire(db, etude.id)
@@ -671,12 +742,16 @@ def test_l_admin_ne_corrige_pas_une_etude_par_la_transaction_d_une_autre(
     transaction_hubspot(
         transactions={"DEAL-4117": ("4117 - EDF", "CE"), "DEAL-5117": ("5117 - EDF", "CC")}
     )
-    carte("DEAL-5117")
+    assert _actions(carte("DEAL-5117")) == ["aligner_etude", "ecrire_type_hubspot"]
 
-    reponse = admin.corriger(etude.id, "DEAL-5117")
+    for action in ("aligner_etude", "ecrire_type_hubspot"):
+        reponse = admin.corriger(etude.id, "DEAL-5117", action=action)
 
-    assert reponse.status_code == 409
-    assert erreur(reponse)["details"] == {"etude_id": etude.id, "hubspot_deal_id": "DEAL-5117"}
+        assert reponse.status_code == 409, action
+        assert erreur(reponse)["details"] == {
+            "etude_id": etude.id,
+            "hubspot_deal_id": "DEAL-5117",
+        }
     assert _relire(db, autre.id).type_contrat == "CE"
     assert evenements_audit(db, action="etude.alignement_hubspot") == []
 
@@ -718,3 +793,253 @@ def test_l_admin_exige_manage_et_une_etude_existante(
     assert admin.corrections(987654).status_code == 404
     assert admin.corriger(987654, "DEAL-4117").status_code == 404
     assert _relire(db, etude.id).numero == "4117"
+
+
+# --- Dans l'autre sens : HubSpot reçoit ce que porte l'étude ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("valeurs_portail", "type_hubspot", "envoye"),
+    [
+        # Sans correspondance, le code part tel quel.
+        ({}, "CC", "CE"),
+        # Le portail nomme CE « Etude » : c'est cette valeur qui part, et qui se relit CE.
+        ({"CE": "Etude", "CC": "Cadre"}, "Cadre", "Etude"),
+    ],
+)
+def test_le_type_de_l_etude_s_ecrit_dans_hubspot(
+    corriger,
+    carte,
+    transaction_hubspot_modifiable,
+    make_etude,
+    db: Session,
+    valeurs_portail: dict[str, str],
+    type_hubspot: str,
+    envoye: str,
+):
+    """HubSpot se trompe de type, le nom « 4117 - EDF » permet celui de l'étude : le type part
+    dans la transaction, traduit pour le portail ; l'étude ne bouge pas, l'incohérence est
+    levée par la resynchronisation qui suit, et l'écriture est journalisée."""
+    installer_correspondance(CorrespondanceHubSpot(valeurs_type_contrat=valeurs_portail))
+    etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
+    ecritures = transaction_hubspot_modifiable(
+        {"dealname": "4117 - EDF", "type_de_contrat": type_hubspot}
+    )
+
+    contexte = carte("DEAL-4117")
+    assert _actions(contexte) == ["aligner_etude", "ecrire_type_hubspot"]
+    ecriture = _proposee(contexte, "ecrire_type_hubspot")
+    assert ecriture["libelle"] == "Écrire dans HubSpot"
+    assert ecriture["detail"] == (
+        "Sera écrit dans HubSpot : type de contrat Convention cadre → Convention d'étude."
+    )
+    assert ecriture["incoherences_levees"] == [contexte["incoherences"][0]["id"]]
+
+    reponse = corriger("DEAL-4117", action="ecrire_type_hubspot")
+
+    assert reponse.status_code == 200, reponse.text
+    rendu = reponse.json()
+    assert (rendu["incoherences"], rendu["corrections"]) == ([], [])
+    assert ecritures == [{"type_de_contrat": envoye}]
+    etude = _relire(db, etude.id)
+    assert (etude.numero, etude.type_contrat) == ("4117", "CE")
+    assert db.query(Incoherence).one().levee_at is not None
+    (entree,) = evenements_audit(db, action=audit.ACTION_TRANSACTION_ECRITURE_TYPE)
+    assert entree.acteur_type == "membre"
+    assert (entree.cible_type, entree.cible_id) == (audit.CIBLE_ETUDE, str(etude.id))
+    assert (entree.details["type_avant"], entree.details["type_apres"]) == ("CC", "CE")
+    assert evenements_audit(db, action="etude.alignement_hubspot") == []
+    assert carte("DEAL-4117")["incoherences"] == []
+
+
+def test_un_bc_dont_le_nom_n_est_pas_celui_d_un_bc_n_ecrit_pas_son_type(
+    corriger,
+    carte,
+    transaction_hubspot_modifiable,
+    make_etude,
+    principal_write,
+    db: Session,
+):
+    """« 4117 - EDF » n'a pas la forme « NNNN - BC n » : écrire BC dans HubSpot laisserait la
+    transaction incohérente. Non proposé, refusé si on le force, et refusé par le service
+    lui-même sur la transaction relue — rien n'est écrit."""
+    convention = make_etude(numero="4117", type_contrat="CC")
+    bc = make_etude(
+        numero="41171", hubspot_deal_id="DEAL-BC", type_contrat="BC", convention_cadre=convention
+    )
+    ecritures = transaction_hubspot_modifiable({"dealname": "4117 - EDF", "type_de_contrat": "CE"})
+
+    assert "ecrire_type_hubspot" not in _actions(carte("DEAL-BC"))
+
+    reponse = corriger("DEAL-BC", action="ecrire_type_hubspot")
+
+    assert reponse.status_code == 409
+    assert erreur(reponse)["code"] == "conflict"
+    refus = _refus_du_service(
+        alignement_hubspot.ecrire_type_hubspot(db, etude_id=bc.id, principal=principal_write)
+    )
+    assert refus.code == "conflict"
+    assert ecritures == []
+    assert evenements_audit(db, action=audit.ACTION_TRANSACTION_ECRITURE_TYPE) == []
+    assert _relire(db, bc.id).type_contrat == "BC"
+
+
+#: Une transaction cohérente avec l'étude `0421` : montants concordants, dates et garantie.
+TRANSACTION_DATEE = {
+    "dealname": "0421 - Site",
+    "type_de_contrat": "CE",
+    "amount": "13790",
+    "montant_total_sans_frais": "12300",
+    "frais_de_gestion": "1360",
+    "eco_participation": "130",
+    "nombre_de_jeh": "30",
+    "date_signature": "2027-01-15",
+    "date_de_fin": "2027-04-29",
+    "garantie": "3",
+}
+
+
+@pytest.fixture
+def editer_json(client, entetes_manage):
+    """L'édition du JSON d'étude par l'administrateur (MET-17), confirmée : `modifier` reçoit
+    le payload relu et le rend corrigé."""
+
+    def _editer(etude_id: int, modifier) -> dict[str, Any]:
+        lu = client.get(f"/api/v1/etudes/{etude_id}/json", headers=entetes_manage).json()
+        reponse = client.put(
+            f"/api/v1/etudes/{etude_id}/json",
+            headers=entetes_manage,
+            json={
+                "payload": modifier(lu["payload"]),
+                "confirmation": True,
+                "updated_at_lu": lu["updated_at"],
+            },
+        )
+        assert reponse.status_code == 200, reponse.text
+        return reponse.json()["payload"]
+
+    return _editer
+
+
+@pytest.fixture
+def etude_datee(client, entetes_manage, make_etude, transaction_hubspot_modifiable):
+    """L'étude `0421`, synchronisée sur `TRANSACTION_DATEE` ; rend l'étude et les écritures
+    que HubSpot recevra."""
+    ecritures = transaction_hubspot_modifiable(dict(TRANSACTION_DATEE))
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    synchro = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+    assert synchro.status_code == 200, synchro.text
+    return etude, ecritures
+
+
+def _ouvertes(db: Session) -> list[str]:
+    db.expire_all()
+    return sorted(i.nature for i in db.query(Incoherence).filter(Incoherence.levee_at.is_(None)))
+
+
+def test_les_dates_corrigees_dans_le_json_s_ecrivent_dans_hubspot(
+    client, entetes_manage, corriger, carte, editer_json, etude_datee, db: Session
+):
+    """MET-17 : l'administrateur corrige la date de signature et la garantie dans le JSON.
+    HubSpot les reçoit — ces seules propriétés, ni montant ni ligne —, le JSON garde ce qui a
+    été écrit, l'incohérence est levée."""
+    etude, ecritures = etude_datee
+
+    def _corriger_dates(payload: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **payload,
+            "dates": {**payload["dates"], "signature": "2027-01-20"},
+            "transaction": {**payload["transaction"], "garantie_mois": 6},
+        }
+
+    editer_json(etude.id, _corriger_dates)
+    assert _ouvertes(db) == ["json_divergent"]
+
+    contexte = carte("DEAL-0421")
+    assert _actions(contexte) == ["ecrire_dates_hubspot"]
+    ecriture = _proposee(contexte, "ecrire_dates_hubspot")
+    assert ecriture["libelle"] == "Écrire dans HubSpot"
+    assert ecriture["detail"] == (
+        "Sera écrit dans HubSpot : date de signature 15/01/2027 → 20/01/2027, "
+        "durée de la garantie (en mois) 3 mois → 6 mois."
+    )
+
+    reponse = corriger("DEAL-0421", action="ecrire_dates_hubspot")
+
+    assert reponse.status_code == 200, reponse.text
+    assert (reponse.json()["incoherences"], reponse.json()["corrections"]) == ([], [])
+    assert ecritures == [{"date_signature": "2027-01-20", "garantie": "6"}]
+    assert _ouvertes(db) == []
+    relu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    assert relu["payload"]["dates"]["signature"] == "2027-01-20"
+    assert relu["payload"]["transaction"]["garantie_mois"] == 6
+    (entree,) = evenements_audit(db, action=audit.ACTION_TRANSACTION_ECRITURE_DATES)
+    assert (entree.cible_type, entree.cible_id) == (audit.CIBLE_ETUDE, str(etude.id))
+    assert evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS) == []
+
+    # Plus rien à écrire : la même action, renvoyée, est refusée sans écriture.
+    second = corriger("DEAL-0421", action="ecrire_dates_hubspot")
+    assert second.status_code == 409
+    assert len(ecritures) == 1
+
+
+def test_un_nombre_de_jeh_corrige_dans_le_json_renvoie_aux_phases(
+    corriger, carte, editer_json, etude_datee, db: Session
+):
+    """Le nombre de JEH vient des phases (§15.39) : il ne s'écrit pas dans HubSpot depuis le
+    JSON, et le message le dit."""
+    etude, ecritures = etude_datee
+
+    editer_json(
+        etude.id,
+        lambda payload: {
+            **payload,
+            "transaction": {**payload["transaction"], "nombre_de_jeh": 32.0},
+        },
+    )
+    assert _ouvertes(db) == ["json_divergent"]
+
+    contexte = carte("DEAL-0421")
+    assert "ecrire_dates_hubspot" not in _actions(contexte)
+    (divergence,) = contexte["incoherences"]
+    assert "ils viennent des phases" in divergence["message"]
+    assert "Écrire dans HubSpot" not in divergence["message"]
+
+    reponse = corriger("DEAL-0421", action="ecrire_dates_hubspot")
+
+    assert reponse.status_code == 409
+    assert ecritures == []
+
+
+def test_les_dates_ne_s_ecrivent_pas_tant_que_l_identite_diverge(
+    editer_json, etude_datee, db: Session
+):
+    """L'écriture est suivie d'une resynchronisation, qu'une identité incohérente refuserait
+    (MET-15) après que HubSpot a été écrit : elle n'est pas proposée."""
+    etude, _ = etude_datee
+    editer_json(
+        etude.id,
+        lambda payload: {**payload, "dates": {**payload["dates"], "signature": "2027-01-20"}},
+    )
+    ouvertes = list(db.query(Incoherence).filter(Incoherence.levee_at.is_(None)))
+    contradiction = Incoherence(
+        nature="type_contradictoire",
+        hubspot_deal_id=etude.hubspot_deal_id,
+        etude_id=etude.id,
+        details={"type_en_base": "CE", "type_hubspot": "CC", "numero_en_base": "0421"},
+    )
+
+    proposees = alignement_hubspot.proposer_corrections(
+        db,
+        etude=etude,
+        ligne_json=etudes_json.chercher(db, etude.id),
+        ouvertes=[*ouvertes, contradiction],
+    )
+
+    assert "ecrire_dates_hubspot" not in [c.action for c in proposees]
+
+
+def test_la_consigne_et_l_ecriture_des_dates_citent_les_memes_champs() -> None:
+    """La rédaction ne peut importer ni ce module ni `coherence_json` : ses chemins sont
+    recopiés, et ce test les tient en phase."""
+    assert tuple(alignement_hubspot.CHAMPS_ECRIVABLES) == CHEMINS_ECRIVABLES

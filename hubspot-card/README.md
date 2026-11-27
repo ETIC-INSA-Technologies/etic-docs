@@ -307,7 +307,7 @@ derniers sont mesurés.
 | `droits` | `/authz/permissions` d'ETIC Members, en cache 30 s par membre |
 | `coherence` | Relecture de la transaction dans HubSpot (bornée à 4 s), puis mise à jour des incohérences |
 | `lecture` | Étude, JSON d'étude et documents, en base (et, pour `/contexte?verifier=false`, les incohérences déjà connues) |
-| `correction` | `/contexte` : correction proposée, en base — seulement s'il y a des incohérences ouvertes et un compte `eticdocs.write`, après `coherence` |
+| `correction` | `/contexte` : corrections proposées, en base — seulement s'il y a des incohérences ouvertes et un compte `eticdocs.write`, après `coherence` |
 | `noms` | `/contexte` : noms et validité des intervenants (nom et type de contact), lus dans HubSpot — **en même temps** que `coherence` |
 | `total` | De l'entrée dans l'API (session, limiteur de débit, base comprises) au départ de la réponse |
 
@@ -494,12 +494,15 @@ le lien du PDF de son phasage technique, en lecture seule, sans aucune action
   transaction, le serveur lit nom et type de contrat dans HubSpot. Une incohérence (identifiant en
   double, transaction renommée, type contradictoire) s'affiche en bandeau
   (`BandeauIncoherences.tsx`) : la carte reste lisible, ses écritures disparaissent, le bandeau
-  s'efface au rechargement qui suit la correction dans HubSpot. Quand HubSpot est juste, le
-  serveur propose une correction (`correction` du contexte, bouton libellé par le serveur, son
-  `detail` — ce qu'écrit l'alignement des montants — en texte au-dessus, placés
-  dans l'alerte de la première incohérence d'`incoherences_levees`, sous le bandeau à défaut,
-  `eticdocs.write`) ; rien n'est jamais corrigé sans action de l'utilisateur, et l'étude
-  ne contredit jamais HubSpot. Une incohérence `resynchronisable` (portée par le JSON) porte
+  s'efface au rechargement qui suit la correction dans HubSpot. Le serveur propose des
+  corrections (`corrections` du contexte, une par sens possible : l'étude suit HubSpot, ou
+  HubSpot reçoit ce que porte l'étude — montants, type de contrat, dates ; chacune son bouton
+  libellé par le serveur, son `detail` — ce qui sera écrit dans HubSpot — en texte au-dessus,
+  placés dans l'alerte de la première incohérence d'`incoherences_levees`, sous le bandeau à
+  défaut, `eticdocs.write`) ; le clic renvoie l'`action` du bouton à `/corriger`. Rien n'est
+  jamais corrigé sans action de l'utilisateur. Une réparation du contenu qui reprend les
+  totaux de HubSpot (« Reprendre HubSpot dans les phases ») ouvre l'éditeur des phases avec sa
+  `cible` affichée au-dessus. Une incohérence `resynchronisable` (portée par le JSON) porte
   « Rafraîchir la synchro » dans son alerte : corrigée dans HubSpot, elle ne se lève qu'en
   synchronisant. Les contacts qu'un phasage incohérent cite sans qu'ils soient associés à la
   transaction (`contacts_a_associer`) sont nommés dans l'alerte, lus dans la même lecture
@@ -711,7 +714,7 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 | Dossier Drive de l'étude (INT-03) | `GET /api/v1/carte/dossier-drive?hubspot_deal_id=` | `lien`, affiché « Ouvrir le dossier Drive » dans les actions de l'onglet Documents ; `null` tant qu'aucun document n'est déposé (le dossier n'existe pas encore) — rien ne s'affiche ; sans document, l'appel n'est pas fait, et la lecture est refaite quand le nombre de documents du contexte change. Lu après le contexte, sans le retarder ; un échec laisse le lien absent, sans alerte (`hooks/useDossierDrive.ts`) |
 | Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | le contexte complet, appliqué tel quel |
 | Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | le contexte complet, appliqué tel quel ; un refus fait relire le contexte (il peut avoir consigné une incohérence) |
-| Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/corriger` | le contexte complet, appliqué tel quel — le serveur recalcule la correction (alignement ou rattachement) et l'applique |
+| Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/corriger` | le contexte complet, appliqué tel quel. Corps : `hubspot_deal_id`, `action` (celle du bouton cliqué) — le serveur recalcule les corrections et applique celle-là ; `409` si elle n'est plus proposée |
 | Contenu en vigueur (onglet Contenu) | `GET /api/v1/carte/contenu?hubspot_deal_id=` | `contenu` (`null` : l'étude n'a pas encore de JSON) : `synthese`, `phases`, `livrables`, `elements_client`, `totaux` du JSON d'étude, même forme que l'`apercu` ci-dessous sans `montants_hubspot` ; `corrections` (`null` sans phase) : `phases`, `livrables` (avec leur `id`), `elements_client` et `intervenants`, formes des demandes de la fenêtre de génération, que « Corriger » pré-remplit. **Lu en base seule**, à chaque affichage de l'onglet ; `404` sans étude, que la carte n'atteint pas : l'onglet n'existe qu'avec une étude qui attend un phasage |
 | Correction du contenu (onglet Contenu, GEN-17) | `POST /api/v1/carte/contenu/correction` | Corps : `phases`, `livrables`, `elements_client` (formes de `/generation/correction`) et/ou `synthese` (`description`, `objectifs`, `limites`, remplacée en entier) ; les trois listes ensemble, chaque phase avec son `origine` (nulle : ajoutée) et son `prix_jeh` s'il a changé (nul : prix par défaut ; omis : le prix en place), ajoutent, retirent et renumérotent les phases ; `corrections` sert `prix_jeh` par phase et `prix_jeh_defaut`, `confirmation: true`. Rend `contenu` et `corrections` relus, et `incoherences_creees`. Mêmes règles et refus que la correction de la fenêtre de génération, sans type de document ; `422 liste_non_corrigee` aussi pour une étude sans phase. La carte relit ensuite le contexte (bandeau, livrables) ; sur `409 correction_incoherente`, elle relit le contenu, éditeur ouvert. **Écriture** : un `read` reçoit 403 |
 | État du phasage (HUB-07) | `GET /api/v1/carte/phasage?hubspot_deal_id=` | `analyse` (`null` = l'étude n'a jamais reçu de phasage, **pas** une erreur), `depot_possible` — pas `phasage_attendu`, que la carte tient du contexte —, `documents_analysables` (PC, CE, BC de l'étude dont l'analyse se lance, ou la CC d'une étude CC, PHA-08) ; dans l'analyse : `etat` et `etat_libelle` rédigé, `source` et `source_libelle`, `document_id` (`null` : fichier déposé), `fichier` et `lien_drive` (le phasage n'est pas un document d'étude et n'apparaît pas dans `documents`), `manques` (`bloquant`, `element_libelle`, `cible {type, rang}` : la ligne « À compléter » et l'élément qu'elle ouvre, PHA-10), `resultat` (état `incomplete` seul : ce que l'éditeur « À compléter » pré-remplit), `ecarts` (avec `valeurs.etic_docs` / `valeurs.hubspot`), `erreur` (message rédigé), `contextes` — ni modèle ni nombre d'appels à l'IA, réservés à l'admin et aux logs (PHA-07) —, `repartition` (intervenants et phases à répartir, quand la transaction en a plusieurs — PHA-05, sinon `null`), `apercu` **seulement** dans l'état `prete`, restreint aux blocs que la confirmation écrit (`synthese`, `phases` avec leurs semaines, `livrables`, `elements_client`, `totaux`) `changements` (`differences` par bloc, `proprietes_hubspot` actuelle → nouvelle, `avertissement_montant`, PHA-09) et `avertissement_phases_gratuites` (phases à 0 non offertes, rédigé, GEN-16) ; le prix du JEH d'une phase et le prix total peuvent être `null` (pas connus) ; les intervenants y sont des identifiants, nommés par le contexte. **Appel distinct du contexte**, au premier affichage de l'onglet Analyse seulement : l'aperçu projette le JSON d'étude complet côté serveur, travail que toutes les transactions paieraient s'il était embarqué dans l'ouverture de la carte |

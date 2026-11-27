@@ -3,19 +3,27 @@
 L'identité d'une étude est lue dans HubSpot à la création, puis figée : identifiant (MET-13),
 type de contrat, convention cadre d'un bon de commande, transaction rattachée. Or HubSpot est
 souvent mal renseigné à ce moment-là, et corriger la transaction ouvre alors une incohérence
-qu'aucune autre correction dans HubSpot ne lèverait sans le contredire. Ce module offre les deux
-issues, toujours **dans le sens de HubSpot** — l'étude reprend ce que porte le CRM, rien n'est
-saisi dans ETIC Docs :
+qu'aucune autre correction dans HubSpot ne lèverait sans le contredire. Ce module offre deux
+issues **dans le sens de HubSpot** — l'étude reprend ce que porte le CRM, rien n'est saisi dans
+ETIC Docs :
 
 - **aligner** l'étude sur sa transaction : identifiant, type de contrat et convention cadre sont
   dérivés à nouveau par `numero_etude.deriver_identifiant`, exactement comme à la création ;
 - **rattacher** l'étude à une autre transaction, quand celle qui la portait ne la désigne plus
   (supprimée, fusionnée, renommée) et qu'une autre en revendique l'identifiant.
 
-Une troisième correction va dans l'autre sens, parce que HubSpot est le seul stockage des
-montants (§15.39) : **aligner les montants** reporte dans la transaction le prix et les JEH du
-phasage, recalcule les frais en pourcentage et le montant (`services/montants_hubspot.py`,
-§15.39). Elle n'est proposée que lorsque l'identité de l'étude concorde.
+D'autres corrections vont dans l'autre sens, quand c'est HubSpot qui se trompe — l'utilisateur
+choisit, une même incohérence pouvant proposer les deux sens :
+
+- **aligner les montants** reporte dans la transaction le prix et les JEH du phasage, recalcule
+  les frais en pourcentage et le montant (`services/montants_hubspot.py`, §15.39) ; proposée
+  seulement lorsque l'identité de l'étude concorde ;
+- **écrire le type** de contrat de l'étude dans la transaction, quand le nom de celle-ci, avec
+  ce type, dérive l'identifiant de l'étude (`redaction_incoherences.type_ecrivable`) ;
+- **écrire les dates** et la garantie corrigées dans le JSON d'étude (MET-17), au lieu que la
+  resynchronisation les y rétablisse depuis HubSpot.
+
+L'identifiant, lui, ne s'écrit jamais dans HubSpot : il en est dérivé (MET-13).
 
 Rien n'est jamais automatique : la resynchronisation continue de refuser une étude incohérente
 (MET-15), et seule une action explicite, journalisée, fait suivre l'étude.
@@ -35,7 +43,7 @@ SQLAlchemy est synchrone — passe par `run_in_threadpool`.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -47,6 +55,7 @@ from app.auth.deps import Principal
 from app.core import libelles
 from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
+    INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
     TYPE_CONTRAT_BC,
@@ -60,28 +69,35 @@ from app.core.errors import (
     conflict,
     not_found,
 )
+from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.integrations.drive import DriveClient, client_drive_partage
-from app.integrations.hubspot import HubSpotClient
+from app.integrations.hubspot import PROPRIETE_TYPE_CONTRAT, HubSpotClient
 from app.models import Document, Etude, EtudeJson, Incoherence
 from app.schemas.etude import ActionCorrection
+from app.schemas.etude_json import EtudeJsonV7
 from app.services import (
     audit,
+    coherence_json,
     creation_etude,
     etudes,
     etudes_json,
     incoherences,
     montants_hubspot,
+    redaction_incoherences,
 )
 from app.services.numero_etude import IdentifiantEtude
 
-#: Actions de correction : la carte n'en voit que le libellé, l'admin aussi la sorte (le nom de
-#: son bouton) ; `POST /carte/corriger` et `POST /etudes/{id}/corriger` recalculent la correction
-#: et appliquent celle-ci.
+#: Actions de correction : la carte et l'admin en reçoivent la liste, chacune avec son libellé ;
+#: `POST /carte/corriger` et `POST /etudes/{id}/corriger` recalculent les corrections et
+#: appliquent celle que l'utilisateur a choisie.
 ACTION_ALIGNER: Final[ActionCorrection] = "aligner_etude"
 ACTION_RATTACHER: Final[ActionCorrection] = "rattacher_etude"
-#: Seule correction dans le sens inverse : ETIC Docs écrit les montants dans HubSpot, leur
-#: seul stockage (`services/montants_hubspot.py`, §15.39).
+#: Les corrections dans l'autre sens, quand c'est HubSpot qui se trompe : ETIC Docs y écrit les
+#: montants, leur seul stockage (`services/montants_hubspot.py`, §15.39), le type de contrat de
+#: l'étude, ou les dates et la garantie corrigées dans le JSON d'étude.
 ACTION_MONTANTS: Final[ActionCorrection] = "aligner_montants"
+ACTION_ECRIRE_TYPE: Final[ActionCorrection] = "ecrire_type_hubspot"
+ACTION_ECRIRE_DATES: Final[ActionCorrection] = "ecrire_dates_hubspot"
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,19 +190,21 @@ def _libelle_alignement(etude: Etude, numero: str, type_contrat: str) -> str:
     return f"Passer l'étude en {libelle_type}"
 
 
-def proposer_correction(
+def proposer_corrections(
     db: Session,
     *,
     etude: Etude | None,
     ligne_json: EtudeJson | None,
     ouvertes: Sequence[Incoherence],
-) -> Correction | None:
-    """Correction à proposer sur la carte d'après les incohérences ouvertes, ou `None`.
+) -> list[Correction]:
+    """Corrections à proposer sur la carte d'après les incohérences ouvertes — vide s'il n'y
+    en a aucune. Une même incohérence peut en avoir deux, une dans chaque sens : l'étude suit
+    HubSpot, ou HubSpot reçoit ce que porte l'étude ; l'utilisateur choisit.
 
     Lue dans les détails consignés à la dernière vérification : aucun appel à HubSpot. Une
     proposition n'engage rien, l'action revérifie tout ; mais un refus déjà certain (identifiant
     pris, bons de commande encadrés) n'est pas proposé. `ligne_json` : le JSON de l'étude, déjà
-    lu par l'appelant, d'où se rédige l'alignement des montants.
+    lu par l'appelant, d'où se rédigent l'alignement des montants et l'écriture des dates.
     """
     par_nature = {inc.nature: inc for inc in ouvertes if inc.levee_at is None}
 
@@ -194,31 +212,60 @@ def proposer_correction(
         doublon = par_nature.get(INCOHERENCE_IDENTIFIANT_EN_DOUBLE)
         details = (doublon.details or {}) if doublon is not None else {}
         if doublon is None or details.get("detenteur_revendique") is not False:
-            return None
-        return Correction(
-            ACTION_RATTACHER,
-            f"Rattacher l'étude {details.get('numero')} à cette transaction",
-            doublon.etude_id,
-            (doublon.id,),
-        )
+            return []
+        return [
+            Correction(
+                ACTION_RATTACHER,
+                f"Rattacher l'étude {details.get('numero')} à cette transaction",
+                doublon.etude_id,
+                (doublon.id,),
+            )
+        ]
 
     divergence = par_nature.get(INCOHERENCE_NUMERO_DIVERGENT)
     contradiction = par_nature.get(INCOHERENCE_TYPE_CONTRADICTOIRE)
-    identite = [inc for inc in (divergence, contradiction) if inc is not None]
-    constats = [inc.details or {} for inc in identite]
-    if not constats:
+    proposees: list[Correction] = []
+    if divergence is None and contradiction is None:
         # L'identité concorde : reste, le cas échéant, à reporter les montants dans HubSpot.
         reparees = montants_hubspot.incoherences_reparees(ouvertes)
         detail = montants_hubspot.detail_alignement(db, ligne_json, reparees)
-        if detail is None:
-            return None
-        return Correction(
-            ACTION_MONTANTS,
-            libelles.BOUTON_ECRIRE_HUBSPOT,
-            etude.id,
-            tuple(i.id for i in reparees),
-            detail,
-        )
+        if detail is not None:
+            proposees.append(
+                Correction(
+                    ACTION_MONTANTS,
+                    libelles.BOUTON_ECRIRE_HUBSPOT,
+                    etude.id,
+                    tuple(i.id for i in reparees),
+                    detail,
+                )
+            )
+    else:
+        alignement = _proposer_alignement(db, etude, divergence, contradiction)
+        if alignement is not None:
+            proposees.append(alignement)
+        if contradiction is not None:
+            type_hubspot = _proposer_type_hubspot(etude, contradiction, divergence)
+            if type_hubspot is not None:
+                proposees.append(type_hubspot)
+    if divergence is None and contradiction is None:
+        # Comme les montants : l'écriture est suivie d'une resynchronisation, qu'une identité
+        # incohérente refuserait (MET-15) — après que HubSpot a été écrit.
+        divergente = par_nature.get(INCOHERENCE_JSON_DIVERGENT)
+        dates = _proposer_dates_hubspot(etude, ligne_json, divergente)
+        if dates is not None:
+            proposees.append(dates)
+    return proposees
+
+
+def _proposer_alignement(
+    db: Session,
+    etude: Etude,
+    divergence: Incoherence | None,
+    contradiction: Incoherence | None,
+) -> Correction | None:
+    """L'étude reprend l'identité que dérive sa transaction, si c'est possible."""
+    identite = [inc for inc in (divergence, contradiction) if inc is not None]
+    constats = [inc.details or {} for inc in identite]
     # `raison` : le nom ou le type ne dérivent aucun identifiant — c'est HubSpot qui est faux.
     if any(details.get("raison") for details in constats):
         return None
@@ -243,11 +290,113 @@ def proposer_correction(
     )
 
 
-def correction_proposee(db: Session, hubspot_deal_id: str) -> Correction | None:
-    """Correction que le serveur propose pour cette transaction, recalculée à l'instant sur les
-    incohérences consignées — celle que `POST /carte/corriger` applique."""
+def type_ecrivable(etude: Etude, dealname: object) -> bool:
+    """Vrai si écrire dans HubSpot le type de contrat de l'étude la ferait concorder, avec ce
+    nom de transaction (`redaction_incoherences.type_ecrivable`, que la consigne suit aussi)."""
+    return redaction_incoherences.type_ecrivable(
+        {"dealname": dealname, "type_en_base": etude.type_contrat, "numero_en_base": etude.numero}
+    )
+
+
+def _proposer_type_hubspot(
+    etude: Etude,
+    contradiction: Incoherence,
+    divergence: Incoherence | None,
+) -> Correction | None:
+    """HubSpot reçoit le type de contrat de l'étude, quand c'est lui qui se trompe : seulement
+    si l'identifiant concorde alors (`type_ecrivable`), lu dans le nom consigné."""
+    details = contradiction.details or {}
+    if not redaction_incoherences.type_ecrivable(details):
+        return None
+    levees = [contradiction.id]
+    if divergence is not None:
+        # Un type inconnu de HubSpot empêche toute dérivation et ouvre les deux natures :
+        # le type écrit, l'identifiant concorde de nouveau.
+        levees.append(divergence.id)
+    libelle_type = libelles.TYPES_CONTRAT[etude.type_contrat]
+    avant = _libelle_type_hubspot(details.get("type_hubspot"))
+    return Correction(
+        ACTION_ECRIRE_TYPE,
+        libelles.BOUTON_ECRIRE_HUBSPOT,
+        etude.id,
+        tuple(levees),
+        f"{libelles.DETAIL_ECRIRE_HUBSPOT} : type de contrat {avant} → {libelle_type}.",
+    )
+
+
+def _libelle_type_hubspot(brut: object) -> str:
+    if isinstance(brut, str) and brut in libelles.TYPES_CONTRAT:
+        return libelles.TYPES_CONTRAT[brut]
+    return f"« {brut} »" if brut else "non renseigné"
+
+
+#: Champs du JSON d'étude qu'ETIC Docs peut écrire dans HubSpot quand ils en divergent, et leur
+#: propriété : les dates et la garantie. Les montants et les JEH n'y sont pas — ils se déduisent
+#: des phases, et l'alignement des montants les écrit (§15.39).
+#: Mêmes chemins que `redaction_incoherences.CHEMINS_ECRIVABLES`, que la consigne cite (un test
+#: le vérifie : la rédaction ne peut importer ni ce module ni `coherence_json`).
+CHAMPS_ECRIVABLES: Final[Mapping[str, str]] = {
+    **{f"dates.{champ}": propriete for champ, propriete in coherence_json.PROPRIETES_DATES.items()},
+    f"transaction.{coherence_json.CHAMP_GARANTIE}": coherence_json.PROPRIETE_GARANTIE,
+}
+
+
+def proprietes_ecrivables(
+    modele: EtudeJsonV7, divergente: Incoherence | None
+) -> dict[str, float | str]:
+    """Ce que l'écriture des dates enverrait : la valeur, dans le JSON, de chaque champ
+    écrivable que le `json_divergent` ouvert cite ; une valeur vide n'est pas écrite."""
+    if divergente is None:
+        return {}
+    cites = (divergente.details or {}).get("champs") or []
+    proprietes: dict[str, float | str] = {}
+    for chemin, propriete in CHAMPS_ECRIVABLES.items():
+        if chemin not in cites:
+            continue
+        bloc, champ = chemin.split(".")
+        valeur = getattr(getattr(modele, bloc), champ)
+        if valeur is None:
+            continue
+        proprietes[propriete] = valeur if isinstance(valeur, float | int) else valeur.isoformat()
+    return proprietes
+
+
+def _proposer_dates_hubspot(
+    etude: Etude, ligne: EtudeJson | None, divergente: Incoherence | None
+) -> Correction | None:
+    """HubSpot reçoit les dates et la garantie corrigées dans le JSON d'étude (MET-17), au lieu
+    que la resynchronisation les y rétablisse. Le détail cite chaque valeur après celle de
+    HubSpot qu'elle remplace, lue dans l'incohérence consignée."""
+    if divergente is None or ligne is None:
+        return None
+    try:
+        modele = etudes_json.modele_valide(ligne)
+    except AppError:
+        return None
+    proprietes = proprietes_ecrivables(modele, divergente)
+    if not proprietes:
+        return None
+    valeurs = (divergente.details or {}).get("valeurs") or {}
+    avant = {
+        propriete: (valeurs.get(chemin) or {}).get("hubspot")
+        for chemin, propriete in CHAMPS_ECRIVABLES.items()
+        if propriete in proprietes
+    }
+    texte = montants_hubspot.rediger(proprietes, avant)
+    return Correction(
+        ACTION_ECRIRE_DATES,
+        libelles.BOUTON_ECRIRE_HUBSPOT,
+        etude.id,
+        (divergente.id,),
+        f"{libelles.DETAIL_ECRIRE_HUBSPOT} : {texte}.",
+    )
+
+
+def corrections_proposees(db: Session, hubspot_deal_id: str) -> list[Correction]:
+    """Corrections que le serveur propose pour cette transaction, recalculées à l'instant sur
+    les incohérences consignées — celles parmi lesquelles `POST /carte/corriger` applique."""
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
-    return proposer_correction(
+    return proposer_corrections(
         db,
         etude=etude,
         ligne_json=None if etude is None else etudes_json.chercher(db, etude.id),
@@ -255,13 +404,19 @@ def correction_proposee(db: Session, hubspot_deal_id: str) -> Correction | None:
     )
 
 
-def corrections_de_l_etude(db: Session, etude_id: int) -> dict[str, Correction]:
-    """Corrections qui font suivre cette étude, par transaction : celles que la carte de chaque
-    transaction proposerait (ADM-06).
+def correction_choisie(db: Session, hubspot_deal_id: str, action: str) -> Correction | None:
+    """La correction `action` si le serveur la propose encore pour cette transaction."""
+    return next((c for c in corrections_proposees(db, hubspot_deal_id) if c.action == action), None)
 
-    Deux sortes de transactions : celle de l'étude (aligner l'étude, aligner les montants), et
-    chacune de celles, sans étude, qui revendiquent son identifiant (rattacher l'étude). Une
-    correction d'une transaction qui ferait suivre une autre étude n'est pas rendue.
+
+def corrections_de_l_etude(db: Session, etude_id: int) -> list[tuple[str, Correction]]:
+    """Corrections qui font suivre cette étude, ou écrivent dans sa transaction, avec la
+    transaction de chacune : celles que la carte de chaque transaction proposerait (ADM-06).
+
+    Deux sortes de transactions : celle de l'étude (aligner l'étude, ses montants, écrire son
+    type ou ses dates dans HubSpot), et chacune de celles, sans étude, qui revendiquent son
+    identifiant (rattacher l'étude). Une correction d'une transaction qui ferait suivre une
+    autre étude n'est pas rendue.
     """
     etude = etudes.obtenir(db, etude_id)
     revendiquantes = db.scalars(
@@ -272,12 +427,12 @@ def corrections_de_l_etude(db: Session, etude_id: int) -> dict[str, Correction]:
         .where(Incoherence.hubspot_deal_id != etude.hubspot_deal_id)
         .order_by(Incoherence.detectee_at, Incoherence.id)
     ).all()
-    proposees: dict[str, Correction] = {}
-    for hubspot_deal_id in (etude.hubspot_deal_id, *revendiquantes):
-        correction = correction_proposee(db, hubspot_deal_id)
-        if correction is not None and correction.etude_id == etude.id:
-            proposees[hubspot_deal_id] = correction
-    return proposees
+    return [
+        (hubspot_deal_id, correction)
+        for hubspot_deal_id in (etude.hubspot_deal_id, *revendiquantes)
+        for correction in corrections_proposees(db, hubspot_deal_id)
+        if correction.etude_id == etude.id
+    ]
 
 
 # --- Écriture -----------------------------------------------------------------------------
@@ -585,6 +740,141 @@ def _rattacher(
     )
 
 
+# --- Écrire dans HubSpot ce que porte l'étude -----------------------------------------------
+
+
+async def ecrire_type_hubspot(
+    db: Session,
+    *,
+    etude_id: int,
+    principal: Principal,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> None:
+    """Écrit dans la transaction le type de contrat de l'étude, quand c'est HubSpot qui se
+    trompe, puis resynchronise : l'incohérence se lève à la relecture.
+
+    Revérifié sur la transaction relue : le nom, avec ce type, doit dériver l'identifiant de
+    l'étude (`type_ecrivable`) — sinon `conflict`, rien d'écrit. Idempotente : un type déjà
+    juste n'est pas réécrit, la resynchronisation lève ce qui reste ouvert.
+    """
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
+    client = hubspot or HubSpotClient()
+    objet = await etudes.lire_transaction(client, etude.hubspot_deal_id)
+    fusion = etudes.constat_transaction_introuvable(etude, objet)
+    if fusion is not None:
+        raise etudes.transaction_fusionnee(etude, fusion)
+    proprietes = objet.get("properties") or {}
+    if not type_ecrivable(etude, proprietes.get("dealname")):
+        raise conflict(
+            "Le nom de la transaction ne permet pas le type « "
+            f"{libelles.TYPES_CONTRAT[etude.type_contrat]} » pour l'étude {etude.numero} : "
+            "corrigez le nom dans HubSpot, ou alignez l'étude sur HubSpot.",
+            etude_id=etude.id,
+            type_contrat=etude.type_contrat,
+        )
+    avant = proprietes.get(PROPRIETE_TYPE_CONTRAT)
+    # Rien d'écrit : la transaction lue reste juste, la resynchronisation la reprend sans relire.
+    lue: dict[str, Any] | None = objet
+    if avant != etude.type_contrat:
+        lue = None
+        try:
+            await client.modifier_transaction(
+                etude.hubspot_deal_id, {PROPRIETE_TYPE_CONTRAT: etude.type_contrat}
+            )
+        except IntegrationError as erreur:
+            raise traduire_en_app_error(
+                erreur, "HubSpot n'a pas enregistré le type de contrat : rien n'a changé."
+            ) from erreur
+        await run_in_threadpool(
+            _journaliser_ecriture,
+            db,
+            principal,
+            etude=etude,
+            action=audit.ACTION_TRANSACTION_ECRITURE_TYPE,
+            details={"type_avant": avant, "type_apres": etude.type_contrat},
+            request=request,
+        )
+        # Validé seul : HubSpot est écrit, une panne de la resynchronisation qui suit ne doit
+        # pas effacer la trace de l'écriture.
+        await run_in_threadpool(db.commit)
+    await etudes_json.resynchroniser(
+        db,
+        etude_id=etude.id,
+        principal=principal,
+        hubspot=client,
+        transaction=lue,
+        request=request,
+    )
+
+
+def _journaliser_ecriture(
+    db: Session,
+    principal: Principal,
+    *,
+    etude: Etude,
+    action: str,
+    details: Mapping[str, Any],
+    request: Any,
+) -> None:
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=action,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={"numero": etude.numero, "hubspot_deal_id": etude.hubspot_deal_id, **details},
+        request=request,
+    )
+
+
+async def ecrire_dates_hubspot(
+    db: Session,
+    *,
+    etude_id: int,
+    principal: Principal,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> None:
+    """Écrit dans la transaction les dates et la garantie corrigées dans le JSON d'étude
+    (MET-17) que le `json_divergent` ouvert cite, puis resynchronise.
+
+    Sans resynchronisation **avant** : elle rétablirait dans le JSON les valeurs de HubSpot,
+    et il n'y aurait plus rien à écrire. L'écriture est celle des montants
+    (`montants_hubspot.ecrire`, sans montant ni ligne) : même audit, même remise en état si
+    HubSpot refuse. Rien à écrire (incohérence levée entre-temps, valeurs vides) : `conflict`.
+    """
+
+    def _lire() -> tuple[Etude, dict[str, float | str]]:
+        etude = etudes.obtenir(db, etude_id)
+        ouvertes = incoherences.ouvertes_pour_transaction(db, etude.hubspot_deal_id)
+        divergente = next(
+            (inc for inc in ouvertes if inc.nature == INCOHERENCE_JSON_DIVERGENT), None
+        )
+        modele = etudes_json.modele_en_base(db, etude_id)
+        if modele is None:
+            return etude, {}
+        return etude, proprietes_ecrivables(modele, divergente)
+
+    etude, proprietes = await run_in_threadpool(_lire)
+    if not proprietes:
+        raise conflict(
+            "Le JSON d'étude ne porte plus de date ni de garantie divergentes de HubSpot : "
+            "rien à écrire.",
+            etude_id=etude.id,
+        )
+    await montants_hubspot.ecrire(
+        db,
+        hubspot or HubSpotClient(),
+        etude_id=etude.id,
+        cible=montants_hubspot.cible_du_document(proprietes),
+        action=audit.ACTION_TRANSACTION_ECRITURE_DATES,
+        details={},
+        principal=principal,
+        request=request,
+    )
+
+
 # --- Correction proposée, appliquée depuis la carte ou l'admin -----------------------------
 
 
@@ -597,7 +887,7 @@ async def appliquer(
     request: Any = None,
     etude_attendue: int | None = None,
 ) -> None:
-    """Applique une correction proposée pour cette transaction (`correction_proposee`).
+    """Applique une correction proposée pour cette transaction (`correction_choisie`).
 
     `etude_attendue` : seul un rattachement en dépend — l'étude rattachée est celle que dérive
     la transaction **relue**, et une autre que celle-ci est alors refusée (`rattacher_etude`).
@@ -611,14 +901,17 @@ async def appliquer(
             etude_attendue=etude_attendue,
         )
         return
-    # Aligner l'étude ou ses montants : la proposition en désigne toujours une.
+    # Les autres corrections portent sur une étude : la proposition en désigne toujours une.
     assert correction.etude_id is not None
+    etude_id = correction.etude_id
     if correction.action == ACTION_ALIGNER:
-        await aligner_etude(db, etude_id=correction.etude_id, principal=principal, request=request)
+        await aligner_etude(db, etude_id=etude_id, principal=principal, request=request)
+    elif correction.action == ACTION_ECRIRE_TYPE:
+        await ecrire_type_hubspot(db, etude_id=etude_id, principal=principal, request=request)
+    elif correction.action == ACTION_ECRIRE_DATES:
+        await ecrire_dates_hubspot(db, etude_id=etude_id, principal=principal, request=request)
     else:
-        await montants_hubspot.aligner(
-            db, etude_id=correction.etude_id, principal=principal, request=request
-        )
+        await montants_hubspot.aligner(db, etude_id=etude_id, principal=principal, request=request)
 
 
 async def corriger_etude(
@@ -626,18 +919,19 @@ async def corriger_etude(
     *,
     etude_id: int,
     hubspot_deal_id: str,
+    action: str,
     principal: Principal,
     request: Any = None,
 ) -> Etude:
-    """Applique depuis l'admin la correction que la carte de `hubspot_deal_id` proposerait, si
-    elle fait suivre cette étude ; sinon `conflict`, rien d'écrit.
+    """Applique depuis l'admin la correction `action` que la carte de `hubspot_deal_id`
+    proposerait, si elle porte sur cette étude ; sinon `conflict`, rien d'écrit.
 
     Même recalcul et mêmes services que `POST /carte/corriger` : seule la désignation change,
     l'étude dans le chemin plutôt que la transaction affichée.
     """
 
     def _lire() -> tuple[Etude, Correction | None]:
-        return etudes.obtenir(db, etude_id), correction_proposee(db, hubspot_deal_id)
+        return etudes.obtenir(db, etude_id), correction_choisie(db, hubspot_deal_id, action)
 
     etude, correction = await run_in_threadpool(_lire)
     if correction is None or correction.etude_id != etude_id:

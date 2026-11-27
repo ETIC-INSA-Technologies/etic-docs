@@ -55,19 +55,20 @@ from app.core.constants import (
     PROPRIETE_NB_JEH,
     PROPRIETE_PRIX_TOTAL,
 )
-from app.core.errors import CODE_INVALID_CONTRACT_TYPE
+from app.core.errors import CODE_INVALID_CONTRACT_TYPE, AppError
 from app.core.nombres import est_un_nombre
 from app.core.typographie import (
     INSECABLE,
     date_courte,
     duree_en_mois,
     enumeration,
+    minuscule_initiale,
     montant_ecran,
     nombre_ecran,
 )
 from app.schemas.etude import VerificationMontantsOut
 from app.schemas.incoherence import DestinationOut, LigneComparaison
-from app.services import roles_hubspot
+from app.services import numero_etude, roles_hubspot
 
 #: Côté sur lequel la donnée n'existe pas (ETIC Docs ne stocke pas le nom de la transaction).
 SANS_OBJET: Final[str] = "—"
@@ -90,7 +91,7 @@ _RESYNCHRONISER: Final[str] = (
 _PUIS_RESYNCHRONISER: Final[str] = f"puis resynchronisez ({_RESYNCHRONISER})"
 #: L'autre issue d'un phasage qui ne concorde plus avec la transaction : le corriger lui-même.
 _OU_CORRIGER_PHASES: Final[str] = ", ou corrigez les phases depuis l'onglet « Contenu » de la carte"
-#: Le bouton d'alignement des montants (`alignement_hubspot.proposer_correction`).
+#: Le bouton d'écriture dans HubSpot (`alignement_hubspot.proposer_corrections`).
 _ECRIRE: Final[str] = f"depuis la carte (« {libelles.BOUTON_ECRIRE_HUBSPOT} »)"
 
 
@@ -105,6 +106,10 @@ class CorrectionContenu:
     libelle: str
     elements: list[tuple[str, int | None]]
     phases: list[int]
+    #: Les totaux de HubSpot que les phases doivent atteindre, quand la correction les y
+    #: reprend (« HubSpot : 12 JEH facturés et 4 200 € sans frais. ») : l'éditeur l'affiche
+    #: au-dessus des phases. `None` sinon.
+    cible: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,14 +288,54 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
         else:
             docs_affiche, hubspot_affiche = _montant(etic_docs), _montant(hubspot)
         comparaison.append(_ligne(libelle, docs_affiche, hubspot_affiche))
-    consigne = (
-        f"Si HubSpot est juste, reprenez ses valeurs : {_RESYNCHRONISER}. Sinon, corrigez la "
-        "transaction dans HubSpot, puis faites de même."
-    )
+    champs = _cles(details, "champs")
+    ecrivables = [
+        chemin
+        for chemin in CHEMINS_ECRIVABLES
+        if chemin in champs and (_valeurs(details, chemin) or {}).get("etic_docs") is not None
+    ]
+    consignes = [f"Si HubSpot est juste, reprenez ses valeurs : {_RESYNCHRONISER}."]
+    if ecrivables:
+        cites = enumeration(
+            [
+                minuscule_initiale(libelles.libelle(libelles.CHAMPS_JSON_ETUDE, c))
+                for c in ecrivables
+            ]
+        )
+        consignes.append(
+            f"Si c'est ETIC Docs qui est juste ({cites}), écrivez ses valeurs dans HubSpot : "
+            f"« {libelles.BOUTON_ECRIRE_HUBSPOT} »."
+        )
+    else:
+        consignes.append("Sinon, corrigez la transaction dans HubSpot, puis faites de même.")
+    if any(chemin in _CHEMINS_DES_PHASES for chemin in champs):
+        consignes.append(
+            "Le nombre de JEH et les montants ne se corrigent pas dans le JSON : ils viennent "
+            "des phases, à corriger dans l'onglet « Contenu » de la carte (« Corriger » dans "
+            "l'aperçu de l'admin)."
+        )
     return Redaction(
         comparaison,
-        " ".join([*_sans_valeurs(sans_valeurs), consigne]),
+        " ".join([*_sans_valeurs(sans_valeurs), *consignes]),
     )
+
+
+#: Champs du JSON d'étude qu'ETIC Docs écrit dans HubSpot quand ils en divergent : les dates et
+#: la garantie (`alignement_hubspot.ecrire_dates_hubspot`).
+CHEMINS_ECRIVABLES: Final[tuple[str, ...]] = (
+    "dates.signature",
+    "dates.fin_etude",
+    "transaction.garantie_mois",
+)
+#: Champs du bloc `transaction` que les phases déterminent (§15.39) : une correction dans le
+#: JSON est rétablie à la synchronisation suivante.
+_CHEMINS_DES_PHASES: Final[frozenset[str]] = frozenset(
+    {
+        "transaction.nombre_de_jeh",
+        "transaction.montant",
+        "transaction.montant_total_sans_frais",
+    }
+)
 
 
 def phrase_repartition(phase: Mapping[str, Any]) -> str:
@@ -391,26 +436,28 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
     if CONTROLE_LIGNES_PHASES in controles:
         a_corriger.append("les lignes")
     actions = []
+    totaux = [controle for controle in controles if controle in _PROPRIETE_DU_TOTAL]
     if a_corriger:
-        # Le phasage fait foi (§15.39) : un écart est une saisie à la main dans HubSpot, que la
-        # carte répare en y écrivant les montants et les lignes du phasage (`montants_hubspot`).
-        actions.append(f"réécrivez {enumeration(a_corriger)} de la transaction {_ECRIRE}")
+        # Un écart de totaux se règle dans un sens ou dans l'autre : les phases d'ETIC Docs
+        # partent dans HubSpot (`montants_hubspot`), ou HubSpot est repris dans les phases.
+        sujet = "si les phases sont justes, " if totaux else ""
+        actions.append(f"{sujet}réécrivez {enumeration(a_corriger)} de la transaction {_ECRIRE}")
     if CONTROLE_INTERVENANT_NON_ASSOCIE in controles:
         actions.append(
             "associez à la transaction les contacts cités dans les phases, avec le libellé "
             f"« {_libelle_intervenant()} », {_PUIS_RESYNCHRONISER}"
         )
     consignes: list[str] = []
-    reparation = _reparation_contenu(details, controles)
-    if actions:
-        # Corriger les phases est l'autre issue d'un total qui ne concorde plus ; le bouton de
-        # la correction du contenu la donne déjà s'il ouvre les phases.
-        ouvre_phases = reparation is not None and any(
-            type_ == "phase" for type_, _ in reparation[0].elements
-        )
-        alternative = _OU_CORRIGER_PHASES if a_corriger and not ouvre_phases else ""
-        consignes.append(_phrase(" et ".join(actions) + alternative))
-    elif reparation is None:
+    # Avec un écart de totaux, un seul bouton ouvre le contenu : il en prend le nom général.
+    reparation = _reparation_contenu(
+        details, controles, libelle=_LIBELLE_CONTENU if totaux else None
+    )
+    if actions and totaux and a_corriger:
+        # « Si les phases sont justes » ne porte que sur l'écriture : une phrase chacune.
+        consignes.extend(_phrase(action) for action in actions)
+    elif actions:
+        consignes.append(_phrase(" et ".join(actions)))
+    elif reparation is None and not totaux:
         # Épisode consigné sans ses contrôles : rien ne dit où est l'écart.
         consignes.append(
             _phrase(
@@ -421,8 +468,52 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
     if reparation is not None:
         correction, consigne = reparation
         consignes.append(consigne)
+    if totaux:
+        correction, consigne = _reprendre_hubspot(details, totaux, correction)
+        consignes.append(consigne)
     message = " ".join([*constats, *_sans_valeurs(sans_valeurs), *consignes])
     return Redaction(comparaison, message, correction)
+
+
+#: Le bouton qui ouvre les phases pour y reprendre les totaux de HubSpot (JEH, prix).
+LIBELLE_REPRENDRE_HUBSPOT: Final[str] = "Reprendre HubSpot dans les phases"
+
+
+def _cible_hubspot(details: Mapping[str, Any], totaux: Sequence[str]) -> str | None:
+    """Les totaux que porte HubSpot, que les phases doivent atteindre : « HubSpot : 12 JEH
+    facturés et 4 200 € sans frais. » ; `None` si l'épisode les a consignés sans valeur."""
+    termes = []
+    for controle in totaux:
+        valeur = (_valeurs(details, controle) or {}).get("hubspot")
+        if controle == CONTROLE_TOTAL_JEH and (jeh := _nombre(valeur)) is not None:
+            termes.append(f"{jeh}{INSECABLE}JEH facturés")
+        elif controle == CONTROLE_PRIX_TOTAL and (prix := _montant(valeur)) is not None:
+            termes.append(f"{prix} sans frais")
+    return f"HubSpot : {enumeration(termes)}." if termes else None
+
+
+def _reprendre_hubspot(
+    details: Mapping[str, Any], totaux: Sequence[str], reparation: CorrectionContenu | None
+) -> tuple[CorrectionContenu, str]:
+    """L'autre sens d'un écart de totaux : HubSpot est juste, les phases le reprennent. Rien ne
+    dit sur quelle phase porter l'écart : le bouton ouvre toujours les phases, avec les totaux
+    de HubSpot à atteindre. Une correction du contenu déjà proposée (répartition, rattachement)
+    s'y joint en un seul bouton."""
+    cible = _cible_hubspot(details, totaux)
+    if reparation is None:
+        correction = CorrectionContenu(LIBELLE_REPRENDRE_HUBSPOT, [("phase", None)], [], cible)
+        return correction, _phrase(
+            "si HubSpot est juste, reprenez ses totaux dans les phases : "
+            f"« {correction.libelle} » sur la carte ou dans l'admin"
+        )
+    elements = reparation.elements
+    if not any(type_ == "phase" for type_, _ in elements):
+        elements = [("phase", None), *elements]
+    # Le bouton vient d'être nommé par la consigne de la réparation : ne pas le répéter.
+    return (
+        CorrectionContenu(reparation.libelle, elements, reparation.phases, cible),
+        _phrase("si HubSpot est juste, ce bouton reprend aussi ses totaux dans les phases"),
+    )
 
 
 def _lignes_phases(paire: Mapping[str, Any]) -> list[str]:
@@ -468,7 +559,7 @@ _LIBELLE_CONTENU: Final[str] = "Corriger le contenu"
 
 
 def _reparation_contenu(
-    details: Mapping[str, Any], controles: list[str]
+    details: Mapping[str, Any], controles: list[str], *, libelle: str | None = None
 ) -> tuple[CorrectionContenu, str] | None:
     """La correction du contenu qui répare un phasage incohérent, et sa consigne — `None` s'il
     ne se répare qu'avec HubSpot. La répartition des JEH (une phase mal répartie, un contact
@@ -507,9 +598,9 @@ def _reparation_contenu(
         elements.extend(a_rattacher)
     if not gestes:
         return None
-    if repartir and rattacher:
+    if libelle is None and repartir and rattacher:
         libelle = _LIBELLE_CONTENU
-    else:
+    elif libelle is None:
         libelle = _LIBELLE_REPARTIR if repartir else _LIBELLE_RATTACHER
     consigne = _phrase(
         f"{enumeration(gestes)} : « {libelle} » sur la carte ou dans l'admin, {_AUTRES_CORRECTIONS}"
@@ -621,7 +712,7 @@ def _valeur_absente(valeur: str) -> str:
         libelle = libelles.libelle(libelles.CONTROLES_PHASAGE, CONTROLE_LIGNES_PHASES)
     else:
         libelle = libelles.libelle(libelles.CHAMPS_JSON_ETUDE, f"transaction.{valeur}")
-    return libelle[:1].lower() + libelle[1:]
+    return minuscule_initiale(libelle)
 
 
 def verification_montants(manques: Sequence[str]) -> VerificationMontantsOut | None:
@@ -745,16 +836,28 @@ def _type_contradictoire(details: Mapping[str, Any]) -> Redaction:
     en_base = _type(details.get("type_en_base"))
     brut = details.get("type_hubspot")
     raison = details.get("raison")
+    # Le type de l'étude, écrit dans HubSpot, la ferait concorder (`alignement_hubspot`).
+    ecrire = (
+        f" Si c'est ETIC Docs qui est juste, écrivez « {en_base} » dans HubSpot : "
+        f"« {libelles.BOUTON_ECRIRE_HUBSPOT} »."
+        if type_ecrivable(details)
+        else ""
+    )
     if raison == CODE_INVALID_CONTRACT_TYPE:
         return Redaction(
             [_ligne("Type de contrat", en_base, f"Inconnu (« {brut} »)" if brut else None)],
-            "Renseignez le type de contrat de la transaction dans HubSpot.",
+            "Renseignez le type de contrat de la transaction dans HubSpot." + ecrire,
         )
     if raison:
         return Redaction(
             [_ligne("Type de contrat", en_base, _type(brut) or brut)],
             "Le type de contrat de la transaction ne correspond pas à la forme de son nom"
-            f"{_cite(details.get('dealname'))} : corrigez l'un ou l'autre dans HubSpot.",
+            f"{_cite(details.get('dealname'))} : corrigez l'un ou l'autre dans HubSpot." + ecrire,
+        )
+    if ecrire:
+        return Redaction(
+            [_ligne("Type de contrat", en_base, _type(brut))],
+            "Si HubSpot est juste, alignez l'étude depuis la carte HubSpot." + ecrire,
         )
     return Redaction(
         [_ligne("Type de contrat", en_base, _type(brut))],
@@ -762,6 +865,20 @@ def _type_contradictoire(details: Mapping[str, Any]) -> Redaction:
             action="alignez l'étude", correction="corrigez le type de contrat"
         ),
     )
+
+
+def type_ecrivable(details: Mapping[str, Any]) -> bool:
+    """Vrai si écrire dans HubSpot le type de contrat de l'étude la ferait concorder : le nom
+    de la transaction consigné, avec ce type, dérive exactement l'identifiant de l'étude. Un bon
+    de commande dont le nom n'a pas la forme « NNNN - BC n » ne l'est pas — c'est alors le nom
+    qui est à corriger."""
+    try:
+        identifiant = numero_etude.deriver_identifiant(
+            details.get("dealname"), details.get("type_en_base")
+        )
+    except AppError:
+        return False
+    return identifiant.numero == details.get("numero_en_base")
 
 
 # --- Écarts d'une analyse de phasage -------------------------------------------------------

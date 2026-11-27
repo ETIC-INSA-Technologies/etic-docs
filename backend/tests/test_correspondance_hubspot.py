@@ -960,6 +960,24 @@ def _refus_propriete_inconnue(*noms: str) -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize(("code", "envoye"), [("CE", "Etude"), ("CC", "Cadre"), ("BC", "BC")])
+async def test_le_type_de_contrat_ecrit_part_sous_la_valeur_du_portail(
+    respx_router: respx.MockRouter, code: str, envoye: str
+) -> None:
+    """Écrit sous son code, le type part sous le nom et la valeur du portail — un code non
+    remplacé, tel quel ; les autres propriétés ne sont pas touchées."""
+    route = respx_router.route(
+        method="PATCH", host=HOTE_HUBSPOT, path="/crm/objects/2026-09/deals/D"
+    ).mock(return_value=httpx.Response(200, json={"id": "D", "properties": {}}))
+
+    await HubSpotClient(correspondance=_PORTAIL).modifier_transaction(
+        "D", {"type_de_contrat": code, "amount": "12"}
+    )
+
+    envoyees = json.loads(route.calls.last.request.content)["properties"]
+    assert envoyees == {"contract_type": envoye, "amount": "12"}
+
+
 async def test_une_ecriture_sur_une_propriete_inconnue_nomme_la_propriete(
     respx_router: respx.MockRouter,
 ) -> None:

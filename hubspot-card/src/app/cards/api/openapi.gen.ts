@@ -191,23 +191,26 @@ export interface paths {
         put?: never;
         /**
          * Applique la correction d'incohérence proposée par la carte (§5.1.1)
-         * @description Lève une incohérence en faisant suivre à l'étude ce que porte HubSpot.
+         * @description Lève une incohérence dans le sens choisi : l'étude suit HubSpot, ou HubSpot reçoit ce
+         *     que porte l'étude.
          *
          *     `eticdocs.write` requis, comme toute écriture de la carte : HubSpot est souvent mal renseigné
-         *     à la création, et la correction doit rester à portée de qui suit l'étude. Rien n'est transmis
-         *     par la carte hormis la transaction : le serveur **recalcule** la correction proposée
-         *     (`CarteContexteOut.correction`) et l'applique —
+         *     à la création, et la correction doit rester à portée de qui suit l'étude. La carte ne
+         *     transmet que la transaction et l'`action` choisie parmi `CarteContexteOut.corrections` : le
+         *     serveur **recalcule** les corrections proposées et applique celle-là —
          *
          *     - **aligner** l'étude sur sa transaction : identifiant, type de contrat et convention cadre
          *       sont relus dans HubSpot ;
          *     - **rattacher** à cette transaction l'étude dont elle dérive l'identifiant, quand la
          *       transaction qui la portait ne la désigne plus. Refusé tant que l'autre transaction
          *       revendique l'étude : c'est alors à HubSpot de trancher ;
-         *     - **aligner les montants** : seul sens inverse, HubSpot étant le seul stockage des montants
-         *       (§15.39) — le prix et les JEH des phases facturées, les frais en pourcentage et le
-         *       montant recalculé.
+         *     - **aligner les montants** : HubSpot étant le seul stockage des montants (§15.39) — le prix
+         *       et les JEH des phases facturées, les frais en pourcentage et le montant recalculé ;
+         *     - **écrire le type** de contrat de l'étude dans HubSpot, quand le nom de la transaction le
+         *       permet ;
+         *     - **écrire les dates** et la garantie corrigées dans le JSON d'étude dans HubSpot.
          *
-         *     Sans correction à proposer (étude déjà alignée, correction devenue impossible), `conflict`.
+         *     Correction qui n'est pas (ou plus) proposée : `conflict`.
          */
         post: operations["corriger_api_v1_carte_corriger_post"];
         delete?: never;
@@ -1286,7 +1289,8 @@ export interface components {
              * @default false
              */
             contexte_manquant: boolean;
-            correction: components["schemas"]["CorrectionOut"] | null;
+            /** Corrections */
+            corrections: components["schemas"]["CorrectionOut"][];
             documents: components["schemas"]["CarteDocumentsOut"];
             etude: components["schemas"]["EtudeCarteOut"] | null;
             fraicheur: components["schemas"]["FraicheurCarteOut"] | null;
@@ -1549,11 +1553,17 @@ export interface components {
          * CorrectionOut
          * @description Correction d'incohérence qu'un utilisateur `eticdocs.write` peut déclencher (§5.1.1).
          *
-         *     L'étude reprend ce que porte HubSpot — elle ne le contredit jamais. `libelle` est le texte
-         *     du bouton, rédigé par le serveur ; `POST /carte/corriger` recalcule la correction et
-         *     l'applique, la carte n'a donc rien d'autre à connaître.
+         *     L'étude reprend ce que porte HubSpot, ou HubSpot ce que porte l'étude ; une même
+         *     incohérence peut en proposer une dans chaque sens. `libelle` est le texte du bouton, rédigé
+         *     par le serveur ; la carte renvoie `action` à `POST /carte/corriger`, qui recalcule les
+         *     corrections et applique celle-là.
          */
         CorrectionOut: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "aligner_etude" | "rattacher_etude" | "aligner_montants" | "ecrire_type_hubspot" | "ecrire_dates_hubspot";
             /** Detail */
             detail?: string | null;
             /** Incoherences Levees */
@@ -1578,6 +1588,21 @@ export interface components {
             /** Phases */
             phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
             synthese?: components["schemas"]["SyntheseCorrigeeIn"] | null;
+        };
+        /**
+         * CorrectionTransactionIn
+         * @description Corps d'une correction d'incohérence (carte et admin) : la transaction, et la correction
+         *     choisie parmi celles que le serveur propose — il les recalcule, et refuse (`409`) une
+         *     action qu'il ne propose plus.
+         */
+        CorrectionTransactionIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "aligner_etude" | "rattacher_etude" | "aligner_montants" | "ecrire_type_hubspot" | "ecrire_dates_hubspot";
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
         };
         /**
          * CorrectionsContenuOut
@@ -2899,6 +2924,8 @@ export interface components {
          *     bouton, son libellé rédigé, et ce qu'il ouvre — sur la carte comme dans l'admin.
          */
         ReparationContenuOut: {
+            /** Cible */
+            cible?: string | null;
             /** Elements */
             elements: components["schemas"]["ElementACorrigerOut"][];
             /** Libelle */
@@ -3917,7 +3944,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TransactionHubSpotIn"];
+                "application/json": components["schemas"]["CorrectionTransactionIn"];
             };
         };
         responses: {

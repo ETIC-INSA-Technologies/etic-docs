@@ -44,6 +44,9 @@ function cheminsDivergents(a: unknown, b: unknown, prefixe = ""): string[] {
   );
 }
 
+/** Blocs du JSON d'étude que chaque synchronisation réécrit depuis HubSpot. */
+const BLOCS_HUBSPOT = ["transaction", "dates", "personnes", "lignes"];
+
 /** Le `409` du verrou optimiste : le JSON a été écrit depuis le début de la saisie. */
 function estJsonModifieEntreTemps(erreur: unknown): boolean {
   return (
@@ -177,6 +180,18 @@ export function EditeurJsonEtude({
     }
   }, [annonce, texte]);
 
+  /** Champs saisis sous un bloc qui ne reflète que HubSpot : réécrits à la synchronisation. */
+  const champsHubspot = useMemo(() => {
+    if (annonce === null) return [];
+    try {
+      return cheminsDivergents(json.payload, JSON.parse(texte)).filter((chemin) =>
+        BLOCS_HUBSPOT.includes(chemin.split(".")[0] ?? ""),
+      );
+    } catch {
+      return [];
+    }
+  }, [annonce, json.payload, texte]);
+
   /**
    * Champs que l'utilisateur a modifiés et que le serveur n'a PAS retenus : bloc `etude`
    * (MET-13), métadonnées de synchronisation (MET-08), version de schéma et champs calculés
@@ -263,6 +278,7 @@ export function EditeurJsonEtude({
           <BarreConfirmationJson
             annonce={annonce}
             champsRecalcules={champsRecalcules}
+            champsHubspot={champsHubspot}
             occupe={enregistrement.isPending}
             onConfirmer={confirmer}
             onAbandonner={oublierAnnonce}

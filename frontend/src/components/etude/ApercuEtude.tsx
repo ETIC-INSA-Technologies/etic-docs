@@ -43,6 +43,8 @@ export interface DemandeReparation {
 interface Vise {
   cible: CibleCorrection | undefined;
   phasesAReprendre: readonly number[];
+  /** Ce que HubSpot porte, quand la réparation reprend HubSpot dans les phases. */
+  objectifHubspot?: string | null;
 }
 
 /** La correction du contenu ouverte : les intervenants servis à l'ouverture, ce qu'elle
@@ -96,12 +98,13 @@ export function ApercuEtude({
   const [remplacement, setRemplacement] = useState<Vise | null>(null);
   const [reparationServie, setReparationServie] = useState<DemandeReparation | null>(null);
   // Une nouvelle clé à chaque ouverture : l'éditeur repart de la cible et des listes servies.
-  const ouvrir = ({ cible, phasesAReprendre }: Vise) => {
+  const ouvrir = ({ cible, phasesAReprendre, objectifHubspot }: Vise) => {
     if (corrections === null) return;
     setOuverture({
       intervenants: corrections.intervenants,
       cible,
       phasesAReprendre,
+      objectifHubspot,
       cle: (ouverture?.cle ?? 0) + 1,
     });
   };
@@ -117,6 +120,7 @@ export function ApercuEtude({
     const vise: Vise = {
       cible: cibleReparation(reparation.demandee.elements),
       phasesAReprendre: reparation.demandee.phases,
+      objectifHubspot: reparation.demandee.cible,
     };
     if (ouverture !== null && modifiee) setRemplacement(vise);
     else ouvrir(vise);
@@ -170,6 +174,7 @@ export function ApercuEtude({
           intervenantsOuverture={ouverture.intervenants}
           cible={ouverture.cible}
           phasesAReprendre={ouverture.phasesAReprendre}
+          objectifHubspot={ouverture.objectifHubspot}
           onFermer={fermer}
           onEnregistree={(incoherences) => {
             fermer();

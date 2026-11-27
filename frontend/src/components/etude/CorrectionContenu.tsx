@@ -32,6 +32,7 @@ export function CorrectionContenu({
   intervenantsOuverture,
   cible,
   phasesAReprendre,
+  objectifHubspot,
   onFermer,
   onEnregistree,
 }: {
@@ -43,6 +44,8 @@ export function CorrectionContenu({
   cible?: CibleCorrection;
   /** Numéros des phases qu'une incohérence envoie reprendre, signalées dans l'éditeur. */
   phasesAReprendre?: readonly number[];
+  /** Ce que HubSpot porte, quand l'éditeur s'ouvre pour le reprendre dans les phases. */
+  objectifHubspot?: string | null;
   onFermer: () => void;
   /** Correction écrite ; `incoherences` : le nombre d'incohérences qu'elle a créées. */
   onEnregistree: (incoherences: number) => void;
@@ -59,6 +62,7 @@ export function CorrectionContenu({
   return (
     <SectionCard titre="Corriger phases, livrables et éléments client">
       <div className="flex flex-col gap-4">
+        {objectifHubspot && <p className="text-sm text-muted-foreground">{objectifHubspot}</p>}
         {envoyee("phase") && (
           <IntervenantsAjoutes
             intervenants={corrections.intervenants}

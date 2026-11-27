@@ -253,6 +253,8 @@ ACTIONS_CORRECTION: Final[Mapping[str, str]] = MappingProxyType(
         "aligner_etude": "Aligner sur HubSpot",
         "rattacher_etude": "Rattacher à cette transaction",
         "aligner_montants": "Aligner les montants",
+        "ecrire_type_hubspot": "Écrire le type dans HubSpot",
+        "ecrire_dates_hubspot": "Écrire les dates dans HubSpot",
     }
 )
 
@@ -507,6 +509,8 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "etude.creation": "Création d'étude",
         "etude.alignement_hubspot": "Alignement de l'étude sur HubSpot",
         "transaction.alignement_montants": "Montants de l'analyse reportés dans HubSpot",
+        "transaction.ecriture_type": "Type de contrat écrit dans HubSpot",
+        "transaction.ecriture_dates": "Dates écrites dans HubSpot",
         "etude.rattachement": "Rattachement à une transaction",
         "etude.suppression": "Suppression d'étude",
         "incoherence.detection": "Incohérence détectée",

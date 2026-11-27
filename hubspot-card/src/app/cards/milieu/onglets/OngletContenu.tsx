@@ -20,7 +20,7 @@
  * les seuls éléments en cause, sans la synthèse.
  */
 
-import { Button, Flex, LoadingSpinner } from '@hubspot/ui-extensions';
+import { Button, Flex, LoadingSpinner, Text } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
 import type {
@@ -48,6 +48,8 @@ export interface DemandeReparation {
   cible: CibleEditeur | undefined;
   /** Numéros des phases à ouvrir « à corriger ». */
   phasesAReprendre: readonly number[];
+  /** Ce que porte HubSpot, quand la réparation y reprend les phases ; `null` sinon. */
+  valeursHubspot: string | null;
   /** Les corrections lues au moment de la demande : les rangs visent la lecture suivante. */
   avant: CorrectionsContenu | null;
 }
@@ -58,7 +60,7 @@ export interface DemandeReparation {
  * entier.
  */
 export function demandeReparation(
-  { elements, phases }: ReparationContenu,
+  { elements, phases, cible }: ReparationContenu,
   avant: CorrectionsContenu | null,
 ): DemandeReparation {
   const [premier] = elements;
@@ -73,6 +75,7 @@ export function demandeReparation(
         }
       : undefined,
     phasesAReprendre: phases,
+    valeursHubspot: cible ?? null,
     avant,
   };
 }
@@ -82,6 +85,7 @@ interface Ouverture {
   intervenants: readonly string[];
   cible: CibleEditeur | undefined;
   phasesAReprendre: readonly number[];
+  valeursHubspot: string | null;
 }
 
 interface ProprietesOngletContenu {
@@ -133,6 +137,7 @@ export function OngletContenu({
       intervenants: corrections.intervenants,
       cible: reparation.cible,
       phasesAReprendre: reparation.phasesAReprendre,
+      valeursHubspot: reparation.valeursHubspot,
     });
   }
   const erreurCorrection = contenu.erreurCorrection ? (
@@ -149,6 +154,9 @@ export function OngletContenu({
     return (
       <Flex direction="column" gap="extra-small">
         {erreurCorrection}
+        {ouverture.valeursHubspot ? (
+          <Text variant="microcopy">{ouverture.valeursHubspot}</Text>
+        ) : null}
         <EditeurCorrectionJson
           phases={envoyee('phase') ? corrections.phases : null}
           livrables={envoyee('livrable') ? corrections.livrables : null}
@@ -230,6 +238,7 @@ export function OngletContenu({
                 intervenants: corrections.intervenants,
                 cible: undefined,
                 phasesAReprendre: [],
+                valeursHubspot: null,
               });
             }}
           >

@@ -86,6 +86,7 @@ from app.schemas.carte import (
     contenu_carte_out,
 )
 from app.schemas.etude import (
+    CorrectionTransactionIn,
     DocumentCarteIn,
     IdentifiantTransaction,
     TransactionHubSpotIn,
@@ -149,8 +150,8 @@ DealId = Annotated[IdentifiantTransaction, Query(description="Transaction HubSpo
 
 MESSAGE_SANS_ETUDE = "Aucune étude ETIC Docs n'est encore rattachée à cette transaction."
 MESSAGE_SANS_CORRECTION = (
-    "Aucune correction n'est proposée pour cette transaction : l'étude concorde déjà avec elle, "
-    "ou la correction n'est plus possible. Rechargez la carte."
+    "Cette correction n'est plus proposée pour cette transaction : l'étude concorde déjà avec "
+    "elle, ou la correction n'est plus possible. Rechargez la carte."
 )
 
 #: Documents rendus à la carte, au plus : les plus récents d'abord. Au-delà, la réponse porte
@@ -465,21 +466,22 @@ def _correction_proposable(principal: Principal, ouvertes: Sequence[Incoherence]
     return bool(ouvertes) and principal.a_permission(PERMISSION_WRITE)
 
 
-def _correction_out(
+def _corrections_out(
     db: Session, lecture: _LectureContexte, ouvertes: Sequence[Incoherence]
-) -> CorrectionOut | None:
-    """Correction proposée, sur l'étude et le JSON déjà lus. Sans garde : l'appelant teste
+) -> list[CorrectionOut]:
+    """Corrections proposées, sur l'étude et le JSON déjà lus. Sans garde : l'appelant teste
     `_correction_proposable`."""
-    correction = alignement_hubspot.proposer_correction(
-        db, etude=lecture.etude, ligne_json=lecture.ligne_json, ouvertes=ouvertes
-    )
-    if correction is None:
-        return None
-    return CorrectionOut(
-        libelle=correction.libelle,
-        detail=correction.detail,
-        incoherences_levees=list(correction.levees),
-    )
+    return [
+        CorrectionOut(
+            action=correction.action,
+            libelle=correction.libelle,
+            detail=correction.detail,
+            incoherences_levees=list(correction.levees),
+        )
+        for correction in alignement_hubspot.proposer_corrections(
+            db, etude=lecture.etude, ligne_json=lecture.ligne_json, ouvertes=ouvertes
+        )
+    ]
 
 
 @dataclass(frozen=True)
@@ -541,13 +543,13 @@ def _contexte_out(
     principal: Principal,
     lecture: _LectureContexte,
     ouvertes: Sequence[Incoherence],
-    correction: CorrectionOut | None,
+    corrections: list[CorrectionOut],
     identites: Mapping[str, noms_intervenants.IdentiteIntervenant] | None = None,
     *,
     verifie: bool = True,
 ) -> CarteContexteOut:
     """Contexte complet de la carte, construit sans lecture : la base est déjà lue
-    (`_lire_contexte`, `_correction_out`) et les incohérences ouvertes, connues.
+    (`_lire_contexte`, `_corrections_out`) et les incohérences ouvertes, connues.
 
     `identites` : nom et validité des intervenants et des contacts que les incohérences citent,
     s'ils sont déjà connus (sinon `nom` et `validite` restent `null`). `verifie` : faux pour le
@@ -571,7 +573,7 @@ def _contexte_out(
         permissions=sorted(principal.permissions_effectives),
         incoherences=servies if identites is None else _nommes(servies, identites),
         verification_montants=lecture.verification_montants,
-        correction=correction,
+        corrections=corrections,
         documents=lecture.documents,
         types_generables=lecture.types_generables,
         phasage_attendu=etude is not None and analyse_phasage.attend_un_phasage(etude),
@@ -598,12 +600,12 @@ def _contexte_apres_ecriture(
     """Contexte rendu par une écriture : relu en base, sans relire la transaction."""
     lecture = _lire_contexte(db, hubspot_deal_id)
     ouvertes = incoherences.ouvertes_pour_transaction(db, hubspot_deal_id)
-    correction = (
-        _correction_out(db, lecture, ouvertes)
+    corrections = (
+        _corrections_out(db, lecture, ouvertes)
         if _correction_proposable(principal, ouvertes)
-        else None
+        else []
     )
-    return _contexte_out(principal, lecture, ouvertes, correction)
+    return _contexte_out(principal, lecture, ouvertes, corrections)
 
 
 async def _identifier(request: Request, contexte: CarteContexteOut) -> CarteContexteOut:
@@ -703,7 +705,7 @@ async def contexte(
     if not verifier:
         with chronometrage.mesurer(request, "lecture"):
             lecture, connues = await run_in_threadpool(_lire_en_base, db, hubspot_deal_id)
-        return _contexte_out(principal, lecture, connues, None, verifie=False)
+        return _contexte_out(principal, lecture, connues, [], verifie=False)
 
     with chronometrage.mesurer(request, "lecture"):
         lecture, connues = await run_in_threadpool(_lire_en_base, db, hubspot_deal_id)
@@ -727,11 +729,11 @@ async def contexte(
         ),
     ]
     ouvertes, identites = await ensemble(verifier_coherence(), _lire_identites(request, contacts))
-    correction = None
+    corrections: list[CorrectionOut] = []
     if _correction_proposable(principal, ouvertes):
         with chronometrage.mesurer(request, "correction"):
-            correction = await run_in_threadpool(_correction_out, db, lecture, ouvertes)
-    return _contexte_out(principal, lecture, ouvertes, correction, identites)
+            corrections = await run_in_threadpool(_corrections_out, db, lecture, ouvertes)
+    return _contexte_out(principal, lecture, ouvertes, corrections, identites)
 
 
 def _documents_resume(db: Session, hubspot_deal_id: str) -> tuple[Etude | None, list[Document]]:
@@ -890,31 +892,34 @@ async def corriger(
     db: SessionDb,
     principal: CarteAction,
     request: Request,
-    donnees: TransactionHubSpotIn,
+    donnees: CorrectionTransactionIn,
 ) -> CarteContexteOut:
-    """Lève une incohérence en faisant suivre à l'étude ce que porte HubSpot.
+    """Lève une incohérence dans le sens choisi : l'étude suit HubSpot, ou HubSpot reçoit ce
+    que porte l'étude.
 
     `eticdocs.write` requis, comme toute écriture de la carte : HubSpot est souvent mal renseigné
-    à la création, et la correction doit rester à portée de qui suit l'étude. Rien n'est transmis
-    par la carte hormis la transaction : le serveur **recalcule** la correction proposée
-    (`CarteContexteOut.correction`) et l'applique —
+    à la création, et la correction doit rester à portée de qui suit l'étude. La carte ne
+    transmet que la transaction et l'`action` choisie parmi `CarteContexteOut.corrections` : le
+    serveur **recalcule** les corrections proposées et applique celle-là —
 
     - **aligner** l'étude sur sa transaction : identifiant, type de contrat et convention cadre
       sont relus dans HubSpot ;
     - **rattacher** à cette transaction l'étude dont elle dérive l'identifiant, quand la
       transaction qui la portait ne la désigne plus. Refusé tant que l'autre transaction
       revendique l'étude : c'est alors à HubSpot de trancher ;
-    - **aligner les montants** : seul sens inverse, HubSpot étant le seul stockage des montants
-      (§15.39) — le prix et les JEH des phases facturées, les frais en pourcentage et le
-      montant recalculé.
+    - **aligner les montants** : HubSpot étant le seul stockage des montants (§15.39) — le prix
+      et les JEH des phases facturées, les frais en pourcentage et le montant recalculé ;
+    - **écrire le type** de contrat de l'étude dans HubSpot, quand le nom de la transaction le
+      permet ;
+    - **écrire les dates** et la garantie corrigées dans le JSON d'étude dans HubSpot.
 
-    Sans correction à proposer (étude déjà alignée, correction devenue impossible), `conflict`.
+    Correction qui n'est pas (ou plus) proposée : `conflict`.
     """
     _exiger(principal, PERMISSION_WRITE)
 
     hubspot_deal_id = donnees.hubspot_deal_id
     correction = await run_in_threadpool(
-        alignement_hubspot.correction_proposee, db, hubspot_deal_id
+        alignement_hubspot.correction_choisie, db, hubspot_deal_id, donnees.action
     )
     if correction is None:
         raise conflict(MESSAGE_SANS_CORRECTION, hubspot_deal_id=hubspot_deal_id)

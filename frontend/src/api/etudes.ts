@@ -190,14 +190,20 @@ export function confirmerRetribution(
   return api.put<FenetreRetribution>(chemin(id, "retribution"), { taux, confirmation: true });
 }
 
-/** Corrections d'incohérence proposées, une par transaction ; lues sans appel à HubSpot. */
+/** Corrections d'incohérence proposées (une par transaction et par sens), sans appel HubSpot. */
 export function listerCorrections(id: string, signal?: AbortSignal) {
   return api.get<CorrectionEtude[]>(chemin(id, "corrections"), { signal });
 }
 
-/** Applique la correction proposée pour la transaction `hubspotDealId`. */
-export function corrigerEtude(id: string, hubspotDealId: string) {
-  return api.post<Etude>(chemin(id, "corriger"), { hubspot_deal_id: hubspotDealId });
+/** Applique la correction choisie : sa transaction et son action. */
+export function corrigerEtude(
+  id: string,
+  correction: Pick<CorrectionEtude, "hubspot_deal_id" | "action">,
+) {
+  return api.post<Etude>(chemin(id, "corriger"), {
+    hubspot_deal_id: correction.hubspot_deal_id,
+    action: correction.action,
+  });
 }
 
 /** GEN-17 hors génération — phases, livrables et éléments client en vigueur, à corriger ;
