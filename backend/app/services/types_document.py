@@ -162,15 +162,16 @@ def _template_refuse(
     return champ_refuse(champ, message, type_=raison, template_drive_file_id=file_id)
 
 
-def est_generable(*, famille: str) -> bool:
+def est_generable(*, famille: str, nature: str | None) -> bool:
     """Le type est-il de ceux qu'ETIC Docs peut générer, template ou non ?
 
     Non pour une **facture** (famille trésorerie) : « ETIC Docs ne génère aucune facture »
-    (§3.3). Règle unique : la génération la consulte pour refuser un tel type, et le
-    rattachement d'un template pour le refuser dès l'enregistrement (ADM-03). Le phasage
+    (§3.3) ; non pour l'**autre document** (§15.59), qui ne fait que s'importer. Règle unique :
+    la génération la consulte pour refuser un tel type, et le rattachement d'un template pour le
+    refuser dès l'enregistrement (ADM-03). Le phasage
     technique, jamais généré non plus, n'est pas un type de document (§15.11).
     """
-    return famille != FAMILLE_TRESORERIE
+    return famille != FAMILLE_TRESORERIE and not natures.hors_categorie(nature)
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,21 +223,26 @@ def est_proposable(
         return any(est_proposable(type_document, contrat) for contrat in admis)
     return (
         not type_document.archive
-        and est_generable(famille=type_document.famille)
+        and est_generable(famille=type_document.famille, nature=type_document.nature)
         and type_contrat in admis
         and template_pour(type_document, type_contrat) is not None
     )
 
 
 def _refuser_template_non_generable(
-    *, code: str, famille: str, file_id: str | None, champ: str = "template_drive_file_id"
+    *,
+    code: str,
+    famille: str,
+    nature: str | None,
+    file_id: str | None,
+    champ: str = "template_drive_file_id",
 ) -> None:
     """`422` si un template est rattaché à un type qu'ETIC Docs ne génère jamais (ADM-03).
 
     Refus **avant** la vérification dans Drive, comme les autres refus métier : le template ne
     servirait à rien, inutile de dépendre de Drive pour le dire.
     """
-    if file_id and not est_generable(famille=famille):
+    if file_id and not est_generable(famille=famille, nature=nature):
         raise _template_refuse(
             f"Le type « {code} » ne se génère pas : il ne reçoit pas de template. Ses "
             "documents s'importent depuis le Drive.",
@@ -427,6 +433,7 @@ async def creer(
     _refuser_template_non_generable(
         code=code,
         famille=donnees.famille,
+        nature=None,
         file_id=donnees.template_drive_file_id,
     )
     if donnees.template_drive_file_id:
@@ -550,6 +557,7 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
     _refuser_template_non_generable(
         code=type_document.code_affiche,
         famille=famille,
+        nature=type_document.nature,
         file_id=champs.get("template_drive_file_id", type_document.template_drive_file_id),
     )
     propres = {**type_document.templates_contrat, **(champs.get("templates_contrat") or {})}
@@ -557,6 +565,7 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
         _refuser_template_non_generable(
             code=type_document.code_affiche,
             famille=famille,
+            nature=type_document.nature,
             file_id=propre,
             champ=_champ_contrat(type_contrat),
         )

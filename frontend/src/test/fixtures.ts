@@ -26,6 +26,7 @@ export function typeDocument(
     nature: null,
     reference: false,
     cible: modifications.famille === "intervenant" ? "intervenant" : "etude",
+    hors_categorie: false,
     templates_contrat: {},
     created_at: "2026-08-15T00:00:00Z",
     updated_at: "2026-08-15T00:00:00Z",

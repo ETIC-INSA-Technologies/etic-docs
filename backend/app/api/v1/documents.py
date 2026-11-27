@@ -163,7 +163,8 @@ async def importer_document(
             max_length=255,
             description="Nom du fichier dans le Drive, sans extension (celle du fichier déposé "
             "est ajoutée). Absent ou vide : le nom d'un document généré du même type "
-            "(`3732 - RM2 - Récapitulatif de mission`).",
+            "(`3732 - RM2 - Récapitulatif de mission`), sauf pour un type hors catégorie "
+            "(`hors_categorie`), qui l'exige.",
         ),
     ] = None,
 ) -> DocumentGestionOut:

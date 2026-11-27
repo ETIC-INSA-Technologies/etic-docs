@@ -28,6 +28,7 @@ import {
   estTypeIntervenant,
   estTypeLivrable,
   libelleTypeDocument,
+  typesPourImport,
 } from "../../lib/typesDocument";
 import type { Document, IntervenantConnu, StatutDocument, TypeDocument } from "../../types/api";
 import { ChampIntervenant } from "./ChampIntervenant";
@@ -178,6 +179,8 @@ export function DialogueImport({
   const documentLivrable = estTypeLivrable(typeChoisi);
   // Un avenant reprend l'intervenant du document qu'il complète : il n'en désigne pas.
   const documentIntervenant = !avenant && estTypeIntervenant(typeChoisi);
+  // L'autre document n'a pas de nom standard : le nom saisi est le seul à dire ce qu'il est.
+  const horsCategorie = typeChoisi?.hors_categorie === true;
   // Le nom standard n'est montré que là où il ne dépend que de l'étude et du type : le numéro
   // d'un RM ou le rang d'un avenant, le serveur seul les connaît.
   const nomStandard =
@@ -233,6 +236,7 @@ export function DialogueImport({
     if (avenant && !parentChoisi) return "Choisissez le document d'origine.";
     if (statut === "") return "Choisissez le statut du document.";
     if (signe && signeLe === "") return "Indiquez la date de signature.";
+    if (horsCategorie && nomSaisi === "") return "Nommez le document.";
     return undefined;
   }
 
@@ -353,7 +357,7 @@ export function DialogueImport({
         obligatoire
         valeur={typeId || null}
         onValeurChange={choisirType}
-        options={types.map((type) => ({
+        options={typesPourImport(types).map((type) => ({
           valeur: String(type.id),
           libelle: libelleTypeDocument(type),
         }))}
@@ -431,14 +435,19 @@ export function DialogueImport({
 
       <FormField
         libelle="Nom du fichier"
-        description="Vide : nommé comme un document généré. L'extension est ajoutée."
+        obligatoire={horsCategorie}
+        description={
+          horsCategorie
+            ? "L'extension est ajoutée."
+            : "Vide : nommé comme un document généré. L'extension est ajoutée."
+        }
         erreur={refusNom}
       >
         <Input
           value={nom}
           maxLength={255}
           {...NO_AUTOFILL}
-          placeholder={nomStandard}
+          placeholder={horsCategorie ? "Nom du document" : nomStandard}
           onChange={(e) => setNom(e.target.value)}
         />
       </FormField>

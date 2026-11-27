@@ -531,6 +531,47 @@ describe("import : le statut est choisi, jamais deviné (décision §15.3)", () 
   });
 });
 
+describe("import d'un autre document : hors catégorie, il est nommé (§15.59)", () => {
+  const AUTRE = typeDocument({
+    id: 3,
+    code: "AUTRE",
+    libelle: "Autre document",
+    famille: "autre",
+    template_drive_file_id: null,
+    generable: false,
+    hors_categorie: true,
+  });
+
+  it("le propose en dernier, et n'importe pas sans nom saisi", async () => {
+    const corps: FormData[] = [];
+    // Servi en premier, comme le tri par code le place : l'écran le range en dernier.
+    simulerImport(corps, { types: [AUTRE, ...TYPES] });
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    fireEvent.click(modale.getByRole("combobox", { name: /Type de document/ }));
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringMatching(/Convention d'étude/),
+      expect.stringMatching(/Autre document/),
+    ]);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await remplirCommun(modale);
+    await choisirType(modale, /Autre document/);
+
+    expect(inactif(boutonImporter(modale))).toBe(true);
+    expect(modale.getByText("Nommez le document.")).toBeDefined();
+    fireEvent.change(modale.getByRole("textbox", { name: /Nom du fichier/ }), {
+      target: { value: "Charte fournisseur" },
+    });
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("nom")).toBe("Charte fournisseur");
+    expect(corps[0]?.get("type_document_id")).toBe("3");
+  });
+});
+
 describe("import d'un document signé : sa date de signature est demandée (§15.16)", () => {
   it("n'importe pas sans la date, puis l'envoie au format ISO", async () => {
     const corps: FormData[] = [];

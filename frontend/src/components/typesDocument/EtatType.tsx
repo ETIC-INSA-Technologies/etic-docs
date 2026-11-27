@@ -346,7 +346,16 @@ function LigneTemplate({
 
   switch (etat) {
     case "non_generable":
-      return <LigneEtat ton="neutral" titre="Une facture ne se génère pas : pas de template." />;
+      return (
+        <LigneEtat
+          ton="neutral"
+          titre={
+            type.hors_categorie
+              ? "Ce type ne se génère pas : ses documents s'importent."
+              : "Une facture ne se génère pas : pas de template."
+          }
+        />
+      );
     case "aucun":
       // Le choix d'un template, plus bas, attend la liste : l'échec se dit ici aussi.
       return (

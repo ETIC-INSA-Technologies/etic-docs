@@ -3774,7 +3774,7 @@ export interface components {
             livrable_id?: string | null;
             /**
              * Nom
-             * @description Nom du fichier dans le Drive, sans extension (celle du fichier déposé est ajoutée). Absent ou vide : le nom d'un document généré du même type (`3732 - RM2 - Récapitulatif de mission`).
+             * @description Nom du fichier dans le Drive, sans extension (celle du fichier déposé est ajoutée). Absent ou vide : le nom d'un document généré du même type (`3732 - RM2 - Récapitulatif de mission`), sauf pour un type hors catégorie (`hors_categorie`), qui l'exige.
              */
             nom?: string | null;
             /**
@@ -7887,6 +7887,8 @@ export interface components {
              *     (`types_document.est_proposable`) — l'écran n'a pas à recopier la règle.
              */
             readonly generable: boolean;
+            /** Hors Categorie */
+            hors_categorie: boolean;
             /** Id */
             id: number;
             /** Libelle */

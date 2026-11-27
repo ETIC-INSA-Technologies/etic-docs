@@ -1,6 +1,6 @@
 """Seed idempotent d'ETIC Docs — joué au démarrage du conteneur `api` (DEP, §12).
 
-**Délibérément minimal**, et *create-only* : il pose les seize **types de référence** (MET-04
+**Délibérément minimal**, et *create-only* : il pose les dix-sept **types de référence** (MET-04
 amendée, §15.19), un par nature de `core/natures.py`, avec leurs liens d'avenant de départ. Rien
 d'autre : ni paramètre — un réglage vaut son défaut tant qu'il n'est pas enregistré, et
 l'enregistrer au défaut le figerait (`services/parametres.py::REGLAGES`) —, ni balise, ni
@@ -39,13 +39,33 @@ _TYPES = sa.table(
     sa.column("role_destinataire", sa.Text),
     sa.column("accepte_avenants", sa.Boolean),
     sa.column("nature", sa.Text),
+    sa.column("template_drive_file_id", sa.Text),
 )
 _LIENS = sa.table(
     "types_document_avenants",
     sa.column("type_avenant_id", sa.BigInteger),
     sa.column("type_parent_id", sa.BigInteger),
 )
+_TEMPLATES_CONTRAT = sa.table(
+    "types_document_templates", sa.column("type_document_id", sa.BigInteger)
+)
 _DOCUMENTS = sa.table("documents", sa.column("type_document_id", sa.BigInteger))
+
+
+def _depouiller(db: Connection | Session, type_id: int) -> None:
+    """Un type libre adopté par la nature hors catégorie (cahier §15.59) perd ce qu'elle exclut :
+    template, templates par contrat, `accepte_avenants` et liens d'avenant, dans les deux sens."""
+    db.execute(
+        _TYPES.update()
+        .where(_TYPES.c.id == type_id)
+        .values(template_drive_file_id=None, accepte_avenants=False)
+    )
+    db.execute(_TEMPLATES_CONTRAT.delete().where(_TEMPLATES_CONTRAT.c.type_document_id == type_id))
+    db.execute(
+        _LIENS.delete().where(
+            (_LIENS.c.type_avenant_id == type_id) | (_LIENS.c.type_parent_id == type_id)
+        )
+    )
 
 
 def _a_des_documents(db: Connection | Session, type_id: int) -> bool:
@@ -136,6 +156,9 @@ def semer_types_reference(db: Connection | Session) -> dict[str, list[str]]:
                 .where(_TYPES.c.id == existant.id)
                 .values(nature=code, famille=definition.famille)
             )
+            if definition.hors_categorie:
+                _depouiller(db, existant.id)
+                types[code] = (existant.id, False)
             adoptes.append(code)
 
     liens: list[str] = []

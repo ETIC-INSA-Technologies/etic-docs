@@ -292,7 +292,7 @@ def verifier_type(db: Session, type_document_id: int, type_contrat: str) -> Type
             type_document_id=type_document_id,
             code=type_document.code,
         )
-    if not types_document.est_generable(famille=type_document.famille):
+    if not types_document.est_generable(famille=type_document.famille, nature=type_document.nature):
         raise conflict(
             f"Le type « {type_document.code_affiche} » ne se génère pas : importez le document "
             "déposé sur le Drive.",

@@ -148,6 +148,12 @@ class TypeDocument(TimestampMixin, Base):
         return natures.demande_acompte(self.nature)
 
     @property
+    def hors_categorie(self) -> bool:
+        """L'autre document (§15.59) : importé seulement, sous le nom saisi, sans template ni
+        lien d'avenant (`core/natures.py::hors_categorie`). Lu par `TypeDocumentOut`."""
+        return natures.hors_categorie(self.nature)
+
+    @property
     def templates_contrat(self) -> dict[str, str]:
         """Template propre à chaque type de contrat qui en a un (lu par `TypeDocumentOut`)."""
         return {

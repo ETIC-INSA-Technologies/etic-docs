@@ -1295,7 +1295,7 @@ def _instantane_types_reference(_schema: None) -> list[tuple[Table, list[dict[st
 
     Le seed est joué dans une transaction annulée aussitôt : la base n'en garde rien. Ne reste
     que l'instantané, que `types_reference` réinsère en une instruction par table — re-semer
-    les seize types à chaque test (lectures, insertions une à une, journal) coûtait ~5 ms.
+    les dix-sept types à chaque test (lectures, insertions une à une, journal) coûtait ~5 ms.
     Les tables relevées sont celles que le seed a remplies (sauf son journal), dans l'ordre
     des clés étrangères : une table que le seed se mettrait à écrire suit d'elle-même.
     """
@@ -1317,7 +1317,7 @@ def _instantane_types_reference(_schema: None) -> list[tuple[Table, list[dict[st
 def types_reference(
     db: Session, _instantane_types_reference: list[tuple[Table, list[dict[str, Any]]]]
 ) -> dict[str, TypeDocument]:
-    """Les seize types de référence et leurs liens d'avenant de départ, tels que le démarrage
+    """Les dix-sept types de référence et leurs liens d'avenant de départ, tels que le démarrage
     les sème (`seeds/seed.py::semer_types_reference`), par code.
 
     Le schéma de test vient de `create_all`, vidé entre deux tests : sans cette fixture, la base
@@ -1348,7 +1348,7 @@ def type_reference(
     **La** façon de fabriquer un type de référence : tel que le seed le crée — libellé, famille,
     rôle destinataire, `accepte_avenants` et liens d'avenant de départ de sa nature (CEAV et CERU
     → CE…) —, puis chaque modification posée par attribut, relations comprises
-    (`types_avenant=[]` retire les liens semés). Les seize sont semés dès que le test demande
+    (`types_avenant=[]` retire les liens semés). Les dix-sept sont semés dès que le test demande
     la fixture.
     """
 

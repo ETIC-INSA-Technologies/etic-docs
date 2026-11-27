@@ -46,7 +46,7 @@ import {
   saisieIncomplete,
   type SaisieType,
 } from "../lib/saisieType";
-import { familleGenerable, libelleTypeDocument } from "../lib/typesDocument";
+import { libelleTypeDocument, templatePossible } from "../lib/typesDocument";
 import type { TypeDocument } from "../types/api";
 
 /** `details.raison` des refus (409) qui tiennent à la famille : documents classés, liens
@@ -179,9 +179,12 @@ function FicheType({ type, types }: { type: TypeDocument; types: TypeDocument[] 
   const bandeau =
     (refusAffiche ? null : modification.error) ??
     (refusParents === null && refusAvenants === null ? configuration.error : null);
-  // Une facture ne se génère pas : pas de template, sauf un reste à détacher.
+  // Une facture ne se génère pas : pas de template, sauf un reste à détacher. L'autre document
+  // non plus, et il n'a ni avenant ni balise : seules ses propriétés se règlent.
+  const horsCategorie = type.hors_categorie;
   const avecTemplate =
-    familleGenerable(saisie.famille) || Object.values(retenus(saisie)).some(Boolean);
+    templatePossible(saisie.famille, horsCategorie) ||
+    Object.values(retenus(saisie)).some(Boolean);
 
   /* -- Archivage, suppression ----------------------------------------------------------- */
   const archivage = useModifierTypeDocument();
@@ -319,38 +322,42 @@ function FicheType({ type, types }: { type: TypeDocument; types: TypeDocument[] 
               }
             />
           )}
-          <SectionAvenants
-            type={type}
-            types={types}
-            saisie={saisie}
-            onChanger={changer}
-            refusParents={refusParents}
-            refusAvenants={refusAvenants}
-          />
+          {!horsCategorie && (
+            <SectionAvenants
+              type={type}
+              types={types}
+              saisie={saisie}
+              onChanger={changer}
+              refusParents={refusParents}
+              refusAvenants={refusAvenants}
+            />
+          )}
         </fieldset>
       </form>
 
-      <SectionBalises
-        nombre={employees.length}
-        balisesType={balisesType}
-        referentiel={referentiel}
-        ecrites={lectures.ecrites}
-        occupe={enCours}
-        annonce={annonceBalises}
-        erreur={remplacement.error}
-        onOuvrir={tiroir.ouvrir}
-        onRetirer={retirer}
-        actions={
-          <>
-            <Button variant="ghost" onClick={() => tiroir.creer()}>
-              Nouvelle balise
-            </Button>
-            <Button variant="outline" onClick={() => setAjoutOuvert(true)}>
-              Ajouter des balises
-            </Button>
-          </>
-        }
-      />
+      {!horsCategorie && (
+        <SectionBalises
+          nombre={employees.length}
+          balisesType={balisesType}
+          referentiel={referentiel}
+          ecrites={lectures.ecrites}
+          occupe={enCours}
+          annonce={annonceBalises}
+          erreur={remplacement.error}
+          onOuvrir={tiroir.ouvrir}
+          onRetirer={retirer}
+          actions={
+            <>
+              <Button variant="ghost" onClick={() => tiroir.creer()}>
+                Nouvelle balise
+              </Button>
+              <Button variant="outline" onClick={() => setAjoutOuvert(true)}>
+                Ajouter des balises
+              </Button>
+            </>
+          }
+        />
+      )}
 
       {/* Après les balises : la barre enregistre toute la page, balises comprises. */}
       <ErrorBanner erreur={bandeau} />

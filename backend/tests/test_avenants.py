@@ -189,6 +189,34 @@ def test_un_type_qui_ne_recoit_plus_d_avenant_perd_ses_liens(
             "lien_parent_avenant",
             id="avenant_qui_accepte",
         ),
+        # L'autre document (§15.59) n'entre dans aucun lien, ni d'un côté ni de l'autre.
+        pytest.param(
+            "AUTRE",
+            True,
+            [],
+            [],
+            "types_avenant_ids",
+            "lien_hors_categorie",
+            id="autre_qui_accepte",
+        ),
+        pytest.param(
+            "AUTRE",
+            False,
+            ["CE"],
+            [],
+            "types_parents_ids",
+            "lien_hors_categorie",
+            id="autre_avenant",
+        ),
+        pytest.param(
+            "CE",
+            True,
+            [],
+            ["AUTRE"],
+            "types_avenant_ids",
+            "lien_hors_categorie",
+            id="avenant_autre",
+        ),
     ],
 )
 def test_une_configuration_incoherente_est_refusee_sans_rien_ecrire(
@@ -204,7 +232,12 @@ def test_une_configuration_incoherente_est_refusee_sans_rien_ecrire(
     champ: str,
     raison: str,
 ):
-    tous = {**types, "NDA": type_reference("NDA"), "CC": type_reference("CC")}
+    tous = {
+        **types,
+        "NDA": type_reference("NDA"),
+        "CC": type_reference("CC"),
+        "AUTRE": type_reference("AUTRE"),
+    }
 
     reponse = _avenants(
         client,

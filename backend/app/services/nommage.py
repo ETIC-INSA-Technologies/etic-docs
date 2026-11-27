@@ -185,6 +185,13 @@ def nom_fichier_importe(*, standard: str, saisi: str | None, depose: str) -> str
     return _avec_extension(base, extension)
 
 
+def nom_saisi_vide(saisi: str | None, *, depose: str) -> bool:
+    """Vrai si le nom saisi à l'import ne laisse rien une fois assaini : `nom_fichier_importe`
+    lui préférerait alors le nom standard. Vide, blanc, ou réduit à l'extension du fichier
+    `depose` (`.pdf`)."""
+    return not _base_sans_extension(saisi or "", PurePosixPath(depose).suffix)
+
+
 def nom_fichier_renomme(saisi: str, *, extension: str) -> str | None:
     """Nom d'un document renommé depuis l'admin : celui saisi, assaini comme à l'import, suivi
     de l'`extension` du fichier (`documents.extension_conservee`) s'il ne la porte pas déjà ;

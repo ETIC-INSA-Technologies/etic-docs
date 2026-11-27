@@ -147,6 +147,9 @@ class TypeDocumentOut(BaseModel):
     #: intervenant ou un livrable — par sa nature, ou par sa famille pour un type libre. Lue sur
     #: le modèle (`TypeDocument.cible`), seul à appliquer la règle.
     cible: CibleDocument
+    #: L'**autre document** (§15.59), hors de toute catégorie : il ne fait que s'importer, sous
+    #: un nom saisi obligatoirement, et ne reçoit ni template ni lien d'avenant.
+    hors_categorie: bool
 
     @computed_field  # type: ignore[prop-decorator]
     @property

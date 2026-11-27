@@ -43,7 +43,7 @@ LIENS_DE_DEPART = {
 }
 
 
-def test_met04_une_base_neuve_demarre_avec_les_seize_types_de_reference(db: Session) -> None:
+def test_met04_une_base_neuve_demarre_avec_les_dix_sept_types_de_reference(db: Session) -> None:
     """MET-04 amendée, §15.19 : un type par nature, avec la famille, la cible, le destinataire
     et les liens d'avenant de sa nature — sans template ni balise, que l'admin associe."""
     resultat = _seeder()
@@ -138,6 +138,29 @@ def test_met04_un_type_libre_qui_porte_le_code_d_une_nature_est_adopte(
     assert _liens(db) == LIENS_DE_DEPART - {("RMAV", "RM"), ("RMRU", "RM")}
     adoption = db.query(EvenementAudit).filter(EvenementAudit.cible_id == str(libre.id)).one()
     assert adoption.details["operation"] == "adoption"
+
+
+def test_15_59_un_type_libre_autre_adopte_perd_template_et_liens(
+    db: Session, make_type_document
+) -> None:
+    """§15.59 : adopté par l'autre document, un type libre « AUTRE » perd ce que la nature
+    exclut — template, `accepte_avenants` et liens d'avenant."""
+    libre = make_type_document(code="T02", famille="contractuel", accepte_avenants=True)
+    avenant = make_type_document(code="T03", famille="contractuel")
+    libre.template_drive_file_id = "T-AUTRE"
+    libre.types_avenant = [avenant]
+    db.commit()
+    db.execute(update(TypeDocument).where(TypeDocument.id == libre.id).values(code="AUTRE"))
+    db.commit()
+
+    resultat = _seeder()
+
+    assert "AUTRE" in resultat["types_adoptes"]
+    db.expire_all()
+    autre = db.get(TypeDocument, libre.id)
+    assert (autre.nature, autre.famille, autre.hors_categorie) == ("AUTRE", "autre", True)
+    assert (autre.template_drive_file_id, autre.accepte_avenants) == (None, False)
+    assert autre.types_avenant == []
 
 
 def test_met04_le_seed_journalise_chaque_type_cree_par_l_acteur_systeme(db: Session) -> None:

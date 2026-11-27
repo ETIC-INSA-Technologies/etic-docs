@@ -69,6 +69,8 @@ RAISON_LIEN_PARENT_AVENANT: Final[str] = "lien_parent_avenant"
 RAISON_LIEN_TYPE_PARENT: Final[str] = "lien_type_deja_parent"
 RAISON_LIEN_FAMILLES: Final[str] = "lien_familles_incompatibles"
 RAISON_LIEN_UTILISE: Final[str] = "lien_utilise"
+#: L'autre document (§15.59) n'entre dans aucun lien d'avenant.
+RAISON_LIEN_HORS_CATEGORIE: Final[str] = "lien_hors_categorie"
 
 
 def types_acceptes(document: Document) -> list[TypeDocument]:
@@ -456,6 +458,18 @@ def configurer_avenants(
     type_document = types_document.obtenir(db, type_document_id)
     parents = _types_demandes(db, "types_parents_ids", types_parents_ids)
     avenants = _types_demandes(db, "types_avenant_ids", types_avenant_ids)
+
+    # L'autre document (§15.59) n'entre dans aucun lien, d'un côté comme de l'autre.
+    for champ, lies, demande in (
+        ("types_parents_ids", parents, bool(parents)),
+        ("types_avenant_ids", avenants, accepte_avenants or bool(avenants)),
+    ):
+        if demande and any(lie.hors_categorie for lie in (type_document, *lies)):
+            raise champ_refuse(
+                champ,
+                "Un document hors catégorie ne reçoit pas d'avenant et n'en est pas un.",
+                type_=RAISON_LIEN_HORS_CATEGORIE,
+            )
 
     if accepte_avenants and parents:
         raise champ_refuse(

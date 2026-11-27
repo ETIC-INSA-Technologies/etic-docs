@@ -352,6 +352,42 @@ def test_adm02_le_nom_saisi_remplace_le_nom_standard(
     assert corps["nom_fichier"] == attendu
 
 
+@pytest.mark.parametrize("saisi", [None, "   ", ".pdf"])
+def test_15_59_un_autre_document_sans_nom_saisi_est_refuse_sans_rien_deposer(
+    client, entetes_manage, make_etude, type_reference, drive_simule, saisi: str | None
+):
+    """§15.59 : l'autre document n'a pas de nom par défaut — `422` sur `nom`, avant le Drive."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    champs = {} if saisi is None else {"nom": saisi}
+
+    reponse = _importer(client, entetes_manage, etude, type_reference("AUTRE"), **champs)
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "nom"]
+    assert drive_simule.fichiers == []
+
+
+def test_15_59_un_autre_document_porte_son_nom_et_rejoint_les_autres_documents_de_la_carte(
+    client, entetes_manage, requete_carte, make_etude, type_reference, drive_simule, make_liaison
+):
+    """§15.59 : importé sous le nom saisi, dans le dossier de l'étude, et listé dans la carte
+    avec les documents d'étude (section des autres familles)."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+
+    corps = _importer(
+        client, entetes_manage, etude, type_reference("AUTRE"), nom="Charte fournisseur Airbus"
+    ).json()
+
+    assert corps["nom_fichier"] == "Charte fournisseur Airbus.pdf"
+    carte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_manage
+    ).json()["documents"]
+    assert [document["nom_fichier"] for document in carte["autres"]] == [
+        "Charte fournisseur Airbus.pdf"
+    ]
+
+
 def test_adm02_un_nom_saisi_trop_long_garde_son_extension(
     client, entetes_manage, etude_et_type, drive_simule
 ):

@@ -459,7 +459,7 @@ les garde toujours. Un nombre reçu d'un payload ou de HubSpot se lit par `core/
 
 Migrations : **une seule tête**, numérotation lisible au-dessus du schéma de départ
 `0026_schema_de_depart.py` (`DATABASE.md` §8), `downgrade` implémenté, `DATABASE.md` mis à jour
-**dans le même commit**. Le seed (`seeds/seed.py`), *create-only*, pose les seize
+**dans le même commit**. Le seed (`seeds/seed.py`), *create-only*, pose les dix-sept
 **types de référence** de `core/natures.py` avec leurs liens d'avenant de départ (`DATABASE.md`
 §7) — un redéploiement n'écrase jamais ce qu'un administrateur a modifié, et recrée un type de référence
 manquant. Les types libres (factures…) s'administrent.

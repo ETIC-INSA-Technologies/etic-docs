@@ -1666,7 +1666,7 @@ def test_met04_le_referentiel_sert_nature_et_cible(client, entetes_manage, types
 
     corps = {ligne["code"]: ligne for ligne in client.get(RACINE, headers=entetes_manage).json()}
 
-    assert len(corps) == 18
+    assert len(corps) == 19
     assert (corps["RM"]["nature"], corps["RM"]["reference"], corps["RM"]["cible"]) == (
         "RM",
         True,
@@ -1746,6 +1746,35 @@ def test_met04_un_type_de_contrat_inconnu_ou_nul_est_refuse(
     )
 
     assert reponse.status_code == 422, reponse.text
+
+
+@pytest.mark.parametrize("champ", ["template_drive_file_id", "templates_contrat.BC"])
+def test_15_59_l_autre_document_ne_recoit_pas_de_template_et_ne_se_genere_pas(
+    client, entetes_manage, type_reference, drive_simule, champ: str
+):
+    """§15.59 : l'autre document ne fait que s'importer — ni template, ni génération."""
+    autre = type_reference("AUTRE")
+    template = drive_simule.deposer_template("Modèle", racine=RACINE_DRIVE)
+    corps = (
+        {"template_drive_file_id": template}
+        if champ == "template_drive_file_id"
+        else {"templates_contrat": {"BC": template}}
+    )
+
+    reponse = client.patch(f"{RACINE}/{autre.id}", headers=entetes_manage, json=corps)
+
+    assert reponse.status_code == 422, reponse.text
+    erreur_champ = erreur(reponse)["details"]["errors"][0]
+    assert (erreur_champ["loc"], erreur_champ["type"]) == (
+        ["body", champ],
+        "template_type_non_generable",
+    )
+    servi = client.get(f"{RACINE}/{autre.id}", headers=entetes_manage).json()
+    assert (servi["hors_categorie"], servi["generable"], servi["famille"]) == (
+        True,
+        False,
+        "autre",
+    )
 
 
 def test_met04_un_type_jamais_genere_ne_recoit_pas_de_template_par_contrat(

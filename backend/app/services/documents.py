@@ -933,7 +933,8 @@ async def importer(
     **Nom du fichier** : celui que l'utilisateur a saisi (`nom`), sinon le nom d'un document
     généré du même type (§15.29, `nommage.nom_fichier_document`) — `3732 - RM2 - Récapitulatif
     de mission.pdf` —, suivi de l'extension du fichier déposé (`nommage.nom_fichier_importe`).
-    Le nom du fichier sur le poste ne sert qu'à en contrôler le format. Le numéro d'intervenant
+    Le nom du fichier sur le poste ne sert qu'à en contrôler le format. L'autre document
+    (§15.59) n'a pas de nom par défaut : sans nom saisi, `422` sur `nom`. Le numéro d'intervenant
     d'un premier RM, décidé ici pour le nom, est recontrôlé au référencement comme à la
     génération (`409 numero_intervenant_concurrent`, fichier déposé journalisé orphelin).
 
@@ -998,6 +999,12 @@ async def importer(
     )
     _verifier_signe_le(statut_effectif, signe_le)
     nom_depose = nom_fichier_sur(nom_fichier)
+    if type_document.hors_categorie and nommage.nom_saisi_vide(nom, depose=nom_depose):
+        # Le nom standard (`3732 - AUTRE - Autre document`) ne dirait pas de quel document il
+        # s'agit, et serait celui de tous les autres documents de l'étude (§15.59).
+        raise champ_refuse(
+            "nom", "Nommez ce document : son type ne dit pas ce qu'il est.", type_="missing"
+        )
     type_mime = type_mime_controle(nom_depose, flux)
 
     # Avant toute autre écriture : l'import est refusé ici quand HubSpot est injoignable ou

@@ -135,7 +135,8 @@ export function templateOuvrable(
  * État du template d'un type, tel que la liste et la page du type le montrent — un résumé de
  * l'état de **chacun** de ses templates (le sien, ceux de ses contrats) :
  *
- *   • `non_generable` : une facture, qui ne se génère pas et n'a jamais de template ;
+ *   • `non_generable` : une facture ou l'autre document, qui ne se génèrent pas et n'ont
+ *     jamais de template ;
  *   • `aucun` : rien n'est associé ;
  *   • `inconnu` : associé, et la liste du Drive n'est pas là (chargement, Google muet) — on
  *     ne sait pas s'ils existent encore, et l'écran ne l'invente pas ;
@@ -161,11 +162,26 @@ export function familleGenerable(famille: FamilleDocument): boolean {
   return famille !== "tresorerie";
 }
 
+/**
+ * Un type de cette famille peut-il recevoir un template ? Ni une facture, ni l'autre document,
+ * hors catégorie : la règle du serveur (`est_generable`), appliquée à une famille en cours de
+ * saisie.
+ */
+export function templatePossible(famille: FamilleDocument, horsCategorie: boolean): boolean {
+  return familleGenerable(famille) && !horsCategorie;
+}
+
+/** Les types proposés à l'import, l'autre document en dernier : le choix quand aucun autre ne
+ *  convient. L'ordre reçu est gardé pour les autres. */
+export function typesPourImport(types: readonly TypeDocument[]): TypeDocument[] {
+  return [...types].sort((a, b) => Number(a.hors_categorie) - Number(b.hors_categorie));
+}
+
 export function etatTemplate(
   type: TypeDocument,
   templates: readonly TemplateDrive[] | undefined,
 ): EtatTemplate {
-  if (!familleGenerable(type.famille)) return "non_generable";
+  if (!templatePossible(type.famille, type.hors_categorie)) return "non_generable";
   const propre = aUnTemplate(type) ? type.template_drive_file_id : null;
   const fichiers = [propre, ...Object.values(type.templates_contrat)].filter(
     (fichier): fichier is string => Boolean(fichier),

@@ -19,7 +19,7 @@ from tests.aides import charger_module
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 
-def test_met04_les_seize_natures_du_cahier() -> None:
+def test_met04_les_dix_sept_natures_du_cahier() -> None:
     assert natures.CODES_NATURE == (
         "PC",
         "NDA",
@@ -37,7 +37,12 @@ def test_met04_les_seize_natures_du_cahier() -> None:
         "RM",
         "RMAV",
         "RMRU",
+        "AUTRE",
     )
+    # Le seul document hors catégorie (§15.59) : famille autre, ne désigne que son étude.
+    assert [code for code in natures.CODES_NATURE if natures.hors_categorie(code)] == ["AUTRE"]
+    assert natures.NATURES["AUTRE"].famille == "autre"
+    assert not natures.hors_categorie(None)
     assert {code for code, d in natures.NATURES.items() if d.accepte_avenants} == {
         "CE",
         "CC",
@@ -73,7 +78,7 @@ def test_signature_toutes_les_natures_contractuelles_et_intervenant_pas_la_pc() 
     signature électronique, la PC non, un type libre jamais."""
     signables = [code for code in natures.CODES_NATURE if natures.nature_signable(code)]
 
-    assert signables == [code for code in natures.CODES_NATURE if code != "PC"]
+    assert signables == [code for code in natures.CODES_NATURE if code not in {"PC", "AUTRE"}]
     assert {natures.NATURES[code].famille for code in signables} == {
         "contractuel",
         "intervenant",
@@ -155,21 +160,23 @@ def test_met04_chaque_avenant_dit_sa_sorte_de_modification() -> None:
     assert natures.modification(None) is None
 
 
-def test_0027_recopie_les_types_de_contrat_et_0033_les_natures() -> None:
-    """Le dernier instantané de la liste des natures (`0033`) suit le code ; ceux qu'il
-    remplace sont ceux de `0032` puis de `0027`."""
+def test_0027_recopie_les_types_de_contrat_et_0056_les_natures() -> None:
+    """Le dernier instantané de la liste des natures (`0056`) suit le code ; ceux qu'il
+    remplace sont ceux de `0033`, `0032` puis `0027`."""
     (chemin_0027,) = VERSIONS.glob("0027_*.py")
     (chemin_0032,) = VERSIONS.glob("0032_*.py")
     (chemin_0033,) = VERSIONS.glob("0033_*.py")
+    (chemin_0056,) = VERSIONS.glob("0056_*.py")
     m0027, m0032 = charger_module(chemin_0027), charger_module(chemin_0032)
-    m0033 = charger_module(chemin_0033)
+    m0033, m0056 = charger_module(chemin_0033), charger_module(chemin_0056)
 
-    assert m0033.CODES_NATURE == natures.CODES_NATURE
+    assert m0056.CODES_NATURE == natures.CODES_NATURE
+    assert m0056._AVANT == m0033.CODES_NATURE
     assert m0033._AVANT == m0032.CODES_NATURE
     assert m0032._AVANT == m0027.CODES_NATURE
     assert m0027.TYPES_CONTRAT == TYPES_CONTRAT
     # Chaque renommage va d'un code de `0032` à celui de la même nature dans le code.
-    assert {nouveau for _, (nouveau, _) in m0033.RENOMMAGES} == set(natures.CODES_NATURE) - set(
+    assert {nouveau for _, (nouveau, _) in m0033.RENOMMAGES} == set(m0033.CODES_NATURE) - set(
         m0032.CODES_NATURE
     )
     for _, (code, libelle) in m0033.RENOMMAGES:

@@ -2,9 +2,10 @@
 §15.27, §15.29.
 
 Une nature est l'une des seize sortes de document d'étude du cadre légal des Junior-Entreprises
-que le code connaît. Elle fixe le **code**, la **famille** et la **cible** de son type de
-référence, créé au démarrage par le seed (`seeds/seed.py::semer_types_reference`) ; le reste —
-libellé, rôle destinataire (MET-05), template, balises, liens d'avenant — s'administre (ADM-03).
+que le code connaît, ou l'**autre document** (§15.59), hors de toute catégorie. Elle fixe le
+**code**, la **famille** et la **cible** de son type de référence, créé au démarrage par le seed
+(`seeds/seed.py::semer_types_reference`) ; le reste — libellé, rôle destinataire (MET-05),
+template, balises, liens d'avenant — s'administre (ADM-03).
 Les valeurs par défaut posées ici ne servent qu'à la création du type.
 
 **Ce module est le seul endroit du code qui connaît une nature.** Un comportement propre à un
@@ -28,6 +29,7 @@ from types import MappingProxyType
 from typing import Final
 
 from app.core.constants import (
+    FAMILLE_AUTRE,
     FAMILLE_COMMERCIAL,
     FAMILLE_CONTRACTUEL,
     FAMILLE_INTERVENANT,
@@ -124,6 +126,10 @@ class DefinitionNature:
     #: Un document de cette nature peut être la source d'une analyse (PHA-08, §15.43) : la PC,
     #: la CE, la CC et le BC, sous les contrats où ils se génèrent (`source_analyse_admise`).
     source_analyse: bool = False
+    #: Document **hors catégorie** (§15.59) : un document que le client fait signer et qu'aucune
+    #: autre nature ne décrit. Il ne fait que s'importer, sous le nom saisi à l'import, et ne
+    #: porte aucune logique d'ETIC Docs : ni template, ni lien d'avenant.
+    hors_categorie: bool = False
 
 
 #: Phases, livrables et éléments à fournir par le client : ce que corrige la génération d'une
@@ -272,9 +278,16 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         avenant_de=("RM",),
         modification=MODIFICATION_RUPTURE,
     ),
+    DefinitionNature(
+        "AUTRE",
+        "Autre document",
+        FAMILLE_AUTRE,
+        _CLIENT,
+        hors_categorie=True,
+    ),
 )
 
-#: Les seize natures, par code, dans l'ordre du tableau de MET-04.
+#: Les dix-sept natures, par code, dans l'ordre du tableau de MET-04.
 NATURES: Final[Mapping[str, DefinitionNature]] = MappingProxyType(
     {definition.code: definition for definition in _DEFINITIONS}
 )
@@ -382,3 +395,11 @@ def nature_signable(nature: str | None) -> bool:
     qui que ce soit."""
     definie = definition(nature)
     return definie is not None and definie.famille in _FAMILLES_SIGNABLES
+
+
+def hors_categorie(nature: str | None) -> bool:
+    """Vrai pour l'**autre document** (§15.59) : importé seulement, sous le nom saisi, sans
+    template ni lien d'avenant. Un type libre n'en est jamais un : sa logique, il la tient de
+    ce que l'admin lui règle."""
+    definie = definition(nature)
+    return definie is not None and definie.hors_categorie
