@@ -65,6 +65,11 @@ _MASQUE: Final[str] = "***"
 #: ou une étape qui n'en est pas un (nouvelle tentative). Préfixée `_` : absente de la ligne JSON.
 HORS_JOURNAL_ERREURS: Final[str] = "_hors_journal_erreurs"
 
+#: Clé d'`extra` : une ligne `INFO` qui entre **aussi** au journal des erreurs, en gravité
+#: « info » — un fait à relire qui n'est pas un incident (choix confirmé par l'utilisateur). Sans
+#: elle, rien sous `WARNING` n'y entre.
+AU_JOURNAL_ERREURS: Final[str] = "_au_journal_erreurs"
+
 # Query string citee dans un texte : du `?` au premier blanc, guillemet ou fragment. C'est la forme
 # qu'elle prend dans le log d'acces d'uvicorn (`"GET /chemin?code=…&state=… HTTP/1.1"`) comme dans
 # celui de httpx (`HTTP Request: GET https://…?search=… "HTTP/1.1 200 OK"`).

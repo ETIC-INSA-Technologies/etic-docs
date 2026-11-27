@@ -451,7 +451,9 @@ ACTEUR_TYPES: Final[tuple[str, ...]] = ("membre", "systeme")
 # Tout log de niveau WARNING ou plus, recopie en base et classe par deux etiquettes : le domaine
 # fonctionnel qui l'a emis et, s'il y en a un, le service externe en cause
 # (`services/journal_erreurs.py`). Valeurs stockees ; libelles dans `core/libelles.py`.
-NIVEAUX_ERREUR: Final[tuple[str, ...]] = ("warning", "error", "critical")
+# Du moins grave au plus grave : l'ordre du tri par gravite. `info` : une ligne INFO marquee
+# `AU_JOURNAL_ERREURS` (`core/logging.py`), un fait a relire qui n'est pas un incident.
+NIVEAUX_ERREUR: Final[tuple[str, ...]] = ("info", "warning", "error", "critical")
 DOMAINE_ERREUR_SYSTEME: Final[str] = "systeme"
 DOMAINES_ERREUR: Final[tuple[str, ...]] = (
     "signature",

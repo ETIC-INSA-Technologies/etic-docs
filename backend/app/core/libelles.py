@@ -608,6 +608,7 @@ CIBLES_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
 #: Gravité d'une erreur du journal des erreurs (`core/constants.py::NIVEAUX_ERREUR`).
 NIVEAUX_ERREUR: Final[Mapping[str, str]] = MappingProxyType(
     {
+        "info": "Info",
         "warning": "Avertissement",
         "error": "Erreur",
         "critical": "Critique",

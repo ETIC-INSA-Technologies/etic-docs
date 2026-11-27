@@ -28,6 +28,7 @@ from app.core.errors import (
     _journaliser_exception_non_geree,
     register_exception_handlers,
 )
+from app.core.logging import AU_JOURNAL_ERREURS
 from app.integrations import base
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import (
@@ -48,7 +49,13 @@ from app.services.journal_erreurs import (
     service_du_logger,
 )
 from tests import BASE_ETIC_MEMBERS, BASE_HUBSPOT, HOTE_ETIC_MEMBERS
-from tests.aides import RACINE_APP, erreur_members, modules_applicatifs, source
+from tests.aides import (
+    RACINE_APP,
+    charger_module,
+    erreur_members,
+    modules_applicatifs,
+    source,
+)
 from tests.phasage_exemples import MONTANTS_CONCORDANTS
 
 
@@ -99,6 +106,39 @@ def test_un_avertissement_est_ecrit_avec_ses_etiquettes_et_masque(
     assert erreur.details["jeton"] == "***"
     assert erreur.occurrences == 1
     assert erreur.traitee_le is None
+
+
+def test_une_info_marquee_y_entre_en_gravite_info(journal: JournalErreurs, db: Session) -> None:
+    """Une ligne `INFO` n'y entre que marquée `AU_JOURNAL_ERREURS` : un fait à relire, pas un
+    incident."""
+    logging.getLogger("app.services.retribution").info(
+        "taux de rétribution inhabituels confirmés", extra={AU_JOURNAL_ERREURS: True}
+    )
+    logging.getLogger("app.services.etudes").info("synchronisation faite")
+    logging.getLogger("app.services.etudes").debug("détail", extra={AU_JOURNAL_ERREURS: True})
+
+    assert journal.vider() == 1
+    (erreur,) = _erreurs(db)
+    assert erreur.niveau == "info"
+    assert erreur.domaine == "generation"
+
+
+def test_le_tri_par_gravite_suit_la_gravite_pas_l_alphabet(
+    client, entetes_manage, journal: JournalErreurs
+) -> None:
+    racine = logging.getLogger("app.services.etudes")
+    racine.warning("lent")
+    racine.info("à relire", extra={AU_JOURNAL_ERREURS: True})
+    racine.critical("panne")
+    racine.error("échec")
+    journal.vider()
+
+    reponse = client.get(
+        "/api/v1/erreurs", params={"tri": "niveau", "sens": "desc"}, headers=entetes_manage
+    )
+    assert reponse.status_code == 200, reponse.text
+    niveaux = [erreur["niveau"] for erreur in reponse.json()["items"]]
+    assert niveaux == ["critical", "error", "warning", "info"]
 
 
 def test_une_query_string_est_masquee_dans_le_message(journal: JournalErreurs, db: Session) -> None:
@@ -461,6 +501,18 @@ def test_le_service_se_deduit_du_module_d_integration() -> None:
     assert domaine_du_logger("etic_auth.session") == "authentification"
     assert service_du_logger("app.integrations.base") is None
     assert service_du_logger("app.services.etudes") is None
+
+
+def test_0057_recopie_les_niveaux_et_0048_les_precedents() -> None:
+    """Le dernier instantané des niveaux (`0057`) suit le code ; celui qu'il remplace est celui
+    de `0048`."""
+    versions = RACINE_APP.parent / "alembic" / "versions"
+    (chemin_0048,) = versions.glob("0048_*.py")
+    (chemin_0057,) = versions.glob("0057_*.py")
+    m0048, m0057 = charger_module(chemin_0048), charger_module(chemin_0057)
+
+    assert m0057.NIVEAUX == constants.NIVEAUX_ERREUR
+    assert ", ".join(f"'{niveau}'" for niveau in m0057._AVANT) == m0048._NIVEAUX
 
 
 def test_les_listes_du_contrat_suivent_les_constantes() -> None:

@@ -5258,7 +5258,7 @@ export interface components {
              * Niveau
              * @enum {string}
              */
-            niveau: "warning" | "error" | "critical";
+            niveau: "info" | "warning" | "error" | "critical";
             /** Niveau Libelle */
             readonly niveau_libelle: string;
             /** Occurrences */
@@ -7650,7 +7650,7 @@ export interface components {
             /** Ids */
             ids?: number[] | null;
             /** Niveau */
-            niveau?: ("warning" | "error" | "critical") | null;
+            niveau?: ("info" | "warning" | "error" | "critical") | null;
             /** Recherche */
             recherche?: string | null;
             /** Service */
@@ -13924,7 +13924,7 @@ export interface operations {
             query?: {
                 /** @description `false` : les ouvertes ; `true` : les traitées ; absent : toutes. */
                 traitee?: boolean | null;
-                niveau?: ("warning" | "error" | "critical") | null;
+                niveau?: ("info" | "warning" | "error" | "critical") | null;
                 domaine?: ("signature" | "slack" | "phasage" | "generation" | "synchronisation" | "authentification" | "api" | "systeme") | null;
                 service?: ("hubspot" | "google" | "slack" | "signature" | "ia" | "etic_members") | null;
                 /** @description Dans le message, le logger, le code ; corrélation. */

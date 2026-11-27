@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app.core.logging import HORS_JOURNAL_ERREURS
+from app.core.logging import AU_JOURNAL_ERREURS, HORS_JOURNAL_ERREURS
 from app.services import audit, parametres
 from tests.aides import erreur, evenements_audit
 
@@ -175,14 +175,16 @@ def test_un_taux_de_45_pourcent_est_accepte_et_signale_comme_inhabituel(fixer, d
 
 
 def test_un_taux_inhabituel_confirme_entre_au_journal_des_erreurs(fixer, caplog):
-    """Un avertissement à relire depuis l'admin, pas seulement une ligne du conteneur."""
-    with caplog.at_level(logging.WARNING):
+    """Une info à relire depuis l'admin, pas seulement une ligne du conteneur : un choix
+    confirmé, pas un incident."""
+    with caplog.at_level(logging.INFO):
         assert fixer(45).status_code == 200
 
     (trace,) = [
         r for r in caplog.records if r.getMessage() == "taux de rétribution inhabituels confirmés"
     ]
-    assert trace.levelno == logging.WARNING
+    assert trace.levelno == logging.INFO
+    assert getattr(trace, AU_JOURNAL_ERREURS, False)
     assert not getattr(trace, HORS_JOURNAL_ERREURS, False)
     assert trace.intervalle_normal == [50, 60]
 

@@ -1,6 +1,7 @@
 """Journal des erreurs — cahier ADM-07 (`DATABASE.md` §4.21, `ARCHITECTURE.md` §3.4).
 
-**Tout** log du backend de niveau `WARNING` ou plus est recopié dans la table `erreurs`, pour
+**Tout** log du backend de niveau `WARNING` ou plus — et un log `INFO` marqué `AU_JOURNAL_ERREURS`,
+en gravité « info » — est recopié dans la table `erreurs`, pour
 qu'un administrateur le voie dans l'admin sans accès aux journaux du conteneur : un handler de
 `logging` posé sur la racine (`demarrer`, appelé par le `lifespan`). Le journal d'audit, lui,
 reste réservé aux actions qui ont eu lieu (cahier §5.1.1).
@@ -43,18 +44,20 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
-from sqlalchemy import ColumnElement, delete, or_, select, update
+from sqlalchemy import ColumnElement, case, delete, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
     CONSERVATION_ERREURS_JOURS,
     DOMAINE_ERREUR_SYSTEME,
+    NIVEAUX_ERREUR,
     SERVICES_ERREUR,
 )
 from app.core.db import SessionLocal, engine
 from app.core.horloge import maintenant
 from app.core.logging import (
+    AU_JOURNAL_ERREURS,
     HORS_JOURNAL_ERREURS,
     contexte_masque,
     get_correlation_id,
@@ -142,7 +145,8 @@ TRIS: Final[dict[str, tuple[Any, ...]]] = {
     "derniere_occurrence": (Erreur.derniere_occurrence,),
     "premiere_occurrence": (Erreur.premiere_occurrence,),
     "occurrences": (Erreur.occurrences,),
-    "niveau": (Erreur.niveau,),
+    # Par gravité, pas par ordre alphabétique (« info » tomberait entre « error » et « warning »).
+    "niveau": (case({n: rang for rang, n in enumerate(NIVEAUX_ERREUR)}, value=Erreur.niveau),),
     "domaine": (Erreur.domaine, Erreur.service),
     "service": (Erreur.service,),
 }
@@ -191,7 +195,9 @@ def _niveau(record: logging.LogRecord) -> str:
         return "critical"
     if record.levelno >= logging.ERROR:
         return "error"
-    return "warning"
+    if record.levelno >= logging.WARNING:
+        return "warning"
+    return "info"
 
 
 def _texte(valeur: Any) -> str | None:
@@ -331,16 +337,24 @@ def purger(db: Session, *, instant: datetime | None = None) -> int:
 
 
 class JournalErreurs(logging.Handler):
-    """Handler de la racine : met en file chaque log `WARNING`+ ; un fil l'écrit en base."""
+    """Handler de la racine : met en file chaque log `WARNING`+, et chaque log marqué
+    `AU_JOURNAL_ERREURS` ; un fil l'écrit en base."""
 
     def __init__(self) -> None:
-        super().__init__(level=logging.WARNING)
+        super().__init__(level=logging.INFO)
         self.file: queue.Queue[Any] = queue.Queue(maxsize=CAPACITE_FILE)
         #: Fil d'écriture, posé par `demarrer` ; aucun dans les tests (`vider`).
         self.fil: threading.Thread | None = None
         self._derniere_purge: float | None = None
         #: Occurrences perdues faute de place dans la file (base en panne).
         self.perdues = 0
+
+    def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
+        """Sous `WARNING`, seule une ligne marquée `AU_JOURNAL_ERREURS` passe — tranché avant le
+        verrou de `handle`, que chaque ligne `INFO` du backend traverserait sinon."""
+        if record.levelno < logging.WARNING and not getattr(record, AU_JOURNAL_ERREURS, False):
+            return False
+        return super().filter(record)
 
     def emit(self, record: logging.LogRecord) -> None:
         # Ni ce que le journal écrit de lui-même, ni ce que la base ou SQLAlchemy journalisent

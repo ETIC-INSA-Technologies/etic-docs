@@ -12,7 +12,7 @@ from app.core.libelles import libelle
 
 #: Miroirs de `core/constants.py` (`NIVEAUX_ERREUR`, `DOMAINES_ERREUR`, `SERVICES_ERREUR`) — un
 #: test garde les trois alignés.
-NiveauErreur = Literal["warning", "error", "critical"]
+NiveauErreur = Literal["info", "warning", "error", "critical"]
 DomaineErreur = Literal[
     "signature",
     "slack",

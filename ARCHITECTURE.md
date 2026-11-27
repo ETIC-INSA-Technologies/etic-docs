@@ -357,7 +357,8 @@ e-mail). Tests : `tests/test_logging.py`.
 **Journal des erreurs** (cahier ADM-07) : le `lifespan` pose sur la racine un second handler,
 `services/journal_erreurs.py::JournalErreurs`, qui recopie dans la table `erreurs`
 (`DATABASE.md` §4.21) tout enregistrement de niveau `WARNING` ou plus — aucun module n'a à s'y
-inscrire : **journaliser suffit**. `emit` ne fait que mettre l'occurrence en file ; un fil dédié
+inscrire : **journaliser suffit**. Une ligne `INFO` n'y entre que marquée `AU_JOURNAL_ERREURS`
+(`core/logging.py`), en gravité `info` : un fait à relire qui n'est pas un incident. `emit` ne fait que mettre l'occurrence en file ; un fil dédié
 l'écrit dans sa propre session et purge le journal. Message, `extra` et trace y passent par le même
 masquage que la ligne JSON (`contexte_masque`, `trace_masquee`, qui formate la trace une fois
 pour les deux). Ni ce que le journal écrit de lui-même ni ce qui se journalise dans son fil n'y

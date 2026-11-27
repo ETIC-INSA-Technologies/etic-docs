@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
+from app.core.logging import AU_JOURNAL_ERREURS
 from app.core.taux import en_fraction, en_pourcent
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.retribution import (
@@ -179,10 +180,12 @@ def _ecrire(
         contact for contact, pourcent in demandes.items() if taux_inhabituel(pourcent, intervalle)
     )
     if inhabituels:
-        # Au journal des erreurs, en avertissement : un taux hors de l'intervalle normal se relit.
-        logger.warning(
+        # Au journal des erreurs, en info : un taux hors de l'intervalle normal se relit, mais
+        # c'est un choix confirmé, pas un incident.
+        logger.info(
             "taux de rétribution inhabituels confirmés",
             extra={
+                AU_JOURNAL_ERREURS: True,
                 "etude_id": etude_id,
                 "nb_inhabituels": len(inhabituels),
                 "taux_pourcent": sorted(demandes.values()),

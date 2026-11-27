@@ -194,6 +194,7 @@ export const TYPES_CIBLE_AUDIT = Object.entries(LIBELLES_CIBLE_AUDIT).map(([vale
 
 /** Filtres du journal des erreurs (ADM-07) : gravité, domaine et service d'une erreur. */
 const LIBELLES_NIVEAU_ERREUR: Record<NiveauErreur, string> = {
+  info: "Info",
   warning: "Avertissement",
   error: "Erreur",
   critical: "Critique",

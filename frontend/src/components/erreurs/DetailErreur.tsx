@@ -14,6 +14,7 @@ import { Acteur, Cible } from "../journal/presentation";
 import type { ErreurJournal, NiveauErreur } from "../../types/api";
 
 const TONS_NIVEAU: Record<NiveauErreur, StatusTon> = {
+  info: "info",
   warning: "warning",
   error: "destructive",
   critical: "destructive",
