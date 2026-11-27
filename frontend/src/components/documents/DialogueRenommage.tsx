@@ -10,7 +10,8 @@ import { RecapDocument } from "./RecapDocument";
  * le document. Un fichier renommé directement sur le Drive ne change pas le nom affiché ici.
  *
  * « Nom standard » remplit le champ du nom que donnerait ETIC Docs (`nom_standard`, calculé par
- * le serveur). L'extension d'un fichier importé est ajoutée par le serveur si elle manque.
+ * le serveur), absent pour l'autre document, qui n'en a pas. L'extension d'un fichier importé
+ * est ajoutée par le serveur si elle manque.
  */
 export function DialogueRenommage({
   document,
@@ -64,16 +65,19 @@ export function DialogueRenommage({
           onChange={(e) => setNom(e.target.value)}
         />
       </FormField>
-      <div>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={nom === document.nom_standard}
-          onClick={() => setNom(document.nom_standard)}
-        >
-          Nom standard
-        </Button>
-      </div>
+      {/* L'autre document n'a pas de nom standard : son nom est celui qu'on lui a donné. */}
+      {document.nom_standard != null && (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={nom === document.nom_standard}
+            onClick={() => setNom(document.nom_standard ?? nom)}
+          >
+            Nom standard
+          </Button>
+        </div>
+      )}
     </FormDialog>
   );
 }

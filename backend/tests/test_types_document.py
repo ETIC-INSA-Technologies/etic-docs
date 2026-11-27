@@ -1777,6 +1777,23 @@ def test_15_59_l_autre_document_ne_recoit_pas_de_template_et_ne_se_genere_pas(
     )
 
 
+def test_15_59_l_autre_document_n_emploie_aucune_balise(
+    client, entetes_manage, db: Session, type_reference
+):
+    """§15.59 : l'autre document ne se génère pas, aucune balise ne s'y rattache."""
+    autre = type_reference("AUTRE")
+    balise = rattacher_balise(db, type_reference("CE"), "numero", "etude.numero")
+
+    reponse = client.put(
+        f"{RACINE}/{autre.id}/balises", headers=entetes_manage, json={"balise_ids": [balise.id]}
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["type"] == "balises_hors_categorie"
+    db.expire_all()
+    assert db.get(TypeDocument, autre.id).balises == []
+
+
 def test_met04_un_type_jamais_genere_ne_recoit_pas_de_template_par_contrat(
     client, entetes_manage, make_type_document, drive_simule
 ):

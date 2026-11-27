@@ -561,9 +561,11 @@ describe("import d'un autre document : hors catégorie, il est nommé (§15.59)"
 
     expect(inactif(boutonImporter(modale))).toBe(true);
     expect(modale.getByText("Nommez le document.")).toBeDefined();
-    fireEvent.change(modale.getByRole("textbox", { name: /Nom du fichier/ }), {
-      target: { value: "Charte fournisseur" },
-    });
+    const champ = modale.getByRole("textbox", { name: /Nom du fichier/ });
+    // Réduit à l'extension du fichier déposé, le nom ne dit rien : toujours bloqué.
+    fireEvent.change(champ, { target: { value: " .PDF " } });
+    expect(inactif(boutonImporter(modale))).toBe(true);
+    fireEvent.change(champ, { target: { value: "Charte fournisseur" } });
     fireEvent.click(boutonImporter(modale));
 
     await waitFor(() => expect(corps).toHaveLength(1));

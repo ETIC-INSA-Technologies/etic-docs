@@ -380,6 +380,8 @@ def test_15_59_un_autre_document_porte_son_nom_et_rejoint_les_autres_documents_d
     ).json()
 
     assert corps["nom_fichier"] == "Charte fournisseur Airbus.pdf"
+    # Pas de nom standard à proposer au renommage : il ne dirait pas ce qu'est le document.
+    assert corps["nom_standard"] is None
     carte = requete_carte(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_manage
     ).json()["documents"]

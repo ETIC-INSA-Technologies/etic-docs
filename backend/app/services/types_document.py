@@ -117,6 +117,8 @@ RAISON_BALISES_HORS_AVENANT: Final[str] = "balises_hors_avenant"
 #: Des balises lisent le livrable désigné sur un type qui n'a pas le livrable pour cible (`422`
 #: au rattachement, MET-20).
 RAISON_BALISES_HORS_LIVRABLE: Final[str] = "balises_hors_livrable"
+#: L'autre document (§15.59) ne se génère pas : il n'emploie aucune balise.
+RAISON_BALISES_HORS_CATEGORIE: Final[str] = "balises_hors_categorie"
 RAISON_FAMILLE_TYPE_LIE: Final[str] = "famille_type_lie"
 #: `details.raison` du refus de supprimer un type que des documents utilisent (`409`).
 RAISON_TYPE_UTILISE: Final[str] = "type_utilise"
@@ -957,7 +959,14 @@ def nommer_templates(templates: dict[str, list[str]]) -> str:
 def refuser_inemployables(type_document: TypeDocument, balises: Sequence[Balise]) -> None:
     """`422` sur `balise_ids` si une de ces balises ne se remplirait jamais sur ce type : elle
     désigne l'intervenant, le livrable ou le document d'origine d'un avenant, et le type n'en a
-    pas. Partagée avec l'import des balises de référence (`services/import_balises.py`)."""
+    pas, ou le type est l'autre document (§15.59), qui ne se génère jamais. Partagée avec
+    l'import des balises de référence (`services/import_balises.py`)."""
+    if type_document.hors_categorie and balises:
+        raise champ_refuse(
+            "balise_ids",
+            f"« {type_document.libelle} » ne se génère pas : il n'emploie aucune balise.",
+            type_=RAISON_BALISES_HORS_CATEGORIE,
+        )
     if hors_famille := cles_hors_cible(type_document.cible, balises):
         raise champ_refuse(
             "balise_ids",

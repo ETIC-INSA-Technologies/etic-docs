@@ -125,8 +125,9 @@ class DocumentGestionOut(AvenantsOut):
     nom_fichier: str
     #: Le nom que lui donnerait ETIC Docs aujourd'hui (§15.29,
     #: `services/nommage.py::nom_standard`), extension d'un fichier importé comprise : ce que
-    #: l'admin propose au renommage (`PATCH /documents/{id}/nom`).
-    nom_standard: str
+    #: l'admin propose au renommage (`PATCH /documents/{id}/nom`). `null` pour l'autre document
+    #: (cahier §15.59) : son nom standard ne dirait pas ce qu'il est.
+    nom_standard: str | None
     statut: StatutDocument
     created_at: datetime
     updated_at: datetime

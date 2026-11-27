@@ -247,7 +247,9 @@ def document_gestion_out(
         type_document_id=document.type_document_id,
         drive_file_id=document.drive_file_id,
         nom_fichier=document.nom_fichier,
-        nom_standard=nommage.nom_standard(
+        nom_standard=None
+        if document.type_document.hors_categorie
+        else nommage.nom_standard(
             document,
             numero_livrable=None if livrable is None else livrable.numero,
             extension=extension_conservee(document),

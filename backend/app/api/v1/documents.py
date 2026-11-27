@@ -247,7 +247,7 @@ async def renommer_document(
 
     Le nom est assaini comme à l'import ; l'extension d'un fichier importé est ajoutée s'il ne
     la porte pas. `nom_standard`, servi avec chaque document, est le nom que lui donnerait ETIC
-    Docs aujourd'hui (§15.29).
+    Docs aujourd'hui (§15.29) ; `null` pour l'autre document (§15.59), qui n'en a pas.
 
     Refus : `404` document introuvable ; `422` sur `nom` s'il ne reste rien du nom saisi ;
     `409` (`details.raison`) si le fichier n'est plus dans le Drive partagé

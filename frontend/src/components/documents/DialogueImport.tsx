@@ -115,6 +115,17 @@ function refusIntervenant(
 
 /** Refus qui tient au document d'origine d'un avenant : `422` sur le champ, `409
  *  document_parent_non_signe`, ou `404` sur un document qui n'est pas de l'étude. */
+/** Ce qui reste du nom saisi sans l'extension du fichier déposé ni point ou espace final : vide,
+ *  le serveur retomberait sur le nom standard (`nommage.nom_saisi_vide`). */
+function nomSansExtension(nom: string, depose: string): string {
+  const extension = /\.[^.]*$/.exec(depose)?.[0] ?? "";
+  const base =
+    extension && nom.toLowerCase().endsWith(extension.toLowerCase())
+      ? nom.slice(0, -extension.length)
+      : nom;
+  return base.replace(/[\s.]+$/, "").trim();
+}
+
 function refusDocumentParent(erreur: unknown): string | null {
   const refus = refusChamp(erreur, "document_parent_id", ["document_parent_non_signe"]);
   if (refus !== null) return refus;
@@ -236,7 +247,9 @@ export function DialogueImport({
     if (avenant && !parentChoisi) return "Choisissez le document d'origine.";
     if (statut === "") return "Choisissez le statut du document.";
     if (signe && signeLe === "") return "Indiquez la date de signature.";
-    if (horsCategorie && nomSaisi === "") return "Nommez le document.";
+    if (horsCategorie && nomSansExtension(nomSaisi, fichier.name) === "") {
+      return "Nommez le document.";
+    }
     return undefined;
   }
 
