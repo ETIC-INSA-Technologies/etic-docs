@@ -274,6 +274,16 @@ class SlackClient:
 
     # ------------------------------------------------------------------ membres
 
+    async def domaines_email(self) -> tuple[str, ...]:
+        """Domaines d'e-mail de l'espace de travail (`team.info`, `email_domain`, plusieurs
+        séparés par des virgules), en minuscules ; vide si l'espace n'en déclare aucun."""
+        reponse = await self._appeler("GET", "team.info")
+        equipe = reponse.get("team")
+        brut = equipe.get("email_domain") if isinstance(equipe, dict) else None
+        if not isinstance(brut, str):
+            return ()
+        return tuple(dict.fromkeys(d.strip().casefold() for d in brut.split(",") if d.strip()))
+
     async def utilisateur_par_email(self, email: str) -> str | None:
         """Identifiant du membre actif de cet e-mail (`users.lookupByEmail`), ou `None` :
         inconnu de l'espace de travail (`users_not_found`), désactivé, ou robot."""

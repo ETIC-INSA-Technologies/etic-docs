@@ -64,6 +64,9 @@ class EspaceSlack:
         self.refus_invitation: dict[str, str] = {}
         #: Comptes invités de l'espace : le bot ne peut pas les inviter (`user_is_restricted`).
         self.comptes_invites: set[str] = set()
+        #: Membres de l'espace par e-mail, et ses domaines d'e-mail (`team.info`).
+        self.membres = dict(MEMBRES)
+        self.domaines_email = ""
         #: Qui a fait chaque appel, dans l'ordre : `BOT`, ou `ADMIN` (jeton d'utilisateur).
         self.acteurs: list[tuple[str, str]] = []
         self._acteur = "BOT"
@@ -145,10 +148,13 @@ class EspaceSlack:
         return {"channel": self._canal(arguments["channel"])}
 
     def _users_lookupByEmail(self, arguments):  # noqa: N802 — nom de la méthode Slack
-        utilisateur = MEMBRES.get(arguments["email"])
+        utilisateur = self.membres.get(arguments["email"])
         if utilisateur is None:
             raise _Refus("users_not_found")
         return {"user": {"id": utilisateur, "deleted": False, "is_bot": False}}
+
+    def _team_info(self, _arguments):
+        return {"team": {"id": "T-1", "email_domain": self.domaines_email}}
 
 
 class _Refus(Exception):  # noqa: N818
@@ -185,8 +191,8 @@ def slack(respx_router, monkeypatch) -> EspaceSlack:
 def hubspot(respx_router, transaction_hubspot_modifiable, contacts_hubspot):
     """Transaction de l'étude, son chef de projet et ses intervenants. Rend les écritures."""
 
-    def _installer(**proprietes: str) -> list[dict[str, str]]:
-        contacts_hubspot(CONTACTS)
+    def _installer(contacts=CONTACTS, **proprietes: str) -> list[dict[str, str]]:
+        contacts_hubspot(contacts)
         respx_router.route(method="GET", host=HOTE_HUBSPOT, path__regex=r"^/crm/owners/").mock(
             return_value=httpx.Response(
                 200,
@@ -474,6 +480,64 @@ def test_hub14_le_bot_ne_peut_pas_inviter_un_compte_invite(
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["non_invites"] == ["Jeanne Martin"]
+
+
+#: Un intervenant connu de HubSpot par son adresse d'école, de Slack par celle de la Junior.
+ECOLE = (
+    "C-ECOLE",
+    ("Intervenant.e",),
+    {"firstname": "Léa", "lastname": "Ecole", "email": "lea.ecole@ecole.fr"},
+)
+
+
+def test_hub14_une_adresse_secondaire_du_contact_retrouve_la_personne(
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack
+):
+    contact_id, libelles, proprietes = ECOLE
+    secondaires = {"hs_additional_emails": "lea@perso.fr;lea.ecole@junior.fr"}
+    hubspot(contacts=((contact_id, libelles, {**proprietes, **secondaires}),))
+    slack.membres["lea.ecole@junior.fr"] = "U-LEA"
+
+    reponse = _agir(requete_carte, entetes_write, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["introuvables"] == []
+    assert "U-LEA" in slack.membres_canal["C0001"]
+    assert "team.info" not in slack.methodes()
+
+
+def test_hub14_le_meme_identifiant_sur_le_domaine_de_l_espace_retrouve_la_personne(
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack
+):
+    hubspot(contacts=(ECOLE, CONTACTS[2]))
+    slack.domaines_email = "Junior.fr, autre.fr"
+    slack.membres["lea.ecole@autre.fr"] = "U-LEA"
+
+    reponse = _agir(requete_carte, entetes_write, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["introuvables"] == ["Inès Ailleurs"]
+    assert "U-LEA" in slack.membres_canal["C0001"]
+    # Les domaines ne sont lus qu'une fois, pour toutes les personnes non trouvées.
+    assert slack.methodes().count("team.info") == 1
+    recherches = [args["email"] for m, args in slack.appels if m == "users.lookupByEmail"]
+    assert recherches.index("lea.ecole@junior.fr") < recherches.index("lea.ecole@autre.fr")
+
+
+def test_hub14_sans_droit_de_lire_l_espace_les_autres_sont_invites(
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, slack, alertes
+):
+    """L'app pas encore réinstallée avec `team:read` : pas de second essai, rien n'est bloqué,
+    le droit manquant est signalé."""
+    hubspot(contacts=(ECOLE, CONTACTS[0]))
+    slack.refus["team.info"] = "missing_scope"
+
+    reponse = _agir(requete_carte, entetes_write, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["introuvables"] == ["Léa Ecole"]
+    assert reponse.json()["invites"] == 2
+    assert alertes
 
 
 @pytest.fixture

@@ -16,8 +16,9 @@ Un bouton de l'onglet « Intervenants » de la carte. **Dans l'ordre** :
      transaction : si HubSpot refuse, `502` — un nouveau clic retrouvera le canal par son nom ;
 
 4. **les invités** : le chef de projet (propriétaire HubSpot de `charge_de_qualite`, par son
-   e-mail) et chaque intervenant du bloc Personnes (l'e-mail de sa fiche contact), retrouvés
-   dans Slack par `users.lookupByEmail`, puis invités par le compte administrateur du jeton
+   e-mail) et chaque intervenant du bloc Personnes (les e-mails de sa fiche contact), retrouvés
+   dans Slack par `users.lookupByEmail`, adresse après adresse, puis par le même identifiant sur
+   un domaine d'e-mail de l'espace Slack, puis invités par le compte administrateur du jeton
    d'utilisateur s'il est configuré (`SLACK_USER_TOKEN`), sinon par le bot. Une personne sans
    e-mail ou inconnue de Slack n'arrête rien : elle est rendue par son nom, comme celle dont
    Slack refuse l'invitation. Personne n'est jamais retiré du canal ;
@@ -67,9 +68,13 @@ PREFIXE_CANAL: Final[str] = "intervenant"
 #: Lien qui ouvre un canal dans l'application Slack de l'utilisateur, quel que soit son espace.
 LIEN_CANAL: Final[str] = "https://slack.com/app_redirect?channel={canal_id}"
 
-#: Propriétés de contact lues pour inviter un intervenant : son nom, pour le rapport, et son
-#: e-mail, pour Slack. Rien d'autre.
-PROPRIETES_CONTACT_SLACK: Final[tuple[str, ...]] = (*PROPRIETES_NOM_CONTACT, "email")
+#: Propriétés de contact lues pour inviter un intervenant : son nom, pour le rapport, et ses
+#: e-mails (principal, puis secondaires séparés par `;`), pour Slack. Rien d'autre.
+PROPRIETES_CONTACT_SLACK: Final[tuple[str, ...]] = (
+    *PROPRIETES_NOM_CONTACT,
+    "email",
+    "hs_additional_emails",
+)
 
 #: Libellé du chef de projet quand son nom n'a pas pu être lu.
 LIBELLE_CHEF_PROJET: Final[str] = libelles.PROPRIETES_HUBSPOT[PROPRIETE_CHEF_PROJET]
@@ -83,10 +88,11 @@ _LIBELLE_PROPRIETE: Final[str] = libelles.PROPRIETES_HUBSPOT[PROPRIETE_SLACK_INT
 
 @dataclass(frozen=True, slots=True)
 class Invite:
-    """Une personne à inviter : son nom pour le rapport, son e-mail pour Slack."""
+    """Une personne à inviter : son nom pour le rapport, ses e-mails pour Slack, le principal
+    d'abord."""
 
     nom: str
-    email: str | None
+    emails: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,8 +230,19 @@ async def _chef_de_projet(hubspot: HubSpotClient, proprietes: dict[str, Any]) ->
         return []
     coordonnees = await hubspot.coordonnees_proprietaire(owner_id)
     if coordonnees is None:
-        return [Invite(nom=LIBELLE_CHEF_PROJET, email=None)]
-    return [Invite(nom=coordonnees.nom or LIBELLE_CHEF_PROJET, email=coordonnees.email)]
+        return [Invite(nom=LIBELLE_CHEF_PROJET)]
+    return [Invite(nom=coordonnees.nom or LIBELLE_CHEF_PROJET, emails=_adresses(coordonnees.email))]
+
+
+def _adresses(*valeurs: str | None) -> tuple[str, ...]:
+    """Les adresses d'e-mail de ces valeurs (une propriété HubSpot en sépare plusieurs par
+    `;`), dans l'ordre, sans doublon ni vide."""
+    adresses: dict[str, str] = {}
+    for valeur in valeurs:
+        for adresse in (valeur or "").split(";"):
+            if "@" in (adresse := adresse.strip()):
+                adresses.setdefault(adresse.casefold(), adresse)
+    return tuple(adresses.values())
 
 
 async def _intervenants(hubspot: HubSpotClient, contact_ids: Sequence[str]) -> list[Invite]:
@@ -234,17 +251,73 @@ async def _intervenants(hubspot: HubSpotClient, contact_ids: Sequence[str]) -> l
     if not contact_ids:
         return []
     contacts = await hubspot.contacts(list(contact_ids), proprietes=PROPRIETES_CONTACT_SLACK)
-    return [
-        Invite(
-            nom=nom_contact(contacts.get(contact_id)) or f"Contact {contact_id}",
-            email=texte_hubspot(contacts.get(contact_id) or {}, "email"),
-        )
-        for contact_id in contact_ids
+    return [_intervenant(contact_id, contacts.get(contact_id)) for contact_id in contact_ids]
+
+
+def _intervenant(contact_id: str, contact: dict[str, Any] | None) -> Invite:
+    return Invite(
+        nom=nom_contact(contact) or f"Contact {contact_id}",
+        emails=_adresses(
+            texte_hubspot(contact or {}, "email"),
+            texte_hubspot(contact or {}, "hs_additional_emails"),
+        ),
+    )
+
+
+async def _domaines_espace(slack: SlackClient) -> tuple[str, ...]:
+    """Les domaines d'e-mail de l'espace Slack. Un droit manquant (`team:read`, réinstallation
+    de l'app à faire) ne prive que du second essai : le client a déjà signalé le refus au
+    journal et aux alertes."""
+    try:
+        return await slack.domaines_email()
+    except IntegrationError as erreur:
+        if not erreur.acces_refuse:
+            raise
+        return ()
+
+
+def _sur_domaines(emails: Sequence[str], domaines: Sequence[str]) -> list[str]:
+    """Les adresses de même identifiant sur les domaines de l'espace Slack, hors celles déjà
+    essayées : `prenom.nom@ecole.fr` → `prenom.nom@junior.fr`."""
+    deja = {email.casefold() for email in emails}
+    candidates: dict[str, str] = {}
+    for email in emails:
+        identifiant = email.rpartition("@")[0]
+        for domaine in domaines:
+            candidate = f"{identifiant}@{domaine}"
+            if candidate.casefold() not in deja:
+                candidates.setdefault(candidate.casefold(), candidate)
+    return list(candidates.values())
+
+
+async def _par_adresses(slack: SlackClient, emails: Sequence[str]) -> str | None:
+    """Le membre Slack de la première de ces adresses qui en désigne un, ou `None`."""
+    for email in emails:
+        if (utilisateur := await slack.utilisateur_par_email(email)) is not None:
+            return utilisateur
+    return None
+
+
+async def _identifiants_slack(slack: SlackClient, invites: Sequence[Invite]) -> list[str | None]:
+    """Le membre Slack de chaque personne : par ses adresses, puis, pour celles restées
+    introuvables, par le même identifiant sur un domaine de l'espace Slack — l'adresse d'école
+    d'un intervenant n'est souvent pas celle de son compte Slack. Les domaines ne sont lus
+    qu'une fois, et seulement s'ils servent."""
+    identifiants = list(
+        await ensemble(*(_par_adresses(slack, invite.emails) for invite in invites))
+    )
+    manquants = [
+        rang
+        for rang, (invite, utilisateur) in enumerate(zip(invites, identifiants, strict=True))
+        if utilisateur is None and invite.emails
     ]
-
-
-async def _identifiant_slack(slack: SlackClient, invite: Invite) -> str | None:
-    return None if invite.email is None else await slack.utilisateur_par_email(invite.email)
+    if manquants and (domaines := await _domaines_espace(slack)):
+        reprises = await ensemble(
+            *(_par_adresses(slack, _sur_domaines(invites[r].emails, domaines)) for r in manquants)
+        )
+        for rang, utilisateur in zip(manquants, reprises, strict=True):
+            identifiants[rang] = utilisateur
+    return identifiants
 
 
 async def _invitation(slack: SlackClient, canal_id: str, utilisateur: str) -> bool | None:
@@ -277,9 +350,9 @@ async def _inviter(
     par_email: dict[object, Invite] = {}
     for invite in invites:
         # Une personne sans adresse reste à part : elle sera rapportée introuvable.
-        par_email.setdefault(invite.email.casefold() if invite.email else id(invite), invite)
+        par_email.setdefault(invite.emails[0].casefold() if invite.emails else id(invite), invite)
     uniques = list(par_email.values())
-    identifiants = await ensemble(*(_identifiant_slack(slack, invite) for invite in uniques))
+    identifiants = await _identifiants_slack(slack, uniques)
     introuvables = [
         invite.nom
         for invite, utilisateur in zip(uniques, identifiants, strict=True)
