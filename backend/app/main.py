@@ -234,7 +234,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # derriere une analyse que personne n'achevera (NFR-06).
         interrompues = await run_in_threadpool(analyse_phasage.echouer_les_analyses_interrompues)
         if interrompues:
-            logger.warning(
+            logger.error(
                 "analyses interrompues par un redemarrage",
                 extra={"nombre": interrompues},
             )

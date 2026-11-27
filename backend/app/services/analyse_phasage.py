@@ -1798,7 +1798,7 @@ def _echouer(
             )
         if ligne.etat != ETAT_ANALYSE_EN_COURS:
             return None
-        logger.warning(
+        logger.error(
             "analyse échouée",
             extra={
                 "analyse_id": analyse_id,
@@ -1872,7 +1872,7 @@ def echouer_si_interrompue(db: Session, etude_id: int) -> None:
     ligne = _verrouiller(db, ligne.id)
     if ligne is None or not _perimee(ligne):
         return
-    logger.warning(
+    logger.error(
         "analyse restée en cours sans tâche, fermée",
         extra={"analyse_id": ligne.id, "etude_id": etude_id},
     )

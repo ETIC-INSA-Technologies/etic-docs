@@ -420,14 +420,18 @@ def test_pha03_une_analyse_restee_en_cours_au_demarrage_passe_a_echouee_et_est_r
 
 
 def test_pha03_une_panne_du_fournisseur_laisse_l_analyse_echouee_avec_un_message_lisible(
-    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, caplog
 ):
-    """NFR-06, §13.4 étape 11 : fournisseur indisponible → `echouee`, sans corruption."""
+    """NFR-06, §13.4 étape 11 : fournisseur indisponible → `echouee`, sans corruption ; l'échec
+    est journalisé en erreur, pas en avertissement (ADM-07)."""
     hubspot()
     ia_factice.programmer_panne(code="timeout")
 
-    assert _deposer(client, entetes_manage, etude).status_code == 200
+    with caplog.at_level(logging.WARNING, logger="app.services.analyse_phasage"):
+        assert _deposer(client, entetes_manage, etude).status_code == 200
 
+    (echec,) = [e for e in caplog.records if e.getMessage() == "analyse échouée"]
+    assert echec.levelno == logging.ERROR
     ligne = analyse_de(db, etude)
     assert ligne.etat == "echouee"
     assert ligne.erreur["code"] == "timeout"
