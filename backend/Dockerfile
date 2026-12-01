@@ -15,7 +15,7 @@
 # dans l'image finale, qui n'en recoit que la liste des dependances. Pas de `RUN --mount` : le
 # build ne depend pas de BuildKit. Versions suivies par Dependabot (ecosysteme docker) ; la CI
 # lit le lock avec ce meme uv (`.github/scripts/version-uv.sh`).
-FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.11 AS uv
 
 # Majeure.mineure de Python alignee sur `backend/.python-version`, celle de la CI, dans les deux
 # etages (exige par le job 6 : `.github/scripts/python-image.sh`).
