@@ -1898,6 +1898,9 @@ def _champs_livrable(intitule: str) -> dict[str, _Champ]:
     Les deux collections que cette fabrique sert viennent du phasage technique, et elles seules :
     d'où l'origine en dur plutôt qu'en paramètre — un paramètre toujours passé avec la même
     valeur laisse croire qu'une autre est possible.
+
+    Le format est **facultatif** : le document le précise rarement, et jamais pour ce que le
+    client fournit (un accès, des identifiants). Absent, il s'imprime vide (`_SANS_FORMAT`).
     """
     formes = {
         "nom": "nom",
@@ -1907,9 +1910,21 @@ def _champs_livrable(intitule: str) -> dict[str, _Champ]:
         "format": "format",
     }
     return {
-        nom: _Champ(f"{intitule} - {libelle_champ}", ORIGINE_DONNEE_PHASAGE, _lecture(nom))
+        nom: _Champ(
+            f"{intitule} - {libelle_champ}",
+            ORIGINE_DONNEE_PHASAGE,
+            _format_ou_vide if nom == "format" else _lecture(nom),
+        )
         for nom, libelle_champ in formes.items()
     }
+
+
+#: Le format d'un livrable ou d'un élément à fournir qui n'en a pas : vide, pas manquant.
+_SANS_FORMAT: Final[_Mention] = _Mention("")
+
+
+def _format_ou_vide(element: Any) -> Any:
+    return (element.format or "").strip() or _SANS_FORMAT
 
 
 def _lecture(attribut: str) -> Callable[[Any], Any]:

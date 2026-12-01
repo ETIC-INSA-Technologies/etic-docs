@@ -289,13 +289,31 @@ def test_gen16_avant_la_signature_seule_la_semaine_de_livraison_est_connue() -> 
 
 
 def test_gen04_un_element_sans_valeur_requise_est_une_donnee_manquante() -> None:
-    """Le second livrable n'a pas de format : manquant, nommé avec son rang (à partir de 1)."""
-    manquante = texte_element("livrables", 1, "format", _vue())
+    """Le second livrable n'a pas d'utilisation : manquante, nommée avec son rang (à partir de
+    1)."""
+    manquante = texte_element("livrables", 1, "utilisation", _vue())
     assert isinstance(manquante, DonneeManquante)
-    assert manquante.cle == "livrable.format"
-    assert manquante.source == "livrables[2].format"
-    assert manquante.libelle == "Livrable - format n° 2"
+    assert manquante.cle == "livrable.utilisation"
+    assert manquante.source == "livrables[2].utilisation"
+    assert manquante.libelle == "Livrable - utilisation n° 2"
     assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+
+
+@pytest.mark.parametrize("format_", [None, "", "  "])
+def test_gen04_un_format_absent_s_imprime_vide(format_: str | None) -> None:
+    """Le format est facultatif : un livrable ou un élément à fournir sans format ne bloque
+    jamais la génération."""
+    vue = _vue(
+        contexte(
+            payload=_payload(
+                livrables=[{"nom": "Code source", "format": format_, "phase": 1}],
+                elements_client=[{"nom": "Accès serveur", "format": format_, "phases": [1]}],
+            ),
+            contacts=_contacts(),
+        )
+    )
+    assert texte_element("livrables", 0, "format", vue) == ""
+    assert texte_element("elements_client", 0, "format", vue) == ""
 
 
 def test_gen04_un_intervenant_que_hubspot_n_associe_plus_n_a_pas_d_identite() -> None:
@@ -357,8 +375,8 @@ def test_gen04_l_adaptateur_leve_la_donnee_manquante_au_lieu_de_la_rendre() -> N
         contexte(), [], generation=contexte_generation()
     ).fournisseur()
     with pytest.raises(ElementManquantError) as leve:
-        fournisseur.texte("livrables", 1, "format")
-    assert leve.value.manquante.cle == "livrable.format"
+        fournisseur.texte("livrables", 1, "utilisation")
+    assert leve.value.manquante.cle == "livrable.utilisation"
 
     hubspot_muet = resolution_balises.resoudre(
         contexte(contacts=[], sources_indisponibles=[SERVICE_HUBSPOT]),

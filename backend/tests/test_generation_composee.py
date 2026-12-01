@@ -306,25 +306,54 @@ def test_gen10_un_pvf_se_compose_avec_les_livrables_reels_de_l_etude(
 def test_gen04_un_livrable_reel_sans_valeur_requise_refuse_avant_toute_copie(
     client, entetes_manage, etude, type_pvf, drive_simule, db: Session
 ):
-    """Le format du second livrable manque : la donnée manquante est celle de la résolution,
-    au rang de l'élément. L'aperçu la lit comme la composition la lirait, et la génération
-    refuse sans qu'aucun fichier soit créé (GEN-04 : « aucun fichier créé »)."""
+    """L'utilisation du second livrable manque : la donnée manquante est celle de la
+    résolution, au rang de l'élément. L'aperçu la lit comme la composition la lirait, et la
+    génération refuse sans qu'aucun fichier soit créé (GEN-04 : « aucun fichier créé »)."""
+    _ecrire_livrables(
+        client,
+        entetes_manage,
+        etude,
+        [{"nom": "Maquettes", "utilisation": "Recette"}, {"nom": "Code"}],
+    )
+    type_document = type_pvf(
+        document(
+            paragraphe("PVF {{numero}}"),
+            tableau_docs(
+                [["Livrable", "Usage"], ["{{livrable.nom}}", "{{livrable.utilisation}}"]], entete=1
+            ),
+        )
+    )
+
+    apercu = _simuler(client, entetes_manage, etude, type_document).json()
+    corps = _erreur(_generer(client, entetes_manage, etude, type_document), 409)
+
+    assert apercu["generation_possible"] is False
+    assert [d["cle"] for d in apercu["donnees_manquantes"]] == ["livrable.utilisation"]
+    assert corps["details"]["raison"] == "donnees_manquantes"
+    (manquante,) = corps["details"]["donnees_manquantes"]
+    assert manquante["cle"] == "livrable.utilisation"
+    assert "2" in manquante["libelle"]
+    assert drive_simule.parametres("copy") == []
+    assert db.query(Document).count() == 0
+
+
+def test_gen04_un_livrable_sans_format_ne_bloque_pas_la_generation(
+    client, entetes_manage, etude, type_pvf, docs_slides_simule
+):
+    """Le format est facultatif : absent, sa case s'imprime vide."""
     _ecrire_livrables(
         client, entetes_manage, etude, [{"nom": "Maquettes", "format": "Figma"}, {"nom": "Code"}]
     )
     type_document = type_pvf()
 
     apercu = _simuler(client, entetes_manage, etude, type_document).json()
-    corps = _erreur(_generer(client, entetes_manage, etude, type_document), 409)
+    reponse = _generer(client, entetes_manage, etude, type_document)
 
-    assert apercu["generation_possible"] is False
-    assert [d["cle"] for d in apercu["donnees_manquantes"]] == ["livrable.format"]
-    assert corps["details"]["raison"] == "donnees_manquantes"
-    (manquante,) = corps["details"]["donnees_manquantes"]
-    assert manquante["cle"] == "livrable.format"
-    assert "2" in manquante["libelle"]
-    assert drive_simule.parametres("copy") == []
-    assert db.query(Document).count() == 0
+    assert apercu["generation_possible"] is True
+    assert apercu["donnees_manquantes"] == []
+    assert reponse.status_code == 201, reponse.text
+    texte = docs_slides_simule.texte(reponse.json()["drive_file_id"]).split("\n")
+    assert texte[texte.index("Code") + 1] == " — étude 0421"
 
 
 def test_gen14_la_donnee_d_une_condition_dans_un_bloc_retire_n_est_pas_exigee(
@@ -365,16 +394,22 @@ def test_gen14_la_donnee_d_une_condition_dans_un_bloc_retire_n_est_pas_exigee(
 def test_gen21_l_apercu_liste_d_un_coup_les_balises_et_les_elements_manquants(
     client, entetes_manage, etude, type_pvf, drive_simule, docs_slides_simule, db: Session
 ):
-    """Une balise ordinaire sans valeur **et** un livrable sans format : l'aperçu les annonce
-    ensemble — la liste d'une génération forcée —, et la génération forcée laisse chacune en
-    clair, la balise d'élément à la place de la valeur dans sa ligne."""
+    """Une balise ordinaire sans valeur **et** un livrable sans utilisation : l'aperçu les
+    annonce ensemble — la liste d'une génération forcée —, et la génération forcée laisse
+    chacune en clair, la balise d'élément à la place de la valeur dans sa ligne."""
     _ecrire_livrables(
-        client, entetes_manage, etude, [{"nom": "Maquettes", "format": "Figma"}, {"nom": "Code"}]
+        client,
+        entetes_manage,
+        etude,
+        [{"nom": "Maquettes", "utilisation": "Recette"}, {"nom": "Code"}],
     )
     structure = document(
         paragraphe("Client {{oubliee}}"),
         tableau_docs(
-            [["Livrable", "Pièce"], ["{{livrable.nom}}", "{{livrable.format}} — étude {{numero}}"]],
+            [
+                ["Livrable", "Pièce"],
+                ["{{livrable.nom}}", "{{livrable.utilisation}} — étude {{numero}}"],
+            ],
             entete=1,
         ),
     )
@@ -383,14 +418,15 @@ def test_gen21_l_apercu_liste_d_un_coup_les_balises_et_les_elements_manquants(
     apercu = _simuler(client, entetes_manage, etude, type_document).json()
     reponse = _generer(client, entetes_manage, etude, type_document, forcer=True)
 
-    assert [d["cle"] for d in apercu["donnees_manquantes"]] == ["oubliee", "livrable.format"]
+    manquantes = ["oubliee", "livrable.utilisation"]
+    assert [d["cle"] for d in apercu["donnees_manquantes"]] == manquantes
     assert apercu["generation_forcable"] is True
     assert reponse.status_code == 201, reponse.text
     corps = reponse.json()
-    assert [d["cle"] for d in corps["balises_non_remplacees"]] == ["oubliee", "livrable.format"]
+    assert [d["cle"] for d in corps["balises_non_remplacees"]] == manquantes
     texte = docs_slides_simule.texte(corps["drive_file_id"]).split("\n")
     assert "Client {{oubliee}}" in texte
-    assert texte[texte.index("Code") + 1] == "{{livrable.format}} — étude 0421"
+    assert texte[texte.index("Code") + 1] == "{{livrable.utilisation}} — étude 0421"
 
 
 def test_gen21_une_liste_obligatoire_vide_laisse_sa_ligne_modele(
