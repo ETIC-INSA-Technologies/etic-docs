@@ -382,6 +382,7 @@ class ProprieteInconnueError(IntegrationError):
             erreur.details,
             erreur.message_amont,
             erreur.corps,
+            erreur.motif,
         )
         self.objet = objet
         self.proprietes = proprietes

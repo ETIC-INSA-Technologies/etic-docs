@@ -362,10 +362,13 @@ def _nom_service(service: str) -> str:
 def alerter_acces_refuse(erreur: IntegrationError) -> None:
     """Un tiers refuse l'accès d'ETIC Docs (jeton invalide, droit manquant) : à corriger dans
     son réglage, réessayer n'y change rien. Observateur de `integrations.base`."""
+    # Le code du service, et son message s'il en dit plus — jamais un statut HTTP : Slack
+    # refuse en `200`, le `403` de son erreur est celui d'ETIC Docs.
+    motif = f" : « {erreur.motif} »" if erreur.motif and erreur.motif != erreur.code else ""
     alerter(
         f"acces_refuse:{erreur.service}:{erreur.code}",
-        f"{_nom_service(erreur.service)} refuse l'accès à ETIC Docs ({erreur.code}) : vérifier "
-        "le jeton ou les droits de son app dans la configuration.",
+        f"{_nom_service(erreur.service)} refuse l'accès à ETIC Docs ({erreur.code}){motif}. "
+        "À vérifier dans la configuration : le jeton ou les droits de son app.",
     )
 
 

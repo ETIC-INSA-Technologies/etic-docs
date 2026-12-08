@@ -335,6 +335,7 @@ def create_app() -> FastAPI:
                 "http_status": erreur.http_status,
                 # `message` est une cle reservee de `LogRecord` : le diagnostic part sous `detail`.
                 "detail": exc.message,
+                "motif_amont": exc.motif,
                 HORS_JOURNAL_ERREURS: exc.journalisee,
             },
         )

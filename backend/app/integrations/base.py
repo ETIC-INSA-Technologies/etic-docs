@@ -9,8 +9,11 @@
   traduite au bord en `AppError("external_service_unavailable", …, 502)`. L'état dégradé est
   lisible, aucune écriture partielle n'est passée sous silence.
 - **NFR-08** — journalisation structurée portant `service=` et le `correlation_id` de la requête.
-  **Jamais** de jeton, de secret ni de corps de réponse dans les logs : un corps d'erreur peut
-  contenir des données personnelles (NFR-05) et un en-tête d'authentification, un secret.
+  **Jamais** de jeton ni de secret dans les logs. D'un refus, le **motif** est gardé
+  (`motif_amont`) : le message d'erreur que le service écrit, tel quel, sur une ligne, tronqué,
+  query strings et jetons `Bearer` masqués. Il suit l'erreur jusqu'aux logs, au journal des
+  erreurs et aux détails de l'erreur exposée (cahier NFR-06) : une cause ne se devine jamais au
+  seul statut HTTP ni à un mot-clé du texte.
 
 Politique de retries (`tenacity`) : on rejoue ce qui a une chance d'aboutir — timeout, erreur
 réseau, `429`, `5xx` — avec backoff exponentiel + jitter (le jitter évite que N workers rejouent
@@ -26,6 +29,7 @@ import email.utils
 import functools
 import logging
 import os
+import re
 import ssl
 import time
 from collections.abc import Callable
@@ -43,10 +47,11 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
+from app.core import libelles
 from app.core.config import get_settings
 from app.core.errors import AppError, external_service_unavailable
 from app.core.horloge import en_utc, maintenant
-from app.core.logging import HORS_JOURNAL_ERREURS, get_correlation_id
+from app.core.logging import HORS_JOURNAL_ERREURS, get_correlation_id, masquer_query_strings
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +125,9 @@ class IntegrationError(Exception):
 
     `refus` est l'erreur d'API d'un refus que le client a reconnu et rédigé (un réglage à
     corriger plutôt qu'une panne) : `traduire_en_app_error` la rend au lieu du `502`.
+
+    `motif` est le motif d'un refus tel que le service l'écrit, nettoyé (`motif_amont`) : un
+    client qui précise l'erreur le recopie (`IntegrationError.preciser`).
     """
 
     #: Posé par une sous-classe qui sait quoi dire du refus.
@@ -138,6 +146,7 @@ class IntegrationError(Exception):
         details: dict[str, Any] | None = None,
         message_amont: str | None = None,
         corps: Any = None,
+        motif: str | None = None,
     ) -> None:
         super().__init__(f"{service}: {code} - {message}")
         self.service = service
@@ -147,6 +156,24 @@ class IntegrationError(Exception):
         self.details = details or {}
         self.message_amont = message_amont
         self.corps = corps
+        self.motif = motif if motif is not None else nettoyer_motif(message_amont)
+
+    def preciser(self, code: str, message: str) -> IntegrationError:
+        """Même échec, rédigé par le client qui connaît son contrat : statut, motif, message et
+        corps du service suivent — rien de ce qu'il a écrit ne se perd."""
+        precisee = IntegrationError(
+            self.service,
+            code,
+            message,
+            self.status,
+            self.details,
+            self.message_amont,
+            self.corps,
+            self.motif,
+        )
+        precisee.refus = self.refus
+        precisee.journalisee = self.journalisee
+        return precisee
 
     @property
     def acces_refuse(self) -> bool:
@@ -163,9 +190,34 @@ class IntegrationError(Exception):
         return self.status is None or self.status >= 500
 
     @property
-    def contexte_journal(self) -> dict[str, str]:
-        """Le service et le code, seuls champs d'un échec qui partent dans un log (NFR-08)."""
-        return {"service": self.service, "code": self.code}
+    def contexte_journal(self) -> dict[str, Any]:
+        """Les seuls champs d'un échec qui partent dans un log (NFR-08) : service, code, statut,
+        motif nettoyé du service, et son code précis et sa référence s'il les donne."""
+        return {
+            "service": self.service,
+            "code": self.code,
+            "status": self.status,
+            "motif_amont": self.motif,
+            **self.precisions_service,
+        }
+
+    @property
+    def precisions_service(self) -> dict[str, Any]:
+        """Ce que le service ajoute à son refus : son code précis (`code_service`, rangé par le
+        client du service, signature comprise) et la référence de la requête à donner à son
+        support (`reference_service` : `correlationId` de HubSpot, `request_id` d'Anthropic)."""
+        precisions: dict[str, Any] = {}
+        if (code := self.details.get("code_service")) is not None:
+            precisions["code_service"] = code
+        reference = self.details.get("correlationId") or self.details.get("request_id")
+        if isinstance(reference, str) and reference:
+            precisions["reference_service"] = reference
+        return precisions
+
+    @property
+    def cause(self) -> str:
+        """La cause d'un refus telle que le service la donne, à suivre « … refusé (HTTP n) »."""
+        return f" : « {self.motif} »" if self.motif else ", sans en donner le motif"
 
 
 #: Code d'une réponse reçue mais hors contrat : JSON attendu, champ absent, statut inconnu.
@@ -214,8 +266,9 @@ def signaler_acces_refuse(erreur: IntegrationError) -> None:
                 "service": erreur.service,
                 "code": erreur.code,
                 "status": erreur.status,
-                # Notre message, jamais `message_amont` (NFR-05).
+                # Notre message, et le motif du service.
                 "detail": erreur.message,
+                "motif_amont": erreur.motif,
             },
         )
         erreur.journalisee = True
@@ -235,16 +288,27 @@ def traduire_en_app_error(
 
     À appeler **au bord** (routeur ou gestionnaire d'exception), ou par un service qui rédige
     lui-même la cause (`message`, et ses `details` : statut, étape…) : le détail exposé se
-    limite au nom du service, au code machine et à ce que l'appelant ajoute — ni jeton, ni URL
-    signée, ni corps de réponse du tiers. Un refus que le client a rédigé (`exc.refus`) est
-    rendu tel quel, à la place du message de l'appelant : il en dit plus.
+    limite au nom du service, au code machine, au statut et au motif nettoyé du service
+    (`motif_service`), et à ce que l'appelant ajoute — ni jeton, ni URL signée, ni corps de
+    réponse brut. Sans message de l'appelant, un refus net (`4xx`) se dit refus, pas panne :
+    réessayer n'y changerait rien. Un refus que le client a rédigé (`exc.refus`) est rendu tel
+    quel, à la place du message de l'appelant : il en dit plus.
     """
+    if exc.status is not None and "statut" not in details:
+        details.setdefault("statut_service", exc.status)
+    if exc.motif:
+        details.setdefault("motif_service", exc.motif)
+    for cle, valeur in exc.precisions_service.items():
+        details.setdefault(cle, valeur)
+    if message is None and exc.status is not None and 400 <= exc.status < 500:
+        libelle = libelles.libelle(libelles.SERVICES_EXTERNES, exc.service)
+        message = f"{libelle} a refusé la demande (HTTP {exc.status}){exc.cause}."
     erreur = exc.refus or external_service_unavailable(
         message, service=exc.service, raison=exc.code, **details
     )
     erreur.journalisee = exc.journalisee
-    # Notre message, jamais `message_amont` (NFR-05) : pour les journaux, pas pour la réponse.
-    erreur.diagnostic = exc.message
+    # Notre message et le motif nettoyé du service, pour le journal des erreurs.
+    erreur.diagnostic = f"{exc.message} Motif : {exc.motif}" if exc.motif else exc.message
     return erreur
 
 
@@ -457,20 +521,8 @@ def lire_enveloppe_erreur(
     l'appelant qui connaît son contrat. L'enveloppe propre à HubSpot n'est lue que pour lui :
     les autres services gardent la seule lecture de `{"error": {…}}`.
     """
-    if (
-        service == SERVICE_HUBSPOT
-        and isinstance(corps, dict)
-        and isinstance(corps.get("category"), str)
-    ):
-        # Erreur de HubSpot (`{"status": "error", "message", "category", "correlationId"}`) : pas
-        # de code machine — il reste dérivé du statut —, mais son message et sa catégorie
-        # (`MISSING_SCOPES`, `VALIDATION_ERROR`…) disent pourquoi une écriture est refusée.
-        message = corps.get("message")
-        return (
-            None,
-            message if isinstance(message, str) else None,
-            {"category": corps["category"]},
-        )
+    if service == SERVICE_HUBSPOT and isinstance(corps, dict) and _enveloppe_hubspot(corps):
+        return None, _message_hubspot(corps), _details_hubspot(corps)
     erreur = corps.get("error") if isinstance(corps, dict) else None
     if not isinstance(erreur, dict):
         return None, None, {}
@@ -484,12 +536,101 @@ def lire_enveloppe_erreur(
     )
 
 
+#: Champs documentés d'une erreur HubSpot gardés en détail : sa catégorie (`VALIDATION_ERROR`,
+#: `MISSING_SCOPES`…), la limite atteinte d'un `429` (`errorType`, `policyName`) et
+#: l'identifiant à donner à son support (`correlationId`).
+_CHAMPS_HUBSPOT: Final[tuple[str, ...]] = ("category", "errorType", "policyName", "correlationId")
+
+
+def _enveloppe_hubspot(corps: dict[str, Any]) -> bool:
+    """`{"status": "error", "message", "category", "errors"?, "correlationId"}` — tous ses
+    champs sont facultatifs selon la documentation de HubSpot (« Error handling »)."""
+    return corps.get("status") == "error" or isinstance(corps.get("category"), str)
+
+
+def _message_hubspot(corps: dict[str, Any]) -> str | None:
+    """Le message de l'erreur, puis ceux de ses `errors[]` qui en disent plus : le message
+    général d'un refus (« Batch input failed ») ne nomme pas le champ en cause."""
+    erreurs = corps.get("errors")
+    erreurs = erreurs[:5] if isinstance(erreurs, list) else []
+    messages: list[str] = []
+    for valeur in (
+        corps.get("message"),
+        *[e.get("message") for e in erreurs if isinstance(e, dict)],
+    ):
+        if isinstance(valeur, str) and valeur.strip() and valeur.strip() not in messages:
+            messages.append(valeur.strip())
+    return " ; ".join(messages) or None
+
+
+def _details_hubspot(corps: dict[str, Any]) -> dict[str, Any]:
+    return {cle: corps[cle] for cle in _CHAMPS_HUBSPOT if isinstance(corps.get(cle), str)}
+
+
 def _corps(reponse: httpx.Response) -> Any:
     """Corps JSON décodé d'une réponse, ou `None` s'il n'en est pas."""
     try:
         return reponse.json()
     except ValueError:
         return None
+
+
+#: Longueur gardée d'un motif : assez pour le diagnostic, jamais un corps entier.
+LONGUEUR_MAX_MOTIF: Final[int] = 500
+#: Clés où un service écrit le motif d'un refus, dans l'ordre de préférence. Aucun format n'est
+#: supposé : la première clé textuelle trouvée, à toute profondeur, l'emporte.
+_CLES_MOTIF: Final[tuple[str, ...]] = (
+    "message",
+    "error_message",
+    "error_description",
+    "description",
+    "detail",
+    "reason",
+    "error",
+    "errors",
+)
+#: Un corps non JSON qui est une page HTML (proxy, routeur) : rien d'utile à citer.
+_HTML: Final[re.Pattern[str]] = re.compile(r"^\s*<", re.ASCII)
+
+
+def _texte_motif(valeur: Any, profondeur: int = 0) -> str | None:
+    if profondeur > 4:
+        return None
+    if isinstance(valeur, str):
+        return valeur.strip() or None
+    if isinstance(valeur, dict):
+        for cle in _CLES_MOTIF:
+            if (texte := _texte_motif(valeur.get(cle), profondeur + 1)) is not None:
+                return texte
+        return None
+    if isinstance(valeur, list):
+        textes = [t for v in valeur[:5] if (t := _texte_motif(v, profondeur + 1)) is not None]
+        return " ; ".join(textes) or None
+    return None
+
+
+def nettoyer_motif(texte: str | None) -> str | None:
+    """Le texte du service tel quel, sur une ligne, `LONGUEUR_MAX_MOTIF` caractères au plus,
+    query strings et jetons `Bearer` masqués (NFR-08) ; `None` si rien ne reste."""
+    if not texte:
+        return None
+    # Coupé avant le nettoyage : une page d'erreur de plusieurs Mo n'est ni recopiée ni
+    # parcourue par les expressions de masquage pour n'en garder que le début.
+    motif = masquer_query_strings(" ".join(texte.lstrip()[: 4 * LONGUEUR_MAX_MOTIF].split()))
+    if not motif:
+        return None
+    if len(motif) > LONGUEUR_MAX_MOTIF:
+        motif = motif[: LONGUEUR_MAX_MOTIF - 1] + "…"
+    return motif
+
+
+def motif_amont(reponse: httpx.Response, corps: Any, message_amont: str | None) -> str | None:
+    """Le motif qu'un service écrit dans sa réponse d'erreur : le message de son enveloppe, la
+    première clé de motif de son JSON, ou le début d'un corps texte (pas une page HTML)."""
+    texte = message_amont or _texte_motif(corps)
+    if texte is None and corps is None and not _HTML.match(reponse.text):
+        texte = reponse.text
+    return nettoyer_motif(texte)
 
 
 def _journaliser(niveau: int, evenement: str, service: str, **champs: Any) -> None:
@@ -520,9 +661,10 @@ def _journaliser_echec(erreur: IntegrationError, methode: str, chemin: str, **ch
         chemin=chemin,
         code=erreur.code,
         status=erreur.status,
-        # Notre message, jamais `message_amont` : le texte du tiers peut citer des données
-        # personnelles (NFR-05). Clé `detail` : `message` est réservée par `LogRecord`.
+        # Notre message, et le motif du service. Clé `detail` :
+        # `message` est réservée par `LogRecord`.
         detail=erreur.message,
+        motif_amont=erreur.motif,
         **champs,
     )
 
@@ -557,10 +699,12 @@ async def _appel_unique(
     status = reponse.status_code
     panne = status in STATUTS_REESSAYABLES or status >= 500
     corps: Any = None
+    motif: str | None = None
     code_amont, message_amont, details_amont = None, None, {}
     if status >= 400:
         corps = _corps(reponse)
         code_amont, message_amont, details_amont = lire_enveloppe_erreur(corps, service)
+        motif = motif_amont(reponse, corps, message_amont)
     rejouer = reessayable(status, code_amont) if service == SERVICE_ANNUAIRE else panne
     if rejouer or panne:
         # Rejoué hors panne : un `4xx` sans l'enveloppe d'ETIC Members (annuaire), venu d'un
@@ -573,6 +717,8 @@ async def _appel_unique(
             status if panne else None,
             details_amont,
             message_amont,
+            corps,
+            motif,
         )
         if not rejouer:
             # Annuaire : panne qui ne guérit pas (`CODES_DEFINITIFS`, sa configuration).
@@ -591,6 +737,7 @@ async def _appel_unique(
             chemin=chemin,
             status=status,
             code=code,
+            motif_amont=motif,
         )
         erreur = IntegrationError(
             service,
@@ -600,6 +747,7 @@ async def _appel_unique(
             details_amont,
             message_amont,
             corps,
+            motif,
         )
         if signaler_refus and status in STATUTS_ACCES_REFUSE:
             signaler_acces_refuse(erreur)

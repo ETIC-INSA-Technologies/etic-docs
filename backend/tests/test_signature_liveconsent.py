@@ -219,9 +219,9 @@ async def test_envoi_jamais_rejoue(fournisseur, auth, respx_router, rejeu) -> No
 
 
 async def test_envoi_412_credits_insuffisants(fournisseur, auth, respx_router) -> None:
-    """`412` à la création : crédits épuisés, code et message explicites."""
+    """Refus dont LiveConsent dit qu'il manque de crédits : code et message explicites."""
     respx_router.post(f"{BASE}/createrequest").mock(
-        return_value=httpx.Response(412, json={"return_code": 2, "description": "credits"})
+        return_value=httpx.Response(412, json={"return_code": 2, "description": "No credits"})
     )
 
     with pytest.raises(IntegrationError) as capture:
@@ -230,6 +230,79 @@ async def test_envoi_412_credits_insuffisants(fournisseur, auth, respx_router) -
     assert capture.value.code == "credits_insuffisants"
     assert capture.value.status == 412
     assert "Crédits" in capture.value.message
+    assert capture.value.motif == "No credits"
+    assert capture.value.details["code_service"] == 2
+
+
+@pytest.mark.parametrize(
+    ("reponse", "motif"),
+    [
+        pytest.param(
+            httpx.Response(
+                412,
+                json={"return_code": 5, "description": "Invalid email jean+sig@exemple.fr"},
+            ),
+            "Invalid email jean+sig@exemple.fr",
+            id="412_autre_motif",
+        ),
+        pytest.param(
+            httpx.Response(412, json={"return_code": 3, "description": "Draft limit reached"}),
+            "Draft limit reached",
+            id="412_limite_brouillons",
+        ),
+        pytest.param(
+            # Le mot « credits » ne vaut pas le code : seul `return_code` 2 dit les crédits.
+            httpx.Response(412, json={"description": "Not enough credits"}),
+            "Not enough credits",
+            id="412_mot_credits_sans_code",
+        ),
+        pytest.param(
+            httpx.Response(400, json={"message": "  signature_page_number\n out of range "}),
+            "signature_page_number out of range",
+            id="400_message",
+        ),
+        pytest.param(
+            httpx.Response(412, json={"errors": [{"message": "a"}, {"detail": "b"}]}),
+            "a ; b",
+            id="liste",
+        ),
+        pytest.param(httpx.Response(412), None, id="sans_corps"),
+    ],
+)
+async def test_envoi_refuse_jamais_lu_comme_credits(
+    fournisseur, auth, respx_router, reponse, motif
+) -> None:
+    """Un refus à la création n'est un manque de crédits que si LiveConsent le dit : sinon son
+    motif, tel qu'il l'écrit, ou l'aveu qu'il n'en donne pas."""
+    respx_router.post(f"{BASE}/createrequest").mock(return_value=reponse)
+
+    with pytest.raises(IntegrationError) as capture:
+        await fournisseur.envoyer(_demande())
+
+    assert capture.value.code == "demande_refusee"
+    assert capture.value.status == reponse.status_code
+    assert capture.value.motif == motif
+    assert "Crédits" not in capture.value.message
+    assert (motif or "sans en donner le motif") in capture.value.message
+    code = reponse.json().get("return_code") if reponse.content else None
+    assert capture.value.details.get("code_service") == code
+
+
+async def test_403_d_authentification_cite_le_motif(fournisseur, respx_router) -> None:
+    """Un `403` à l'authentification n'est pas présumé venir de l'IP : le motif de LiveConsent
+    est cité, l'IP n'est qu'une cause possible."""
+    respx_router.post(f"{BASE}/account/auth/api-secret-key").mock(
+        return_value=httpx.Response(403, json={"description": "Account suspended"})
+    )
+
+    with pytest.raises(IntegrationError) as capture:
+        await fournisseur.envoyer(_demande())
+
+    assert capture.value.code == "acces_refuse"
+    assert capture.value.motif == "Account suspended"
+    assert "« Account suspended »" in capture.value.message
+    assert "adresse IP du serveur non autorisée" in capture.value.message
+    assert "identifiants" not in capture.value.message
 
 
 @pytest.mark.parametrize(
@@ -664,13 +737,20 @@ async def test_retrouver_en_echec_ne_presume_pas_l_absence(
 )
 async def test_412_sur_un_dossier_termine(fournisseur, auth, respx_router, operation, chemin):
     route = respx_router.post(f"{BASE}/request/{chemin}").mock(
-        return_value=httpx.Response(412, json={"return_code": 3, "description": "status"})
+        return_value=httpx.Response(
+            412, json={"return_code": 130, "description": "Invalid request status"}
+        )
     )
 
     with pytest.raises(IntegrationError) as capture:
         await getattr(fournisseur, operation)("05AXCR")
 
     assert capture.value.code == "statut_incompatible"
+    assert capture.value.motif == "Invalid request status"
+    assert capture.value.details["code_service"] == 130
+    assert "(HTTP 412, code LiveConsent 130) : « Invalid request status »" in (
+        capture.value.message
+    )
     assert route.call_count == 1
 
 
@@ -747,9 +827,12 @@ async def test_pdf_trop_volumineux(fournisseur, auth, respx_router, monkeypatch)
 
 
 async def test_rien_de_sensible_dans_les_journaux(fournisseur, auth, respx_router, caplog) -> None:
-    """Ni jeton, ni clé, ni e-mail, ni PDF dans les journaux, même sur une erreur (NFR-08)."""
+    """Ni jeton, ni clé, ni e-mail, ni PDF dans les journaux, même sur une erreur (NFR-08) : du
+    corps d'erreur, seul le motif du service."""
     respx_router.post(f"{BASE}/createrequest").mock(
-        return_value=httpx.Response(400, json={"return_code": 1, "description": "clara@x"})
+        return_value=httpx.Response(
+            400, json={"return_code": 1, "description": "Invalid recipient clara@x.fr"}
+        )
     )
 
     with caplog.at_level(logging.DEBUG), pytest.raises(IntegrationError):
@@ -759,5 +842,6 @@ async def test_rien_de_sensible_dans_les_journaux(fournisseur, auth, respx_route
         f"{enregistrement.getMessage()} {enregistrement.__dict__}"
         for enregistrement in caplog.records
     )
-    for sensible in (JETON, CLE_DEV, CLE_SECRETE, "exemple.test", "clara@x", "JVBERi"):
+    for sensible in (JETON, CLE_DEV, CLE_SECRETE, "exemple.test", "JVBERi"):
         assert sensible not in journal
+    assert "Invalid recipient clara@x.fr" in journal

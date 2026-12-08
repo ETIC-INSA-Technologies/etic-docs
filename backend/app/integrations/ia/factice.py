@@ -125,10 +125,17 @@ class FournisseurIAFactice:
         self._reponses.extend(resultats)
 
     def programmer_panne(
-        self, code: str = "indisponible", message: str = "Fournisseur d'IA indisponible."
+        self,
+        code: str = "indisponible",
+        message: str = "Fournisseur d'IA indisponible.",
+        *,
+        status: int | None = None,
+        message_amont: str | None = None,
     ) -> None:
         """Programme une défaillance — ce qui mène l'analyse à `echouee`, relançable (PHA-03)."""
-        self._reponses.append(IntegrationError(NOM_FOURNISSEUR, code, message))
+        self._reponses.append(
+            IntegrationError(NOM_FOURNISSEUR, code, message, status, message_amont=message_amont)
+        )
 
     def programmer_rejet(
         self, *, code: str = "reponse_tronquee", consommation_entree: int, consommation_sortie: int

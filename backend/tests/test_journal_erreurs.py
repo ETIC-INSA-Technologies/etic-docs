@@ -359,7 +359,7 @@ async def test_un_refus_de_l_annuaire_y_entre_une_fois_avec_son_diagnostic(
     (ligne,) = _erreurs(db)
     assert ligne.message == "annuaire.refus_de_configuration"
     assert ligne.details is not None
-    assert "scope annuaire manquant" in ligne.details["detail"]
+    assert "ETIC Members a refusé la demande (HTTP 403" in ligne.details["detail"]
 
 
 def test_un_502_sans_cause_journalisee_y_entre(journal: JournalErreurs, db: Session) -> None:

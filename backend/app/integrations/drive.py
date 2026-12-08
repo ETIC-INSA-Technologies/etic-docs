@@ -72,6 +72,7 @@ from app.integrations.base import (
     STATUTS_ACCES_REFUSE,
     IntegrationError,
     max_retries_externe,
+    nettoyer_motif,
     signaler_acces_refuse,
     timeout_externe,
 )
@@ -95,7 +96,7 @@ MIME_PDF: Final[str] = "application/pdf"
 #: Code d'un export refusé par le Drive parce qu'il dépasse 10 Mo (`exportSizeLimitExceeded`,
 #: `DriveClient.exporter_pdf_en_memoire`).
 CODE_EXPORT_TROP_VOLUMINEUX: Final[str] = "export_trop_volumineux"
-_RAISON_EXPORT_TROP_VOLUMINEUX: Final[bytes] = b"exportSizeLimitExceeded"
+_RAISON_EXPORT_TROP_VOLUMINEUX: Final[str] = "exportSizeLimitExceeded"
 
 #: Forme publique et universelle d'un lien Drive : `open?id=` redirige vers le bon visualiseur
 #: quel que soit le type, là où `file/d/<id>/view` ne convient qu'aux fichiers binaires.
@@ -462,6 +463,7 @@ class ClientGoogle:
                 f"http_{status}" if status else "http_error",
                 f"Échec Drive ({libelle}).",
                 status,
+                motif=_motif_google(exc),
             )
             # Google rend aussi un quota dépassé en `403` : ce n'est pas un droit à corriger.
             if status in STATUTS_ACCES_REFUSE and not _quota_depasse(exc):
@@ -819,7 +821,7 @@ class DriveClient(ClientGoogle):
             except IntegrationError as exc:
                 logger.warning(
                     "copie incertaine non traitée : recherche ou corbeille en échec",
-                    extra={**journal, "code": exc.code, "status": exc.status},
+                    extra={**journal, **exc.contexte_journal},
                 )
                 return
             if trouvees:
@@ -1192,12 +1194,9 @@ class _ExportTropVolumineuxError(Exception):
 
 
 def _export_trop_volumineux(erreur: Any) -> bool:
-    """Vrai si l'`HttpError` d'un export dit son dépassement de 10 Mo — `403` portant la raison
-    `exportSizeLimitExceeded` dans son corps."""
-    contenu = getattr(erreur, "content", b"") or b""
-    if isinstance(contenu, str):
-        contenu = contenu.encode("utf-8", "replace")
-    return _RAISON_EXPORT_TROP_VOLUMINEUX in contenu
+    """Vrai si l'`HttpError` d'un export dit son dépassement de 10 Mo — la raison structurée
+    `exportSizeLimitExceeded` (`error_details[].reason`), jamais un mot cherché dans le corps."""
+    return _RAISON_EXPORT_TROP_VOLUMINEUX in _raisons_google(erreur)
 
 
 #: Client partagé par le processus — voir `client_drive_partage`.
@@ -1241,16 +1240,37 @@ _RAISONS_QUOTA: Final[frozenset[str]] = frozenset(
 )
 
 
-def _quota_depasse(exc: Any) -> bool:
-    """Le refus de Google dit-il un quota ? Par ses raisons structurées (`error_details`), à
-    défaut par son message — « Rate Limit Exceeded », « Quota exceeded for … »."""
+def _motif_google(exc: Any) -> str | None:
+    """Le motif d'un refus de Google : son message, et ses raisons structurées
+    (`error_details[].reason`, ex. `insufficientFilePermissions`), nettoyés."""
+    texte = str(getattr(exc, "reason", "") or "").strip()
+    if raisons := _raisons_google(exc):
+        texte = f"{texte} [{', '.join(raisons)}]" if texte else ", ".join(raisons)
+    return nettoyer_motif(texte)
+
+
+def _raisons_google(exc: Any) -> list[str]:
+    """Les raisons structurées d'un refus de Google, dans son ordre et sans doublon :
+    `error_details` de `HttpError`, soit les `errors[].reason` de Drive (« Resolve errors »)."""
     details = getattr(exc, "error_details", None)
-    if isinstance(details, list):
-        raisons = {d.get("reason") for d in details if isinstance(d, dict)}
-        if raisons & _RAISONS_QUOTA:
-            return True
-    texte = str(getattr(exc, "reason", "") or "").lower()
-    return "limit" in texte or "quota" in texte
+    if not isinstance(details, list):
+        # `HttpError` ne remplit `error_details` que si l'enveloppe porte aussi `message` :
+        # les raisons se relisent alors dans le corps.
+        try:
+            erreur = json.loads(getattr(exc, "content", b"") or b"{}").get("error") or {}
+            details = erreur.get("errors") or erreur.get("details") or []
+        except (ValueError, AttributeError):
+            details = []
+        if not isinstance(details, list):
+            return []
+    raisons = (d.get("reason") for d in details if isinstance(d, dict))
+    return list(dict.fromkeys(r for r in raisons if isinstance(r, str) and r))
+
+
+def _quota_depasse(exc: Any) -> bool:
+    """Le refus de Google dit-il un quota ? Par ses seules raisons structurées, jamais par un
+    mot cherché dans son message (cahier NFR-06)."""
+    return not _RAISONS_QUOTA.isdisjoint(_raisons_google(exc))
 
 
 def _erreurs_transport() -> tuple[type[BaseException], ...]:

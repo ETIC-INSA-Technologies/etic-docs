@@ -450,7 +450,7 @@ async def _lire_membre_etic(
         # Ni identifiant ni valeur au journal : seulement le service et le code (NFR-05).
         logger.warning(
             "contact ETIC non lu : annuaire ETIC Members en échec",
-            extra={**erreur.contexte_journal, "status": erreur.status},
+            extra=erreur.contexte_journal,
         )
         if erreur.acces_refuse:
             return resolution_balises.MOTIF_ANNUAIRE_REFUSE
@@ -536,7 +536,7 @@ async def lire_photos(
         if isinstance(reponse, IntegrationError):
             logger.warning(
                 "photo de contact ETIC non lue : annuaire ETIC Members en échec",
-                extra={**reponse.contexte_journal, "status": reponse.status},
+                extra=reponse.contexte_journal,
             )
             del membres[cle]
             manques[cle] = (
@@ -589,7 +589,7 @@ async def lire_coordonnees_president(
     except IntegrationError as erreur:
         logger.warning(
             "coordonnées du président non lues : annuaire ETIC Members en échec",
-            extra={**erreur.contexte_journal, "status": erreur.status},
+            extra=erreur.contexte_journal,
         )
         if erreur.acces_refuse:
             return resolution_balises.MOTIF_ANNUAIRE_REFUSE

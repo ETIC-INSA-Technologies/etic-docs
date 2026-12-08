@@ -186,6 +186,8 @@ class SlackClient:
             code,
             f"Slack a refusé {methode_api} ({code}).",
             status=403 if acces_refuse else 200,
+            # Le code d'erreur de Slack est son seul motif (`channel_not_found`, …).
+            motif=code,
         )
         if acces_refuse:
             erreur.refus = external_service_unavailable(

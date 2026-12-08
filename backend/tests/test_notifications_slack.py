@@ -480,8 +480,9 @@ async def test_un_dossier_bloque_par_un_refus_d_acces_n_a_pas_d_alerte_de_plus(
     [
         ([{"reason": "dailyLimitExceeded"}], "", True),
         ([{"reason": "storageQuotaExceeded"}], "", True),
-        (None, "Quota exceeded for quota metric 'Queries'", True),
-        (None, "User Rate Limit Exceeded", True),
+        # Un mot du message ne vaut pas raison : seule `error_details` dit un quota.
+        (None, "Quota exceeded for quota metric 'Queries'", False),
+        (None, "User Rate Limit Exceeded", False),
         ([{"reason": "insufficientFilePermissions"}], "The user does not have access", False),
     ],
 )

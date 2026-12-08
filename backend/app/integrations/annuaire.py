@@ -37,6 +37,7 @@ une catégorie de plus (`board`) ; pour l'ensemble du CA, passer par
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import quote
@@ -447,40 +448,57 @@ def _hors_contrat(chemin: str, raison: str) -> IntegrationError:
     return reponse_hors_contrat(SERVICE_ANNUAIRE, f"annuaire {chemin}", raison)
 
 
-_MESSAGES_ANNUAIRE: Final[dict[int, str]] = {
-    401: (
-        "Identifiants d'application ETIC Members absents ou invalides "
-        "(X-Application-Code / X-Application-Secret)."
-    ),
-    403: (
-        "Application révoquée ou scope annuaire manquant "
-        "(eticmembers.directory.read / .contact / .photo)."
-    ),
-    422: "Champ, siège ou filtre d'annuaire invalide : voir DIRECTORY_API.md §2, §3.1 et §3.2.",
-}
+#: Refus de **configuration** de l'annuaire : identifiants d'application (`401`), droit ou
+#: application révoquée (`403`), champ ou filtre refusé (`422`) — contrat, §4.
+_STATUTS_CONFIGURATION: Final[frozenset[int]] = frozenset({401, 403, 422})
+
+#: Précisions publiées dans `error.details` d'un refus (contrat, §4) : la permission ou les
+#: champs qui manquent, le champ refusé et ses valeurs admises. Jamais la valeur envoyée.
+_PRECISIONS_ANNUAIRE: Final[tuple[tuple[str, str], ...]] = (
+    ("required_permission", "permission requise"),
+    ("required_permissions", "permissions requises"),
+    ("fields", "champs demandés"),
+    ("field", "champ"),
+    ("allowed", "valeurs admises"),
+)
+
+
+def _precisions(details: Mapping[str, Any]) -> str:
+    """Les précisions publiées d'un refus, « permission requise : … ; champ : … »."""
+    morceaux = []
+    for cle, libelle in _PRECISIONS_ANNUAIRE:
+        valeur = details.get(cle)
+        if isinstance(valeur, list):
+            valeur = ", ".join(str(v) for v in valeur if isinstance(v, (str, int)))
+        if isinstance(valeur, (str, int)) and not isinstance(valeur, bool) and str(valeur):
+            morceaux.append(f"{libelle} : {valeur}")
+    return " ; ".join(morceaux)
 
 
 def _preciser(exc: IntegrationError, chemin: str) -> IntegrationError:
     """Enrichit le message d'une erreur annuaire sans changer son code machine (§4 du contrat).
 
-    Ces trois refus sont des défauts de **configuration** (identifiants, scope, champ demandé),
-    que l'appelant traduit en `502` générique : le diagnostic précis n'existe que dans les logs
-    et le journal des erreurs, où il entre ici, une fois (`journalisee`) — d'où le niveau
-    `error`, qui doit alerter l'exploitant. Un refus d'accès (`401`, `403`) est signalé ici,
-    précisé, et non par `appeler_json` (`signaler_refus=False`). Le message est fixe : ni corps
-    de réponse, ni paramètre de requête (NFR-05, NFR-08).
+    Ces refus sont des défauts de **configuration** (identifiants, droit, champ demandé), que
+    l'appelant traduit en `502` générique : le diagnostic précis n'existe que dans les logs et
+    le journal des erreurs, où il entre ici, une fois (`journalisee`) — d'où le niveau `error`,
+    qui doit alerter l'exploitant. Un refus d'accès (`401`, `403`) est signalé ici, précisé, et
+    non par `appeler_json` (`signaler_refus=False`). Le message dit ce qu'ETIC Members publie —
+    son code (`application_revoked`, `forbidden`…), son message et ses précisions —, jamais une
+    cause déduite du statut ; ni corps de réponse ni paramètre de requête (NFR-08).
     """
-    diagnostic = _MESSAGES_ANNUAIRE.get(exc.status or 0)
-    if diagnostic is None:
+    if exc.status not in _STATUTS_CONFIGURATION:
         return exc
-    message = f"{diagnostic} (annuaire {chemin})"
+    precisions = _precisions(exc.details)
+    message = (
+        f"ETIC Members a refusé la demande (HTTP {exc.status}, code {exc.code}){exc.cause}."
+        + (f" {precisions[:1].upper()}{precisions[1:]}." if precisions else "")
+        + f" (annuaire {chemin})"
+    )
     logger.error(
         "annuaire.refus_de_configuration",
-        extra={**exc.contexte_journal, "status": exc.status, "detail": message},
+        extra={**exc.contexte_journal, "detail": message},
     )
-    precisee = IntegrationError(
-        exc.service, exc.code, message, exc.status, exc.details, exc.message_amont
-    )
+    precisee = exc.preciser(exc.code, message)
     precisee.journalisee = True
     if exc.status in STATUTS_ACCES_REFUSE:
         signaler_acces_refuse(precisee)

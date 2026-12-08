@@ -74,6 +74,8 @@ from app.integrations.hubspot import (
     correspondance_active,
 )
 from app.integrations.signature.base import (
+    CODE_CREDITS_INSUFFISANTS,
+    CODE_DEMANDE_REFUSEE,
     ROLE_PRESIDENT,
     DemandeSignature,
     EmplacementSignature,
@@ -110,7 +112,8 @@ RAISON_DOCUMENT_NON_SIGNABLE: Final[str] = "document_non_signable"
 RAISON_SIGNATAIRE_MANQUANT: Final[str] = "signataire_manquant"
 RAISON_EMPLACEMENT_ABSENT: Final[str] = "emplacement_signature_absent"
 RAISON_PDF_ILLISIBLE: Final[str] = "pdf_illisible"
-RAISON_CREDITS_INSUFFISANTS: Final[str] = "credits_insuffisants"
+RAISON_CREDITS_INSUFFISANTS: Final[str] = CODE_CREDITS_INSUFFISANTS
+RAISON_DEMANDE_REFUSEE: Final[str] = CODE_DEMANDE_REFUSEE
 RAISON_AUCUN_ENVOI: Final[str] = "aucun_envoi_en_cours"
 RAISON_SIGNATURE_TERMINEE: Final[str] = "signature_terminee"
 RAISON_FOURNISSEUR_CHANGE: Final[str] = "fournisseur_change"
@@ -223,8 +226,10 @@ async def _president(annuaire: AnnuaireClient, adresse_fixe: str | None) -> Sign
         return SignatairePrevu(
             1,
             ROLE_PRESIDENT,
-            refus="ETIC Members refuse de servir les coordonnées du président à ETIC Docs : "
-            "accordez à l'application le droit de lire les contacts des membres.",
+            refus="ETIC Members refuse de servir les coordonnées du président à ETIC Docs "
+            "(statut 403). Causes possibles : application révoquée, ou droit de lire "
+            "l'annuaire ou les contacts des membres non accordé. Le motif d'ETIC Members est "
+            "au journal des erreurs.",
         )
     if isinstance(lu, str):
         raise external_service_unavailable(
@@ -541,8 +546,9 @@ async def envoyer(
     Refus, tous avant l'appel au prestataire : `409 signature_desactivee` ; `404` ;
     `409 document_non_signable` (nature, origine, statut) ; `409 signature_en_cours` ; ceux de
     la resynchronisation (MET-10) ; `409 signataire_manquant` (`details.refus`) ; ceux de l'export
-    PDF ; `409 emplacement_signature_absent` ; `502` si un service est indisponible. Le
-    prestataire à court de crédits : `409 credits_insuffisants`.
+    PDF ; `409 emplacement_signature_absent` ; `502` si un service est indisponible. Refus net
+    du prestataire : `409 credits_insuffisants` s'il dit manquer de crédits, sinon `409
+    demande_refusee`, son motif dans `details.motif_service`.
     """
     fournisseur = fournisseur_actif()
     document = await run_in_threadpool(document_a_envoyer, db, document_id)
@@ -655,11 +661,12 @@ async def _apres_echec_envoi(
     document_id: int,
     exc: Exception,
 ) -> EtatSignature:
-    """L'envoi a échoué. Issue certaine : le dossier est supprimé et l'erreur rendue (`409
-    credits_insuffisants` pour des crédits épuisés). Issue incertaine (délai, réseau, `5xx`) :
-    la demande est cherchée par sa référence — trouvée, elle est rendue et l'envoi se termine ;
-    absente, comme une issue certaine ; recherche en échec, le dossier reste ouvert sans
-    identifiant, à reprendre par le balayage, et un `502` le dit."""
+    """L'envoi a échoué. Issue certaine : le dossier est supprimé et l'erreur rendue (refus net
+    du prestataire : `409`, son motif dans les détails et au journal des erreurs). Issue
+    incertaine (délai, réseau, `5xx`) : la demande est cherchée par sa référence — trouvée,
+    elle est rendue et l'envoi se termine ; absente, comme une issue certaine ; recherche en
+    échec, le dossier reste ouvert sans identifiant, à reprendre par le balayage, et un `502`
+    le dit."""
     if _issue_incertaine(exc):
         try:
             trouve = await fournisseur.retrouver(str(dossier_id))
@@ -688,12 +695,34 @@ async def _apres_echec_envoi(
             )
             return trouve
     await run_in_threadpool(_abandonner_dossier, db, dossier_id)
-    if isinstance(exc, IntegrationError) and exc.code == RAISON_CREDITS_INSUFFISANTS:
-        notifications_slack.alerter_credits_signature()
-        raise conflict(
-            exc.message, raison=RAISON_CREDITS_INSUFFISANTS, document_id=document_id
-        ) from exc
+    if isinstance(exc, IntegrationError) and exc.code in (
+        RAISON_CREDITS_INSUFFISANTS,
+        RAISON_DEMANDE_REFUSEE,
+    ):
+        if exc.code == RAISON_CREDITS_INSUFFISANTS:
+            notifications_slack.alerter_credits_signature()
+        raise _refus_prestataire(exc, exc.message, exc.code, document_id) from exc
     raise exc
+
+
+def _refus_prestataire(
+    exc: IntegrationError, message: str, raison: str, document_id: int
+) -> AppError:
+    """`409` d'un refus net du prestataire, son statut et son motif en détails. Inscrit au
+    journal des erreurs, que le `409` n'atteint pas : un refus se diagnostique sur ce que le
+    prestataire a écrit."""
+    logger.warning(
+        "action de signature refusée par le prestataire",
+        extra={**exc.contexte_journal, "raison": raison, "document_id": document_id},
+    )
+    return conflict(
+        message,
+        raison=raison,
+        document_id=document_id,
+        statut_service=exc.status,
+        motif_service=exc.motif,
+        **exc.precisions_service,
+    )
 
 
 async def _annuler_sans_lever(
@@ -756,10 +785,23 @@ def _refus_clos_par_ailleurs(document_id: int) -> AppError:
 
 
 async def _signature_terminee(
-    db: Session, ouvert: _Ouvert, fournisseur: FournisseurSignature, document_id: int
+    db: Session,
+    ouvert: _Ouvert,
+    fournisseur: FournisseurSignature,
+    document_id: int,
+    exc: IntegrationError,
 ) -> AppError:
-    """Le prestataire dit le dossier terminé : son issue est appliquée, puis l'action refusée."""
-    await suivi.appliquer_statut(db, ouvert.dossier_id, fournisseur=fournisseur)
+    """Le prestataire refuse l'action, sans doute parce que le dossier est terminé : son état est
+    relu et son issue appliquée. Toujours en cours, le refus a une autre cause : son motif."""
+    statut = await suivi.appliquer_statut(db, ouvert.dossier_id, fournisseur=fournisseur)
+    if statut is not None and not statut.est_terminal:
+        return _refus_prestataire(
+            exc,
+            f"Le prestataire de signature a refusé l'action (HTTP {exc.status}){exc.cause}. "
+            "La demande est toujours en cours.",
+            RAISON_DEMANDE_REFUSEE,
+            document_id,
+        )
     return conflict(
         "Cet envoi n'est plus en cours chez le prestataire de signature : son issue vient d'être "
         "relue. Rouvrez le document.",
@@ -812,7 +854,7 @@ async def annuler(
         etat = await fournisseur.annuler(dossier_externe_id, motif=suivi.MOTIF_ANNULE_ETIC)
     except IntegrationError as exc:
         if exc.code == _CODE_STATUT_INCOMPATIBLE:
-            raise await _signature_terminee(db, ouvert, fournisseur, document_id) from exc
+            raise await _signature_terminee(db, ouvert, fournisseur, document_id, exc) from exc
         raise
     etat = suivi.normaliser(etat)
     clos = await run_in_threadpool(
@@ -856,7 +898,7 @@ async def relancer(
         etat = await fournisseur.relancer(ouvert.dossier_externe_id)
     except IntegrationError as exc:
         if exc.code == _CODE_STATUT_INCOMPATIBLE:
-            raise await _signature_terminee(db, ouvert, fournisseur, document_id) from exc
+            raise await _signature_terminee(db, ouvert, fournisseur, document_id, exc) from exc
         raise
     expire_le = etat.expire_le
 

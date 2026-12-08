@@ -922,11 +922,11 @@ async def test_les_lignes_en_trop_sont_supprimees_apres_la_validation(monkeypatc
 @pytest.mark.parametrize(
     ("statut", "cause"),
     [
-        (401, "jeton d'accès"),
-        (403, "droit requis"),
-        (404, "introuvable"),
-        (429, "trop d'appels"),
-        (400, "valeur envoyée"),
+        (401, "(statut 401), sans en donner le motif"),
+        (403, "(statut 403), sans en donner le motif"),
+        (404, "(statut 404), sans en donner le motif"),
+        (429, "(statut 429), sans en donner le motif"),
+        (400, "sans en donner le motif"),
         (503, "indisponible"),
         (None, "indisponible"),
     ],
@@ -938,6 +938,69 @@ def test_le_refus_dit_sa_cause(statut, cause) -> None:
 
     assert cause in refus.message
     assert "Rien n'a été modifié dans HubSpot" in refus.message
+
+
+def test_un_refus_cite_le_detail_et_la_reference_de_hubspot() -> None:
+    """Le message général d'un refus ne nomme pas le champ : ceux de `errors[]` le disent, et
+    `correlationId` est la référence à donner au support de HubSpot."""
+    from app.integrations.base import SERVICE_HUBSPOT, lire_enveloppe_erreur
+
+    code, message, details = lire_enveloppe_erreur(
+        {
+            "status": "error",
+            "message": "Batch input failed",
+            "errors": [
+                {"message": "Property values were not valid", "code": "INVALID_INTEGER"},
+                {"message": "Batch input failed"},
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0",
+        },
+        SERVICE_HUBSPOT,
+    )
+
+    assert code is None
+    assert message == "Batch input failed ; Property values were not valid"
+    assert details == {"category": "VALIDATION_ERROR", "correlationId": "a43683b0"}
+
+
+def test_des_errors_hors_liste_n_empechent_pas_de_lire_le_message() -> None:
+    from app.integrations.base import SERVICE_HUBSPOT, lire_enveloppe_erreur
+
+    _, message, _ = lire_enveloppe_erreur(
+        {"status": "error", "message": "Refusé", "errors": {"x": 1}}, SERVICE_HUBSPOT
+    )
+
+    assert message == "Refusé"
+
+
+def test_un_429_de_hubspot_dit_sa_limite() -> None:
+    from app.integrations.base import SERVICE_HUBSPOT, lire_enveloppe_erreur
+
+    _, message, details = lire_enveloppe_erreur(
+        {
+            "status": "error",
+            "message": "You have reached your daily limit.",
+            "errorType": "RATE_LIMIT",
+            "policyName": "DAILY",
+        },
+        SERVICE_HUBSPOT,
+    )
+
+    assert message == "You have reached your daily limit."
+    assert details == {"errorType": "RATE_LIMIT", "policyName": "DAILY"}
+
+
+def test_un_refus_cite_le_motif_de_hubspot_sans_le_supposer() -> None:
+    erreur = IntegrationError(
+        "hubspot", "bad_request", "Refusé.", 400, motif="Property values were not valid"
+    )
+
+    refus = montants_hubspot._refus(erreur, etape=montants_hubspot.ETAPE_LIGNES, defaite=True)
+
+    assert "« Property values were not valid »" in refus.message
+    assert "valeur envoyée" not in refus.message
+    assert refus.details["motif_service"] == "Property values were not valid"
 
 
 # --- §15.37 : vérification des montants impossible ------------------------------------------

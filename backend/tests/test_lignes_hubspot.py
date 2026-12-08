@@ -864,7 +864,7 @@ def test_une_creation_de_ligne_refusee_se_journalise_et_n_ecrit_rien(
     assert reponse.status_code == 502, reponse.text
     assert "statut 400" in reponse.json()["error"]["message"]
     (refus,) = [e for e in caplog.records if e.getMessage() == "écriture refusée par HubSpot"]
-    assert (refus.statut, refus.etape) == (400, "lignes")
+    assert (refus.status, refus.etape) == (400, "lignes")
     assert "B1" in lignes_hubspot[DEAL]
     assert evenements_audit(db, action=audit.ACTION_TRANSACTION_ALIGNEMENT_MONTANTS) == []
 

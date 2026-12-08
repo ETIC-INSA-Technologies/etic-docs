@@ -1493,15 +1493,17 @@ def test_pha06_un_refus_de_hubspot_refuse_l_application(
     assert reponse.status_code == 502, reponse.text
     erreur = reponse.json()["error"]
     assert "les lignes de la transaction" in erreur["message"]
-    assert "droit requis" in erreur["message"]
+    assert (
+        "(statut 403) : « This app hasn't been granted all required scopes" in (erreur["message"])
+    )
     assert erreur["details"]["statut"] == 403
     assert json_etude_de(db, etude)["phases"] == avant["phases"]
     assert analyse_de(db, etude).etat == "prete"
     assert evenements_audit(db, action=audit.ACTION_PHASAGE_APPLICATION) == []
     assert evenements_audit(db, action=audit.ACTION_PHASAGE_MONTANTS) == []
     (refus,) = [e for e in caplog.records if e.getMessage() == "écriture refusée par HubSpot"]
-    assert (refus.statut, refus.categorie) == (403, "MISSING_SCOPES")
-    assert "required scopes" in refus.message_hubspot
+    assert (refus.status, refus.categorie) == (403, "MISSING_SCOPES")
+    assert "required scopes" in refus.motif_amont
 
     scope_accorde = True
     respx_router.route(
@@ -1912,34 +1914,50 @@ def test_pha03_abandonner_ferme_l_analyse_sans_rien_ecrire(
 # --- Échecs et états périmés ---------------------------------------------------------------
 
 
-def test_pha03_un_pdf_illisible_par_le_fournisseur_ne_dit_pas_de_relancer(
+def test_pha03_un_refus_du_fournisseur_montre_son_message(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """NFR-06 : un `400` du fournisseur (PDF protégé, endommagé) se reproduirait à l'identique."""
+    """NFR-06 : un `400` du fournisseur dit sa cause — elle est montrée, jamais devinée."""
     hubspot()
-    ia_factice.programmer_panne(code="http_400")
+    ia_factice.programmer_panne(
+        code="invalid_request_error", status=400, message_amont="Your credit balance is too low."
+    )
 
     _deposer(client, entetes_manage, etude)
 
     ligne = analyse_de(db, etude)
     assert ligne.etat == "echouee"
-    assert "ne parvient pas à lire ce document" in ligne.erreur["message"]
-    assert "Relancez" not in ligne.erreur["message"]
+    assert ligne.erreur["message"] == (
+        "Le service d'analyse a refusé la demande (HTTP 400, invalid_request_error) : "
+        "« Your credit balance is too low. »."
+    )
 
 
-def test_pha03_un_credit_epuise_ne_met_pas_le_document_en_cause(
+def test_pha03_une_panne_du_fournisseur_montre_sa_reponse(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """NFR-06 : redéposer le document n'y changerait rien, un administrateur doit recharger."""
     hubspot()
-    ia_factice.programmer_panne(code="credit_epuise")
+    ia_factice.programmer_panne(code="overloaded_error", status=529, message_amont="Overloaded")
+
+    _deposer(client, entetes_manage, etude)
+
+    message = analyse_de(db, etude).erreur["message"]
+    assert message.startswith(
+        "Le service d'analyse n'a pas abouti (HTTP 529, overloaded_error) : « Overloaded »."
+    )
+    assert "Relancez" in message
+
+
+def test_pha03_un_refus_sans_message_le_dit(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    hubspot()
+    ia_factice.programmer_panne(code="http_400", status=400)
 
     _deposer(client, entetes_manage, etude)
 
     ligne = analyse_de(db, etude)
-    assert ligne.etat == "echouee"
-    assert "crédit du service d'analyse est épuisé" in ligne.erreur["message"]
-    assert "document" not in ligne.erreur["message"]
+    assert "sans en donner le motif" in ligne.erreur["message"]
 
 
 def test_pha03_une_cle_api_retiree_avant_la_tache_dit_a_qui_s_adresser(

@@ -83,7 +83,6 @@ from app.core.logging import HORS_JOURNAL_ERREURS, get_correlation_id
 from app.integrations.base import (
     STATUTS_ACCES_REFUSE,
     IntegrationError,
-    lire_enveloppe_erreur,
     max_retries_externe,
     signaler_acces_refuse,
 )
@@ -128,9 +127,6 @@ _TIMEOUT_CONNEXION_SECONDES: Final[float] = 5.0
 #: deçà ; ce plafond n'est là que pour borner une réponse aberrante.
 MAX_JETONS_REPONSE: Final[int] = 16_000
 
-#: Longueur gardée de l'explication d'un refus : de quoi la lire, pas de quoi remplir les logs.
-_LONGUEUR_MAX_EXPLICATION: Final[int] = 500
-
 #: Délai de lecture de la liste des modèles : une réponse courte, attendue par un écran.
 _DELAI_CATALOGUE_SECONDES: Final[float] = 10.0
 
@@ -169,7 +165,7 @@ class FournisseurIAClaude:
 
     L'effort (`output_config.effort`) est toujours envoyé, jamais laissé au défaut du modèle,
     qui varie d'un modèle à l'autre : changer de modèle ne change pas l'effort. Un niveau que
-    le modèle réglé ne connaît pas sort en `http_400` explicite.
+    le modèle réglé ne connaît pas sort en refus explicite (`invalid_request_error`).
 
     `cle_api_ia` refuse l'action avec un message explicite quand aucune clé n'est enregistrée
     (INT-09) : c'est **là** que se traite le cas « sans clé », pas ici. Une clé vide passée
@@ -226,11 +222,9 @@ class FournisseurIAClaude:
             logger.warning(
                 "ia.analyse.echec",
                 extra={
-                    "service": NOM_FOURNISSEUR,
+                    **exc.contexte_journal,
                     "correlation_id": get_correlation_id(),
                     "modele_demande": self.modele,
-                    "code": exc.code,
-                    "explication": exc.message_amont,
                     "request_id": exc.details.get("request_id"),
                     "duree_ms": duree_ms(debut),
                     # L'appelant inscrit l'échec au journal des erreurs (`analyse_phasage`).
@@ -268,10 +262,13 @@ class FournisseurIAClaude:
                 reponse = await flux.get_final_message()
         except _ERREURS_SDK as exc:
             if isinstance(exc, anthropic.NotFoundError):
+                _, message_amont, details = _enveloppe_anthropic(exc)
                 raise _panne(
                     "modele_inconnu",
                     f"Le modèle « {self.modele} » est inconnu du fournisseur.",
                     404,
+                    details=details,
+                    message_amont=message_amont,
                 ) from exc
             if isinstance(exc, anthropic.APIStatusError) and exc.status_code < 400:
                 # Événement `error` reçu dans un flux déjà ouvert (surcharge en cours de
@@ -428,9 +425,14 @@ def _panne(
     details: dict[str, Any] | None = None,
     message_amont: str | None = None,
 ) -> IntegrationError:
-    """Toute défaillance porte le nom du service (NFR-06, NFR-08)."""
+    """Toute défaillance porte le nom du service (NFR-06, NFR-08), et le motif du fournisseur."""
     return IntegrationError(
-        NOM_FOURNISSEUR, code, message, status, details=details, message_amont=message_amont
+        NOM_FOURNISSEUR,
+        code,
+        message,
+        status,
+        details=details,
+        message_amont=message_amont,
     )
 
 
@@ -453,41 +455,58 @@ def _panne_sdk(exc: BaseException, *, delai: str) -> IntegrationError:
     return erreur
 
 
+def _enveloppe_anthropic(
+    exc: anthropic.APIStatusError,
+) -> tuple[str | None, str | None, dict[str, Any]]:
+    """`(error.type, error.message, details)` d'un refus du fournisseur, enveloppe
+    `{"type": "error", "error": {"type", "message", "details"?}, "request_id"}` ; `details`
+    garde `request_id` et `error.details.error_code` s'il y en a un."""
+    erreur = exc.body.get("error") if isinstance(exc.body, dict) else None
+    erreur = erreur if isinstance(erreur, dict) else {}
+    type_erreur, message = erreur.get("type"), erreur.get("message")
+    precisions = erreur.get("details")
+    code_detail = precisions.get("error_code") if isinstance(precisions, dict) else None
+    details: dict[str, Any] = {}
+    if exc.request_id:
+        details["request_id"] = exc.request_id
+    if isinstance(code_detail, str) and code_detail:
+        details["code_service"] = code_detail
+    return (
+        type_erreur if isinstance(type_erreur, str) and type_erreur else None,
+        message if isinstance(message, str) else None,
+        details,
+    )
+
+
 def _traduire_sdk(exc: BaseException, *, delai: str) -> IntegrationError:
     if isinstance(
         exc,
         (TimeoutError, _DelaiAvantReponseError, anthropic.APITimeoutError, httpx2.TimeoutException),
     ):
         return _panne("timeout", delai)
-    if isinstance(exc, anthropic.AuthenticationError):
-        # Distinct de « clé absente », traité dans les paramètres : ici la clé existe et le
-        # fournisseur la refuse. Un administrateur doit la vérifier, pas la saisir.
-        return _panne("cle_api_invalide", "La clé API est refusée par le fournisseur.", 401)
     if isinstance(exc, anthropic.APIStatusError):
-        # `error.message` est la seule trace de **pourquoi** une requête est refusée (schéma
-        # trop complexe, document illisible, requête trop longue) : sans lui, tout `400` se
-        # ressemble. Le fournisseur y décrit la requête sans recopier le document : il peut
-        # être journalisé (NFR-05), tronqué.
-        _, message, _ = lire_enveloppe_erreur(exc.body, NOM_FOURNISSEUR)
-        explication = (message or "").strip()[:_LONGUEUR_MAX_EXPLICATION] or None
-        # Aucun code machine ne distingue un schéma refusé (trop complexe, trop d'unions ou de
-        # champs facultatifs) d'un document illisible : tous deux sont `invalid_request_error`.
-        # Le message, lui, nomme le schéma — et redéposer le PDF n'y changerait rien.
-        # De même, un crédit épuisé sort en `400` : le message le nomme, et c'est un
-        # administrateur qui le recharge, pas l'utilisateur qui redépose le document.
-        texte = (explication or "").lower() if exc.status_code == 400 else ""
-        if "credit balance" in texte:
-            code = "credit_epuise"
-        elif "schema" in texte:
-            code = "schema_refuse"
-        else:
-            code = f"http_{exc.status_code}"
+        type_erreur, message, details = _enveloppe_anthropic(exc)
+        if isinstance(exc, anthropic.AuthenticationError):
+            # Distinct de « clé absente », traité dans les paramètres : ici la clé existe et le
+            # fournisseur la refuse (`authentication_error`). Un administrateur la vérifie.
+            return _panne(
+                "cle_api_invalide",
+                "La clé API est refusée par le fournisseur.",
+                401,
+                details=details,
+                message_amont=message,
+            )
+        # Le code machine est `error.type` (`invalid_request_error`, `rate_limit_error`,
+        # `billing_error`…), précisé parfois par `error.details.error_code`. Un même type couvre
+        # plusieurs causes (schéma trop complexe, document illisible, plafond de dépense : tous
+        # `invalid_request_error`) : `error.message` les dit, montré tel quel, jamais lu pour
+        # en déduire une cause (cahier NFR-06).
         return _panne(
-            code,
+            type_erreur or f"http_{exc.status_code}",
             f"Réponse {exc.status_code} du fournisseur.",
             exc.status_code,
-            details={"request_id": exc.request_id} if exc.request_id else None,
-            message_amont=explication,
+            details=details,
+            message_amont=message,
         )
     return _panne("network_error", f"Erreur réseau vers le fournisseur : {type(exc).__name__}.")
 

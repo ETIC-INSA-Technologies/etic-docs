@@ -382,7 +382,8 @@ async def envoyer_en_signature(
 
     Refus : ceux de l'aperçu ; ceux de la resynchronisation ; `409 signataire_manquant`
     (`details.refus`) ; ceux de l'export PDF ; `409 emplacement_signature_absent` ;
-    `409 credits_insuffisants` ; `502` si un service est indisponible.
+    `409 credits_insuffisants` ou `demande_refusee` (refus du prestataire, son motif en
+    `details`) ; `502` si un service est indisponible.
     """
     document = await envoi_signature.envoyer(
         db, document_id=document_id, principal=principal, request=request

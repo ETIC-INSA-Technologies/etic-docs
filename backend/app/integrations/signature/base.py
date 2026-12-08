@@ -30,6 +30,11 @@ from typing import Any, BinaryIO, Final, Protocol, runtime_checkable
 #: (`rendus.marqueurs.ROLES_SIGNATURE`), la contrepartie — quel que soit son rôle — sur la seconde.
 ROLE_PRESIDENT: Final[str] = "president"
 
+#: Codes d'un refus net de la création (rien n'est créé) : crédits épuisés, **seulement** quand
+#: le prestataire le dit ; tout autre refus, avec son motif (`INTEGRATIONS.md` §4.6).
+CODE_CREDITS_INSUFFISANTS: Final[str] = "credits_insuffisants"
+CODE_DEMANDE_REFUSEE: Final[str] = "demande_refusee"
+
 #: Les rôles métier d'un signataire (`SignataireSignature.role`), **seuls** admis dans un suivi :
 #: le président d'ETIC, le contact « Signataire » de la transaction, l'intervenant.
 ROLES_SIGNATAIRE: Final[frozenset[str]] = frozenset({ROLE_PRESIDENT, "signataire", "intervenant"})

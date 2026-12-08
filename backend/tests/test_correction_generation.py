@@ -467,7 +467,7 @@ def test_gen17_un_refus_de_hubspot_refuse_la_correction_des_phases(
     )
 
     assert reponse.status_code == 502, reponse.text
-    assert "droit requis" in erreur(reponse)["message"]
+    assert "(statut 403) : « scope »" in erreur(reponse)["message"]
     assert _lire(client, entetes_manage, etude.id)["phases"] == avant
     assert evenements_audit(db, action=audit.ACTION_JSON_CORRECTION) == []
 

@@ -155,26 +155,16 @@ async def inscrire_liage_chez_etic_members(
             "membre_id": membre_id,
             "statut_amont": exc.status,
             "code_amont": exc.code,
+            "motif_amont": exc.motif,
         }
         if exc.status == 409:
             logger.warning(
                 "liage HubSpot refusé par ETIC Members : conflit d'identifiant",
                 extra={**champs, "raison": exc.details.get("reason")},
             )
-        elif exc.status == 403:
-            logger.warning(
-                "liage HubSpot refusé par ETIC Members : scope eticmembers.directory.link absent, "
-                "compte fonctionnel, membre désactivé ou application révoquée",
-                extra=champs,
-            )
-        elif exc.status == 401:
-            # Le jeton sort tout juste de l'introspection : un 401 dit qu'il a été révoqué
-            # entre-temps (déconnexion d'ETIC Members, SSO désactivé) — ou, plus rarement, que
-            # les identifiants d'application sont refusés. Le code amont le dit dans le log.
-            logger.warning(
-                "liage HubSpot refusé par ETIC Members : jeton du membre refusé",
-                extra=champs,
-            )
+        elif exc.status in (401, 403):
+            # La cause est le motif d'ETIC Members (`motif_amont`), pas déduite du statut.
+            logger.warning("liage HubSpot refusé par ETIC Members", extra=champs)
         else:
             logger.error("inscription du liage HubSpot chez ETIC Members impossible", extra=champs)
         return

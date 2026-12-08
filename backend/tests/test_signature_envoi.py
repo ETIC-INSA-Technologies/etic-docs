@@ -589,6 +589,40 @@ def test_sig04_credits_insuffisants(
     assert alertes == ["credits"]  # INT-13
 
 
+def test_sig04_refus_du_prestataire_avec_son_motif(
+    client, entetes_manage, db, pret, document_genere, monkeypatch, fournisseur_signature
+) -> None:
+    """Un refus net autre que les crédits : `409 demande_refusee`, le motif du prestataire
+    dans les détails, aucune alerte de crédits, rien de créé."""
+
+    async def refus(demande: Any) -> Any:
+        raise IntegrationError(
+            "signature",
+            "demande_refusee",
+            "LiveConsent a refusé la demande de signature (HTTP 412) : « Invalid email ».",
+            412,
+            motif="Invalid email",
+        )
+
+    monkeypatch.setattr(fournisseur_signature, "envoyer", refus)
+    alertes: list[str] = []
+    monkeypatch.setattr(
+        notifications_slack, "alerter_credits_signature", lambda: alertes.append("credits")
+    )
+    document = document_genere("CE")
+
+    reponse = _envoyer(client, entetes_manage, document)
+
+    assert reponse.status_code == 409, reponse.text
+    details = erreur(reponse)["details"]
+    assert details["raison"] == "demande_refusee"
+    assert details["motif_service"] == "Invalid email"
+    assert details["statut_service"] == 412
+    assert "Invalid email" in erreur(reponse)["message"]
+    assert alertes == []
+    assert _dossiers(db, document) == []
+
+
 def test_nfr06_un_echec_apres_l_appel_annule_la_demande(
     client, entetes_manage, db, pret, document_genere, monkeypatch, fournisseur_signature
 ) -> None:
@@ -1126,6 +1160,38 @@ def test_sig08_annuler_un_dossier_deja_signe_applique_son_issue(
     assert erreur(reponse)["details"]["raison"] == "signature_terminee"
     db.refresh(document)
     assert document.statut == "signe"
+
+
+def test_sig08_refus_d_annuler_une_demande_toujours_en_cours(
+    client, entetes_manage, db, pret, document_genere, fournisseur_signature, monkeypatch
+) -> None:
+    """Le prestataire refuse l'annulation mais la relecture montre la demande en cours : le
+    refus n'est pas présenté comme une demande terminée, son motif est cité."""
+    document = document_genere("CE")
+    _envoye(client, entetes_manage, db, document)
+
+    async def refus(*_: Any, **__: Any) -> Any:
+        raise IntegrationError(
+            "signature",
+            "statut_incompatible",
+            "refus",
+            412,
+            motif="Too many requests today",
+        )
+
+    monkeypatch.setattr(fournisseur_signature, "annuler", refus)
+
+    reponse = client.post(
+        f"/api/v1/documents/{document.id}/signature/annulation", headers=entetes_manage
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "demande_refusee"
+    assert corps["details"]["motif_service"] == "Too many requests today"
+    assert "toujours en cours" in corps["message"]
+    db.refresh(document)
+    assert document.statut == "envoye"
 
 
 def test_sig08_rien_a_annuler(client, entetes_manage, db, pret, document_genere) -> None:

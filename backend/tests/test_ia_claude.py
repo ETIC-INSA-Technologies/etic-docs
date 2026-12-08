@@ -87,8 +87,18 @@ class _Fournisseur:
             lambda: httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=flux)
         )
 
-    def echouer(self, status: int, code: str = "server_error", message: str | None = None) -> None:
-        erreur = {"type": code} if message is None else {"type": code, "message": message}
+    def echouer(
+        self,
+        status: int,
+        code: str = "server_error",
+        message: str | None = None,
+        details: dict[str, str] | None = None,
+    ) -> None:
+        erreur: dict[str, object] = {"type": code}
+        if message is not None:
+            erreur["message"] = message
+        if details is not None:
+            erreur["details"] = details
         self.reponses.append(
             lambda: httpx2.Response(
                 status,
@@ -653,43 +663,53 @@ async def test_un_refus_garde_l_explication_du_fournisseur(
     ):
         await fournisseur.analyser(_demande())
 
-    assert capture.value.code == "http_400"
+    assert capture.value.code == "invalid_request_error"
     assert capture.value.message_amont == "The PDF specified was not valid."
     (ligne,) = [r for r in caplog.records if r.getMessage() == "ia.analyse.echec"]
-    assert ligne.explication == "The PDF specified was not valid."
+    assert ligne.motif_amont == "The PDF specified was not valid."
     assert ligne.request_id == "req_test"
 
 
-async def test_un_schema_refuse_est_nomme(
-    fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
+@pytest.mark.parametrize(
+    "explication",
+    [
+        "Schema is too complex for compilation.",
+        "Your credit balance is too low to access the Anthropic API.",
+    ],
+)
+async def test_un_refus_n_est_jamais_classe_par_son_texte(
+    fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur, explication: str
 ) -> None:
-    """Un schéma refusé n'est pas un PDF illisible : redéposer le document n'y changerait rien."""
-    claude_simule.echouer(400, "invalid_request_error", "Schema is too complex for compilation.")
+    """Ces `400` ont le même code machine (`error.type`) : la cause n'est pas devinée dans le
+    message, qui est gardé tel quel pour être montré (cahier NFR-06)."""
+    claude_simule.echouer(400, "invalid_request_error", explication)
 
     with pytest.raises(IntegrationError) as capture:
         await fournisseur.analyser(_demande())
 
-    assert capture.value.code == "schema_refuse"
+    assert capture.value.code == "invalid_request_error"
     assert capture.value.status == 400
+    assert capture.value.motif == explication
 
 
-async def test_un_credit_epuise_est_nomme(
+async def test_le_code_precis_du_fournisseur_est_garde(
     fournisseur: FournisseurIAClaude, claude_simule: _Fournisseur
 ) -> None:
-    """Un crédit épuisé arrive en `400` comme un PDF illisible : c'est à un administrateur de
-    le recharger, pas à l'utilisateur de redéposer le document."""
+    """`error.details.error_code` précise `error.type` (plafond de dépense) : il est gardé."""
     claude_simule.echouer(
-        400,
-        "invalid_request_error",
-        "Your credit balance is too low to access the Anthropic API. Please go to Plans & "
-        "Billing to upgrade or purchase credits.",
+        429,
+        "rate_limit_error",
+        "Spend limit reached.",
+        {"error_code": "enforced_spend_limit_reached"},
     )
 
     with pytest.raises(IntegrationError) as capture:
         await fournisseur.analyser(_demande())
 
-    assert capture.value.code == "credit_epuise"
-    assert capture.value.status == 400
+    assert capture.value.code == "rate_limit_error"
+    assert capture.value.details["code_service"] == "enforced_spend_limit_reached"
+    assert capture.value.details["request_id"] == "req_test"
+    assert capture.value.motif == "Spend limit reached."
 
 
 async def test_un_modele_inconnu_est_nomme(claude_simule: _Fournisseur) -> None:
@@ -718,7 +738,7 @@ async def test_nfr07_une_panne_serveur_est_rejouee_puis_abandonnee(
     with pytest.raises(IntegrationError) as capture:
         await fournisseur.analyser(_demande())
 
-    assert capture.value.code == "http_500"
+    assert capture.value.code == "server_error"
     assert len(claude_simule.requetes) == 2
 
 

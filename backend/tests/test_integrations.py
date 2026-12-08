@@ -478,9 +478,47 @@ async def test_nfr06_defaillance_traduite_en_502_sans_fuite(route, regler_rejeu)
         "service": SERVICE,
         "raison": "http_500",
         "service_libelle": SERVICE,
+        "statut_service": 500,
     }
     assert "sk-123" not in erreur_api.message
     assert "secret interne" not in str(erreur_api.details)
+
+
+@pytest.mark.parametrize(
+    ("reponse", "motif"),
+    [
+        pytest.param(
+            httpx.Response(422, json={"message": "Champ inconnu", "token": "sk-123"}),
+            "Champ inconnu",
+            id="json",
+        ),
+        pytest.param(
+            httpx.Response(400, text="Bad recipient a.b@c.fr see /x?cle=s3cr3t"),
+            "Bad recipient a.b@c.fr see /x?cle=***",
+            id="texte",
+        ),
+        pytest.param(httpx.Response(400, text="<html>Bad Request</html>"), None, id="html"),
+    ],
+)
+async def test_un_refus_garde_le_motif_du_service(route, reponse, motif, caplog) -> None:
+    """Le motif d'un refus suit l'erreur — logs, détails exposés, message — nettoyé ; un refus
+    se dit refus, jamais « ne répond pas »."""
+    route.mock(return_value=reponse)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert capture.value.motif == motif
+    erreur_api = traduire_en_app_error(capture.value)
+    assert erreur_api.details.get("motif_service") == motif
+    assert erreur_api.details["statut_service"] == reponse.status_code
+    assert "a refusé la demande" in erreur_api.message
+    assert "ne répond pas" not in erreur_api.message
+    assert "sk-123" not in caplog.text
+    assert "s3cr3t" not in caplog.text
+    if motif:
+        assert motif in erreur_api.message
+        assert any(getattr(r, "motif_amont", None) == motif for r in caplog.records)
 
 
 async def test_nfr06_reponse_non_json_est_une_defaillance(route, regler_rejeu) -> None:
@@ -1071,7 +1109,18 @@ async def test_un_refus_de_configuration_de_l_annuaire_est_journalise_precisemen
 
     respx_router.route(
         method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/members"
-    ).mock(return_value=httpx.Response(403, json={"error": {"code": "forbidden"}}))
+    ).mock(
+        return_value=httpx.Response(
+            403,
+            json={
+                "error": {
+                    "code": "forbidden",
+                    "message": "L'application ne dispose pas de la permission requise.",
+                    "details": {"required_permission": "eticmembers.directory.read"},
+                }
+            },
+        )
+    )
 
     annuaire = AnnuaireClient(base_url=BASE_ETIC_MEMBERS)
     with (
@@ -1081,7 +1130,11 @@ async def test_un_refus_de_configuration_de_l_annuaire_est_journalise_precisemen
         await annuaire.chercher_par_hubspot_id("98765")
 
     (ligne,) = [r for r in caplog.records if r.getMessage() == "annuaire.refus_de_configuration"]
-    assert "scope annuaire manquant" in ligne.detail
+    assert ligne.detail.startswith(
+        "ETIC Members a refusé la demande (HTTP 403, code forbidden) : « L'application ne "
+        "dispose pas de la permission requise. ». Permission requise : eticmembers.directory.read."
+    )
+    assert "Causes possibles" not in ligne.detail
     assert ligne.detail == capture.value.message
     assert "98765" not in ligne.detail
 

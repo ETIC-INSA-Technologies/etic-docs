@@ -222,10 +222,6 @@ MESSAGES_ECHEC_IA: Final[Mapping[str, str]] = {
         "Le modèle d'analyse configuré n'existe pas : un administrateur doit le corriger "
         "dans les paramètres."
     ),
-    "credit_epuise": (
-        "Le crédit du service d'analyse est épuisé : un administrateur doit le recharger "
-        "auprès du fournisseur, puis relancer l'analyse."
-    ),
     "document_trop_volumineux": MESSAGE_TAILLE,
     "reponse_tronquee": (
         "Le document est trop long pour être analysé en une fois. Réduisez-le aux pages utiles."
@@ -234,13 +230,6 @@ MESSAGES_ECHEC_IA: Final[Mapping[str, str]] = {
         "Le service d'analyse a refusé de traiter ce document. Vérifiez qu'il s'agit bien "
         "d'un phasage technique, d'une proposition commerciale, d'une convention d'étude ou "
         "d'un bon de commande."
-    ),
-    "schema_refuse": (
-        "Le service d'analyse refuse le format de fiche demandé : signalez-le à un administrateur."
-    ),
-    "http_400": (
-        "Le service d'analyse ne parvient pas à lire ce document : il est peut-être protégé, "
-        "endommagé ou trop long. Déposez-en une version lisible."
     ),
     "reponse_invalide": (
         "Le résultat de l'analyse est inexploitable. Relancez-la ; si cela se reproduit, "
@@ -251,6 +240,24 @@ MESSAGE_ECHEC_IA_GENERIQUE: Final[str] = (
     "L'analyse n'a pas abouti. Relancez-la ; si cela se reproduit, signalez-le à un administrateur."
 )
 MESSAGE_INTERROMPUE: Final[str] = "L'analyse a été interrompue. Relancez-la."
+
+
+def message_echec_ia(exc: IntegrationError) -> str:
+    """Le message d'une analyse en échec : celui de son code s'il en a un, sinon ce que le
+    fournisseur a répondu — statut, type d'erreur et message —, jamais une cause devinée."""
+    if exc.code in MESSAGES_ECHEC_IA:
+        return MESSAGES_ECHEC_IA[exc.code]
+    if exc.status is None or exc.status < 400:
+        return MESSAGE_ECHEC_IA_GENERIQUE
+    reponse = f"HTTP {exc.status}" + (f", {exc.code}" if exc.code != f"http_{exc.status}" else "")
+    if exc.status < 500:
+        return f"Le service d'analyse a refusé la demande ({reponse}){exc.cause}."
+    return (
+        f"Le service d'analyse n'a pas abouti ({reponse}){exc.cause}. Relancez l'analyse ; "
+        "si cela se reproduit, signalez-le à un administrateur."
+    )
+
+
 MESSAGE_CRM_INDISPONIBLE: Final[str] = (
     "Le résultat n'a pas pu être confronté à HubSpot, momentanément indisponible. "
     "Revérifiez dans un moment : rien n'est perdu."
@@ -1338,7 +1345,7 @@ async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, fl
             _echouer,
             analyse_id,
             code=exc.code,
-            message=MESSAGES_ECHEC_IA.get(exc.code, MESSAGE_ECHEC_IA_GENERIQUE),
+            message=message_echec_ia(exc),
             rejet=exc if isinstance(exc, ReponseRejeteeError) else None,
             service=exc.service,
         )

@@ -1640,7 +1640,8 @@ export interface paths {
          *
          *     Refus : ceux de l'aperçu ; ceux de la resynchronisation ; `409 signataire_manquant`
          *     (`details.refus`) ; ceux de l'export PDF ; `409 emplacement_signature_absent` ;
-         *     `409 credits_insuffisants` ; `502` si un service est indisponible.
+         *     `409 credits_insuffisants` ou `demande_refusee` (refus du prestataire, son motif en
+         *     `details`) ; `502` si un service est indisponible.
          */
         post: operations["envoyer_en_signature_api_v1_documents__document_id__signature_post"];
         delete?: never;

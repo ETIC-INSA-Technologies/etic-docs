@@ -937,9 +937,6 @@ _OBJETS_ETAPES: Final[dict[str, str]] = {
     ETAPE_MONTANTS: "les montants de la transaction",
 }
 
-#: Longueur gardée du message d'erreur de HubSpot dans les journaux.
-_LONGUEUR_MESSAGE_HUBSPOT: Final[int] = 500
-
 
 @dataclass(frozen=True, slots=True)
 class _Annulation:
@@ -997,10 +994,9 @@ async def _defaire(pile: list[_Annulation]) -> dict[str, list[str]]:
 
 def _journaliser_refus(panne: _Interrompue, *, etude_id: int, action: str) -> None:
     """La panne dans les journaux, une seule entrée qui porte ce qui reste dans HubSpot — en
-    erreur s'il en reste. Pour un refus de HubSpot : statut, code, catégorie et message de
+    erreur s'il en reste. Pour un refus de HubSpot : statut, code, catégorie et motif nettoyé de
     HubSpot — de quoi lire la cause (un scope manquant, une valeur refusée) sans le corps
-    entier. Le message de HubSpot sur une écriture de montants et de lignes ne cite que des
-    propriétés et des valeurs de la transaction, jamais le jeton."""
+    entier."""
     erreur = panne.erreur
     extra: dict[str, Any] = {
         "etude_id": etude_id,
@@ -1016,10 +1012,8 @@ def _journaliser_refus(panne: _Interrompue, *, etude_id: int, action: str) -> No
         "écriture refusée par HubSpot",
         extra={
             **extra,
-            "statut": erreur.status,
-            "code": erreur.code,
+            **erreur.contexte_journal,
             "categorie": erreur.details.get("category"),
-            "message_hubspot": (erreur.message_amont or "")[:_LONGUEUR_MESSAGE_HUBSPOT] or None,
         },
     )
 
@@ -1050,31 +1044,9 @@ def _refus(erreur: IntegrationError, *, etape: str, defaite: bool) -> AppError:
         )
     objet = _OBJETS_ETAPES[etape]
     statut = erreur.status
-    if statut == 401:
-        cause = (
-            f"HubSpot refuse d'écrire {objet} : le jeton d'accès d'ETIC Docs à HubSpot n'est "
-            "pas valide (statut 401). Un administrateur doit le corriger."
-        )
-    elif statut == 403:
-        cause = (
-            f"HubSpot refuse d'écrire {objet} : l'application HubSpot d'ETIC Docs n'a pas le "
-            "droit requis (statut 403). Un administrateur HubSpot doit le lui accorder."
-        )
-    elif statut == 404:
-        cause = (
-            f"HubSpot n'a pas pu écrire {objet} : la transaction ou l'une de ses lignes est "
-            "introuvable (statut 404) - supprimée ou fusionnée entre-temps."
-        )
-    elif statut == 429:
-        cause = (
-            f"HubSpot n'a pas pu écrire {objet} : il reçoit trop d'appels (statut 429). "
-            "Réessayez dans quelques minutes."
-        )
-    elif statut is not None and 400 <= statut < 500:
-        cause = (
-            f"HubSpot a refusé d'écrire {objet} (statut {statut}) : une valeur envoyée n'est "
-            "pas acceptée."
-        )
+    if statut is not None and 400 <= statut < 500:
+        # La cause est celle qu'écrit HubSpot, jamais supposée d'après le statut.
+        cause = f"HubSpot a refusé d'écrire {objet} (statut {statut}){erreur.cause}."
     else:
         cause = f"HubSpot n'a pas pu écrire {objet} : le service est momentanément indisponible."
     return traduire_en_app_error(erreur, f"{cause} {suite}", statut=erreur.status, etape=etape)

@@ -185,8 +185,10 @@ async def poser_photos(
         except IntegrationError as erreur:
             if erreur.status != 400:
                 raise
+            # Le motif de Google dit si c'est bien l'image qu'il n'a pas lue.
             logger.warning(
-                "photo non posée : Google n'a pas lu l'image", extra=erreur.contexte_journal
+                "photo non posée : Google a refusé le lot",
+                extra=erreur.contexte_journal,
             )
             return False
         return True

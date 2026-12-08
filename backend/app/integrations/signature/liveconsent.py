@@ -25,9 +25,14 @@ interrompu (`services/signature/suivi.py`).
 **Abandon et prolongation** : un succès HTTP vaut effet accompli ; l'état rendu est ensuite relu
 par `statut()`, la réponse de l'écriture n'étant pas tenue de le porter.
 
-**Journalisation** (NFR-05, NFR-08) : ni corps, ni PDF, ni e-mail, ni jeton, ni clé —
-`appeler_json` ne journalise que méthode, chemin, statut et code. Les identifiants de demande
-voyagent en en-tête, pas dans le chemin.
+**Journalisation** (NFR-05, NFR-08) : ni corps, ni PDF, ni jeton, ni clé — `appeler_json` ne
+journalise que méthode, chemin, statut, code et le motif de LiveConsent (sa `description`,
+telle qu'il l'écrit : elle peut citer l'adresse d'un destinataire refusé). Les identifiants de
+demande voyagent en en-tête, pas dans le chemin.
+
+**Refus** : `{"return_code", "description"}` (`400`, `412`), `{"description"}` seul (`401`,
+`403`). Le `return_code` est le code machine de LiveConsent (table « Values and Description
+for Errors ») : il est gardé (`details["code_service"]`) et cité avec la description.
 """
 
 from __future__ import annotations
@@ -39,7 +44,7 @@ import io
 import logging
 import re
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, Final
@@ -61,6 +66,8 @@ from app.integrations.base import (
     signaler_acces_refuse,
 )
 from app.integrations.signature.base import (
+    CODE_CREDITS_INSUFFISANTS,
+    CODE_DEMANDE_REFUSEE,
     ROLES_SIGNATAIRE,
     DemandeSignature,
     DossierSignature,
@@ -194,11 +201,7 @@ class FournisseurSignatureLiveConsent:
             "POST",
             "/createrequest",
             rejouable=False,
-            si_412=(
-                "credits_insuffisants",
-                "Crédits LiveConsent insuffisants : la demande de signature n'a pas été créée. "
-                "Recharger le compte LiveConsent, puis renvoyer.",
-            ),
+            si_refus=_refus_creation,
             json=corps,
             timeout=DELAI_TRANSFERT_SECONDES,
         )
@@ -280,7 +283,7 @@ class FournisseurSignatureLiveConsent:
             "POST",
             "/request/abandon",
             rejouable=False,
-            si_412=_STATUT_INCOMPATIBLE,
+            si_refus=_refus_statut,
             json={"request_id": dossier_id, "send_notification": True},
         )
         return await self._relire(dossier_id, repli=StatutSignature.ANNULE)
@@ -293,7 +296,7 @@ class FournisseurSignatureLiveConsent:
             "POST",
             "/request/addextratime",
             rejouable=False,
-            si_412=_STATUT_INCOMPATIBLE,
+            si_refus=_refus_statut,
             json={"request_id": dossier_id, "send_notification": True},
         )
         expire_le = _date(reponse.get("expire_date")) if isinstance(reponse, dict) else None
@@ -393,13 +396,15 @@ class FournisseurSignatureLiveConsent:
                 },
             )
         except IntegrationError as exc:
+            exc = _avec_code_service(exc)
             if exc.status == 403:
-                precisee = IntegrationError(
-                    SERVICE_SIGNATURE,
+                # La cause est celle que LiveConsent écrit ; sa documentation ne prévoit ce
+                # refus que pour une IP non autorisée (`INTEGRATIONS.md` §4.6).
+                precisee = exc.preciser(
                     "acces_refuse",
-                    "LiveConsent refuse l'authentification depuis cette adresse IP : la faire "
-                    "autoriser pour la clé API auprès du support LiveConsent.",
-                    403,
+                    f"LiveConsent refuse l'authentification (HTTP 403){exc.cause}. Sa "
+                    "documentation réserve ce refus à une adresse IP du serveur non autorisée "
+                    "pour la clé API.",
                 )
                 signaler_acces_refuse(precisee)
                 raise precisee from exc
@@ -420,10 +425,13 @@ class FournisseurSignatureLiveConsent:
         *,
         rejouable: bool = True,
         entetes: dict[str, str] | None = None,
-        si_412: tuple[str, str] | None = None,
+        si_refus: Callable[[IntegrationError], IntegrationError | None] | None = None,
         **kw: Any,
     ) -> Any:
-        """Appel authentifié ; un `401` renouvelle le jeton et rejoue l'appel **une** fois."""
+        """Appel authentifié ; un `401` renouvelle le jeton et rejoue l'appel **une** fois.
+
+        `si_refus` précise un refus définitif de l'opération (ou rend `None` : l'erreur part
+        telle quelle)."""
         perime: str | None = None
         for tentative in (1, 2):
             jeton = await self._jeton(perime=perime)
@@ -450,20 +458,73 @@ class FournisseurSignatureLiveConsent:
                 if exc.status == 401 and tentative == 1:
                     perime = jeton
                     continue
+                exc = _avec_code_service(exc)
                 if exc.status in STATUTS_ACCES_REFUSE:
                     signaler_acces_refuse(exc)
-                if exc.status == 412 and si_412 is not None:
-                    code, message = si_412
-                    raise IntegrationError(SERVICE_SIGNATURE, code, message, 412) from exc
+                if si_refus is not None and (precise := si_refus(exc)) is not None:
+                    raise precise from exc
                 raise
         raise AssertionError("_appeler : sortie de boucle inatteignable")  # pragma: no cover
 
 
-_STATUT_INCOMPATIBLE: Final[tuple[str, str]] = (
-    "statut_incompatible",
-    "La demande de signature n'est plus en cours chez LiveConsent : elle ne peut être ni "
-    "annulée ni relancée.",
-)
+# --------------------------------------------------------------------------------------------
+# Refus du prestataire : la cause est celle que LiveConsent écrit, jamais déduite du statut
+# --------------------------------------------------------------------------------------------
+
+#: `return_code` de LiveConsent pour un crédit insuffisant (table « Values and Description for
+#: Errors » ; `412` de `createrequest`, qui rend aussi la limite de brouillons, code 3).
+_CODE_LC_CREDIT_INSUFFISANT: Final[int] = 2
+
+
+def _return_code(exc: IntegrationError) -> int | None:
+    """Le code machine d'un refus de LiveConsent (`{"return_code", "description"}`)."""
+    code = exc.corps.get("return_code") if isinstance(exc.corps, Mapping) else None
+    return code if isinstance(code, int) and not isinstance(code, bool) else None
+
+
+def _avec_code_service(exc: IntegrationError) -> IntegrationError:
+    """L'erreur, son `return_code` gardé en `details["code_service"]` s'il y en a un."""
+    code = _return_code(exc)
+    if code is not None:
+        exc.details = {**exc.details, "code_service": code}
+    return exc
+
+
+def _numero(exc: IntegrationError) -> str:
+    """« , code LiveConsent n », à suivre le statut d'un refus ; vide sans `return_code`."""
+    code = exc.details.get("code_service")
+    return f", code LiveConsent {code}" if code is not None else ""
+
+
+def _refus_creation(exc: IntegrationError) -> IntegrationError | None:
+    """`4xx` à la création (hors refus d'accès) : rien n'a été créé. Manque de crédits sur le
+    seul `return_code` qui le dit ; sinon la description et le code de LiveConsent."""
+    if exc.status is None or not 400 <= exc.status < 500 or exc.status in STATUTS_ACCES_REFUSE:
+        return None
+    if exc.status == 412 and exc.details.get("code_service") == _CODE_LC_CREDIT_INSUFFISANT:
+        return exc.preciser(
+            CODE_CREDITS_INSUFFISANTS,
+            "Crédits LiveConsent insuffisants : la demande de signature n'a pas été créée. "
+            "Recharger les crédits du groupe LiveConsent, puis renvoyer.",
+        )
+    return exc.preciser(
+        CODE_DEMANDE_REFUSEE,
+        f"LiveConsent a refusé la demande de signature (HTTP {exc.status}{_numero(exc)})"
+        f"{exc.cause}. Rien n'a été créé chez LiveConsent.",
+    )
+
+
+def _refus_statut(exc: IntegrationError) -> IntegrationError | None:
+    """`412` à l'abandon ou à la prolongation (« invalid request status » selon la
+    documentation) : la relecture de l'état de la demande tranche la suite
+    (`services/signature/envoi.py`) ; le message cite le code et la description de LiveConsent."""
+    if exc.status != 412:
+        return None
+    return exc.preciser(
+        "statut_incompatible",
+        "LiveConsent refuse d'annuler ou de relancer la demande de signature "
+        f"(HTTP 412{_numero(exc)}){exc.cause}.",
+    )
 
 
 # --------------------------------------------------------------------------------------------
