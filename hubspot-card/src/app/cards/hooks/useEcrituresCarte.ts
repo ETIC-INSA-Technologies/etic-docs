@@ -39,6 +39,13 @@ export interface LectureContexte {
 /** État complet de la carte d'étude : la lecture du contexte et ses écritures, réunies. */
 export type EtatCarte = EtatContexteCarte & EtatEcrituresCarte;
 
+/**
+ * Suite d'une écriture confirmée dans une fenêtre : `appliquer` pose le contexte rendu, ce qui
+ * démonte le déclencheur de la fenêtre. La fenêtre se referme donc d'abord et n'appelle
+ * `appliquer` qu'une fois fermée (`useFermetureFenetre`).
+ */
+export type AuSucces = (appliquer: () => void) => void;
+
 export interface EtatEcrituresCarte {
   /** Vrai pendant l'exécution de « Rafraîchir la synchro » (HUB-04). */
   resynchronisationEnCours: boolean;
@@ -66,17 +73,17 @@ export interface EtatEcrituresCarte {
    * SIG-04, SIG-08 — envoie, annule ou relance la signature d'un document. Résout `null` au
    * succès (le contexte rendu, suivi compris, est appliqué), l'erreur sur un refus : la fenêtre
    * de confirmation, qui tient son propre état, l'affiche et ne se referme qu'au succès.
-   * `auSucces` est appelée **avant** d'appliquer ce contexte (cf. `ValeurEtude.agirSignature`).
+   * Au succès, `auSucces` reçoit l'application de ce contexte (cf. `AuSucces`).
    */
   lancerSignature: (
     action: ActionSignature,
     documentId: number,
-    auSucces: () => void,
+    auSucces: AuSucces,
   ) => Promise<ErreurApi | null>;
   /** HUB-13 — supprime un document non signé, depuis sa fenêtre ; comme `lancerSignature`. */
   lancerSuppression: (
     documentId: number,
-    auSucces: () => void,
+    auSucces: AuSucces,
   ) => Promise<ErreurApi | null>;
   /** MET-20 — rattache les documents d'un orphelin à un livrable ; résout `null` au succès. */
   lancerRattachement: (
@@ -222,12 +229,18 @@ export function useEcrituresCarte(
   const confirmer = useCallback(
     async (
       ecrire: () => Promise<ContexteCarte>,
-      auSucces?: () => void,
+      auSucces?: AuSucces,
     ): Promise<ErreurApi | null> => {
       try {
         const contexte = await ecrire();
-        auSucces?.();
-        appliquerContexte(contexte);
+        const appliquer = () => {
+          appliquerContexte(contexte);
+        };
+        if (auSucces) {
+          auSucces(appliquer);
+        } else {
+          appliquer();
+        }
         return null;
       } catch (cause) {
         const erreur = normaliserErreur(cause);
@@ -241,7 +254,7 @@ export function useEcrituresCarte(
   );
 
   const lancerSignature = useCallback(
-    (action: ActionSignature, documentId: number, auSucces: () => void) =>
+    (action: ActionSignature, documentId: number, auSucces: AuSucces) =>
       confirmer(
         () => agirSignature(action, hubspotDealId, documentId),
         auSucces,
@@ -255,7 +268,7 @@ export function useEcrituresCarte(
    * fenêtre, et le contexte est relu, comme pour la signature.
    */
   const lancerSuppression = useCallback(
-    (documentId: number, auSucces: () => void) =>
+    (documentId: number, auSucces: AuSucces) =>
       confirmer(() => supprimerDocument(hubspotDealId, documentId), auSucces),
     [hubspotDealId, confirmer],
   );

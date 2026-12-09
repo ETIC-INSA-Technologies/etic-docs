@@ -577,6 +577,11 @@ exemples officiels (`design-patterns/FormModal.tsx`, `legacy-card-converter`). L
 argument des `onClick` (`reactions.closeModal`), encore typé par le SDK, n'a plus d'effet sur la
 plateforme 2026.03 : les boutons restaient sans réponse.
 
+**Fenêtre dont le succès démonte le déclencheur** (signature, suppression) : `closeOverlay`
+demande la fermeture à l'hôte, il ne ferme rien sur-le-champ, et une `Modal` démontée encore
+ouverte laisse le voile de l'hôte sur toute la fiche. Le contexte rendu par l'écriture n'est
+donc appliqué qu'au `onClose` de la fenêtre (`hooks/useFermetureFenetre.ts`).
+
 Deux pièges du prop `overlay` du SDK, vérifiés dans `@hubspot/ui-extensions` : le contenu d'une
 fenêtre est **rendu et transmis à l'hôte même fermé** — il n'est pas différé à l'ouverture, donc
 un déclencheur qui n'ouvrirait rien d'utile ne se rend pas du tout ; et il n'est **pas démonté à

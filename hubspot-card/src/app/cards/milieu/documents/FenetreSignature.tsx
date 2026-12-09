@@ -24,7 +24,6 @@ import {
   ModalBody,
   ModalFooter,
   Text,
-  useExtensionActions,
 } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
@@ -36,8 +35,8 @@ import type {
 } from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
-import type { EmplacementOnglet } from '../../extension.ts';
 import { useApercuSignature } from '../../hooks/useApercuSignature.ts';
+import { useFermetureFenetre } from '../../hooks/useFermetureFenetre.ts';
 
 /** Libellé de l'entrée du menu « … », titre de la fenêtre et bouton de confirmation. */
 export const LIBELLES_SIGNATURE: Record<
@@ -109,8 +108,6 @@ export function FenetreSignature({
   action,
   document,
 }: ProprietesFenetreSignature) {
-  // Seul `closeOverlay` referme la fenêtre (cf. `FenetreGeneration`).
-  const { closeOverlay } = useExtensionActions<EmplacementOnglet>();
   const { hubspotDealId, agirSignature } = useEtude();
   const apercu = useApercuSignature(hubspotDealId);
   const [ouverte, setOuverte] = useState(false);
@@ -118,6 +115,7 @@ export function FenetreSignature({
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState<ErreurApi | null>(null);
   const id = idFenetreSignature(action, document.id);
+  const { fermer, fermerPuis, aLaFermeture } = useFermetureFenetre(id);
   const libelles = LIBELLES_SIGNATURE[action];
   // L'envoi attend l'aperçu, et ne part que s'il est envoyable ; les autres actions, d'emblée.
   const confirmable =
@@ -137,6 +135,7 @@ export function FenetreSignature({
     onClose: () => {
       setOuverte(false);
       apercu.oublier();
+      aLaFermeture();
     },
   };
 
@@ -203,10 +202,12 @@ export function FenetreSignature({
             onClick={async () => {
               setEnCours(true);
               setErreur(null);
-              // Au succès, la fenêtre se referme avant que son entrée de menu ne disparaisse.
-              const refus = await agirSignature(action, document.id, () => {
-                closeOverlay(id);
-              });
+              // Au succès, l'entrée de menu ne change qu'une fois la fenêtre fermée.
+              const refus = await agirSignature(
+                action,
+                document.id,
+                fermerPuis,
+              );
               setEnCours(false);
               if (refus !== null) {
                 setErreur(refus);
@@ -216,13 +217,7 @@ export function FenetreSignature({
             {libelles.confirmation}
           </LoadingButton>
         ) : null}
-        <Button
-          variant="secondary"
-          disabled={enCours}
-          onClick={() => {
-            closeOverlay(id);
-          }}
-        >
+        <Button variant="secondary" disabled={enCours} onClick={fermer}>
           Fermer
         </Button>
       </ModalFooter>

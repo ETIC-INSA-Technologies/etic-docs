@@ -67,7 +67,7 @@
     "source": "contacts.chef_projet.civilite",
     "format": "texte",
     "titre": "Chef de projet - civilité",
-    "types": ["CEAV", "BCAV", "CERU", "BCRU"]
+    "types": ["CE", "BC", "CEAV", "BCAV", "CERU", "BCRE", "BCRU"]
   },
   {
     "cle": "contacts.chef_projet.email",
@@ -119,6 +119,13 @@
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
   },
   {
+    "cle": "contacts.responsable_suivi.civilite",
+    "source": "contacts.responsable_suivi.civilite",
+    "format": "texte",
+    "titre": "Responsable suivi d'étude - civilité",
+    "types": ["CE", "BC", "BCRE"]
+  },
+  {
     "cle": "contacts.responsable_suivi.email",
     "source": "contacts.responsable_suivi.email",
     "format": "texte",
@@ -131,6 +138,13 @@
     "format": "texte",
     "titre": "Responsable suivi d'étude - nom",
     "types": ["PC", "CE", "CC", "BC", "BCRE"]
+  },
+  {
+    "cle": "contacts.responsable_suivi.nom_complet",
+    "source": "contacts.responsable_suivi.nom_complet",
+    "format": "texte",
+    "titre": "Responsable suivi d'étude - prénom et nom",
+    "types": ["CE", "BC", "BCRE"]
   },
   {
     "cle": "contacts.responsable_suivi.poste",

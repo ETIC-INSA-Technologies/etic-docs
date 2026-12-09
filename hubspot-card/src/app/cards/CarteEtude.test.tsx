@@ -2495,12 +2495,6 @@ describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
       lignes.indexOf('2. Signataire'),
     );
 
-    // La fenêtre se referme tant que son entrée existe : démontée ouverte, elle laisserait le
-    // voile de l'hôte sur la fiche.
-    let entreeALaFermeture: boolean | null = null;
-    rendu.mocks.actions.closeOverlay.willCall(() => {
-      entreeALaFermeture = entree(rendu, 'envoyer') !== null;
-    });
     fenetre(rendu, 'envoyer')
       .find(LoadingButton, avecTexte('Envoyer'))
       .trigger('onClick');
@@ -2510,12 +2504,23 @@ describe('signature électronique (SIG-04, SIG-08, SIG-09)', () => {
         'etic-docs-signature-envoyer-7',
       ]),
     );
-    expect(entreeALaFermeture).toBe(true);
     expect(agirSignature).toHaveBeenCalledWith(
       'envoyer',
       transactionDe(rendu),
       7,
     );
+    // L'entrée reste tant que l'hôte n'a pas fermé la fenêtre : démontée ouverte, celle-ci
+    // laisserait le voile de l'hôte sur la fiche.
+    await vi.waitFor(() =>
+      expect(
+        fenetre(rendu, 'envoyer').find(LoadingButton, avecTexte('Envoyer'))
+          .props.loading,
+      ).toBe(false),
+    );
+    expect(entree(rendu, 'envoyer')).not.toBeNull();
+    expect(entree(rendu, 'relancer')).toBeNull();
+
+    fenetre(rendu, 'envoyer').trigger('onClose');
     await rendu.waitFor(() => expect(entree(rendu, 'relancer')).not.toBeNull());
   });
 
@@ -2691,11 +2696,6 @@ describe('suppression d’un document non signé (HUB-13)', () => {
 
     fenetre(rendu).trigger('onOpen');
     expect(supprimerDocument).not.toHaveBeenCalled();
-    // Démontée ouverte, la fenêtre laisserait le voile de l'hôte sur la fiche.
-    let entreeALaFermeture: boolean | null = null;
-    rendu.mocks.actions.closeOverlay.willCall(() => {
-      entreeALaFermeture = entree(rendu) !== null;
-    });
     fenetre(rendu)
       .find(LoadingButton, avecTexte('Supprimer'))
       .trigger('onClick');
@@ -2705,8 +2705,18 @@ describe('suppression d’un document non signé (HUB-13)', () => {
         'etic-docs-suppression-7',
       ]),
     );
-    expect(entreeALaFermeture).toBe(true);
     expect(supprimerDocument).toHaveBeenCalledWith(transactionDe(rendu), 7);
+    // La ligne reste tant que l'hôte n'a pas fermé la fenêtre : démontée ouverte, celle-ci
+    // laisserait le voile de l'hôte sur la fiche.
+    await vi.waitFor(() =>
+      expect(
+        fenetre(rendu).find(LoadingButton, avecTexte('Supprimer')).props
+          .loading,
+      ).toBe(false),
+    );
+    expect(entree(rendu)).not.toBeNull();
+
+    fenetre(rendu).trigger('onClose');
     await rendu.waitFor(() => expect(entree(rendu)).toBeNull());
   });
 

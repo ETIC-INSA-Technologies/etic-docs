@@ -18,6 +18,7 @@ import type {
   TypeGenerable,
 } from '../api/types.ts';
 import type { DrapeauxEcriture } from '../drapeaux.ts';
+import type { AuSucces } from '../hooks/useEcrituresCarte.ts';
 
 export type Onglet =
   'documents' | 'intervenants' | 'contenu' | 'phasage' | 'tresorerie';
@@ -51,23 +52,23 @@ export interface ValeurEtude extends Omit<
    * SIG-04, SIG-08 — envoie, annule ou relance la signature d'un document, depuis sa fenêtre
    * de confirmation ; `null` au succès, l'erreur sinon, qu'elle affiche.
    *
-   * Au succès, `auSucces` referme la fenêtre **avant** que le nouveau contexte soit appliqué :
-   * l'état du document change l'entrée du menu qui porte la fenêtre (« Envoyer » devient
-   * « Relancer », « Annuler »), et une `Modal` démontée encore ouverte laisse le voile de
-   * l'hôte sur toute la fiche.
+   * Au succès, `auSucces` referme la fenêtre et n'applique le nouveau contexte qu'une fois
+   * celle-ci fermée : l'état du document change l'entrée du menu qui porte la fenêtre
+   * (« Envoyer » devient « Relancer », « Annuler »), et une `Modal` démontée encore ouverte
+   * laisse le voile de l'hôte sur toute la fiche.
    */
   agirSignature: (
     action: ActionSignature,
     documentId: number,
-    auSucces: () => void,
+    auSucces: AuSucces,
   ) => Promise<ErreurApi | null>;
   /**
    * HUB-13 — supprime un document non signé depuis sa fenêtre de confirmation ; même contrat
-   * que `agirSignature` : `auSucces` referme la fenêtre avant que la ligne disparaisse.
+   * que `agirSignature` : la ligne ne disparaît qu'une fois la fenêtre fermée.
    */
   supprimerDocument: (
     documentId: number,
-    auSucces: () => void,
+    auSucces: AuSucces,
   ) => Promise<ErreurApi | null>;
   /** MET-20 — rattache les documents d'un orphelin à un livrable, tout ou rien ; `null` au succès. */
   rattacherLivrable: (

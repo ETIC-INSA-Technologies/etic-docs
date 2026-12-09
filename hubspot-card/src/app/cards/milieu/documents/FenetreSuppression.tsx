@@ -3,7 +3,8 @@
  * depuis son menu « … » (`TableauDocuments.tsx::MenuDocument`).
  *
  * Même conduite que les fenêtres de signature (`FenetreSignature.tsx`) : le refus du serveur reste
- * affiché dans la fenêtre, qui ne se referme qu'au succès — avant que son entrée ne disparaisse.
+ * affiché dans la fenêtre, qui ne se referme qu'au succès ; son entrée ne disparaît qu'une fois
+ * la fenêtre fermée.
  */
 
 import {
@@ -14,7 +15,6 @@ import {
   ModalBody,
   ModalFooter,
   Text,
-  useExtensionActions,
 } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
@@ -25,7 +25,7 @@ import {
 } from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
-import type { EmplacementOnglet } from '../../extension.ts';
+import { useFermetureFenetre } from '../../hooks/useFermetureFenetre.ts';
 import { LienAdmin } from '../Communs.tsx';
 
 export const idFenetreSuppression = (documentId: number) =>
@@ -38,11 +38,11 @@ interface ProprietesFenetreSuppression {
 
 /** La fenêtre de confirmation de la suppression, à passer en `overlay` de son entrée. */
 export function FenetreSuppression({ document }: ProprietesFenetreSuppression) {
-  const { closeOverlay } = useExtensionActions<EmplacementOnglet>();
   const { supprimerDocument } = useEtude();
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState<ErreurApi | null>(null);
   const id = idFenetreSuppression(document.id);
+  const { fermer, fermerPuis, aLaFermeture } = useFermetureFenetre(id);
 
   return (
     <Modal
@@ -52,6 +52,7 @@ export function FenetreSuppression({ document }: ProprietesFenetreSuppression) {
       onOpen={() => {
         setErreur(null);
       }}
+      onClose={aLaFermeture}
     >
       <ModalBody>
         <Flex direction="column" gap="medium">
@@ -73,10 +74,8 @@ export function FenetreSuppression({ document }: ProprietesFenetreSuppression) {
           onClick={async () => {
             setEnCours(true);
             setErreur(null);
-            // Au succès, la fenêtre se referme avant que sa ligne ne disparaisse.
-            const refus = await supprimerDocument(document.id, () => {
-              closeOverlay(id);
-            });
+            // Au succès, la ligne ne disparaît qu'une fois la fenêtre fermée.
+            const refus = await supprimerDocument(document.id, fermerPuis);
             setEnCours(false);
             if (refus !== null) {
               setErreur(refus);
@@ -85,13 +84,7 @@ export function FenetreSuppression({ document }: ProprietesFenetreSuppression) {
         >
           Supprimer
         </LoadingButton>
-        <Button
-          variant="secondary"
-          disabled={enCours}
-          onClick={() => {
-            closeOverlay(id);
-          }}
-        >
+        <Button variant="secondary" disabled={enCours} onClick={fermer}>
           Fermer
         </Button>
       </ModalFooter>
