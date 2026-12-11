@@ -62,11 +62,11 @@ const OPTIONS_STATUT = (Object.keys(LIBELLES_STATUT_PHASE) as StatutPhase[]).map
  *     une phase se corrige à sa place, sauf avec `phasesModulables` (le résultat d'une
  *     analyse) : ajouter, retirer — les rattachements suivent la renumérotation ;
  *   • **livrables** (`livrables` non nul) : nom, format, fonctionnalités, utilisation,
- *     ressources et phase de rattachement ; ajouter, retirer, réordonner. L'identifiant d'un
- *     livrable n'est jamais affiché : il repart tel quel ;
- *   • **éléments à fournir par le client** (`elementsClient` non nul) : mêmes champs texte, et
- *     les phases où chacun est nécessaire, au moins une (GEN-16) ; ajouter, retirer,
- *     réordonner.
+ *     ressources, limites et phase de rattachement ; ajouter, retirer, réordonner.
+ *     L'identifiant d'un livrable n'est jamais affiché : il repart tel quel ;
+ *   • **éléments à fournir par le client** (`elementsClient` non nul) : mêmes champs texte, sans
+ *     les limites, et les phases où chacun est nécessaire, au moins une (GEN-16) ; ajouter,
+ *     retirer, réordonner.
  *
  * `repartitionStricte` : une phase qui ne tombe pas juste empêche l'envoi (l'analyse, PHA-05) ;
  * sinon elle est seulement signalée — la correction s'enregistre, et la génération est refusée
@@ -737,6 +737,18 @@ function EditeurLivrable({
           />
         </FormField>
       ))}
+      <FormField
+        libelle="Limites"
+        description="Ce qui n'est pas assuré pour ce livrable, une limite par ligne."
+        className="sm:col-span-4"
+      >
+        <Textarea
+          rows={2}
+          value={livrable.limites}
+          disabled={occupe}
+          onChange={(e) => onModifier({ limites: e.target.value })}
+        />
+      </FormField>
     </Carte>
   );
 }

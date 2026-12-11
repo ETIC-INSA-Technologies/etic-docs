@@ -27,6 +27,7 @@ Un module par responsabilité :
 - `acompte` — la fenêtre d'acompte d'une PC, CE ou BC (GEN-18), enregistrée avant la
   génération, qui rend l'aperçu recalculé ;
 - `type_client` — la fenêtre du type de client (GEN-14), enregistrée de même ;
+- `recettes` — les lignes de recette de l'échéancier (GEN-13), enregistrées de même ;
 - `synthese_cc` — la fenêtre de synthèse d'une convention cadre (GEN-20), enregistrée de même ;
 - `fenetre` — la séquence que ces fenêtres partagent : type, resynchronisation, écriture,
   aperçu recalculé.
@@ -102,6 +103,7 @@ from app.services.generation.preparation import (
     preparer,
     types_generables,
 )
+from app.services.generation.recettes import enregistrer as enregistrer_recettes
 from app.services.generation.sorties import apercu_out, donnee_manquante_out
 from app.services.generation.synthese_cc import enregistrer as enregistrer_synthese_cc
 from app.services.generation.type_client import enregistrer as enregistrer_type_client
@@ -123,6 +125,7 @@ __all__ = [
     "apercu_out",
     "donnee_manquante_out",
     "enregistrer_acompte",
+    "enregistrer_recettes",
     "enregistrer_synthese_cc",
     "enregistrer_type_client",
     "exporter_pdf",

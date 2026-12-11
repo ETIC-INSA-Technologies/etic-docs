@@ -954,6 +954,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/generation/recettes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre les lignes de recette de l'échéancier (GEN-13)
+         * @description Choix des lignes de recette de l'échéancier dans la fenêtre de génération : l'écrit sur
+         *     l'étude et rend **l'aperçu recalculé** de la même cible, que la carte affiche à la place du
+         *     sien.
+         *
+         *     `eticdocs.write` requis. Mêmes refus que l'admin (`/generation/recettes`) : refus du type —
+         *     dont `422 recettes_non_attendues`, avant HubSpot —, `502` / `409 etude_incoherente`
+         *     (MET-10).
+         */
+        post: operations["generation_recettes_api_v1_carte_generation_recettes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/generation/simulation": {
         parameters: {
             query?: never;
@@ -2304,6 +2330,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/generation/recettes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre les lignes de recette de l'échéancier (GEN-13)
+         * @description Écrit sur l'étude si l'échéancier dessine les lignes de recette, et rend **l'aperçu
+         *     recalculé** de la même cible. Le choix vaut pour l'étude et pré-remplit la génération
+         *     suivante ; sans recettes, la durée de l'étude s'arrête à la fin de la dernière phase.
+         *
+         *     S'enregistre avant la génération, qui n'en porte rien. Journalisé
+         *     (`recettes.confirmation`), précédé d'une resynchronisation (MET-10). Refus, avant toute
+         *     écriture : `404`, `400`, `409` du type comme la génération, `409 template_mal_forme`, et
+         *     `422` sur `type_document_id` (`recettes_non_attendues` : le template du type n'a pas
+         *     d'échéancier), avant HubSpot ; `502` / `409 etude_incoherente` (MET-10). Puis ceux de la
+         *     simulation.
+         */
+        post: operations["enregistrer_recettes_api_v1_generation_recettes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/generation/simulation": {
         parameters: {
             query?: never;
@@ -3465,7 +3520,7 @@ export interface components {
         ApercuGenerationOut: {
             cible: components["schemas"]["CibleGenerationOut"];
             /** Demandes */
-            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeSignataireOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeSansPhotoOut"] | components["schemas"]["DemandeConfirmationOut"])[];
+            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeSignataireOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandeRecettesOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeSansPhotoOut"] | components["schemas"]["DemandeConfirmationOut"])[];
             /** Donnees Manquantes */
             donnees_manquantes: components["schemas"]["DonneeManquanteOut"][];
             /** Etude Id */
@@ -4539,6 +4594,27 @@ export interface components {
              * @enum {string}
              */
             sorte: "phases";
+        };
+        /**
+         * DemandeRecettesOut
+         * @description L'échéancier dessine-t-il les lignes de recette (GEN-13) ? Demandée quand le template
+         *     porte un échéancier.
+         *
+         *     Pré-remplie avec le dernier choix fait pour l'étude, sinon `true`. Elle **s'enregistre** par
+         *     sa route (`/generation/recettes`, et `/carte/generation/recettes`), qui rend l'aperçu
+         *     recalculé ; non enregistrée, c'est la valeur affichée que la génération retient. Sans
+         *     recettes, la durée de l'étude s'arrête à la fin de la dernière phase.
+         */
+        DemandeRecettesOut: {
+            /** Enregistre */
+            enregistre: boolean;
+            /** Recettes */
+            recettes: boolean;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "recettes";
         };
         /**
          * DemandeSansPhotoOut
@@ -5946,7 +6022,7 @@ export interface components {
          */
         IncoherenceCarteOut: {
             /** Actions Fermees */
-            actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation" | "synthese_cc_generation" | "canal_slack")[];
+            actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation" | "synthese_cc_generation" | "recettes_generation" | "canal_slack")[];
             /** Comparaison */
             comparaison: components["schemas"]["LigneComparaison"][];
             /** Contacts A Associer */
@@ -6329,6 +6405,8 @@ export interface components {
             format?: string | null;
             /** Id */
             id?: string | null;
+            /** Limites */
+            limites?: string | null;
             /** Nom */
             nom: string;
             /** Phase */
@@ -6349,6 +6427,8 @@ export interface components {
             format: string | null;
             /** Id */
             id: string | null;
+            /** Limites */
+            limites: string | null;
             /** Nom */
             nom: string;
             /** Phase */
@@ -6369,6 +6449,8 @@ export interface components {
             format?: string | null;
             /** Id */
             id?: string | null;
+            /** Limites */
+            limites?: string | null;
             /** Nom */
             nom: string;
             /** Phase */
@@ -6395,13 +6477,15 @@ export interface components {
         };
         /**
          * LivrableOut
-         * @description Un livrable, avec le numéro de la phase qui le produit (GEN-16).
+         * @description Un livrable, avec ses limites propres et le numéro de la phase qui le produit (GEN-16).
          */
         LivrableOut: {
             /** Fonctionnalites */
             fonctionnalites: string | null;
             /** Format */
             format: string | null;
+            /** Limites */
+            limites: string | null;
             /** Nom */
             nom: string;
             /** Phase */
@@ -7109,6 +7193,53 @@ export interface components {
             hubspot_deal_id: string;
             /** Livrable Id */
             livrable_id: string;
+        };
+        /**
+         * RecettesGenerationCarteIn
+         * @description Lignes de recette de l'échéancier enregistrées depuis la carte (GEN-13).
+         */
+        RecettesGenerationCarteIn: {
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /** Recettes */
+            recettes: boolean;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
+            /** Type Document Id */
+            type_document_id: number;
+        };
+        /**
+         * RecettesGenerationIn
+         * @description Lignes de recette de l'échéancier enregistrées depuis l'admin (GEN-13) : la cible de
+         *     l'aperçu, et le choix, qui vaut pour l'étude.
+         */
+        RecettesGenerationIn: {
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Etude Id */
+            etude_id: number;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /** Recettes */
+            recettes: boolean;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
+            /** Type Document Id */
+            type_document_id: number;
         };
         /**
          * RegenerationOut
@@ -11117,6 +11248,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CorrectionGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    generation_recettes_api_v1_carte_generation_recettes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecettesGenerationCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuGenerationOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -16114,6 +16332,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CorrectionGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    enregistrer_recettes_api_v1_generation_recettes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecettesGenerationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuGenerationOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

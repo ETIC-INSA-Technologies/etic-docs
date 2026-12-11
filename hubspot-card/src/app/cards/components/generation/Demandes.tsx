@@ -13,6 +13,8 @@
  *   celui qui signe, sans présélection ;
  * - `type_client` (GEN-14) : particulier ou entreprise, enregistré dès qu'il change, avant la
  *   génération — l'aperçu recalculé remplace le précédent ;
+ * - `recettes` (GEN-13, template à échéancier) : l'interrupteur des lignes de recette, enregistré
+ *   dès qu'il bascule, avant la génération — l'aperçu recalculé remplace le précédent ;
  * - `synthese_cc` (GEN-20, étude CC) : description et objectifs, un champ par objectif, enregistrés
  *   à part avant la génération ;
  * - `acompte` (GEN-18, CE et BC) : l'interrupteur et le pourcentage, enregistrés à part avant la
@@ -188,6 +190,20 @@ function UneDemande({
           demande={demande}
           onChoisir={generation.enregistrerTypeClient}
           occupe={occupe}
+        />
+      );
+    case 'recettes':
+      return (
+        <Toggle
+          label="Recettes dans l'échéancier"
+          name="recettes-echeancier"
+          checked={demande.recettes}
+          readOnly={occupe}
+          onChange={(recettes) => {
+            if (recettes !== demande.recettes) {
+              generation.enregistrerRecettes(recettes);
+            }
+          }}
         />
       );
     case 'synthese_cc':

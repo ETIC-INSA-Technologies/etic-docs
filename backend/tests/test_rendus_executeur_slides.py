@@ -31,6 +31,7 @@ from app.services.rendus.executeur_slides import (
     requetes_slides,
 )
 from app.services.rendus.marqueurs import CodeConstat, analyser_presentation
+from app.services.rendus.tableau import hauteur_texte_cellule
 from tests.faux_docs_slides_structure import (
     appliquer_requetes,
     diapositive,
@@ -215,6 +216,80 @@ def test_gen10_vingt_cinq_lignes_s_inserent_par_paquets_de_vingt():
     assert [ligne[0] for ligne in _lignes(_tableau(composee.diapositives[0]))][1:] == [
         f"Phase {n}" for n in range(1, 26)
     ]
+
+
+#: Ligne de 26,25 pt et zone de 225 pt, en EMU : le budget d'une CE.
+LIGNE_CE = en_emu(26.25)
+ZONE_CE = en_emu(225)
+
+
+def test_gen10_six_phases_et_quatre_lignes_fixes_tiennent_tassees_sur_une_diapositive():
+    """Budget d'une CE : au modèle, la zone ne tient que trois phases avec l'en-tête et les
+    quatre lignes fixes. Texte à 10 pt sur une ligne : les lignes se tassent, et les six phases
+    tiennent sur une diapositive, lignes fixes comprises, sans sortir de la zone."""
+    table = tableau(
+        "budget_tableau",
+        [
+            ["Phase", "JEH", "Prix"],
+            ["{{phase.titre}}", "{{phase.nb_jeh}}", "{{phase.prix_phase}}"],
+            ["Sous-total", "", "{{total_ht}}"],
+            ["Frais de dossier", "", "100 €"],
+            ["TVA", "", "{{tva}}"],
+            ["Total", "", "{{total_ttc}}"],
+        ],
+        hauteur_ligne=LIGNE_CE,
+        taille_pt=10,
+    )
+    brute = presentation(
+        diapositive("budget", forme("budget_zone", titre="zone", hauteur=ZONE_CE), table)
+    )
+
+    composition, composee, _ = _composer(brute, {"phases": _phases(6)}, {"total_ht": "6 000 €"})
+
+    (diapo,) = composee.diapositives
+    lignes = _tableau(diapo).tableau.lignes  # type: ignore[union-attr]
+    assert len(lignes) == 1 + 6 + 4
+    assert _hauteur(_tableau(diapo)) <= ZONE_CE + len(lignes)
+    # Lignes d'éléments et lignes fixes tassées ; l'en-tête garde sa hauteur.
+    assert lignes[0].hauteur_emu == LIGNE_CE
+    assert all(ligne.hauteur_emu < LIGNE_CE for ligne in lignes[1:])
+    assert composition.avertissements == ()
+
+
+def test_gen10_des_lignes_a_texte_long_paginent_sans_deborder():
+    """Éléments à fournir : une phrase longue par ligne passe sur plusieurs lignes de texte. La
+    hauteur de chaque ligne compte son texte : le tableau pagine sans sortir de sa zone, et
+    chaque ligne est assez haute pour son texte."""
+    table = tableau(
+        "clients_tableau",
+        [["Élément", "Utilisation"], ["{{element_client.nom}}", "{{element_client.utilisation}}"]],
+        hauteur_ligne=LIGNE_CE,
+        largeur_colonne=en_emu(220),
+        taille_pt=10,
+    )
+    brute = presentation(
+        diapositive("clients", forme("clients_zone", titre="zone", hauteur=ZONE_CE), table)
+    )
+    phrase = (
+        "Le client fournit l'ensemble des documents techniques existants, les accès aux "
+        "environnements de test et la charte graphique à jour avant le début de la phase."
+    )
+    elements = [{"nom": f"Élément {n}", "utilisation": phrase} for n in range(1, 7)]
+
+    composition, composee, _ = _composer(brute, {"elements_client": elements})
+
+    besoin = hauteur_texte_cellule(phrase, 220, 10)
+    assert besoin > 26.25  # la phrase passe sur plusieurs lignes de texte
+    pages = composee.diapositives
+    assert len(pages) > 1
+    effectifs = [len(_lignes(_tableau(p))) - 1 for p in pages]
+    assert sum(effectifs) == 6
+    assert max(effectifs) - min(effectifs) <= 1
+    for page in pages:
+        lignes = _tableau(page).tableau.lignes  # type: ignore[union-attr]
+        assert _hauteur(_tableau(page)) <= ZONE_CE + len(lignes)
+        assert all(ligne.hauteur_emu >= en_emu(besoin) - 1 for ligne in lignes[1:])
+    assert composition.avertissements == ()
 
 
 # --- Diapositive répétée (GEN-12) ----------------------------------------------------------
@@ -625,6 +700,48 @@ def test_gen14_un_groupe_conditionnel_se_decide_copie_par_copie():
     assert [len(d.elements) for d in composee.diapositives] == [1, 2, 2]
     reperes = [_texte(d.elements[1].enfants[1]) for d in composee.diapositives[1:]]
     assert reperes == ['"L1"', '"L2" et "L3"']
+
+
+def test_gen14_la_puce_limites_part_d_un_livrable_qui_n_en_a_pas():
+    """Une diapositive par livrable : la puce « Limites » n'apparaît que sur celui qui en a, et
+    celui qui n'en a pas ne refuse rien — ses limites ne sont pas même lues."""
+    brute = presentation(
+        diapositive(
+            "livrable",
+            forme(
+                "texte",
+                "{{livrable.nom}}\n{{#if livrable.limites not empty}}Limites :\n"
+                "{{livrable.limites}}{{/if}}",
+                hauteur=2_000_000,
+            ),
+            notes="{{#repeat livrables}}",
+        )
+    )
+    elements = FauxElements(
+        {
+            "livrables": [
+                {"nom": "Site", "limites": "Hébergement\nMaintenance"},
+                {"nom": "Guide"},
+            ]
+        }
+    )
+    analyse = analyser_presentation(lire_presentation(brute))
+    assert analyse.constats == ()
+    composition = requetes_slides(analyse, elements, {}, parametres_echeancier())
+    travail = copy.deepcopy(brute)
+    appliquer_requetes(
+        travail,
+        [dict(requete) for requete in composition.requetes],
+        document=False,
+        insaisissables=set(),
+        nouvel_identifiant=lambda: "auto",
+    )
+
+    assert [_texte(d.elements[0]) for d in lire_presentation(travail).diapositives] == [
+        "Site\nLimites :\nHébergement\nMaintenance",
+        "Guide",
+    ]
+    assert ("livrables", 1, "limites") not in elements.appels
 
 
 def test_gen14_une_ligne_conditionnelle_se_decide_copie_par_copie():

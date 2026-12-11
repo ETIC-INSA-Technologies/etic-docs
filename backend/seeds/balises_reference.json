@@ -262,7 +262,7 @@
     "cle": "etude.duree_semaines",
     "source": "etude.duree_semaines",
     "format": "texte",
-    "titre": "Durée de l'étude en semaines, recettes comprises",
+    "titre": "Durée de l'étude en semaines, recettes de l'échéancier comprises",
     "types": ["PC", "CE", "BC", "BCRE", "RMAV"]
   },
   {
@@ -341,6 +341,13 @@
     "format": "texte",
     "titre": "Référence de la convention-cadre (3985/CC)",
     "types": ["BC", "BCAV", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV"]
+  },
+  {
+    "cle": "etude.recettes_echeancier",
+    "source": "etude.recettes_echeancier",
+    "format": "texte",
+    "titre": "Lignes de recette dans l'échéancier (Oui / Non)",
+    "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
     "cle": "etude.semaine_livraison_finale",
@@ -474,6 +481,13 @@
     "format": "texte",
     "titre": "Intervenants de l'étude - civilité et nom, en une phrase",
     "types": ["CEAV", "BCAV", "CERU", "BCRU"]
+  },
+  {
+    "cle": "livrable.limites",
+    "source": "livrable.limites",
+    "format": "liste",
+    "titre": "Livrable désigné - limites (ce qui n'est pas assuré), une par ligne",
+    "types": ["PVFR"]
   },
   {
     "cle": "livrable.nom",

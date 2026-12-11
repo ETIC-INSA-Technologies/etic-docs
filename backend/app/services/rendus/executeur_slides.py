@@ -21,12 +21,16 @@ condition est fausse, régler les colonnes de temps et l'en-tête d'un échéanc
 requête ne vise la page de notes d'une copie, dont l'identifiant ne se laisse pas imposer avec
 certitude.
 
-**Tableau à lignes répétées** (GEN-10). `tableau.planifier_tableau_slides` répartit les lignes
-entre la diapositive et ses diapositives de suite, de façon équilibrée (§15.20), et étire leur
-hauteur dans la limite de `ETIREMENT_MAXIMAL`. Sur chaque diapositive : les lignes fixes sont
-supprimées sauf sur la dernière, les lignes d'éléments insérées sous la ligne modèle (20 au plus
-par requête), remplies cellule par cellule — une ligne insérée naît vide —, puis la ligne modèle
-est supprimée et la hauteur des lignes posée (`updateTableRowProperties`).
+**Tableau à lignes répétées** (GEN-10). La hauteur minimale de chaque ligne s'estime sur son
+texte final (balises d'élément et ordinaires remplacées), à la taille et à la largeur de chaque
+cellule (`tableau.hauteur_texte_cellule`). `tableau.planifier_tableau_slides` tasse les lignes
+avant de paginer, répartit les lignes entre la diapositive et ses diapositives de suite, de façon
+équilibrée (§15.20), et étire leur hauteur dans la limite de `ETIREMENT_MAXIMAL`. Sur chaque
+diapositive : les lignes fixes sont supprimées sauf sur la dernière, les lignes d'éléments
+insérées sous la ligne modèle (20 au plus par requête), remplies cellule par cellule — une ligne
+insérée naît vide —, puis la ligne modèle est supprimée et la hauteur des lignes posée
+(`updateTableRowProperties`), lignes fixes comprises quand elles sont tassées. Une ligne trop
+haute pour la zone, même seule, n'est pas coupée : un `Avertissement` nomme sa diapositive.
 
 **Grille de cartes** (GEN-11). `grille.planifier_grille` retient la plus petite variante qui
 contient la liste — les autres sont supprimées — et la pagine, à cartes égales, sur des copies
@@ -44,12 +48,14 @@ remplacées), et posée par `updateTextStyle` quand elle doit baisser. Un texte 
 diapositive à reprendre.
 
 **Échéancier** (GEN-13). `echeancier.planifier_echeancier` déduit recettes et jalons des
-rattachements des livrables, choisit l'échelle et pagine les lignes. Sur le modèle : colonnes de
-temps insérées ou supprimées, largeur égale qui remplit la zone, unités (et dates) écrites dans
-l'en-tête. Sur chaque page : une ligne par phase ou recette, son libellé, ses cellules colorées
-de la couleur que la légende donne à son style (une recette suit le style de sa phase : option
-pour une option), et les jalons — copies des formes de la légende, déplacées sur la fin de leur
-semaine et passées au premier plan.
+rattachements des livrables, choisit l'échelle, tasse et pagine les lignes. Sur le modèle :
+colonnes de temps insérées ou supprimées, largeur égale qui remplit la zone, unités (et dates)
+écrites dans l'en-tête. Sur chaque page : une ligne par phase ou recette, son libellé, ses
+cellules colorées de la couleur que la légende donne à son style (une recette suit le style de
+sa phase : option pour une option), la hauteur des lignes quand elles sont tassées, et les
+jalons — copies des formes de la légende, déplacées sur la fin de leur semaine et au milieu de
+leur ligne, à sa hauteur tassée, puis passées au premier plan. Sans recettes, la forme
+« milestone validated » de la légende, qui ne marque plus rien, est retirée de chaque page.
 
 **Diapositive et groupe conditionnels** (GEN-14). Fausse, la condition supprime la diapositive
 ou le groupe. Une liste qu'une diapositive conditionnelle porte en rendu (répétée, tableau,
@@ -78,8 +84,9 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Final
 
@@ -115,9 +122,11 @@ from app.services.rendus.diapositive import (
     planifier_diapositives,
 )
 from app.services.rendus.echeancier import (
+    NatureJalon,
     NatureLigne,
     PageEcheancier,
     PhaseEcheancier,
+    ZoneEcheancier,
     planifier_echeancier,
 )
 from app.services.rendus.elements import ElementManquantError, FournisseurElements
@@ -136,7 +145,12 @@ from app.services.rendus.marqueurs import (
     VarianteGrille,
 )
 from app.services.rendus.sommaire import PageComposee, calculer_sommaire
-from app.services.rendus.tableau import DiapositiveTableau, planifier_tableau_slides
+from app.services.rendus.tableau import (
+    DiapositiveTableau,
+    ZoneTableau,
+    hauteur_texte_cellule,
+    planifier_tableau_slides,
+)
 from app.services.rendus.texte_conditionnel import (
     couper,
     couper_fragments,
@@ -177,11 +191,13 @@ class Avertissement:
 class ParametresEcheancier:
     """Ce que l'échéancier lit hors des listes : les durées de recette réglées (ADM-04), d'un
     livrable intermédiaire et du livrable final, et la date de signature, origine des semaines
-    (MET-06) — `None` tant qu'elle est inconnue."""
+    (MET-06) — `None` tant qu'elle est inconnue —, et le choix de dessiner ou non les lignes de
+    recette (`echeancier.planifier_echeancier`)."""
 
     duree_recette_intermediaire: int
     duree_recette_finale: int
     date_signature: date | None = None
+    avec_recettes: bool = True
 
 
 class BalisesElementNonRemplaceesError(LookupError):
@@ -261,6 +277,21 @@ def _arrondi(taille: float) -> float:
     return math.floor(taille / PAS_DE_TAILLE + TOLERANCE) * PAS_DE_TAILLE
 
 
+def _minimum_ligne(
+    cellules: Iterable[tuple[str, float | None, float]], hauteur_modele: float
+) -> float:
+    """Hauteur minimale d'une ligne de tableau : celle de sa cellule la plus haute, chaque
+    texte estimé à la taille de sa cellule (`hauteur_texte_cellule`). Une cellule écrite dont
+    la taille est héritée du thème ne s'estime pas : la ligne garde au moins `hauteur_modele`."""
+    besoins = [0.0]
+    for texte, taille, largeur in cellules:
+        if taille:
+            besoins.append(hauteur_texte_cellule(texte, largeur, taille))
+        elif texte.strip():
+            besoins.append(hauteur_modele)
+    return max(besoins) or hauteur_modele
+
+
 def _deplacement(x_emu: float, y_emu: float) -> Transformation:
     """Translation pure : composée (`RELATIVE`) avec celle d'un élément, elle le décale."""
     return Transformation(translation_x_emu=x_emu, translation_y_emu=y_emu)
@@ -289,6 +320,8 @@ class _Composition:
         #: Copie → diapositive du template dont elle est née (GEN-15 : section, « (k/n) »).
         self.origines: dict[str, str] = {}
         self.debordements: list[tuple[str, str, int]] = []
+        #: Diapositives d'un tableau à lignes répétées dont la ligne seule dépasse la zone.
+        self.lignes_debordantes: list[tuple[str, str, int]] = []
         self.autres: list[Avertissement] = []
         self.retraits = False
         self.identifiants = _Identifiants(analyse.identifiants)
@@ -340,14 +373,62 @@ class _Composition:
         if nombre == 0:
             self.fournisseur.liste_vide(tableau.liste)
             return
-        plan = planifier_tableau_slides(tableau.zone, nombre)
+        zone, minimums = self._hauteurs_tableau(tableau, nombre)
+        plan = planifier_tableau_slides(zone, nombre, minimums)
         self.ajouter(supprimer_objet(tableau.zone_objet))
         pages = self.dupliquer(tableau.diapositive, [tableau.tableau], len(plan.diapositives))
-        for (_, objets), diapositive in zip(pages, plan.diapositives, strict=True):
+        for (page, objets), diapositive in zip(pages, plan.diapositives, strict=True):
             self._remplir_tableau(tableau, objets[tableau.tableau], diapositive)
+            if diapositive.deborde:
+                self.lignes_debordantes.append((page, tableau.liste, diapositive.premier_element))
         noms = {bloc.nom for cellule in tableau.blocs for bloc in cellule}
         if any(noms & self.decision.retires(tableau.liste, index) for index in range(nombre)):
             self.retraits = True
+
+    def _resoudre(self, texte: str) -> str:
+        """Les balises ordinaires d'un texte remplacées par leur valeur, que le
+        `replaceAllText` final écrira : c'est ce texte dont la place s'estime."""
+
+        def valeur(trouve: re.Match[str]) -> str:
+            remplacee = self.donnees.get(trouve.group(1))
+            return trouve.group(0) if remplacee is None else remplacee
+
+        return MOTIF_BALISE.sub(valeur, texte)
+
+    def _hauteurs_tableau(
+        self, tableau: TableauSlidesRepete, nombre: int
+    ) -> tuple[ZoneTableau, tuple[float, ...] | None]:
+        """La zone avec le minimum de chaque ligne fixe, et le minimum de la ligne de chaque
+        élément, estimés sur leur texte final (GEN-10). Sans largeur des colonnes, rien ne
+        s'estime : les lignes gardent la hauteur du modèle."""
+        zone = tableau.zone
+        if not tableau.largeurs:
+            return zone, None
+        modele = zone.hauteur_ligne_modele
+        minimums_fixes = tuple(
+            min(
+                hauteur,
+                _minimum_ligne(
+                    ((self._resoudre(c.texte), c.taille, c.largeur) for c in cellules), hauteur
+                ),
+            )
+            for cellules, hauteur in zip(
+                tableau.cellules_fixes, zone.hauteurs_lignes_fixes, strict=True
+            )
+        )
+        minimums = []
+        for index in range(nombre):
+            cellules = cellules_de_l_element(
+                tableau.cellules, tableau.blocs, self.decision.retires(tableau.liste, index)
+            )
+            textes = (
+                self._resoudre(texte_cellule(texte, tableau.liste, index, self.fournisseur))
+                for texte in cellules
+            )
+            minimums.append(
+                _minimum_ligne(zip(textes, tableau.tailles, tableau.largeurs, strict=True), modele)
+            )
+        return replace(zone, minimums_lignes_fixes=minimums_fixes), tuple(minimums)
 
     def _inserer_lignes(self, objet: str, modele: int, nombre: int) -> None:
         """`nombre` lignes sous la ligne modèle, par paquets de `MAX_LIGNES_PAR_INSERTION`."""
@@ -383,11 +464,24 @@ class _Composition:
                 texte = texte_cellule(texte_modele, tableau.liste, index, self.fournisseur)
                 self._ecrire_cellule(objet, (modele + 1 + decalage, colonne), texte, taille)
         self.ajouter(supprimer_ligne_tableau(objet, modele))
-        if diapositive.nombre_elements:
-            lignes = range(modele, modele + diapositive.nombre_elements)
-            self.ajouter(
-                regler_hauteur_min_lignes(objet, en_emu(diapositive.hauteur_ligne), lignes=lignes)
-            )
+        # Les lignes d'éléments prennent la hauteur du plan ; les lignes fixes ne changent que
+        # tassées. Une requête par hauteur.
+        hauteurs: dict[int, list[int]] = {}
+        for decalage, hauteur in enumerate(diapositive.hauteurs_lignes):
+            hauteurs.setdefault(en_emu(hauteur), []).append(modele + decalage)
+        if diapositive.avec_lignes_fixes:
+            fin = modele + diapositive.nombre_elements
+            for decalage, (hauteur, au_modele) in enumerate(
+                zip(
+                    diapositive.hauteurs_lignes_fixes,
+                    tableau.zone.hauteurs_lignes_fixes,
+                    strict=True,
+                )
+            ):
+                if hauteur < au_modele - TOLERANCE:
+                    hauteurs.setdefault(en_emu(hauteur), []).append(fin + decalage)
+        for hauteur_emu, lignes in hauteurs.items():
+            self.ajouter(regler_hauteur_min_lignes(objet, hauteur_emu, lignes=lignes))
 
     # ------------------------------------------------------------------ grille (GEN-11)
 
@@ -577,10 +671,7 @@ class _Composition:
         """Le texte d'un cadre tel que le lecteur le verra : blocs retirés coupés, balises
         d'élément et ordinaires remplacées — c'est lui dont la place s'estime."""
         texte = texte_cellule(couper(modele, intervalles), liste, index, self.fournisseur)
-        texte = MOTIF_BALISE.sub(
-            lambda trouve: self.donnees.get(trouve.group(1)) or trouve.group(0), texte
-        )
-        return texte.removesuffix("\n")
+        return self._resoudre(texte).removesuffix("\n")
 
     def _ajuster_tailles(
         self,
@@ -697,10 +788,11 @@ class _Composition:
         plan = planifier_echeancier(
             phases,
             rattachements,
-            echeancier.zone,
+            self._zone_echeancier(echeancier, nombre),
             duree_recette_intermediaire=parametres.duree_recette_intermediaire,
             duree_recette_finale=parametres.duree_recette_finale,
             date_signature=parametres.date_signature,
+            avec_recettes=parametres.avec_recettes,
         )
         tableau = echeancier.tableau
         premiere = echeancier.colonnes_libelle
@@ -723,8 +815,37 @@ class _Composition:
             )
         legendes = [jalon.object_id for jalon in echeancier.jalons.values()]
         pages = self.dupliquer(echeancier.diapositive, (tableau, *legendes), len(plan.pages))
+        valide = echeancier.jalons.get(NatureJalon.VALIDE)
         for page, (_, objets) in zip(plan.pages, pages, strict=True):
             self._lignes_echeancier(echeancier, page, objets, rangs, largeur)
+            if not parametres.avec_recettes and valide is not None:
+                self.ajouter(supprimer_objet(objets[valide.object_id]))
+
+    def _zone_echeancier(self, echeancier: EcheancierSlides, nombre: int) -> ZoneEcheancier:
+        """La zone de l'échéancier, la hauteur minimale d'une ligne tassée relevée à celle du
+        libellé de phase le plus haut, estimé sur son texte final : un libellé qui passe à la
+        ligne ne se tasse pas sur une seule (GEN-13)."""
+        zone = echeancier.zone
+        if zone.hauteur_ligne_minimale is None or zone.hauteur_ligne_modele is None:
+            return zone
+        if len(echeancier.largeurs_libelle) != len(echeancier.cellules):
+            return zone
+        plus_haute = max(
+            _minimum_ligne(
+                zip(
+                    (
+                        self._resoudre(texte_cellule(texte, "phases", index, self.fournisseur))
+                        for texte in echeancier.cellules
+                    ),
+                    echeancier.tailles,
+                    echeancier.largeurs_libelle,
+                    strict=True,
+                ),
+                zone.hauteur_ligne_modele,
+            )
+            for index in range(nombre)
+        )
+        return replace(zone, hauteur_ligne_minimale=max(zone.hauteur_ligne_minimale, plus_haute))
 
     def _phase_du_livrable(self, index: int, rangs: Mapping[int, int]) -> int:
         """Numéro de la phase qui produit le livrable (GEN-16). Un livrable sans phase, ou
@@ -797,6 +918,13 @@ class _Composition:
                 )
             )
         self.ajouter(supprimer_ligne_tableau(tableau, modele))
+        # Lignes tassées pour tenir dans la zone : toutes à la même hauteur, sur laquelle les
+        # jalons se placent.
+        hauteur_ligne = echeancier.hauteur_ligne_emu
+        if page.hauteur_ligne is not None:
+            hauteur_ligne = en_emu(page.hauteur_ligne)
+            lignes = range(modele, modele + len(page.lignes))
+            self.ajouter(regler_hauteur_min_lignes(tableau, hauteur_ligne, lignes=lignes))
         jalons: list[str] = []
         for decalage, ligne in enumerate(page.lignes):
             if ligne.jalon is None:
@@ -806,7 +934,7 @@ class _Composition:
             copie = self.identifiants.nouveau()
             self.ajouter(dupliquer_objet(source, {source: copie}))
             x = echeancier.x_temps_emu + (ligne.jalon.colonne + ligne.jalon.position) * largeur
-            y = echeancier.y_lignes_emu + (decalage + 0.5) * echeancier.hauteur_ligne_emu
+            y = echeancier.y_lignes_emu + (decalage + 0.5) * hauteur_ligne
             self.ajouter(
                 transformer_element(
                     copie,
@@ -880,7 +1008,19 @@ class _Composition:
             )
             for page, liste, index in self.debordements
         ]
-        return tuple(debordements + self.autres)
+        lignes = [
+            Avertissement(
+                code=CODE_TEXTE_DEBORDE,
+                message=(
+                    f"Diapositive {self.ordre.index(page) + 1} "
+                    f"({_ELEMENT.get(liste, liste)} {index + 1}) : la ligne du tableau ne tient "
+                    "pas dans sa zone, même seule. Elle n'est pas coupée : reprenez cette "
+                    "diapositive à la main."
+                ),
+            )
+            for page, liste, index in self.lignes_debordantes
+        ]
+        return tuple(debordements + lignes + self.autres)
 
 
 def _plans_grilles(

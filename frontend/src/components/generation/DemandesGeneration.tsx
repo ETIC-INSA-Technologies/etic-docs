@@ -25,6 +25,7 @@ import {
 import { useIntervenants, useNomContact } from "../../hooks/useEtudes";
 import {
   type ChoixAcompte,
+  useEnregistrerRecettes,
   useEnregistrerSyntheseCc,
   useEnregistrerTypeClient,
 } from "../../hooks/useGeneration";
@@ -42,6 +43,7 @@ import type {
   DemandeGeneration,
   DemandeIntervenant as Intervenant,
   DemandeLivrable as Livrable,
+  DemandeRecettes as RecettesDemande,
   DemandeSansPhoto as SansPhoto,
   DemandeSignataire as SignataireDemande,
   DemandeSyntheseCc as SyntheseCcDemande,
@@ -194,6 +196,16 @@ export function DemandesGeneration({
                 enregistrement={enregistrementAcompte}
                 erreur={erreurAcompte}
                 onEnregistrer={onEnregistrerAcompte}
+              />
+            );
+          case "recettes":
+            return (
+              <DemandeRecettes
+                key={`${demande.sorte}-${demande.recettes}-${demande.enregistre}`}
+                apercu={apercu}
+                demande={demande}
+                occupe={occupe}
+                onApercu={onApercu}
               />
             );
           case "sans_photo":
@@ -380,6 +392,46 @@ function DemandeTypeClient({
         onChange={(valeur) => valeur && choisir(valeur)}
         desactive={occupe || enregistrement.isPending}
       />
+      {enregistrement.error ? <ErrorBanner erreur={enregistrement.error} /> : null}
+    </div>
+  );
+}
+
+/**
+ * GEN-13 — l'échéancier dessine-t-il les lignes de recette ? Pré-rempli par le serveur
+ * (dernier choix de l'étude, sinon avec). Basculer l'enregistre aussitôt et remplace l'aperçu
+ * par celui que le serveur recalcule. L'interrupteur suit le choix envoyé le temps de
+ * l'enregistrement ; un refus le remet sur la valeur enregistrée.
+ */
+function DemandeRecettes({
+  apercu,
+  demande,
+  occupe,
+  onApercu,
+}: {
+  apercu: ApercuGeneration;
+  demande: RecettesDemande;
+  occupe: boolean;
+  onApercu: (apercu: ApercuGeneration) => void;
+}) {
+  const enregistrement = useEnregistrerRecettes(String(apercu.etude_id));
+  const coche =
+    (enregistrement.isPending ? enregistrement.variables?.recettes : undefined) ??
+    demande.recettes;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Field orientation="horizontal" className="w-auto">
+        <Switch
+          id="recettes-echeancier"
+          checked={coche}
+          disabled={occupe || enregistrement.isPending}
+          onCheckedChange={(recettes) =>
+            enregistrement.mutate({ ...apercu.cible, recettes }, { onSuccess: onApercu })
+          }
+        />
+        <FieldLabel htmlFor="recettes-echeancier">Recettes dans l'échéancier</FieldLabel>
+      </Field>
       {enregistrement.error ? <ErrorBanner erreur={enregistrement.error} /> : null}
     </div>
   );

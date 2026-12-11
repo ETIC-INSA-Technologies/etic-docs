@@ -92,3 +92,21 @@ def test_pha09_deux_homonymes_se_rapprochent_dans_leur_ordre():
     assert bloc.inchanges == 1
     (modifie,) = bloc.modifies
     assert [(champ.avant, champ.apres) for champ in modifie.champs] == [("Word", "Excel")]
+
+
+def test_pha09_les_limites_d_un_livrable_ne_se_nomment_pas_comme_celles_de_l_etude():
+    """Les limites propres à un livrable sont comparées comme ses autres champs, sous leur nom."""
+    bloc = differences_analyse._liste(
+        "livrables",
+        [SimpleNamespace(nom="Site", limites=None)],
+        [SimpleNamespace(nom="Site", limites="Hébergement")],
+        cle=lambda livrable: livrable.nom,
+        valeurs=lambda livrable: {"limites": livrable.limites},
+        nom=lambda livrable: livrable.nom,
+        champs=differences_analyse._CHAMPS_LIVRABLE,
+    )
+
+    (modifie,) = bloc.modifies
+    assert [(c.libelle, c.avant, c.apres) for c in modifie.champs] == [
+        ("Limites du livrable", None, "Hébergement")
+    ]

@@ -1083,12 +1083,13 @@ def parametres_echeancier(
     generation: ContexteGeneration, modele: EtudeJsonV7
 ) -> ParametresEcheancier:
     """Ce que l'échéancier lit hors des listes (GEN-13) : les durées de recette réglées
-    (ADM-04), lues une fois avec les balises (`contexte_etude.lire_contexte_generation`), et la
-    date de signature du JSON d'étude, origine des semaines."""
+    (ADM-04), lues une fois avec les balises (`contexte_etude.lire_contexte_generation`), la
+    date de signature du JSON d'étude, origine des semaines, et les recettes retenues."""
     return ParametresEcheancier(
         duree_recette_intermediaire=generation.duree_recette_intermediaire_semaines,
         duree_recette_finale=generation.duree_recette_finale_semaines,
         date_signature=modele.dates.signature,
+        avec_recettes=generation.recettes_echeancier,
     )
 
 
@@ -1313,6 +1314,15 @@ async def _completer(
         sources, lu=dataclasses.replace(sources.lu, contexte=signataire.contexte)
     )
     sources = await _avec_les_photos(base, sources)
+    # Les recettes de l'échéancier dépendent du template, lu seulement maintenant : un seul
+    # choix pour le dessin, la durée de l'étude et la balise qui le dit.
+    base = dataclasses.replace(
+        base,
+        generation=dataclasses.replace(
+            base.generation,
+            recettes_echeancier=demandes.recettes_retenues(base.etude, sources.rendus),
+        ),
+    )
     resolution, nom_dossier = _resoudre(base, sources)
     resolution = sans_les_balises_retirees(resolution, sources.rendus)
     echeancier = parametres_echeancier(base.generation, resynchronisation.modele)
@@ -1352,6 +1362,7 @@ async def _completer(
             balises=base.balises,
         )
         + base.acompte
+        + demandes.demande_recettes(base.etude, rendus=sources.rendus)
         + demandes.corrections(base.type_document, modele=resynchronisation.modele)
         + demandes.sans_photo(resolution.photos_absentes)
         + (

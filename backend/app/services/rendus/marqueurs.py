@@ -99,7 +99,11 @@ from app.services.rendus.echeancier import (
     StyleBarre,
     ZoneEcheancier,
 )
-from app.services.rendus.tableau import ZoneTableau, planifier_tableau_slides
+from app.services.rendus.tableau import (
+    ZoneTableau,
+    hauteur_lignes_cellule,
+    planifier_tableau_slides,
+)
 from app.services.rendus.texte_conditionnel import BlocTexte, indice_api
 from app.services.resolution_balises import (
     LISTES_PAR_ELEMENT,
@@ -1466,10 +1470,25 @@ class TableauSlidesRepete:
     zone_objet: str
     #: Blocs `{{#if …}}…{{/if}}` de chaque cellule de la ligne modèle, comme en Docs.
     blocs: tuple[tuple[BlocTexte, ...], ...] = ()
+    #: Largeur de chaque cellule de la ligne modèle, en points ; vide si le template ne la
+    #: donne pas : la hauteur des lignes ne s'estime alors pas.
+    largeurs: tuple[float, ...] = ()
+    #: Cellules de chaque ligne fixe, dont le texte borne le tassement de la ligne.
+    cellules_fixes: tuple[tuple[CelluleMesuree, ...], ...] = ()
 
     @property
     def lignes_fixes(self) -> range:
         return range(self.ligne_modele + 1, self.nb_lignes)
+
+
+@dataclass(frozen=True, slots=True)
+class CelluleMesuree:
+    """Cellule d'une ligne fixe d'un tableau à lignes répétées : texte du template (balises
+    ordinaires comprises), taille de police (`None` si héritée) et largeur, en points."""
+
+    texte: str
+    taille: float | None
+    largeur: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -1622,6 +1641,9 @@ class EcheancierSlides:
     couleurs: Mapping[str, Couleur]
     #: Forme de la légende de chaque jalon (`NatureJalon` : envoye, valide).
     jalons: Mapping[str, JalonLegende]
+    #: Largeur de chaque colonne de libellé, en points : un libellé qui passe à la ligne relève
+    #: la hauteur sous laquelle les lignes ne se tassent pas.
+    largeurs_libelle: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -2148,7 +2170,29 @@ def _tableau_repete(
         tailles=tuple(_taille_cellule(c) for c in ligne.cellules),
         zone=zone[0],
         zone_objet=zone[1],
+        largeurs=tuple(_largeur_cellule(tableau, c) for c in ligne.cellules)
+        if len(tableau.largeurs_colonnes_emu) == tableau.nb_colonnes
+        else (),
+        cellules_fixes=tuple(
+            tuple(
+                CelluleMesuree(
+                    _texte_cellule_slides(c), _taille_cellule(c), _largeur_cellule(tableau, c)
+                )
+                for c in fixe.cellules
+            )
+            for fixe in tableau.lignes[rang + 1 :]
+        )
+        if len(tableau.largeurs_colonnes_emu) == tableau.nb_colonnes
+        else (),
     )
+
+
+def _largeur_cellule(tableau: TableauSlides, cellule: CelluleSlides) -> float:
+    """Largeur d'une cellule, fusion comprise, en points."""
+    colonnes = tableau.largeurs_colonnes_emu[
+        cellule.colonne : cellule.colonne + max(1, cellule.fusion_colonnes)
+    ]
+    return en_points(sum(colonnes))
 
 
 def _cles_ligne_slides(ligne: LigneTableauSlides) -> list[str]:
@@ -2782,6 +2826,9 @@ def _echeancier(
             hauteur_ligne_emu=tableau.lignes[rang].hauteur_emu,
             couleurs=couleurs,
             jalons=jalons,
+            largeurs_libelle=tuple(
+                en_points(largeur) for largeur in tableau.largeurs_colonnes_emu[:libelles]
+            ),
         ),
     )
 
@@ -2950,12 +2997,23 @@ def _geometrie_echeancier(
     )
     disponible = bas - y_lignes - sum(hauteurs[rang + 1 :])
     capacite = math.floor(disponible / hauteurs[rang] + TOLERANCE) if hauteurs[rang] > 0 else 0
+    # Une ligne tassée garde une ligne de texte à la plus grande taille des libellés ; une
+    # taille héritée du thème ne se lit pas : les lignes ne se tassent pas.
+    tailles = [_taille_cellule(c) for c in tableau.lignes[rang].cellules[:libelles]]
+    minimale = (
+        hauteur_lignes_cellule(1, max(t for t in tailles if t is not None))
+        if tailles and None not in tailles
+        else None
+    )
     geometrie: ZoneEcheancier | None
     try:
         geometrie = ZoneEcheancier(
             largeur=en_points(droite - x_temps),
             largeur_minimale_colonne=LARGEUR_MINIMALE_COLONNE_PT,
             capacite_lignes=capacite,
+            hauteur_lignes=en_points(disponible),
+            hauteur_ligne_modele=en_points(hauteurs[rang]),
+            hauteur_ligne_minimale=minimale,
         )
     except GeometrieImpossibleError:
         geometrie = None

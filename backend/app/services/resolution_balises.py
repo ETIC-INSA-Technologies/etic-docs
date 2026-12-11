@@ -666,6 +666,10 @@ class ContexteGeneration:
     #: Identifiants des livrables qu'un PVFR envoyé en signature ou signé valide (§15.29) : leur
     #: pièce de validation est ce PVFR, celle des autres le PVF.
     livrables_avec_pvfr: frozenset[str] = frozenset()
+    #: L'échéancier du document généré dessine-t-il les lignes de recette (GEN-13) ? Faux
+    #: seulement si son template en porte un et que l'étude a choisi « sans »
+    #: (`generation/preparation`) : la durée de l'étude s'arrête alors à la dernière phase.
+    recettes_echeancier: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -1528,7 +1532,8 @@ def _montant_etude(lecture: Callable[[MontantsEtude], float]) -> Callable[[_Vue]
 def _duree_etude_semaines(vue: _Vue) -> int | None:
     """Durée de l'étude en semaines, calculée comme l'échéancier (`echeancier.duree_etude`) :
     fin de la dernière phase non optionnelle, recette comprise, depuis la signature. Les durées
-    de recette sont celles des paramètres (ADM-04).
+    de recette sont celles des paramètres (ADM-04) ; un échéancier sans recettes
+    (`ContexteGeneration.recettes_echeancier`) n'en compte aucune.
 
     Manquante sans phase non optionnelle, ou si l'une d'elles n'est pas planifiée en semaines :
     une durée qui l'ignorerait serait fausse. Les phases optionnelles n'y comptent pas : elles
@@ -1548,6 +1553,7 @@ def _duree_etude_semaines(vue: _Vue) -> int | None:
         (livrable.phase for livrable in payload.livrables if livrable.phase is not None),
         duree_recette_intermediaire=vue.generation.duree_recette_intermediaire_semaines,
         duree_recette_finale=vue.generation.duree_recette_finale_semaines,
+        avec_recettes=vue.generation.recettes_echeancier,
     )
 
 
@@ -1808,9 +1814,14 @@ CHAMPS: Final[dict[str, _Champ]] = {
         _bloc("dates", "fin_etude"),
     ),
     "etude.duree_semaines": _Champ(
-        "Durée de l'étude en semaines, recettes comprises",
+        "Durée de l'étude en semaines, recettes de l'échéancier comprises",
         ORIGINE_DONNEE_PHASAGE,
         _duree_etude_semaines,
+    ),
+    "etude.recettes_echeancier": _Champ(
+        "Lignes de recette dans l'échéancier (Oui / Non)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        lambda vue: _oui_non(vue.generation.recettes_echeancier),
     ),
     "etude.semaine_livraison_finale": _Champ(
         "Semaine de remise du livrable final, depuis la signature",
@@ -2170,6 +2181,16 @@ def _du_livrable(lecture: Callable[[Any], Any]) -> Callable[[_LivrableLu], Any]:
     return lambda lu: lecture(lu.numerote.livrable)
 
 
+#: Un livrable sans limites propres : liste vide **voulue**, pas manquante.
+_SANS_LIMITES: Final[_Mention] = _Mention("")
+
+
+def _limites_du_livrable(livrable: Livrable) -> Any:
+    """Les limites du livrable, une par ligne non blanche ; `_SANS_LIMITES` s'il n'en a pas."""
+    lignes = [ligne.strip() for ligne in (livrable.limites or "").splitlines()]
+    return [ligne for ligne in lignes if ligne] or _SANS_LIMITES
+
+
 #: Champs d'un livrable, élément de `livrables` ou livrable désigné.
 _CHAMPS_LIVRABLE: Final[dict[str, _Champ]] = {
     "numero": _Champ(
@@ -2182,6 +2203,16 @@ _CHAMPS_LIVRABLE: Final[dict[str, _Champ]] = {
         nom: dataclasses.replace(champ, extraire=_du_livrable(champ.extraire))
         for nom, champ in _champs_livrable("Livrable").items()
     },
+    # Limites propres au livrable, une par ligne — un élément client n'en a pas. Liste, comme
+    # `phase.livrables` : vide, elle s'imprime vide, et `{{#if livrable.limites not empty}}`
+    # retire la puce « Limites » d'un livrable qui n'en a pas.
+    "limites": _Champ(
+        "Livrable - limites (ce qui n'est pas assuré), une par ligne",
+        ORIGINE_DONNEE_PHASAGE,
+        _du_livrable(_limites_du_livrable),
+        format_defaut=FORMAT_BALISE_LISTE,
+        formats_admis=(FORMAT_BALISE_LISTE,),
+    ),
     # Numéro de la phase qui produit le livrable (GEN-16) — un élément client n'en a pas.
     "phase": _Champ("Livrable - phase", ORIGINE_DONNEE_PHASAGE, _du_livrable(_lecture("phase"))),
     # Décision du 2026-10-20 : livraison à la fin de sa phase, recette selon qu'il est final.

@@ -45,7 +45,8 @@ Une incohérence `contenu_incoherent` seule ne refuse donc ni **l'enregistrement
 correction** (`ACTION_CORRECTION`, la fenêtre comme l'onglet « Contenu » de la carte : le
 commercial ne perd jamais son travail, et une correction qui rétablit la concordance la lève),
 ni celui de **l'acompte** (`ACTION_ACOMPTE`) ou du **type
-de client** (`ACTION_TYPE_CLIENT`), autres fenêtres de la génération qui écrivent le JSON, ni
+de client** (`ACTION_TYPE_CLIENT`), autres fenêtres de la génération qui écrivent le JSON, ou
+des **recettes de l'échéancier** (`ACTION_RECETTES`), qui écrit l'étude, ni
 **l'aperçu** (`ACTION_APERCU`) : il sert les
 demandes de la fenêtre, mais annonce la génération impossible, avec l'incohérence rédigée
 (`generation.preparation`, `incoherences_ouvertes`). On génère ou non selon l'état du JSON face
@@ -117,6 +118,7 @@ ACTION_CORRECTION: Final[str] = "correction_generation"
 ACTION_APERCU: Final[str] = "apercu_generation"
 ACTION_TYPE_CLIENT: Final[str] = "type_client_generation"
 ACTION_SYNTHESE_CC: Final[str] = "synthese_cc_generation"
+ACTION_RECETTES: Final[str] = "recettes_generation"
 #: Canal Slack des intervenants (HUB-14) : il invite les intervenants du bloc Personnes, que
 #: seule une étude cohérente avec sa transaction désigne sûrement. Aucune exception.
 ACTION_CANAL_SLACK: Final[str] = "canal_slack"
@@ -131,13 +133,22 @@ ACTIONS: Final[tuple[str, ...]] = (
     ACTION_APERCU,
     ACTION_TYPE_CLIENT,
     ACTION_SYNTHESE_CC,
+    ACTION_RECETTES,
     ACTION_CANAL_SLACK,
 )
 
-#: Fenêtres de la génération qui écrivent ou servent le JSON sans générer (GEN-17, GEN-18,
-#: GEN-14, GEN-20) : elles réparent une incohérence, ou disent pourquoi la génération est refusée.
+#: Fenêtres de la génération qui écrivent ou servent le JSON ou l'étude sans générer (GEN-17,
+#: GEN-18, GEN-14, GEN-20, GEN-13) : elles réparent une incohérence, ou disent pourquoi la
+#: génération est refusée.
 ACTIONS_FENETRE_GENERATION: Final[frozenset[str]] = frozenset(
-    {ACTION_CORRECTION, ACTION_ACOMPTE, ACTION_APERCU, ACTION_TYPE_CLIENT, ACTION_SYNTHESE_CC}
+    {
+        ACTION_CORRECTION,
+        ACTION_ACOMPTE,
+        ACTION_APERCU,
+        ACTION_TYPE_CLIENT,
+        ACTION_SYNTHESE_CC,
+        ACTION_RECETTES,
+    }
 )
 
 #: **La** règle de MET-10 : nature d'incohérence → actions qu'elle, ouverte, ne refuse pas. Une

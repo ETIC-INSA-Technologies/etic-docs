@@ -3,6 +3,7 @@ import type { ErreurApi } from "@etic-insa/auth";
 import {
   corrigerAvantGeneration,
   enregistrerAcompte,
+  enregistrerRecettes,
   enregistrerSyntheseCc,
   enregistrerTypeClient,
   exporterPdf,
@@ -18,6 +19,7 @@ import type {
   DocumentGenere,
   GenerationEcriture,
   GenerationSimulation,
+  RecettesGeneration,
   SyntheseCcGeneration,
   TypeClient,
   TypeClientGeneration,
@@ -121,6 +123,20 @@ export function useEnregistrerTypeClient(etudeId: string) {
         etude_id: Number(etudeId),
         ...corps,
       } satisfies TypeClientGeneration),
+    onSettled: () => invalider(FENETRE),
+  });
+}
+
+/**
+ * GEN-13 — les lignes de recette de l'échéancier, choix de l'étude enregistré avant la
+ * génération. La réponse est l'aperçu recalculé, comme pour le type de client.
+ */
+export function useEnregistrerRecettes(etudeId: string) {
+  const invalider = useInvalidationEtude(etudeId);
+  return useMutation<ApercuGeneration, ErreurApi, CibleGeneration & { recettes: boolean }>({
+    mutationKey: cleGeneration(etudeId, "recettes"),
+    mutationFn: (corps) =>
+      enregistrerRecettes({ etude_id: Number(etudeId), ...corps } satisfies RecettesGeneration),
     onSettled: () => invalider(FENETRE),
   });
 }

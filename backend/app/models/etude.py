@@ -68,6 +68,11 @@ class Etude(TimestampMixin, Base):
     #: sans interprétation de format (DATABASE.md §2).
     hubspot_deal_id: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
 
+    #: L'échéancier d'un document généré dessine-t-il les lignes « Recette » (GEN-13) ? Dernier
+    #: choix de la fenêtre de génération (`generation/recettes.py`) ; `None` tant que rien
+    #: n'est choisi, ce qui vaut « avec ».
+    recettes_echeancier: Mapped[bool | None] = mapped_column(sa.Boolean, nullable=True)
+
     #: JSON d'étude (1 ↔ 1). `ON DELETE CASCADE` côté base ; `passive_deletes` évite que
     #: l'ORM double la suppression déjà assurée par PostgreSQL.
     #: Relation **non parcourue** par l'application, et c'est délibéré : le contexte d'étude

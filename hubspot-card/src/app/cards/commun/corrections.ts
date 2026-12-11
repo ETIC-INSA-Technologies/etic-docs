@@ -87,6 +87,8 @@ export interface LivrableServi {
   fonctionnalites?: string | null;
   utilisation?: string | null;
   ressources?: string | null;
+  /** Ce qui n'est pas assuré pour ce livrable, une limite par ligne. */
+  limites?: string | null;
   phase?: number | null;
 }
 
@@ -135,6 +137,8 @@ export interface LivrableSaisi<N> {
   fonctionnalites: string;
   utilisation: string;
   ressources: string;
+  /** Une limite par ligne ; vide : aucune. */
+  limites: string;
   /** Numéro de la phase de rattachement ; vide : aucune. */
   phase: N;
 }
@@ -185,6 +189,7 @@ export interface LivrableCorrige {
   fonctionnalites: string | null;
   utilisation: string | null;
   ressources: string | null;
+  limites: string | null;
   phase: number | null;
 }
 
@@ -408,6 +413,7 @@ export function modeleCorrections<N>(lecture: Lecture<N>) {
       fonctionnalites: livrable.fonctionnalites ?? '',
       utilisation: livrable.utilisation ?? '',
       ressources: livrable.ressources ?? '',
+      limites: livrable.limites ?? '',
       phase: lecture.ecrire(livrable.phase),
     }));
   }
@@ -422,6 +428,7 @@ export function modeleCorrections<N>(lecture: Lecture<N>) {
       fonctionnalites: '',
       utilisation: '',
       ressources: '',
+      limites: '',
       phase: lecture.vide,
     };
   }
@@ -616,6 +623,7 @@ export function modeleCorrections<N>(lecture: Lecture<N>) {
       fonctionnalites: texteOuNul(livrable.fonctionnalites),
       utilisation: texteOuNul(livrable.utilisation),
       ressources: texteOuNul(livrable.ressources),
+      limites: texteOuNul(livrable.limites),
       phase: phaseDuLivrable(livrable),
     };
   }

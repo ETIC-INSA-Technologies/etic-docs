@@ -352,6 +352,32 @@ def test_le_repere_court_d_un_livrable_et_ceux_d_une_phase() -> None:
     assert texte_element("phases", 2, "livrables_reperes_courts", vue) == ""
 
 
+def test_les_limites_d_un_livrable_sont_une_liste_vide_sans_refus() -> None:
+    """Les limites d'un livrable s'impriment une par ligne, lignes blanches écartées ; un
+    livrable qui n'en a pas a une liste vide — imprimée vide, comptée 0, jamais manquante —,
+    ce que `{{#if livrable.limites not empty}}` interroge pour retirer la puce « Limites »."""
+    etude = _etude(
+        livrables=[
+            {"nom": "Site", "phase": 1, "limites": "Hébergement\n\n  Maintenance  \n"},
+            {"nom": "Guide", "phase": 1},
+            {"nom": "Code", "phase": 1, "limites": "   "},
+        ]
+    )
+    vue = _vue(etude)
+    assert texte_element("livrables", 0, "limites", vue) == "Hébergement\nMaintenance"
+    assert [texte_element("livrables", i, "limites", vue) for i in (1, 2)] == ["", ""]
+    assert [
+        resolution_balises.nombre_dans_element("livrables", i, "limites", vue) for i in range(3)
+    ] == [
+        2,
+        0,
+        0,
+    ]
+    assert resolution_balises.champs_liste_element("livrables") == {"limites"}
+    # Un élément à fournir par le client n'a pas de limites.
+    assert "limites" not in resolution_balises.COLLECTIONS["elements_client"].champs
+
+
 def test_un_element_client_donne_le_numero_de_sa_premiere_phase() -> None:
     """La première dans l'ordre des phases, pas dans l'ordre où l'élément les cite."""
     etude = _etude(elements_client=[{"nom": "Accès au serveur", "phases": [3, 2]}])
@@ -511,6 +537,16 @@ def test_la_duree_de_l_etude_compte_la_recette_finale_et_ecarte_l_option() -> No
     )
     duree = valeur("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=etude, generation=reglee)
     assert duree == "11"
+
+
+def test_sans_recettes_la_duree_s_arrete_a_la_derniere_phase_et_la_balise_dit_non() -> None:
+    """Échéancier sans recettes (GEN-13) : la phase 2, dernière non optionnelle, finit en
+    semaine 7 ; la donnée « Oui / Non » le dit à la condition du template."""
+    etude = _etude()
+    sans = {"contexte": etude, "generation": contexte_generation(recettes_echeancier=False)}
+    assert valeur("etude.duree_semaines", FORMAT_BALISE_TEXTE, **sans) == "7"
+    assert valeur("etude.recettes_echeancier", FORMAT_BALISE_TEXTE, **sans) == "Non"
+    assert valeur("etude.recettes_echeancier", FORMAT_BALISE_TEXTE, contexte=etude) == "Oui"
 
 
 def test_une_derniere_phase_sans_livrable_n_a_pas_de_recette() -> None:

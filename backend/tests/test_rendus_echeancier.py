@@ -207,6 +207,26 @@ def test_la_duree_de_l_etude_est_celle_du_plan() -> None:
     assert duree_etude([PhaseEcheancier(1, 1, 2, optionnelle=True)], [1], **RECETTES) == 0
 
 
+def test_gen13_sans_recettes_ni_ligne_de_recette_ni_jalon_valide() -> None:
+    """Sans recettes : une ligne par phase, le jalon « envoyé » au bout d'une phase qui livre,
+    aucun « validé » ; la durée s'arrête à la dernière phase non optionnelle."""
+    phases = [
+        PhaseEcheancier(1, 1, 2),
+        PhaseEcheancier(2, 3, 5),
+        PhaseEcheancier(3, 6, 9, optionnelle=True),
+    ]
+    plan = planifier_echeancier(phases, [1, 2, 3], ZONE, **RECETTES, avec_recettes=False)
+
+    assert [ligne.nature for ligne in plan.lignes] == [NatureLigne.PHASE] * 3
+    assert [ligne.jalon.nature for ligne in plan.lignes if ligne.jalon is not None] == [
+        NatureJalon.ENVOYE
+    ] * 3
+    assert plan.duree_affichee == 9
+    assert plan.duree_etude == 5
+    assert duree_etude(phases, [1, 2, 3], **RECETTES, avec_recettes=False) == 5
+    _sans_debordement(plan)
+
+
 def test_gen13_douze_lignes_font_deux_diapositives() -> None:
     phases = [PhaseEcheancier(n, 2 * n - 1, 2 * n) for n in range(1, 7)]
     plan = planifier_echeancier(phases, list(range(1, 7)), ZONE, **RECETTES)
@@ -292,3 +312,50 @@ def test_gen13_zone_trop_etroite_pour_le_minimum_de_colonnes() -> None:
     etroite = ZoneEcheancier(largeur=100, largeur_minimale_colonne=30, capacite_lignes=10)
     with pytest.raises(GeometrieImpossibleError, match="trop étroite"):
         planifier_echeancier([PhaseEcheancier(1, 1, 3)], [], etroite, **RECETTES)
+
+
+def _zone_ce() -> ZoneEcheancier:
+    """L'échéancier d'une CE : 219,6 pt de zone, en-tête de 25,7 pt, lignes de 23,4 pt (huit
+    au modèle), libellés à 10 pt — une ligne tassée en garde 12 + 2 × 2,4 = 16,8."""
+    hauteur_lignes = 219.6 - 25.7
+    return ZoneEcheancier(
+        largeur=640,
+        largeur_minimale_colonne=30,
+        capacite_lignes=int(hauteur_lignes // 23.4),
+        hauteur_lignes=hauteur_lignes,
+        hauteur_ligne_modele=23.4,
+        hauteur_ligne_minimale=19.2,
+    )
+
+
+def test_gen13_six_phases_et_quatre_recettes_se_tassent_sur_une_diapositive() -> None:
+    zone = _zone_ce()
+    assert zone.capacite_lignes == 8
+    phases = [PhaseEcheancier(n, 2 * n - 1, 2 * n) for n in range(1, 7)]
+
+    plan = planifier_echeancier(phases, [2, 3, 5, 6], zone, **RECETTES)
+
+    (page,) = plan.pages
+    assert len(page.lignes) == 10
+    assert page.mention == ""
+    assert page.hauteur_ligne == pytest.approx((219.6 - 25.7) / 10)
+    assert page.hauteur_ligne >= 19.2
+
+
+def test_gen13_au_dela_du_tassement_la_pagination_reste_equilibree() -> None:
+    zone = _zone_ce()
+    assert zone.capacite_tassee == 10
+    phases = [PhaseEcheancier(n, n, n) for n in range(1, 7)]
+
+    plan = planifier_echeancier(phases, list(range(1, 7)), zone, **RECETTES)
+
+    # Douze lignes : deux diapositives de six, à la hauteur de la ligne modèle.
+    assert [len(p.lignes) for p in plan.pages] == [6, 6]
+    assert [p.hauteur_ligne for p in plan.pages] == [None, None]
+
+
+def test_gen13_sans_hauteurs_les_lignes_ne_se_tassent_pas() -> None:
+    phases = [PhaseEcheancier(n, n, n) for n in range(1, 7)]
+    zone = ZoneEcheancier(largeur=640, largeur_minimale_colonne=30, capacite_lignes=8)
+    plan = planifier_echeancier(phases, [2, 3, 5, 6], zone, **RECETTES)
+    assert [len(p.lignes) for p in plan.pages] == [5, 5]

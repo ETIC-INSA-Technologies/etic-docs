@@ -31,9 +31,9 @@ facultatifs du 2026-10-20 : les **phases** d'un élément à fournir par le clie
 **regles_frais** (§15.39), qui ne porte aucun montant, le **nombre de JEH** de la transaction
 au reflet `transaction` (`nombre_de_jeh`), le reflet des **lignes** de la transaction et la
 **ligne** de chaque phase (`hubspot_line_item_id`, §15.41). Ajouts facultatifs restés dans la
-version 7 : la **durée de la garantie** au reflet `transaction` (`garantie_mois`, PHA-09), et
-la source `CC` du bloc `phasage` (l'analyse d'une convention cadre, §5.6) — une valeur de plus,
-qu'aucun payload déjà écrit ne porte.
+version 7 : la **durée de la garantie** au reflet `transaction` (`garantie_mois`, PHA-09), la
+source `CC` du bloc `phasage` (l'analyse d'une convention cadre, §5.6) — une valeur de plus,
+qu'aucun payload déjà écrit ne porte —, et les **limites** propres à un livrable (`limites`).
 Deux invariants de liste s'y ajoutent — numéros de phase et identifiants de livrable uniques — :
 un resserrement, admis sans nouvelle version parce que la base est remise à zéro au déploiement
 des types de référence (§15.19).
@@ -483,6 +483,9 @@ class Livrable(_Element):
     """
 
     id: str | None = Field(default=None, pattern=MOTIF_ID_LIVRABLE)
+    #: Ce que la junior-entreprise n'assurera pas pour ce livrable, une limite par ligne ;
+    #: `None` : aucune. Facultatif : un JSON enregistré avant son ajout reste valide.
+    limites: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
     #: Numéro de la phase qui produit le livrable (GEN-16) : il fixe les recettes et les jalons
     #: de l'échéancier. `None`, ou un numéro qu'aucune phase ne porte, est un livrable **sans
     #: phase** : incohérence bloquante du JSON

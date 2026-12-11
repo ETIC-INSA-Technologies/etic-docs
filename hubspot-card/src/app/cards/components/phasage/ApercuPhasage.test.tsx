@@ -13,6 +13,7 @@ const LIVRABLE = {
   fonctionnalites: null,
   utilisation: null,
   ressources: null,
+  limites: null,
   format: null,
   phase: 1,
 };

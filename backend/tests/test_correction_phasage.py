@@ -166,6 +166,25 @@ def test_pha04_corriger_un_titre_garde_le_prix_par_defaut_de_l_apercu(
     assert corps["prix_jeh_defaut"]["prix_jeh"] == 450.0
 
 
+def test_pha06_les_limites_d_un_livrable_se_corrigent_dans_l_apercu(
+    client, entetes_manage, prete, db: Session
+):
+    """Saisies sur l'aperçu d'une analyse, les limites d'un livrable sont resservies avec lui,
+    puis portées par le JSON à l'application."""
+    (site,) = _apercu(client, entetes_manage, prete)["livrables"]
+    assert site["limites"] is None
+    limites = "Hébergement\nMaintenance"
+
+    reponse = _corriger(client, entetes_manage, prete, livrables=[_livrable(site, limites=limites)])
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["apercu"]["json_etude"]["livrables"][0]["limites"] == limites
+    assert _apercu(client, entetes_manage, prete)["livrables"][0]["limites"] == limites
+    applique = client.post(f"{RACINE}/{prete.id}/appliquer", headers=entetes_manage)
+    assert applique.status_code == 200, applique.text
+    assert json_etude_de(db, prete)["livrables"][0]["limites"] == limites
+
+
 def test_pha06_l_apercu_corrige_puis_confirme_ecrit_la_correction(
     client, entetes_manage, prete, db: Session
 ):

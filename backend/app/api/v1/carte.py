@@ -104,6 +104,7 @@ from app.schemas.generation import (
     CorrectionGenerationOut,
     ExportPdfCarteIn,
     GenerationCarteIn,
+    RecettesGenerationCarteIn,
     SyntheseCcGenerationCarteIn,
     TypeClientCarteIn,
     TypeClientGenerationCarteIn,
@@ -1316,6 +1317,33 @@ async def generation_type_client(
         etude_id=etude.id,
         **donnees.cible,
         type_client=donnees.type_client,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, apercu)
+
+
+@router.post(
+    "/generation/recettes", summary="Enregistre les lignes de recette de l'échéancier (GEN-13)"
+)
+async def generation_recettes(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: RecettesGenerationCarteIn
+) -> ApercuGenerationOut:
+    """Choix des lignes de recette de l'échéancier dans la fenêtre de génération : l'écrit sur
+    l'étude et rend **l'aperçu recalculé** de la même cible, que la carte affiche à la place du
+    sien.
+
+    `eticdocs.write` requis. Mêmes refus que l'admin (`/generation/recettes`) : refus du type —
+    dont `422 recettes_non_attendues`, avant HubSpot —, `502` / `409 etude_incoherente`
+    (MET-10).
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    apercu = await generation.enregistrer_recettes(
+        db,
+        etude_id=etude.id,
+        **donnees.cible,
+        recettes=donnees.recettes,
         principal=principal,
         request=request,
     )

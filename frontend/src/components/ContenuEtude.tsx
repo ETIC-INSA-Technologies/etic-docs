@@ -250,6 +250,9 @@ function ListeElements({
                 {element.fonctionnalites && <p className="mt-0.5">{element.fonctionnalites}</p>}
                 {element.utilisation && <p>Utilisation&nbsp;: {element.utilisation}</p>}
                 {element.ressources && <p>Ressources&nbsp;: {element.ressources}</p>}
+                {"limites" in element && element.limites && (
+                  <p className="whitespace-pre-line">Limites&nbsp;: {element.limites}</p>
+                )}
                 {element.format && <p>Format&nbsp;: {element.format}</p>}
                 {"phase" in element && (
                   <p>

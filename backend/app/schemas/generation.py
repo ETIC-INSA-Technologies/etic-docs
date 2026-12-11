@@ -111,7 +111,8 @@ class RegenerationOut(BaseModel):
 # la génération, par sa propre route qui rend l'aperçu recalculé (décision du 2026-10-19) :
 # le type de client (`TypeClientGenerationIn`, `/generation/type-client`), la synthèse d'une
 # convention cadre (`SyntheseCcGenerationIn`, `/generation/synthese-cc`), l'acompte
-# (`AcompteGenerationIn`, `/generation/acompte`) et la correction des phases et des livrables
+# (`AcompteGenerationIn`, `/generation/acompte`), les lignes de recette de l'échéancier
+# (`RecettesGenerationIn`, `/generation/recettes`) et la correction des phases et des livrables
 # (GEN-17, `schemas/corrections.py`, `CorrectionGenerationIn`).
 
 
@@ -256,6 +257,24 @@ class DemandeTypeClientOut(BaseModel):
     enregistre: bool
 
 
+class DemandeRecettesOut(BaseModel):
+    """L'échéancier dessine-t-il les lignes de recette (GEN-13) ? Demandée quand le template
+    porte un échéancier.
+
+    Pré-remplie avec le dernier choix fait pour l'étude, sinon `true`. Elle **s'enregistre** par
+    sa route (`/generation/recettes`, et `/carte/generation/recettes`), qui rend l'aperçu
+    recalculé ; non enregistrée, c'est la valeur affichée que la génération retient. Sans
+    recettes, la durée de l'étude s'arrête à la fin de la dernière phase.
+    """
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["recettes"] = "recettes"
+    recettes: bool
+    #: Vrai si ce choix est celui de l'étude ; faux s'il n'est que proposé.
+    enregistre: bool
+
+
 class DemandeSyntheseCcOut(BaseModel):
     """Description et objectifs d'une convention cadre (GEN-20), qui n'a pas de phasage :
     demandée quand l'étude est une CC et que le template retenu en imprime l'un ou l'autre.
@@ -313,6 +332,7 @@ DemandeOut = Annotated[
     | DemandeTypeClientOut
     | DemandeSyntheseCcOut
     | DemandeAcompteOut
+    | DemandeRecettesOut
     | DemandePhasesOut
     | DemandeLivrablesOut
     | DemandeElementsClientOut
@@ -558,6 +578,19 @@ class TypeClientGenerationIn(GenerationIn, ChoixTypeClientIn):
 
 class TypeClientGenerationCarteIn(ApercuGenerationCarteIn, ChoixTypeClientIn):
     """Type de client enregistré depuis la carte (GEN-14)."""
+
+
+class _ChoixRecettes(BaseModel):
+    recettes: bool
+
+
+class RecettesGenerationIn(GenerationIn, _ChoixRecettes):
+    """Lignes de recette de l'échéancier enregistrées depuis l'admin (GEN-13) : la cible de
+    l'aperçu, et le choix, qui vaut pour l'étude."""
+
+
+class RecettesGenerationCarteIn(ApercuGenerationCarteIn, _ChoixRecettes):
+    """Lignes de recette de l'échéancier enregistrées depuis la carte (GEN-13)."""
 
 
 class AcompteCarteIn(TransactionHubSpotIn, ChoixAcompteIn):

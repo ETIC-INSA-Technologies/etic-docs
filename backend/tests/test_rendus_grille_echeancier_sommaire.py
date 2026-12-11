@@ -23,6 +23,7 @@ from app.integrations.docs_slides_structure import (
     StructurePresentation,
     lire_presentation,
 )
+from app.services.rendus.commun import en_emu, en_points
 from app.services.rendus.elements import ElementManquantError
 from app.services.rendus.executeur_slides import (
     CODE_OPTION_SANS_STYLE,
@@ -363,23 +364,62 @@ def test_gen13_echelle_selon_la_duree_sans_deborder_de_la_zone(duree, colonnes, 
     assert all(e.titre != "zone" for e in planning.elements)
 
 
-def test_gen13_douze_lignes_donnent_deux_diapositives():
-    """Six phases qui livrent : douze lignes (phase et recette), pour une zone de huit → deux
-    diapositives de six lignes, sans séparer une phase de sa recette, titrées (1/2) et (2/2)."""
-    etude = _etude([(2 * n - 1, 2 * n - 1) for n in range(1, 7)], livrent=tuple(range(1, 7)))
+def test_gen13_seize_lignes_donnent_deux_diapositives():
+    """Huit phases qui livrent : seize lignes (phase et recette), plus que la zone n'en tient même
+    tassées → deux diapositives de huit lignes, sans séparer une phase de sa recette, titrées
+    (1/2) et (2/2)."""
+    etude = _etude([(2 * n - 1, 2 * n - 1) for n in range(1, 9)], livrent=tuple(range(1, 9)))
 
     _, composee = _composer(presentation(_planning()), etude)
 
     pages = composee.diapositives
     assert len(pages) == 2
-    assert [len(_lignes(p)) - 1 for p in pages] == [6, 6]
-    assert [_lignes(p)[1][0] for p in pages] == ["Étape 1", "Étape 4"]
+    assert [len(_lignes(p)) - 1 for p in pages] == [8, 8]
+    assert [_lignes(p)[1][0] for p in pages] == ["Étape 1", "Étape 5"]
     assert [
         _texte(next(e for e in p.elements if e.texte and "Planning" in e.texte.texte))
         for p in pages
     ] == ["Planning (1/2)", "Planning (2/2)"]
     # L'en-tête est repris sur la diapositive de suite.
     assert _lignes(pages[1])[0] == _lignes(pages[0])[0]
+
+
+def test_gen13_dix_lignes_se_tassent_sur_une_diapositive():
+    """Six phases dont quatre livrent : dix lignes pour une zone de huit au modèle. Libellés à
+    9 pt : une ligne tassée garde 9 × 1,2 + 2 × 2,4 = 15,6 pt, et dix lignes de 18,9 pt tiennent
+    sur une diapositive, sans « (1/2) ». Les jalons suivent la hauteur tassée."""
+    etude = _etude([(2 * n - 1, 2 * n - 1) for n in range(1, 7)], livrent=(2, 3, 5, 6))
+
+    _, composee = _composer(presentation(_planning()), etude)
+
+    (planning,) = composee.diapositives
+    table = _tableau(planning).tableau
+    assert table is not None
+    lignes = table.lignes[1:]
+    assert len(lignes) == 10
+    hauteur = en_emu(en_points(CAPACITE * H) / 10)
+    assert [ligne.hauteur_emu for ligne in lignes] == [hauteur] * 10
+    assert table.lignes[0].hauteur_emu == H
+    titre = next(e for e in planning.elements if e.texte and "Planning" in e.texte.texte)
+    assert titre.texte is not None
+    assert titre.texte.texte.removesuffix("\n").strip() == "Planning"
+    # Premier jalon : « envoyé » au bout de la phase 2, deuxième ligne.
+    premier = next(e for e in planning.elements if e.object_id.startswith("etic_"))
+    assert premier.transformation.translation_y_emu + 50_000 == pytest.approx(
+        Y_TABLEAU + H + 1.5 * hauteur
+    )
+
+
+def test_gen13_un_libelle_sur_plusieurs_lignes_ne_se_tasse_pas_sur_une():
+    """Les mêmes dix lignes, mais un libellé de phase qui passe à la ligne dans sa colonne : le
+    tasser sur une ligne de texte ferait grandir sa ligne au rendu, hors de la zone. Le plancher
+    est relevé à sa hauteur, et les lignes passent sur deux diapositives."""
+    etude = _etude([(2 * n - 1, 2 * n - 1) for n in range(1, 7)], livrent=(2, 3, 5, 6))
+    etude["phases"][0]["titre"] = "Analyse détaillée de l'existant " * 6
+
+    _, composee = _composer(presentation(_planning()), etude)
+
+    assert len(composee.diapositives) == 2
 
 
 def test_gen13_chaque_recette_suit_sa_phase_avec_la_duree_parametree():
@@ -532,12 +572,12 @@ def _sommaire(composee: StructurePresentation) -> str:
     ("phases", "attendu"),
     [
         (4, "Phases p. 2, planning p. 3, budget p. 4 — 5 pages dont 1 d'annexe"),
-        (12, "Phases p. 2, planning p. 4, budget p. 6 — 7 pages dont 1 d'annexe"),
+        (16, "Phases p. 2, planning p. 4, budget p. 6 — 7 pages dont 1 d'annexe"),
     ],
-    ids=["4_phases", "12_phases"],
+    ids=["4_phases", "16_phases"],
 )
 def test_gen15_le_sommaire_et_le_nombre_de_pages_sont_exacts(phases, attendu):
-    """CA de GEN-15 : une CE à 12 phases, dont les cartes et l'échéancier prennent chacun une
+    """CA de GEN-15 : une CE à 16 phases, dont les cartes et l'échéancier prennent chacun une
     diapositive de plus qu'à 4 phases, porte un sommaire et un nombre de pages exacts."""
     _, composee = _composer(_ce(), {"phases": _phases(phases), "livrables": []})
 

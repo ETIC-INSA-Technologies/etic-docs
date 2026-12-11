@@ -197,6 +197,11 @@ export type DemandeTypeClient = S["DemandeTypeClientOut"];
 export type TypeClient = DemandeTypeClient["type_client"];
 /** Corps de l'enregistrement du type de client : la cible de l'aperçu, plus le choix. */
 export type TypeClientGeneration = S["TypeClientGenerationIn"];
+/** Lignes de recette de l'échéancier (GEN-13) : le choix de l'étude, enregistré à part, avant
+ *  la génération. */
+export type DemandeRecettes = S["DemandeRecettesOut"];
+/** Corps de l'enregistrement des recettes : la cible de l'aperçu, plus le choix. */
+export type RecettesGeneration = S["RecettesGenerationIn"];
 /** Description et objectifs d'une convention cadre, qui n'a pas de phasage (GEN-20) : ils
  *  s'enregistrent à part, avant la génération. */
 export type DemandeSyntheseCc = S["DemandeSyntheseCcOut"];

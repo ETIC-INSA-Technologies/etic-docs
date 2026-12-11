@@ -108,13 +108,16 @@ def _rediger(champ: str, valeur: Any) -> str | None:
     return str(valeur)
 
 
-def _champs(avant: Mapping[str, Any] | None, apres: Mapping[str, Any], noms: Sequence[str]):
+def _champs(
+    bloc: str, avant: Mapping[str, Any] | None, apres: Mapping[str, Any], noms: Sequence[str]
+):
     """Les champs de `noms` dont la valeur change de `avant` à `apres` — tous, rédigés, pour un
-    élément ajouté (`avant` nul)."""
+    élément ajouté (`avant` nul). `bloc` nomme ceux dont le nom dépend de la liste (les limites
+    d'un livrable)."""
     return tuple(
         Champ(
             champ=nom,
-            libelle=libelles.libelle_champ_phasage(nom),
+            libelle=libelles.libelle_champ_phasage(nom, bloc),
             avant=None if avant is None else _rediger(nom, avant.get(nom)),
             apres=_rediger(nom, apres.get(nom)),
         )
@@ -173,16 +176,16 @@ def _liste(
     for cle_element, element in zip(cles_nouvelles, apres, strict=True):
         ancien = anciens.get(cle_element)
         if ancien is None:
-            ajoutes.append(Element(nom(element), _champs(None, valeurs(element), champs)))
+            ajoutes.append(Element(nom(element), _champs(bloc, None, valeurs(element), champs)))
             continue
-        changes = _champs(valeurs(ancien), valeurs(element), champs)
+        changes = _champs(bloc, valeurs(ancien), valeurs(element), champs)
         if changes:
             modifies.append(Element(nom(element), changes))
         else:
             inchanges += 1
     nouvelles = set(cles_nouvelles)
     retires = [
-        Element(nom(element), _champs(None, valeurs(element), champs))
+        Element(nom(element), _champs(bloc, None, valeurs(element), champs))
         for cle_element, element in anciens.items()
         if cle_element not in nouvelles
     ]
@@ -210,9 +213,9 @@ def _unique(
         return vide if avant is None else DifferencesBloc(bloc, libelle, (), (), (), 1)
     if avant is None:
         return DifferencesBloc(
-            bloc, libelle, (Element(libelle, _champs(None, apres, champs)),), (), (), 0
+            bloc, libelle, (Element(libelle, _champs(bloc, None, apres, champs)),), (), (), 0
         )
-    changes = _champs(avant, apres, champs)
+    changes = _champs(bloc, avant, apres, champs)
     if not changes:
         return DifferencesBloc(bloc, libelle, (), (), (), 1)
     return DifferencesBloc(bloc, libelle, (), (Element(libelle, changes),), (), 0)

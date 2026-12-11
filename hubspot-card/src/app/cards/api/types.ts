@@ -203,6 +203,8 @@ export type DemandeSignataire = Schemas['DemandeSignataireOut'];
 export type DemandeTypeClient = Schemas['DemandeTypeClientOut'];
 /** Type de client d'une etude (GEN-14). */
 export type TypeClient = DemandeTypeClient['type_client'];
+/** Lignes de recette de l'echeancier (GEN-13), choix de l'etude. */
+export type DemandeRecettes = Schemas['DemandeRecettesOut'];
 export type DemandeSyntheseCc = Schemas['DemandeSyntheseCcOut'];
 export type DemandeAcompte = Schemas['DemandeAcompteOut'];
 export type MontantsAcompte = Schemas['MontantsAcompteOut'];

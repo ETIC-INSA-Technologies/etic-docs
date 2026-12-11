@@ -153,6 +153,7 @@ function routes({
   correction = () => reponseJson({ apercu: apercu(), incoherences_creees: [] }),
   acompte = () => reponseJson(apercu()),
   typeClient = () => reponseJson(apercu()),
+  recettes = () => reponseJson(apercu()),
   syntheseCc = () => reponseJson(apercu()),
   pdf,
 }: {
@@ -162,6 +163,7 @@ function routes({
   correction?: (url: string, init?: RequestInit) => Response;
   acompte?: (url: string, init?: RequestInit) => Response;
   typeClient?: (url: string, init?: RequestInit) => Response;
+  recettes?: (url: string, init?: RequestInit) => Response;
   syntheseCc?: (url: string, init?: RequestInit) => Response;
   pdf?: (url: string, init?: RequestInit) => Response;
 } = {}): Route[] {
@@ -182,6 +184,7 @@ function routes({
     ["/generation/correction", correction],
     ["/generation/acompte", acompte],
     ["/generation/type-client", typeClient],
+    ["/generation/recettes", recettes],
     ["/generation/synthese-cc", syntheseCc],
     ["/api/v1/generation", generation],
     ["/pdf", pdf ?? (() => reponseJson(documentGenere()))],
@@ -474,6 +477,52 @@ describe("type de client (GEN-14)", () => {
     expect(
       coche(screen.getByRole("radio", { name: "Entreprise" })),
     ).toBe(true);
+  });
+});
+
+describe("lignes de recette de l'échéancier (GEN-13)", () => {
+  it("pré-remplit le choix du serveur et enregistre le contraire, aperçu recalculé", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () =>
+          reponseJson(
+            apercu({ demandes: [{ sorte: "recettes", recettes: true, enregistre: false }] }),
+          ),
+        recettes: (_url, init) => {
+          const envoye = corpsEnvoye(init);
+          corps.push(envoye);
+          return reponseJson(
+            apercu({
+              demandes: [{ sorte: "recettes", recettes: Boolean(envoye["recettes"]), enregistre: true }],
+            }),
+          );
+        },
+      }),
+    );
+    await verifier(TYPE_CE);
+
+    const interrupteur = await screen.findByRole("switch", { name: "Recettes dans l'échéancier" });
+    expect(interrupteur.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(interrupteur);
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toEqual({
+      etude_id: 42,
+      type_document_id: TYPE_CE.id,
+      hubspot_contact_id: null,
+      livrable_id: null,
+      signataire_contact_id: null,
+      document_parent_id: null,
+      recettes: false,
+    });
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("switch", { name: "Recettes dans l'échéancier" })
+          .getAttribute("aria-checked"),
+      ).toBe("false"),
+    );
   });
 });
 
@@ -1631,6 +1680,7 @@ describe("correction des phases et des livrables (GEN-17)", () => {
               fonctionnalites: null,
               utilisation: null,
               ressources: null,
+              limites: null,
               phase: 1,
             },
           ],
@@ -1859,6 +1909,7 @@ describe("saisies non enregistrées et actions en vol", () => {
               fonctionnalites: null,
               utilisation: null,
               ressources: null,
+              limites: null,
               phase: null,
             },
           ],

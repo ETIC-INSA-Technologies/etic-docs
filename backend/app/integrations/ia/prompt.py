@@ -53,6 +53,11 @@ sens, et sans ajouter d'information qu'il ne porte pas.
 - Conserve la langue du document ; ne traduis pas.
 - N'ajoute aucun commentaire en dehors de la fiche structurée.\
 """
+#: Forme des textes qui énumèrent, propre à l'analyse du phasage et des documents commerciaux.
+_TEXTES_ENUMERES: Final[str] = """\
+- Les fonctionnalités, les objectifs, les limites et les actions d'une phase s'écrivent un \
+élément par ligne, séparés par un saut de ligne, sans puce ni point-virgule.\
+"""
 #: La forme d'un manque, qui clôt la liste des manques de chaque prompt.
 _FORME_DES_MANQUES: Final[str] = """\
 - Chaque entrée nomme le champ concerné par son chemin dans la fiche et dit, en une phrase, ce \
@@ -106,6 +111,10 @@ laisse la liste vide sans la déclarer manquante.
 - Le numéro de phase d'un livrable est celui de la phase qui le produit, quand le document la \
 désigne (livrable cité dans une phase, ou remis à sa fin). Sinon, laisse-le nul sans le déclarer \
 manquant.
+- Les limites d'un livrable sont ce que le document dit que la junior-entreprise n'assurera pas \
+pour ce livrable (« n'assurera pas : … »). Recopie-les quand le document les écrit pour ce \
+livrable ; sinon, laisse-les vides sans les déclarer manquantes. N'y reporte pas les limites de \
+l'étude, et n'en déduis aucune de ce que le livrable fait.
 
 ÉLÉMENTS À FOURNIR PAR LE CLIENT
 - Beaucoup de missions se font sans rien recevoir du client : si le document ne cite aucun \
@@ -138,6 +147,7 @@ n'en parle pas, l'écrit 0.
 ne le calcule jamais.
 
 {_TEXTES}
+{_TEXTES_ENUMERES}
 
 LISTE DES MANQUES
 - Une entrée par information absente, au niveau le plus englobant : si le document ne décrit \

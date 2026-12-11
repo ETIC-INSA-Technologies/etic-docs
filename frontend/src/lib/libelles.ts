@@ -129,6 +129,7 @@ const LIBELLES_ACTION_AUDIT: Record<string, string> = {
   "frais.fixation": "Frais de l'étude fixés dans HubSpot",
   "acompte.confirmation": "Acompte enregistré",
   "type_client.confirmation": "Type de client enregistré",
+  "recettes.confirmation": "Recettes de l'échéancier enregistrées",
   "synthese_cc.confirmation": "Synthèse de la convention cadre enregistrée",
   "json.edition": "Édition du JSON d'étude",
   "json.resynchronisation": "Resynchronisation du JSON",

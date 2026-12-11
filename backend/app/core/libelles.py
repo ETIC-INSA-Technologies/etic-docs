@@ -450,27 +450,39 @@ def segments(chemin: str) -> list[tuple[str, int | None]]:
     return decoupe
 
 
-def _morceaux_phasage(chemin: str) -> list[str]:
-    """Les segments d'un chemin de manque traduits, le premier capitalisé."""
-    morceaux = [
-        CHAMPS_PHASAGE.get(nom, nom)
-        if rang is None
-        else f"{ELEMENTS_PHASAGE.get(nom, nom)} {rang + 1}"
-        for nom, rang in segments(chemin)
-    ]
+#: Champs d'un livrable qui ne se nomment pas comme dans `CHAMPS_PHASAGE` : ses limites ne sont
+#: pas celles de l'étude.
+CHAMPS_LIVRABLE_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
+    {"limites": "limites du livrable"}
+)
+
+
+def _morceaux_phasage(chemin: str, liste: str | None = None) -> list[str]:
+    """Les segments d'un chemin de manque traduits, le premier capitalisé. Un champ se nomme
+    selon la liste qui le porte : le segment qui le précède, ou `liste` pour le premier."""
+    precedent = liste
+    morceaux = []
+    for nom, rang in segments(chemin):
+        if rang is not None:
+            morceaux.append(f"{ELEMENTS_PHASAGE.get(nom, nom)} {rang + 1}")
+        else:
+            propres = CHAMPS_LIVRABLE_PHASAGE if precedent == "livrables" else {}
+            morceaux.append(propres.get(nom) or CHAMPS_PHASAGE.get(nom, nom))
+        precedent = nom
     if morceaux:
         morceaux[0] = morceaux[0][:1].upper() + morceaux[0][1:]
     return morceaux
 
 
-def libelle_champ_phasage(chemin: str) -> str:
+def libelle_champ_phasage(chemin: str, liste: str | None = None) -> str:
     """Chemin d'un manque en langage métier : `phases[1].semaine_debut` devient
-    « Phase 2 · semaine de début ».
+    « Phase 2 · semaine de début ». `liste` : celle qui porte le chemin, quand il ne la nomme
+    pas (`limites` d'un livrable).
 
     Un segment inconnu est rendu tel quel plutôt que tu : un champ ajouté au schéma
     d'extraction doit apparaître imparfaitement, jamais disparaître de la liste des manques.
     """
-    return SEPARATEUR_CHAMP.join(_morceaux_phasage(chemin)) or chemin
+    return SEPARATEUR_CHAMP.join(_morceaux_phasage(chemin, liste)) or chemin
 
 
 #: Séparateur entre l'élément et son champ dans la ligne « À compléter » (PHA-10).
@@ -501,6 +513,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "frais.fixation": "Frais de l'étude fixés dans HubSpot",
         "acompte.confirmation": "Acompte enregistré",
         "type_client.confirmation": "Type de client enregistré",
+        "recettes.confirmation": "Recettes de l'échéancier enregistrées",
         "synthese_cc.confirmation": "Synthèse de la convention cadre enregistrée",
         "json.edition": "Édition du JSON d'étude",
         "json.resynchronisation": "Resynchronisation du JSON",

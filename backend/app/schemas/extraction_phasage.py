@@ -119,6 +119,15 @@ def _texte_absent_vide(description: str) -> Any:
     return Field(description=f"{description} Chaîne vide si le document ne le dit pas.")
 
 
+#: Forme d'un texte qui énumère (fonctionnalités, objectifs, limites, actions d'une phase) : un
+#: élément par ligne, que la zone à puces d'un template rend en une puce chacun. Dite au modèle
+#: dans la description du champ, toujours envoyée, et non dans le seul prompt système, qu'un
+#: administrateur peut remplacer.
+_UN_PAR_LIGNE: Final[str] = (
+    "Un élément par ligne, séparé du suivant par un saut de ligne, sans puce ni point-virgule."
+)
+
+
 #: Chemin d'un manque et sa raison : assez long pour être lisible, assez court pour qu'une
 #: réponse verbeuse ne remplisse pas la base.
 _LONGUEUR_MAX_CHEMIN: Final[int] = 200
@@ -220,9 +229,11 @@ class SyntheseExtraite(_Bloc):
     description: TexteFacultatif = _texte_absent_vide(
         "Description courte de l'étude, telle que le document la présente."
     )
-    objectifs: TexteFacultatif = _texte_absent_vide("Objectifs de l'étude énoncés par le document.")
+    objectifs: TexteFacultatif = _texte_absent_vide(
+        f"Objectifs de l'étude énoncés par le document. {_UN_PAR_LIGNE}"
+    )
     limites: TexteFacultatif = _texte_absent_vide(
-        "Limites et exclusions du périmètre énoncées par le document."
+        f"Limites et exclusions du périmètre de l'étude énoncées par le document. {_UN_PAR_LIGNE}"
     )
 
 
@@ -244,7 +255,8 @@ class PhaseExtraite(_Bloc):
         description="Titre de la phase tel qu'il est écrit dans le document.",
     )
     description: TexteFacultatif = _texte_absent_vide(
-        "Ce que le document décrit du contenu de la phase."
+        f"Ce que le document décrit du contenu de la phase. S'il en énumère les actions : "
+        f"{_UN_PAR_LIGNE}"
     )
     #: Nombre de JEH de la phase, tous intervenants confondus.
     nb_jeh: int | None = Field(
@@ -344,7 +356,7 @@ class _ElementExtrait(_Bloc):
         description="Nom tel qu'il est écrit dans le document.",
     )
     fonctionnalites: TexteFacultatif = _texte_absent_vide(
-        "Fonctionnalités décrites par le document."
+        f"Fonctionnalités décrites par le document. {_UN_PAR_LIGNE}"
     )
     utilisation: TexteFacultatif = _texte_absent_vide("Usage prévu, décrit par le document.")
     ressources: TexteFacultatif = _texte_absent_vide(
@@ -362,8 +374,20 @@ class LivrableExtrait(_ElementExtrait):
     conservé avant son ajout reste lisible. Un livrable sans phase n'est pas un manque déclaré
     par le fournisseur mais un manque bloquant calculé (`phasage_resultat.manques_bloquants`) :
     l'analyse ne s'applique pas tant qu'il n'est pas rattaché.
+
+    `limites` a une valeur par défaut pour la même raison ; absentes du document, elles ne sont
+    jamais un manque (`_CHEMIN_LIMITES_LIVRABLE`) : la plupart des livrables n'en ont pas.
     """
 
+    limites: TexteFacultatif = Field(
+        default=None,
+        description=(
+            "Ce que le document dit que la junior-entreprise n'assurera pas pour ce livrable "
+            "(« n'assurera pas : … »), uniquement s'il l'écrit pour ce livrable ; ni les limites "
+            f"de l'étude, ni une déduction. {_UN_PAR_LIGNE} Chaîne vide sinon, sans la déclarer "
+            "manquante."
+        ),
+    )
     phase: int | None = Field(
         default=None,
         ge=1,
@@ -610,9 +634,12 @@ class ExtractionPhasage(ResultatExtraction):
     def _complete_ailleurs(self, champ: str) -> bool:
         """Vrai si ce chemin porte sur ce que l'analyse complète elle-même, sur ce qui n'est
         jamais un manque (offerte, optionnelle, phases d'un livrable ou d'un élément client :
-        GEN-16 ; livrables ou éléments client d'un phasage qui n'en prévoit aucun), ou sur la
-        planification d'une phase qui en a déjà une."""
-        if _CHEMIN_RATTACHEMENT.match(champ) or _CHEMIN_JAMAIS_MANQUANT.match(champ):
+        GEN-16 ; limites d'un livrable ; livrables ou éléments client d'un phasage qui n'en
+        prévoit aucun), ou sur la planification d'une phase qui en a déjà une."""
+        if any(
+            motif.match(champ)
+            for motif in (_CHEMIN_RATTACHEMENT, _CHEMIN_LIMITES_LIVRABLE, _CHEMIN_JAMAIS_MANQUANT)
+        ):
             return True
         listes = {"livrables": self.livrables, "elements_client": self.elements_client}
         if (liste := _CHEMIN_LISTE_FACULTATIVE.match(champ)) and not listes[liste[1]]:
@@ -642,6 +669,10 @@ _CHEMIN_PHASE: Final[re.Pattern[str]] = re.compile(r"^phases\[(\d+)\]\.(\w+)")
 _CHEMIN_RATTACHEMENT: Final[re.Pattern[str]] = re.compile(
     r"^(livrables\[\d+\]\.phase|elements_client\[\d+\]\.phases(\[\d+\])?)$"
 )
+
+#: Limites propres à un livrable (`livrables[0].limites`) : jamais un manque — la plupart des
+#: livrables n'en ont pas, et celles de l'étude sont dans la synthèse.
+_CHEMIN_LIMITES_LIVRABLE: Final[re.Pattern[str]] = re.compile(r"^livrables\[\d+\]\.limites$")
 
 #: Acompte, type de client, dates, montant imprimé et garantie (PHA-09), ou l'un de leurs champs :
 #: jamais un manque — absents du document, l'étude garde ce qu'elle porte.

@@ -36,6 +36,7 @@ import {
   corrigerAvantGeneration,
   donneesManquantesDuRefus,
   enregistrerAcompte as enregistrerAcompteApi,
+  enregistrerRecettes as enregistrerRecettesApi,
   enregistrerSyntheseCc as enregistrerSyntheseCcApi,
   enregistrerTypeClient as enregistrerTypeClientApi,
   ErreurApi,
@@ -62,6 +63,7 @@ import type {
 export type ActionGenerationEnCours =
   | 'simulation'
   | 'type_client'
+  | 'recettes'
   | 'synthese_cc'
   | 'acompte'
   | 'correction'
@@ -130,6 +132,11 @@ export interface EtatGeneration {
    * remplace le précédent — blocs gardés ou retirés, données manquantes comprises.
    */
   enregistrerTypeClient: (typeClient: TypeClient) => void;
+  /**
+   * Enregistre les lignes de recette de l'échéancier (GEN-13), choix de l'étude : le serveur
+   * l'écrit et rend l'aperçu recalculé, qui remplace le précédent.
+   */
+  enregistrerRecettes: (recettes: boolean) => void;
   /**
    * Enregistre la synthèse d'une convention cadre (GEN-20) : le serveur l'écrit et rend l'aperçu
    * recalculé, qui remplace le précédent.
@@ -433,6 +440,14 @@ export function useGeneration(
     [enregistrerFenetre, hubspotDealId],
   );
 
+  const enregistrerRecettes = useCallback(
+    (recettes: boolean) =>
+      enregistrerFenetre('recettes', (cible) =>
+        enregistrerRecettesApi(hubspotDealId, cible, recettes),
+      ),
+    [enregistrerFenetre, hubspotDealId],
+  );
+
   const enregistrerSyntheseCc = useCallback(
     (synthese: SyntheseCcSaisie) =>
       enregistrerFenetre('synthese_cc', (cible) =>
@@ -581,6 +596,7 @@ export function useGeneration(
     resimuler,
     enregistrerAcompte,
     enregistrerTypeClient,
+    enregistrerRecettes,
     enregistrerSyntheseCc,
     corriger,
     incoherencesCreees,

@@ -1,7 +1,8 @@
 """Enregistrement d'une fenêtre de génération qui écrit le JSON — GEN-14, GEN-17, GEN-18, GEN-20.
 
 Le type de client (`type_client.py`), la synthèse d'une CC (`synthese_cc.py`), l'acompte
-(`acompte.py`) et la correction des listes (`correction.py`) s'enregistrent **à part, avant la
+(`acompte.py`), la correction des listes (`correction.py`) et les recettes de l'échéancier
+(`recettes.py`, qui écrit l'étude et rend le JSON tel quel) s'enregistrent **à part, avant la
 génération**, et leur route rend l'aperçu recalculé (décision du 2026-10-19, §5.7). Une seule
 séquence pour toutes, dans cet ordre :
 

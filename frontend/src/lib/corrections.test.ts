@@ -32,6 +32,7 @@ describe("lecture des nombres de l'admin", () => {
       fonctionnalites: "",
       utilisation: "",
       ressources: "",
+      limites: "",
     };
     expect(phaseDuLivrable({ ...livrable, phase: "2" })).toBe(2);
     expect(phaseDuLivrable({ ...livrable, phase: "" })).toBeNull();

@@ -118,6 +118,9 @@ function BlocLivrable({
       />
       <LigneFacultative libelle="Utilisation" valeur={livrable.utilisation} />
       <LigneFacultative libelle="Ressources" valeur={livrable.ressources} />
+      {'limites' in livrable ? (
+        <LigneFacultative libelle="Limites" valeur={livrable.limites} />
+      ) : null}
       <LigneFacultative libelle="Format" valeur={livrable.format} />
     </Flex>
   );

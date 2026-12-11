@@ -88,6 +88,19 @@ describe("éditeur de corrections de l'admin", () => {
     expect(prixEnvoyes(onEnregistrer)).toEqual([480.56, null]);
   });
 
+  it("édite les limites d'un livrable, une par ligne, et les envoie", () => {
+    const onEnregistrer = rendre();
+    const champ = screen.getByLabelText("Limites");
+    expect((champ as HTMLTextAreaElement).value).toBe("");
+
+    fireEvent.change(champ, { target: { value: "Hébergement\nMaintenance" } });
+    enregistrer();
+
+    expect(onEnregistrer.mock.calls[0]?.[0].livrables?.[0]?.limites).toBe(
+      "Hébergement\nMaintenance",
+    );
+  });
+
   it("n'a ni champ ni prix envoyé quand le prix ne se corrige pas", () => {
     const onEnregistrer = rendre();
     expect(screen.queryByLabelText("Prix du JEH")).toBeNull();

@@ -152,6 +152,43 @@ def test_un_manque_sur_un_livrable_existant_reste_declare() -> None:
     assert _champs(ExtractionPhasage.model_validate(charge)) == ["livrables[0].format"]
 
 
+def test_les_limites_d_un_livrable_se_lisent_sans_jamais_manquer() -> None:
+    """Les limites propres à un livrable se recopient quand le document les écrit ; absentes,
+    elles ne sont pas un manque — le fournisseur les déclare-t-il, le filet les retire —, et un
+    résultat conservé avant leur ajout reste lisible."""
+    charge = extraction_complete()
+    assert "limites" not in charge["livrables"][0]
+    ancien = ExtractionPhasage.model_validate(charge)
+    assert ancien.livrables[0].limites is None
+
+    charge["livrables"][0]["limites"] = "Hébergement\nMaintenance"
+    charge["manques"] = [
+        {"champ": "livrables[0].limites", "raison": "Le document ne dit pas ses limites."}
+    ]
+    fiche = ExtractionPhasage.model_validate(charge)
+
+    assert fiche.livrables[0].limites == "Hébergement\nMaintenance"
+    assert fiche.manques == []
+    charge["livrables"][0]["limites"] = ""
+    assert ExtractionPhasage.model_validate(charge).livrables[0].limites is None
+
+
+def test_les_textes_qui_enumerent_s_ecrivent_un_element_par_ligne() -> None:
+    """La consigne passe par la description de chaque champ, toujours envoyée : un prompt
+    système remplacé dans l'admin ne la retire pas. Un élément client n'a pas de limites."""
+    schema = ExtractionPhasage.model_json_schema()
+    definitions = schema["$defs"]
+    descriptions = [
+        definitions["SyntheseExtraite"]["properties"]["objectifs"]["description"],
+        definitions["SyntheseExtraite"]["properties"]["limites"]["description"],
+        definitions["PhaseExtraite"]["properties"]["description"]["description"],
+        definitions["LivrableExtrait"]["properties"]["fonctionnalites"]["description"],
+        definitions["LivrableExtrait"]["properties"]["limites"]["description"],
+    ]
+    assert all("saut de ligne" in description for description in descriptions)
+    assert "limites" not in definitions["ElementClientExtrait"]["properties"]
+
+
 @pytest.mark.parametrize(
     "planification",
     [

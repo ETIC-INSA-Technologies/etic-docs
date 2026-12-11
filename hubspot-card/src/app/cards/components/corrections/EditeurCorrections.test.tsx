@@ -13,6 +13,7 @@ import {
   Select,
   StepperInput,
   Text,
+  TextArea,
 } from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -37,6 +38,7 @@ const LIVRABLE = {
   fonctionnalites: null,
   utilisation: null,
   ressources: null,
+  limites: null,
   phase: 1,
 };
 
@@ -206,6 +208,38 @@ describe('blocs repliables de l’éditeur de corrections', () => {
     expect(menu.props.error).toBe(true);
     expect(menu.props.validationMessage).toBe(
       'Rattachez-le à la phase qui le produit.',
+    );
+  });
+
+  it('édite les limites d’un livrable, une par ligne, et les envoie', async () => {
+    const onEnregistrer = vi.fn();
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <EditeurCorrections
+        phases={[{ ...PHASE, prix_jeh: 450 }]}
+        livrables={[{ ...LIVRABLE, limites: 'Hébergement' }]}
+        optionsPhases={[]}
+        intervenants={['101']}
+        nomsIntervenants={new Map()}
+        repartitionStricte
+        avertissement="Rien n’est écrit."
+        libelleEnregistrer="Corriger l’aperçu"
+        enregistrement={false}
+        occupe={false}
+        onEnregistrer={onEnregistrer}
+        onAnnuler={vi.fn()}
+      />,
+    );
+    const limites = () => rendu.find(TextArea, { label: 'Limites' });
+    expect(limites().props.value).toBe('Hébergement');
+
+    limites().trigger('onInput', 'Hébergement\nMaintenance' as never);
+    await rendu.waitFor(() =>
+      expect(limites().props.value).toBe('Hébergement\nMaintenance'),
+    );
+    rendu.find(LoadingButton).trigger('onClick');
+    expect(onEnregistrer.mock.calls[0][0].livrables[0].limites).toBe(
+      'Hébergement\nMaintenance',
     );
   });
 

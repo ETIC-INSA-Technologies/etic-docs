@@ -25,6 +25,7 @@ import type {
   DocumentGenere,
   GenerationEcriture,
   GenerationSimulation,
+  RecettesGeneration,
   SyntheseCcGeneration,
   TypeClientGeneration,
 } from "../types/api";
@@ -68,6 +69,14 @@ export function enregistrerAcompte(corps: AcompteGeneration) {
  */
 export function enregistrerTypeClient(corps: TypeClientGeneration) {
   return api.post<ApercuGeneration>("/api/v1/generation/type-client", corps, DELAI_LONG);
+}
+
+/**
+ * GEN-13 — enregistre sur l'étude si l'échéancier dessine les lignes de recette, AVANT la
+ * génération, et rend l'aperçu recalculé de la même cible, comme le type de client.
+ */
+export function enregistrerRecettes(corps: RecettesGeneration) {
+  return api.post<ApercuGeneration>("/api/v1/generation/recettes", corps, DELAI_LONG);
 }
 
 /**

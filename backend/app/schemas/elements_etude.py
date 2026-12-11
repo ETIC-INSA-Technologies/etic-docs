@@ -39,8 +39,10 @@ class ElementOut(BaseModel):
 
 
 class LivrableOut(ElementOut):
-    """Un livrable, avec le numéro de la phase qui le produit (GEN-16)."""
+    """Un livrable, avec ses limites propres et le numéro de la phase qui le produit (GEN-16)."""
 
+    #: Ce que la junior-entreprise n'assurera pas pour ce livrable, une limite par ligne.
+    limites: str | None
     #: `null` : le livrable n'est rattaché à aucune phase — signalé après application.
     phase: int | None
 

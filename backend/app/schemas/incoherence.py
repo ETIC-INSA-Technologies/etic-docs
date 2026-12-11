@@ -33,6 +33,7 @@ ActionMet10 = Literal[
     "apercu_generation",
     "type_client_generation",
     "synthese_cc_generation",
+    "recettes_generation",
     "canal_slack",
 ]
 

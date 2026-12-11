@@ -1087,6 +1087,31 @@ def test_met20_un_livrable_deplace_garde_son_identifiant(client, entetes_manage,
     ]
 
 
+def test_gen17_les_limites_d_un_livrable_se_corrigent(client, entetes_manage, etude, type_pc):
+    """Servies à l'éditeur (vides tant qu'il n'y en a pas), saisies une par ligne, écrites dans
+    le JSON, resservies ; une correction qui les vide les retire."""
+    livrables = _demande(simulation_reussie(client, entetes_manage, etude, type_pc), "livrables")
+    maquettes, site = livrables["livrables"]
+    assert site["limites"] is None
+
+    limites = "Hébergement\nMaintenance"
+    reponse = _corriger(
+        client, entetes_manage, etude, type_pc, livrables=[maquettes, {**site, "limites": limites}]
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert _lire(client, entetes_manage, etude.id)["livrables"][1]["limites"] == limites
+    resservi = _demande(simulation_reussie(client, entetes_manage, etude, type_pc), "livrables")
+    assert resservi["livrables"][1]["limites"] == limites
+
+    vide = {**resservi["livrables"][1], "limites": None}
+    reponse = _corriger(
+        client, entetes_manage, etude, type_pc, livrables=[resservi["livrables"][0], vide]
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert _lire(client, entetes_manage, etude.id)["livrables"][1]["limites"] is None
+
+
 def test_gen17_un_livrable_retire_disparait_du_json(client, entetes_manage, etude, type_pvf):
     type_document = type_pvf
     livrables = _demande(

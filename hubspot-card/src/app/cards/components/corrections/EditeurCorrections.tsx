@@ -10,10 +10,10 @@
  *   analyse, 2026-10-27) : « Retirer la phase », « Ajouter une phase » — les rattachements suivent
  *   la renumérotation. Avec `prixJeh` (l'aperçu d'une analyse, PHA-04) : le prix du JEH de la
  *   phase, vide pour le prix par défaut.
- * - **Livrables** : nom, format, fonctionnalités, utilisation, ressources, phase de rattachement ;
- *   « Monter », « Descendre », « Retirer », « Ajouter un livrable » (le SDK n'a pas de glisser-
- *   déposer). L'identifiant d'un livrable n'est jamais affiché : il repart tel quel.
- * - **Éléments à fournir par le client** : mêmes champs texte, et les phases où chacun est
+ * - **Livrables** : nom, format, fonctionnalités, utilisation, ressources, limites, phase de
+ *   rattachement ; « Monter », « Descendre », « Retirer », « Ajouter un livrable » (le SDK n'a
+ *   pas de glisser-déposer). L'identifiant d'un livrable n'est jamais affiché : il repart tel quel.
+ * - **Éléments à fournir par le client** : mêmes champs texte, sans les limites, et les phases où chacun est
  *   nécessaire (un menu à choix multiple, au moins une, GEN-16) ; mêmes boutons que les livrables.
  *
  * - **Synthèse** (onglet Contenu, `synthese`) : description, objectifs et limites, après les
@@ -823,6 +823,17 @@ function LivrableEdite({
         readOnly={occupe}
         onInput={(valeur) => {
           onModifier({ ressources: valeur });
+        }}
+      />
+      <TextArea
+        label="Limites"
+        name={`${nom}-limites`}
+        description="Ce qui n'est pas assuré pour ce livrable, une limite par ligne."
+        value={livrable.limites}
+        rows={2}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ limites: valeur });
         }}
       />
       <Flex direction="row" gap="extra-small" wrap="wrap">

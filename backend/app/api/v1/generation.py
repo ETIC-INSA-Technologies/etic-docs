@@ -41,6 +41,7 @@ from app.schemas.generation import (
     DocumentGenereOut,
     GenerationConfirmeeIn,
     GenerationIn,
+    RecettesGenerationIn,
     SyntheseCcGenerationIn,
     TypeClientGenerationIn,
 )
@@ -185,6 +186,32 @@ async def enregistrer_type_client(
         etude_id=donnees.etude_id,
         **donnees.cible,
         type_client=donnees.type_client,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, apercu)
+
+
+@router.post("/recettes", summary="Enregistre les lignes de recette de l'échéancier (GEN-13)")
+async def enregistrer_recettes(
+    db: SessionDb, principal: Gestion, request: Request, donnees: RecettesGenerationIn
+) -> ApercuGenerationOut:
+    """Écrit sur l'étude si l'échéancier dessine les lignes de recette, et rend **l'aperçu
+    recalculé** de la même cible. Le choix vaut pour l'étude et pré-remplit la génération
+    suivante ; sans recettes, la durée de l'étude s'arrête à la fin de la dernière phase.
+
+    S'enregistre avant la génération, qui n'en porte rien. Journalisé
+    (`recettes.confirmation`), précédé d'une resynchronisation (MET-10). Refus, avant toute
+    écriture : `404`, `400`, `409` du type comme la génération, `409 template_mal_forme`, et
+    `422` sur `type_document_id` (`recettes_non_attendues` : le template du type n'a pas
+    d'échéancier), avant HubSpot ; `502` / `409 etude_incoherente` (MET-10). Puis ceux de la
+    simulation.
+    """
+    apercu = await generation.enregistrer_recettes(
+        db,
+        etude_id=donnees.etude_id,
+        **donnees.cible,
+        recettes=donnees.recettes,
         principal=principal,
         request=request,
     )

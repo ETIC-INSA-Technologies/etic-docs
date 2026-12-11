@@ -15,6 +15,10 @@ recette. Une phase sans livrable n'a ni recette ni jalon. La recette dure
 phase non optionnelle, `phase_finale` —, `duree_recette_intermediaire` après toute autre : deux
 réglages (ADM-04) que l'appelant passe toujours, ce module pur n'en connaît pas le défaut.
 
+**Sans recettes** (`avec_recettes` faux, choix de la fenêtre de génération) : aucune ligne de
+recette, aucun jalon « validé » — il tomberait hors de l'échelle —, le jalon « envoyé » reste ;
+la durée de l'étude s'arrête à la fin de la dernière phase non optionnelle.
+
 **Semaines.** Une phase des semaines 2 à 4 occupe l'intervalle [1, 4) en semaines écoulées
 depuis le début de la semaine 1, qui commence le lundi suivant la signature (§5.4.2,
 `schemas/etude_json/v7.dates_des_semaines`, seule source de cette origine).
@@ -27,8 +31,16 @@ début est arrondie au jour. Une étude courte voit sa grille complétée de col
 jusqu'au nombre minimal, pour que les cellules ne s'étirent pas sur toute la zone.
 
 **Durées.** `duree_affichee` couvre tout ce qui est dessiné, options comprises ; `duree_etude`
-est la durée de l'étude, recettes incluses mais phases optionnelles exclues, une option
-n'entrant dans aucun total (§15.17).
+est la durée de l'étude, recettes incluses (si l'échéancier en dessine) mais phases
+optionnelles exclues, une option n'entrant dans aucun total (§15.17).
+
+**Pagination.** Les lignes se **tassent** avant de paginer : quand elles ne tiennent pas dans la
+zone à la hauteur de la ligne modèle, elles partagent la zone également, sans passer sous
+`ZoneEcheancier.hauteur_ligne_minimale` (une ligne de texte à la taille des libellés, marges de
+la cellule comprises, relevée par l'exécuteur au libellé le plus haut). Au-delà, l'échéancier
+continue sur des diapositives de suite, lignes réparties également, une phase restant avec sa
+recette quand la place le permet. Toutes les lignes d'une diapositive ont la même hauteur : les
+jalons se placent sur elle.
 """
 
 from __future__ import annotations
@@ -136,14 +148,50 @@ class ZoneEcheancier:
 
     largeur: float
     largeur_minimale_colonne: float
-    #: Lignes de phase ou de recette que tient une diapositive.
+    #: Lignes de phase ou de recette que tient une diapositive à la hauteur de la ligne modèle.
     capacite_lignes: int
+    #: Hauteur que la zone laisse aux lignes de phase et de recette, hauteur de la ligne modèle
+    #: et hauteur minimale d'une ligne tassée (une ligne de texte à la taille des libellés,
+    #: marges de la cellule comprises), en points ; sans elles, les lignes ne se tassent pas.
+    hauteur_lignes: float | None = None
+    hauteur_ligne_modele: float | None = None
+    hauteur_ligne_minimale: float | None = None
 
     def __post_init__(self) -> None:
         if self.largeur <= 0 or self.largeur_minimale_colonne <= 0:
             raise GeometrieImpossibleError("La zone de l'échéancier n'a pas de largeur.")
         if self.capacite_lignes < 1:
             raise GeometrieImpossibleError("La zone de l'échéancier ne tient aucune ligne.")
+
+    @property
+    def tassable(self) -> bool:
+        return (
+            self.hauteur_lignes is not None
+            and self.hauteur_ligne_modele is not None
+            and self.hauteur_ligne_minimale is not None
+            and 0 < self.hauteur_ligne_minimale < self.hauteur_ligne_modele
+        )
+
+    @property
+    def capacite_tassee(self) -> int:
+        """Lignes que tient une diapositive, tassées jusqu'à leur hauteur minimale."""
+        if not self.tassable:
+            return self.capacite_lignes
+        assert self.hauteur_lignes is not None
+        assert self.hauteur_ligne_minimale is not None
+        tassees = math.floor(self.hauteur_lignes / self.hauteur_ligne_minimale + TOLERANCE)
+        return max(self.capacite_lignes, tassees)
+
+    def hauteur_ligne(self, nombre: int) -> float | None:
+        """Hauteur des `nombre` lignes d'une diapositive : celle de la ligne modèle si elles y
+        tiennent, sinon la zone partagée également ; `None` sans tassement à faire."""
+        if not self.tassable or nombre == 0:
+            return None
+        assert self.hauteur_lignes is not None
+        assert self.hauteur_ligne_modele is not None
+        if nombre * self.hauteur_ligne_modele <= self.hauteur_lignes + TOLERANCE:
+            return None
+        return self.hauteur_lignes / nombre
 
     @property
     def colonnes_admises(self) -> int:
@@ -193,6 +241,9 @@ class PageEcheancier:
     numero: int
     total: int
     lignes: tuple[Ligne, ...]
+    #: Hauteur des lignes tassées pour tenir dans la zone, en points ; `None` : celle de la
+    #: ligne modèle.
+    hauteur_ligne: float | None = None
 
     @property
     def mention(self) -> str:
@@ -327,12 +378,14 @@ def planifier_echeancier(
     duree_recette_intermediaire: int,
     duree_recette_finale: int,
     date_signature: date | None = None,
+    avec_recettes: bool = True,
 ) -> PlanEcheancier:
     """Plan de l'échéancier (GEN-13).
 
     `rattachements` donne, pour chaque livrable, le numéro de la phase qui le produit (GEN-16).
     Les lignes suivent l'ordre de `phases`. La recette de la phase finale (`phase_finale`) dure
     `duree_recette_finale` semaines, celle d'une autre phase `duree_recette_intermediaire`.
+    `avec_recettes` faux : ni ligne de recette ni jalon « validé » (voir l'en-tête).
     """
     if min(duree_recette_intermediaire, duree_recette_finale) < 1:
         raise ValueError("La durée de la recette doit être d'au moins une semaine.")
@@ -344,14 +397,19 @@ def planifier_echeancier(
         raise ValueError(
             "Livrable rattaché à une phase absente : " + ", ".join(map(str, inconnues)) + "."
         )
-    recettes = _recettes(phases, rattachements, duree_recette_intermediaire, duree_recette_finale)
+    livrent = set(rattachements)
+    recettes = (
+        _recettes(phases, rattachements, duree_recette_intermediaire, duree_recette_finale)
+        if avec_recettes
+        else {}
+    )
     duree_affichee = _fin_max(phases, recettes)
     echelle, nombre = _choisir_echelle(duree_affichee, zone)
 
     lignes: list[Ligne] = []
     unites: list[int] = []
     for phase in phases:
-        livre = phase.numero in recettes
+        livre = phase.numero in livrent
         lignes.append(
             _ligne(
                 NatureLigne.PHASE,
@@ -362,20 +420,21 @@ def planifier_echeancier(
                 NatureJalon.ENVOYE if livre else None,
             )
         )
-        if livre:
+        recette = recettes.get(phase.numero)
+        if recette is not None:
             lignes.append(
                 _ligne(
                     NatureLigne.RECETTE,
                     phase,
                     phase.semaine_fin + 1,
-                    phase.semaine_fin + recettes[phase.numero],
+                    phase.semaine_fin + recette,
                     echelle,
                     NatureJalon.VALIDE,
                 )
             )
-        unites.append(2 if livre else 1)
+        unites.append(1 if recette is None else 2)
 
-    effectifs = _paginer(unites, zone.capacite_lignes)
+    effectifs = _paginer(unites, zone.capacite_tassee)
     pages = []
     premier = 0
     for numero, effectif in enumerate(effectifs, start=1):
@@ -384,6 +443,7 @@ def planifier_echeancier(
                 numero=numero,
                 total=len(effectifs),
                 lignes=tuple(lignes[premier : premier + effectif]),
+                hauteur_ligne=zone.hauteur_ligne(effectif),
             )
         )
         premier += effectif
@@ -399,6 +459,7 @@ def planifier_echeancier(
             rattachements,
             duree_recette_intermediaire=duree_recette_intermediaire,
             duree_recette_finale=duree_recette_finale,
+            avec_recettes=avec_recettes,
         ),
     )
 
@@ -432,12 +493,18 @@ def duree_etude(
     *,
     duree_recette_intermediaire: int,
     duree_recette_finale: int,
+    avec_recettes: bool = True,
 ) -> int:
     """Durée de l'étude en semaines, celle de l'échéancier (`PlanEcheancier.duree_etude`) :
     recettes incluses, phases optionnelles exclues (§15.17, §15.20) ; `0` sans phase non
     optionnelle. Seul calcul de cette durée : la balise `etude.duree_semaines` le partage.
+    `avec_recettes` faux : la fin de la dernière phase non optionnelle.
 
     Un rattachement à une phase absente est ignoré : c'est l'échéancier qui le refuse.
     """
-    recettes = _recettes(phases, rattachements, duree_recette_intermediaire, duree_recette_finale)
+    recettes = (
+        _recettes(phases, rattachements, duree_recette_intermediaire, duree_recette_finale)
+        if avec_recettes
+        else {}
+    )
     return _fin_max((p for p in phases if not p.optionnelle), recettes)

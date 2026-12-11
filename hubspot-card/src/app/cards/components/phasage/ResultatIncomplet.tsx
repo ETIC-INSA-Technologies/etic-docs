@@ -43,6 +43,7 @@ function resumerElement(
     element.fonctionnalites,
     element.utilisation,
     element.ressources,
+    'limites' in element ? element.limites : null,
   ]
     .filter((morceau) => morceau)
     .join(' · ');

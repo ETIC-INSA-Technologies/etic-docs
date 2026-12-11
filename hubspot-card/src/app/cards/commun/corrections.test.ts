@@ -140,6 +140,25 @@ describe('saisie de départ', () => {
     expect(admin.nouveauLivrable().phase).toBe('');
   });
 
+  it('reprend les limites d’un livrable, une par ligne, et les renvoie telles quelles', () => {
+    const servis = carte.livrablesInitiaux([
+      { id: 'abc', nom: 'Site', limites: 'Hébergement\nMaintenance', phase: 1 },
+      { id: 'def', nom: 'Guide', phase: 1 },
+    ]);
+    expect(servis.map((livrable) => livrable.limites)).toEqual([
+      'Hébergement\nMaintenance',
+      '',
+    ]);
+    const saisis = servis.map((livrable, rang) =>
+      rang === 1 ? { ...livrable, limites: '  ' } : livrable,
+    );
+    const corps = carte.corrections(null, saisis, []);
+    expect(corps.livrables?.map((livrable) => livrable.limites)).toEqual([
+      'Hébergement\nMaintenance',
+      null,
+    ]);
+  });
+
   it('copie les phases d’un élément client servi', () => {
     const phases = [1, 3];
     const [element] = elementsClientInitiaux([{ nom: 'Charte', phases }]);
@@ -422,6 +441,7 @@ describe('corrections', () => {
         fonctionnalites: null,
         utilisation: null,
         ressources: null,
+        limites: null,
         phase: 2,
       },
     ]);
@@ -443,6 +463,7 @@ describe('phases modulables (aperçu d’une analyse, Contenu)', () => {
     fonctionnalites: '',
     utilisation: '',
     ressources: '',
+    limites: '',
     phase,
   });
   const element = (phases: number[]): ElementClientSaisi => ({

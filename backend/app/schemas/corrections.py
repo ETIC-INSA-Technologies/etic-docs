@@ -116,6 +116,8 @@ class LivrableACorrigerOut(BaseModel):
     fonctionnalites: str | None = None
     utilisation: str | None = None
     ressources: str | None = None
+    #: Ce que la junior-entreprise n'assurera pas pour ce livrable, une limite par ligne.
+    limites: str | None = None
     #: Numéro de la phase de rattachement (GEN-16) ; `null` : rattaché à aucune.
     phase: int | None = None
 
@@ -269,6 +271,9 @@ class LivrableCorrigeIn(BaseModel):
     fonctionnalites: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
     utilisation: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
     ressources: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
+    #: Absent ou vide : le livrable n'a pas de limites propres — la liste est remplacée en
+    #: entier, une correction qui l'omet les efface.
+    limites: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
     phase: int | None = Field(default=None, ge=1)
 
 

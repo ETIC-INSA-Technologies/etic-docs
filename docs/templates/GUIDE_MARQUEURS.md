@@ -53,7 +53,7 @@ s'écrit `{{<élément>.<champ>}}`, l'élément au singulier :
 | Liste | Élément | Champs |
 |---|---|---|
 | `phases` | `phase` | `numero`, `titre`, `description`, `nb_jeh`, `prix_jeh`, `prix_phase`, `estimation`, `nb_jeh_budget`, `prix_jeh_budget`, `prix_phase_budget`, `semaine_debut`, `semaine_fin`, `duree_semaines`, `duree`, `date_debut`, `date_fin`, `livrables`, `livrables_noms`, `livrables_reperes`, `livrables_reperes_courts` |
-| `livrables` | `livrable` | `numero`, `repere`, `nom`, `fonctionnalites`, `utilisation`, `ressources`, `format`, `phase`, `semaine_livraison`, `duree_recette`, `piece_validation` |
+| `livrables` | `livrable` | `numero`, `repere`, `nom`, `fonctionnalites`, `utilisation`, `ressources`, `format`, `limites`, `phase`, `semaine_livraison`, `duree_recette`, `piece_validation` |
 | `elements_client` | `element_client` | `nom`, `fonctionnalites`, `utilisation`, `ressources`, `format`, `date_livraison`, `semaine_livraison`, `premiere_phase` |
 | `intervenants` | `intervenant` | `prenom`, `nom`, `nom_complet`, `email`, `telephone`, `civilite`, `civilite_longue`, `nb_jeh` |
 | `intervenant.phases` | `phase_intervenant` | ceux d'une `phase`, plus `jeh_intervenant` et `retribution` |
@@ -100,6 +100,12 @@ Quelques champs se calculent :
 - `phase.livrables_reperes_courts` : les mêmes repères, courts et joints par une virgule
   (« L3, L4 »), pour une case de tableau ; vide pour une phase sans livrable, qui ne refuse
   rien. `livrable.repere` : le repère d'un livrable (« L3 ») ;
+- `livrable.limites` : ce qui n'est pas assuré pour ce livrable, une limite par ligne ;
+  vide pour un livrable qui n'en a pas — la plupart —, qui ne refuse rien. La puce « Limites »
+  s'écrit dans un bloc `{{#if livrable.limites not empty}}` (§1.3, conditions par élément),
+  qui la retire d'un livrable sans limites. Dans un document qui désigne un livrable (PVFR),
+  `{{livrable.limites}}` s'imprime pour lui, vide s'il n'en a pas ; la condition, elle, ne se
+  pose que dans le modèle d'un rendu des livrables ;
 - `livrable.semaine_livraison` : la semaine de fin de sa phase ;
 - `livrable.duree_recette` : en semaines, celle du **livrable final** — rattaché à la dernière
   phase non optionnelle — ou celle d'un livrable intermédiaire (page Paramètres) ;
@@ -177,6 +183,7 @@ Un **bloc conditionnel** est gardé ou retiré selon une condition, choisie dans
   dans ses notes, et sa jumelle sous `is Non`, §3.5),
   `{{#if etude.avenant_signe is Oui}}` et `{{#if etude.rectificatif_signe is Oui}}` (citer
   le contrat modifié, §1.6),
+  `{{#if etude.recettes_echeancier is Oui}}` (légende des recettes de l'échéancier, §3.4),
   `{{#if avenant.a_un_precedent is Oui}}` (« annule et remplace l'avenant
   {{avenant.reference_precedente}} » → « … l'avenant 3985/BC1/AV1 », le précédent **de la même
   nature** : le BC AV1 pour le BC AV2, jamais un rectificatif ni une rupture).
@@ -206,7 +213,7 @@ sienne.
 | Son champ vaut | `<élément>.<champ> is <texte>` | `{{#if phase.estimation is OFFERT}}` |
 
 - `<élément>.<liste>` : un champ d'élément qui est une liste — aujourd'hui `phase.livrables`
-  (et `phase_intervenant.livrables`) ;
+  (et `phase_intervenant.livrables`) et `livrable.limites` ;
 - où elle se pose : sur une diapositive répétée, dans le titre d'un **groupe** (§3.5), en tête
   d'une **ligne de tableau** (§3.5), ou en **bloc du texte** d'une forme ; dans la ligne modèle
   d'un tableau, en bloc du texte d'une cellule (§2.1). Ailleurs, le contrôle la refuse : hors
@@ -593,6 +600,8 @@ la fenêtre de génération de l'admin comme dans la carte.
   largeur moyenne d'un caractère), pas une mesure : vérifier les cas limites (§4) ;
 - seul un cadre dont la taille de police est **posée** (menu *Taille de police*) est ajusté : un
   texte qui hérite sa taille du thème garde celle-ci, et n'est pas signalé ;
+- un texte qui tient sur une seule ligne à la taille du modèle garde cette taille et n'est pas
+  signalé, même dans un cadre bas (une pastille « Phase 3 ») : le template montre qu'il tient ;
 - un cadre aux tailles mêlées (un titre en 24 pt, un texte en 14 pt) est réduit au prorata : le
   titre reste plus grand que le texte ;
 - les balises d'une liste qui n'est pas celle de la diapositive y sont des balises ordinaires
@@ -600,6 +609,16 @@ la fenêtre de génération de l'admin comme dans la carte.
 - ce qui ne vaut que pour certains éléments — la phrase de recette d'une phase qui livre — s'écrit
   en bloc du texte, dans un groupe ou une ligne conditionnels, décidés copie par copie (§1.3,
   conditions par élément). La taille du texte se choisit sur le texte que la copie garde.
+
+Exemple — la diapositive d'un livrable (notes `{{#repeat livrables}}`), dont la puce « Limites »
+ne paraît que sur un livrable qui en a — une ligne par limite :
+
+```
+{{livrable.nom}}
+{{livrable.fonctionnalites}}
+{{#if livrable.limites not empty}}Limites :
+{{livrable.limites}}{{/if}}
+```
 
 ### 3.2 Grille de cartes à variantes
 
@@ -639,11 +658,21 @@ alternatif `zone`, posée sur la diapositive, qui borne sa hauteur.
 - le tableau garde sa place : il s'étend de son bord haut jusqu'au **bas de la zone** au plus.
   La zone doit tenir l'en-tête, les lignes fixes et une ligne ; le contrôle signale une zone
   trop petite. Elle disparaît du document produit ;
+- une ligne produite a la hauteur de la ligne modèle, ou plus quand son texte passe sur
+  plusieurs lignes : la génération l'estime d'après le texte, la largeur de la colonne et la
+  **taille de police posée** sur la cellule. Une cellule dont la taille est héritée du thème ne
+  s'estime pas : sa ligne garde au moins la hauteur de la ligne modèle ;
 - avec peu de lignes, leur hauteur s'étire pour remplir la zone, jusqu'à deux fois la hauteur
   de la ligne modèle ;
-- au-delà de la capacité de la zone, la diapositive est dupliquée en **diapositive de suite**,
-  en-tête repris, lignes réparties également ; les lignes fixes (le total) ne figurent que sur
-  la dernière ;
+- quand les lignes ne tiennent pas dans la zone, elles se **tassent** avant toute diapositive
+  de suite : lignes produites et lignes fixes sont réduites ensemble, jusqu'à la hauteur de leur
+  texte à la taille de leurs cellules, marges comprises (une ligne de texte à 10 pt en demande
+  16,8 pt). L'en-tête garde sa hauteur. Donner au template des lignes plus hautes que leur texte
+  ne coûte donc pas de place ;
+- au-delà, la diapositive est dupliquée en **diapositive de suite**, en-tête repris, lignes
+  réparties également ; les lignes fixes (le total) ne figurent que sur la dernière. Une ligne
+  trop haute pour la zone, même seule, n'est pas coupée : la génération nomme sa diapositive à
+  reprendre ;
 - **un** tableau à lignes répétées par diapositive, pas de cellule fusionnée dans sa ligne
   modèle ;
 - une ligne produite naît vide : la génération y écrit le texte de la cellule modèle, à sa taille
@@ -665,9 +694,12 @@ Notes : `{{#timeline}}`. La diapositive porte :
 - la génération ajoute une ligne par phase, suivie de sa **recette** quand un livrable est
   rattaché à la phase : libellé « Recette », durée réglée dans les Paramètres — 2 semaines par
   défaut après la dernière phase non optionnelle (livrable final), 1 semaine après les autres.
-  Une ligne d'élément garde la hauteur de la ligne modèle : un libellé trop long pour sa
-  colonne, en passant à la ligne, décalerait les jalons des lignes suivantes. Les lignes sous la
-  ligne modèle, s'il y en a, restent sur chaque diapositive ;
+  Toutes les lignes d'une diapositive ont la même hauteur : celle de la ligne modèle, ou, quand
+  elles n'y tiennent pas, une hauteur tassée commune qui ne descend pas sous le libellé le plus
+  haut, estimé à la taille **posée** des libellés et à la largeur de leurs colonnes, marges
+  comprises (taille héritée du thème : pas de tassement). Un libellé long, qui passe à la ligne,
+  tasse donc moins les lignes : le garder court. Les lignes sous la ligne modèle, s'il y en a, restent
+  sur chaque diapositive ;
 - une **zone** (texte alternatif `zone`) : le tableau garde sa place et s'étend au plus jusqu'au
   bord droit et au bas de la zone, qui disparaît du document. Elle doit tenir l'en-tête, une
   ligne et six colonnes de temps de 32 pt (la largeur minimale d'une colonne dans Slides) à
@@ -681,12 +713,22 @@ Notes : `{{#timeline}}`. La diapositive porte :
 L'échelle (semaine, groupe de 2, 3 ou 4 semaines, mois) est la plus fine qui tienne dans la
 largeur de la zone, entre 6 et 20 colonnes ; une étude courte est complétée de colonnes vides.
 Une étude qui ne tient pas même au mois est refusée à la génération, en le disant. Au-delà de la
-capacité de la zone, l'échéancier continue sur une diapositive de suite, une phase restant avec
+capacité de la zone, lignes tassées, l'échéancier continue sur une diapositive de suite, une phase restant avec
 sa recette quand la place le permet. Écrire `{{#continued}}` à la fin du titre : il devient « (1/2) »,
 « (2/2) », ou rien sur une seule diapositive.
 
 Un livrable rattaché à aucune phase, ou à une phase que l'étude n'a pas, refuse la génération
 d'un document à échéancier — et de lui seul : la recette en dépend.
+
+**Lignes de recette en option.** La fenêtre de génération d'un document à échéancier demande
+s'il dessine les recettes, pré-remplie avec le dernier choix fait pour l'étude (« avec » par
+défaut). Sans recettes : une ligne par phase, aucune case de recette, pas de jalon « validé »
+— la forme `milestone validated` est retirée de la diapositive —, le jalon « envoyé » reste ;
+`{{etude.duree_semaines}}` s'arrête alors à la fin de la dernière phase non optionnelle. Pour
+que la légende des recettes parte avec l'option, grouper la forme `acceptance` et les libellés
+« Recette » et « Livrable validé » dans un groupe au texte alternatif
+`{{#if etude.recettes_echeancier is Oui}}` (§3.5) ; la forme `milestone validated`, elle, reste
+hors de tout groupe.
 
 ### 3.5 Diapositive, groupe ou ligne conditionnels
 

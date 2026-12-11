@@ -8,9 +8,12 @@ from app.services.rendus.commun import (
     GeometrieImpossibleError,
     repartir_equilibre,
 )
+from app.services.rendus.diapositive import INTERLIGNE
 from app.services.rendus.tableau import (
     ETIREMENT_MAXIMAL,
+    MARGE_VERTICALE_CELLULE_PT,
     ZoneTableau,
+    hauteur_texte_cellule,
     planifier_tableau_docs,
     planifier_tableau_slides,
 )
@@ -25,8 +28,11 @@ BUDGET = ZoneTableau(
 def _sans_debordement(zone: ZoneTableau, plan) -> None:
     for diapositive in plan.diapositives:
         assert diapositive.hauteur_occupee <= zone.hauteur_zone + 1e-6
-        assert diapositive.hauteur_ligne >= zone.hauteur_ligne_modele
-        assert diapositive.hauteur_ligne <= ETIREMENT_MAXIMAL * zone.hauteur_ligne_modele
+        assert all(h >= zone.hauteur_ligne_modele - 1e-6 for h in diapositive.hauteurs_lignes)
+        assert all(
+            h <= ETIREMENT_MAXIMAL * zone.hauteur_ligne_modele + 1e-6
+            for h in diapositive.hauteurs_lignes
+        )
 
 
 def test_gen10_capacites_de_la_zone() -> None:
@@ -40,7 +46,7 @@ def test_gen10_budget_a_deux_phases_etire_ses_lignes_dans_la_limite() -> None:
     (seule,) = plan.diapositives
     assert seule.avec_lignes_fixes
     assert not seule.suite
-    assert seule.hauteur_ligne == pytest.approx(ETIREMENT_MAXIMAL * 20)
+    assert seule.hauteurs_lignes == pytest.approx((ETIREMENT_MAXIMAL * 20,) * 2)
     _sans_debordement(BUDGET, plan)
 
 
@@ -48,12 +54,12 @@ def test_gen10_budget_a_six_phases_remplit_sa_zone() -> None:
     plan = planifier_tableau_slides(BUDGET, 6)
     (seule,) = plan.diapositives
     # 250 pt pour six lignes en voudraient 41,7 chacune : la limite de 40 s'applique.
-    assert seule.hauteur_ligne == pytest.approx(40)
+    assert seule.hauteurs_lignes == pytest.approx((40,) * 6)
     _sans_debordement(BUDGET, plan)
 
     plan = planifier_tableau_slides(BUDGET, 7)
     (seule,) = plan.diapositives
-    assert seule.hauteur_ligne == pytest.approx(250 / 7)
+    assert seule.hauteurs_lignes == pytest.approx((250 / 7,) * 7)
     assert seule.hauteur_occupee == pytest.approx(300)
 
 
@@ -105,7 +111,7 @@ def test_gen10_un_seul_element() -> None:
     plan = planifier_tableau_slides(BUDGET, 1)
     (seule,) = plan.diapositives
     assert seule.nombre_elements == 1
-    assert seule.hauteur_ligne == pytest.approx(40)
+    assert seule.hauteurs_lignes == pytest.approx((40,))
 
 
 def test_gen10_liste_vide_garde_en_tete_et_lignes_fixes() -> None:
@@ -144,3 +150,93 @@ def test_gen10_docs_n_a_rien_a_paginer() -> None:
 )
 def test_repartition_equilibree(nombre: int, parts: int, attendu: tuple[int, ...]) -> None:
     assert repartir_equilibre(nombre, parts) == attendu
+
+
+# --- Tassement et hauteur réelle des lignes ------------------------------------------------
+
+#: Une ligne de texte à 10 pt : 12 pt d'interligne et 2 × 2,4 pt de marges de cellule.
+UNE_LIGNE_10 = 10 * INTERLIGNE + 2 * MARGE_VERTICALE_CELLULE_PT
+
+
+def test_hauteur_texte_cellule_compte_les_lignes_et_les_marges() -> None:
+    assert hauteur_texte_cellule("Phase 1", 200, 10) == pytest.approx(UNE_LIGNE_10)
+    assert hauteur_texte_cellule("", 200, 10) == pytest.approx(UNE_LIGNE_10)
+    # 200 pt moins 14,4 de marges, à 5 pt par caractère : 37 caractères par ligne.
+    long = " ".join(["mot"] * 30)  # 119 caractères → 4 lignes
+    assert hauteur_texte_cellule(long, 200, 10) == pytest.approx(
+        4 * 10 * INTERLIGNE + 2 * MARGE_VERTICALE_CELLULE_PT
+    )
+
+
+def _budget_ce() -> ZoneTableau:
+    """Le budget d'une CE : zone de 225 pt, en-tête, ligne modèle et quatre lignes fixes de
+    26,25 pt, texte à 10 pt sur une ligne. Au modèle, trois phases seulement tiennent."""
+    return ZoneTableau(
+        hauteur_zone=225,
+        hauteur_entete=26.25,
+        hauteur_ligne_modele=26.25,
+        hauteurs_lignes_fixes=(26.25,) * 4,
+        minimums_lignes_fixes=(UNE_LIGNE_10,) * 4,
+    )
+
+
+def test_gen10_six_phases_et_quatre_lignes_fixes_se_tassent_sur_une_diapositive() -> None:
+    zone = _budget_ce()
+    au_modele = planifier_tableau_slides(ZoneTableau(225, 26.25, 26.25, (26.25,) * 4), 6)
+    assert [d.nombre_elements for d in au_modele.diapositives] == [3, 3]
+
+    plan = planifier_tableau_slides(zone, 6, (UNE_LIGNE_10,) * 6)
+
+    (seule,) = plan.diapositives
+    assert seule.nombre_elements == 6
+    assert seule.tassee
+    assert not seule.deborde
+    assert seule.hauteur_occupee == pytest.approx(225)
+    # Lignes d'éléments et lignes fixes réduites d'un même facteur, au-dessus de leur minimum.
+    hauteurs = (*seule.hauteurs_lignes, *seule.hauteurs_lignes_fixes)
+    assert len({round(h, 6) for h in hauteurs}) == 1
+    assert UNE_LIGNE_10 <= hauteurs[0] < 26.25
+
+
+def test_gen10_sans_minimum_les_lignes_ne_se_tassent_pas() -> None:
+    plan = planifier_tableau_slides(ZoneTableau(225, 26.25, 26.25, (26.25,) * 4), 3)
+    (seule,) = plan.diapositives
+    assert not seule.tassee
+    assert seule.hauteurs_lignes_fixes == (26.25,) * 4
+
+
+def test_gen10_des_lignes_a_texte_long_paginent_sans_deborder() -> None:
+    """Éléments à fournir : une phrase longue par ligne, sur trois lignes de texte. Le plan
+    compte leur vraie hauteur : aucune diapositive ne dépasse la zone, la répartition reste
+    équilibrée."""
+    zone = ZoneTableau(hauteur_zone=225, hauteur_entete=26.25, hauteur_ligne_modele=26.25)
+    trois_lignes = 3 * 10 * INTERLIGNE + 2 * MARGE_VERTICALE_CELLULE_PT  # 43,2 pt
+    plan = planifier_tableau_slides(zone, 6, (trois_lignes,) * 6)
+
+    assert [d.nombre_elements for d in plan.diapositives] == [3, 3]
+    for diapositive in plan.diapositives:
+        assert diapositive.hauteur_occupee <= 225 + 1e-6
+        assert all(h >= trois_lignes - 1e-6 for h in diapositive.hauteurs_lignes)
+        assert not diapositive.deborde
+
+
+def test_gen10_hauteurs_inegales_reparties_sans_depasser_la_zone() -> None:
+    zone = ZoneTableau(hauteur_zone=200, hauteur_entete=20, hauteur_ligne_modele=20)
+    minimums = (20, 20, 100, 20, 20, 60, 20)
+    plan = planifier_tableau_slides(zone, len(minimums), minimums)
+
+    assert sum(d.nombre_elements for d in plan.diapositives) == len(minimums)
+    for diapositive in plan.diapositives:
+        assert diapositive.hauteur_occupee <= 200 + 1e-6
+        attendus = minimums[diapositive.premier_element :][: diapositive.nombre_elements]
+        assert all(
+            h >= m - 1e-6 for h, m in zip(diapositive.hauteurs_lignes, attendus, strict=True)
+        )
+
+
+def test_gen10_une_ligne_plus_haute_que_la_zone_est_seule_et_signalee() -> None:
+    zone = ZoneTableau(hauteur_zone=100, hauteur_entete=20, hauteur_ligne_modele=20)
+    plan = planifier_tableau_slides(zone, 3, (20, 150, 20))
+
+    assert [d.nombre_elements for d in plan.diapositives] == [1, 1, 1]
+    assert [d.deborde for d in plan.diapositives] == [False, True, False]

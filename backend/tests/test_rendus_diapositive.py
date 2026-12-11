@@ -63,6 +63,17 @@ def test_gen12_description_trop_longue_signalee_a_la_taille_minimale() -> None:
     assert choix.taille == TAILLE_MINIMALE_LISIBLE
 
 
+def test_gen12_une_ligne_dans_une_pastille_basse_n_est_ni_reduite_ni_signalee() -> None:
+    """La pastille « Phase {{phase.numero}} » d'une CE : forme de 22,7 pt de haut, texte à
+    11 pt sur une ligne. Marges internes retirées, il reste 8,3 pt, moins qu'une ligne estimée
+    (13,2 pt) : le template montre pourtant que la ligne tient."""
+    pastille = CadreTexte(largeur=80 - 2 * 7.2, hauteur=22.7 - 2 * 7.2, taille_modele=11)
+    choix = choisir_taille("Phase 3", pastille)
+    assert (choix.taille, choix.lignes, choix.deborde) == (11, 1, False)
+    # Deux lignes à la taille du modèle : la règle ordinaire s'applique.
+    assert choisir_taille("Phase 3 de l'étude", pastille).deborde
+
+
 def test_gen12_modele_plus_petit_que_le_minimum_n_est_jamais_agrandi() -> None:
     petit = CadreTexte(largeur=400, hauteur=20, taille_modele=8)
     assert choisir_taille("court", petit).taille == 8

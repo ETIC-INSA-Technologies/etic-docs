@@ -14,6 +14,7 @@ import {
   StatusTag,
   Text,
   TextArea,
+  Toggle,
 } from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -21,6 +22,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   ApercuGeneration,
   DemandeGeneration,
+  DemandeRecettes,
   DemandeSansPhoto,
   DemandeSignataire,
 } from '../../api/types.ts';
@@ -266,5 +268,48 @@ describe('plusieurs contacts « Signataire »', () => {
     const liste = rendu.find(Select, { name: 'signataire' });
     expect(liste.props.value).toBe('11');
     expect(liste.props.readOnly).toBe(true);
+  });
+});
+
+describe('lignes de recette de l’échéancier (GEN-13)', () => {
+  const RECETTES: DemandeRecettes = {
+    sorte: 'recettes',
+    recettes: true,
+    enregistre: false,
+  };
+
+  it('montre le choix du serveur et enregistre la bascule', () => {
+    const etat = generation(RECETTES, { enregistrerRecettes: vi.fn() });
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <Demandes
+        generation={etat}
+        nomsIntervenants={new Map()}
+        occupe={false}
+      />,
+    );
+
+    const interrupteur = rendu.find(Toggle, { name: 'recettes-echeancier' });
+    expect(interrupteur.props.checked).toBe(true);
+    expect(interrupteur.props.readOnly).toBe(false);
+
+    interrupteur.trigger('onChange', false as never);
+
+    expect(etat.enregistrerRecettes).toHaveBeenCalledWith(false);
+  });
+
+  it('reste en lecture seule pendant une écriture', () => {
+    const etat = generation(
+      { ...RECETTES, recettes: false, enregistre: true },
+      { enregistrerRecettes: vi.fn() },
+    );
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <Demandes generation={etat} nomsIntervenants={new Map()} occupe />,
+    );
+
+    const interrupteur = rendu.find(Toggle, { name: 'recettes-echeancier' });
+    expect(interrupteur.props.checked).toBe(false);
+    expect(interrupteur.props.readOnly).toBe(true);
   });
 });

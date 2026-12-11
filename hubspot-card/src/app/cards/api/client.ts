@@ -879,6 +879,25 @@ export function enregistrerTypeClient(
 }
 
 /**
+ * Enregistre sur l'etude si l'echeancier dessine les lignes de recette (GEN-13), avant la
+ * generation, et rend l'**apercu recalcule** de la meme cible, comme le type de client.
+ */
+export function enregistrerRecettes(
+  hubspotDealId: string,
+  cible: CibleGeneration,
+  avecRecettes: boolean,
+): Promise<ApercuGeneration> {
+  return appeler<ApercuGeneration>('/generation/recettes', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      ...corpsCible(hubspotDealId, cible),
+      recettes: avecRecettes,
+    },
+  });
+}
+
+/**
  * Enregistre la synthese d'une convention cadre (GEN-20) — description et objectifs — avant la
  * generation, et rend l'**apercu recalcule** de la meme cible, comme le type de client.
  */

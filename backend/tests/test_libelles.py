@@ -162,7 +162,8 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # le type de la cible d'un événement d'audit (`CIBLES_AUDIT`). Trente-cinq avec la sorte
     # d'une correction d'incohérence proposée (`ACTIONS_CORRECTION`). Trente-six avec le titre
     # d'une incohérence des phases qu'un seul contrôle met en cause (`TITRES_CONTROLE_SEUL`).
-    assert len(tables) == 36
+    # Trente-sept avec les champs d'un livrable nommés autrement (`CHAMPS_LIVRABLE_PHASAGE`).
+    assert len(tables) == 37
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]
@@ -181,6 +182,9 @@ def test_une_indisponibilite_nomme_le_service_par_son_libelle() -> None:
         ("synthese.objectifs", "Synthèse · objectifs de l'étude"),
         ("phases", "Phases"),
         ("livrables[2].format", "Livrable 3 · format de livraison"),
+        # Les limites d'un livrable ne sont pas celles de l'étude.
+        ("livrables[0].limites", "Livrable 1 · limites du livrable"),
+        ("synthese.limites", "Synthèse · limites de l'étude"),
         ("phases[1].semaine_debut", "Phase 2 · semaine de début"),
         ("elements_client[0].nom", "Élément client 1 · nom"),
         # Un champ que la table ne connaît pas apparaît brut plutôt que de disparaître.
@@ -205,3 +209,10 @@ def test_le_chemin_d_un_manque_se_lit_en_langage_metier(chemin: str, attendu: st
 def test_une_ligne_a_completer_nomme_l_element_puis_son_champ(chemin: str, attendu: str) -> None:
     """PHA-10 : « Phase 2 — nombre de JEH »."""
     assert libelles.libelle_element_phasage(chemin) == attendu
+
+
+def test_un_champ_se_nomme_selon_la_liste_qui_le_porte() -> None:
+    """L'aperçu de ce qui change nomme un champ seul, sous son élément : sa liste est dite à
+    part."""
+    assert libelles.libelle_champ_phasage("limites", "livrables") == "Limites du livrable"
+    assert libelles.libelle_champ_phasage("limites", "synthese") == "Limites de l'étude"

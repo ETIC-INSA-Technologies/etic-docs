@@ -15,6 +15,10 @@ polices sans empattement en français courant), une ligne `INTERLIGNE` em (1,2 e
 simple de Slides), et les mots passent à la ligne entiers, un mot plus long qu'une ligne étant
 coupé. Les dimensions données sont celles de la surface de texte, marges internes du cadre déjà
 retirées par l'appelant.
+
+**Une ligne tient toujours.** Un texte qui tient sur une seule ligne à la taille du modèle garde
+cette taille et n'est pas signalé, même si le cadre est moins haut qu'une ligne estimée : le
+template, qui l'affiche ainsi, montre qu'elle y tient (pastille basse, texte centré).
 """
 
 from __future__ import annotations
@@ -126,7 +130,12 @@ def choisir_taille(texte: str, cadre: CadreTexte) -> ChoixTaille:
     """Plus grande taille de la plage à laquelle `texte` tient dans `cadre` (GEN-12).
 
     Jamais plus que la taille du modèle ; à défaut de tenir, la taille minimale et `deborde`.
+    Un texte d'une seule ligne à la taille du modèle n'est ni réduit ni signalé, quelle que soit
+    la hauteur du cadre : le template montre déjà qu'une ligne y tient (une pastille basse aux
+    marges internes plus hautes que l'interligne estimé).
     """
+    if lignes_estimees(texte, cadre.largeur, cadre.taille_modele) == 1:
+        return ChoixTaille(taille=cadre.taille_modele, lignes=1, deborde=False)
     lignes = 0
     taille = cadre.taille_modele
     for taille in _tailles(cadre):

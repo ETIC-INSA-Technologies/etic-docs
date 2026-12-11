@@ -18,7 +18,9 @@ Les sortes, dans l'ordre de la liste :
    `synthese_cc`), quand son template en imprime la description ou les objectifs — les deux
    seules qui dépendent du template, donc établies après sa lecture —, puis, d'après la nature
    du type, l'acompte (GEN-18, `acompte` : PC,
-   CE et BC, `core/natures.demande_acompte`) et la correction des phases, des livrables et des
+   CE et BC, `core/natures.demande_acompte`), les lignes de recette de l'échéancier (GEN-13,
+   `recettes`, enregistrées sur l'étude), quand le template en porte un, et la correction
+   des phases, des livrables et des
    éléments à fournir par le client (GEN-17, `phases`, `livrables` et `elements_client` :
    `core/natures.listes_corrigees`) ;
 3. l'accord pour générer **sans la photo** d'un membre dont la fiche ETIC Members n'en a pas
@@ -51,7 +53,7 @@ from typing import Final
 
 from app.core import natures
 from app.core.constants import PROVENANCE_SIGNATAIRE, TYPES_AVEC_PHASAGE
-from app.models import Balise, TypeDocument
+from app.models import Balise, Etude, TypeDocument
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.etude_json.v7 import ElementClient, Livrable, Phase
 from app.services import acompte, etudes_json, roles_hubspot, type_client
@@ -170,6 +172,21 @@ class DemandeTypeClient:
 
 
 @dataclass(frozen=True, slots=True)
+class DemandeRecettes:
+    """L'échéancier dessine-t-il les lignes de recette (GEN-13) ?
+
+    Demandée quand le template porte un échéancier (`{{#timeline}}`). Pré-remplie avec le
+    dernier choix fait pour l'étude (`Etude.recettes_echeancier`), sinon « avec ». Elle
+    s'enregistre par sa propre route, avant la génération ; non enregistrée, c'est la valeur
+    affichée que la génération retient.
+    """
+
+    recettes: bool
+    #: Vrai si le choix affiché est celui de l'étude ; faux s'il n'est que proposé.
+    enregistre: bool
+
+
+@dataclass(frozen=True, slots=True)
 class DemandeSyntheseCc:
     """Description et objectifs d'une convention cadre (GEN-20), qui n'a pas de phasage.
 
@@ -241,6 +258,7 @@ Demande = (
     | DemandeTypeClient
     | DemandeSyntheseCc
     | DemandeAcompte
+    | DemandeRecettes
     | DemandePhases
     | DemandeLivrables
     | DemandeElementsClient
@@ -458,6 +476,34 @@ def type_client_propose(
     return DemandeTypeClient(
         type_client=type_client.retenu(modele, entreprise_associee=entreprise_associee),
         enregistre=modele is not None and modele.type_client is not None,
+    )
+
+
+def recettes_demandees(rendus: AnalyseDocs | AnalysePresentation | None) -> bool:
+    """Vrai si le type demande les lignes de recette (GEN-13) : son template porte un
+    échéancier. Seule règle : la demande de l'aperçu, le refus de l'enregistrement
+    (`recettes.enregistrer`) et le choix retenu (`recettes_retenues`) la partagent."""
+    return isinstance(rendus, AnalysePresentation) and rendus.porte_un_echeancier
+
+
+def recettes_retenues(etude: Etude, rendus: AnalyseDocs | AnalysePresentation | None) -> bool:
+    """Le document dessine-t-il les recettes de son échéancier, et les compte-t-il dans la durée
+    de l'étude ? Faux seulement si son template porte un échéancier et que l'étude a choisi
+    « sans » : un document sans échéancier garde la durée recettes comprises."""
+    return not recettes_demandees(rendus) or etude.recettes_echeancier is not False
+
+
+def demande_recettes(
+    etude: Etude, *, rendus: AnalyseDocs | AnalysePresentation | None
+) -> tuple[Demande, ...]:
+    """La question des lignes de recette (GEN-13), si le template porte un échéancier."""
+    if not recettes_demandees(rendus):
+        return ()
+    return (
+        DemandeRecettes(
+            recettes=etude.recettes_echeancier is not False,
+            enregistre=etude.recettes_echeancier is not None,
+        ),
     )
 
 
