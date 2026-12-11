@@ -666,6 +666,34 @@ def test_gen18_la_ce_propose_le_defaut_tant_que_rien_n_est_enregistre(
     assert {m["origine"] for m in apercu["donnees_manquantes"]} == {ORIGINE_DONNEE_ACOMPTE}
 
 
+def test_gen18_l_enregistrement_garde_le_signataire_choisi(
+    client, entetes_manage, etude, type_ce, contacts_hubspot
+):
+    """L'aperçu recalculé porte sur la même cible : le signataire choisi n'est pas perdu."""
+    contacts_hubspot(
+        (
+            ("C-S1", ("Signataire",), {"firstname": "Paul", "lastname": "Durand"}),
+            ("C-S2", ("Signataire",), {"firstname": "Lina", "lastname": "Roux"}),
+        )
+    )
+
+    reponse = _enregistrer(
+        client,
+        entetes_manage,
+        etude,
+        type_ce,
+        actif=True,
+        pourcentage=30,
+        signataire_contact_id="C-S2",
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    apercu = reponse.json()
+    assert apercu["cible"]["signataire_contact_id"] == "C-S2"
+    (demande,) = [d for d in apercu["demandes"] if d["sorte"] == "signataire"]
+    assert demande["signataire_contact_id"] == "C-S2"
+
+
 def test_gen18_avant_le_phasage_la_fenetre_dit_pourquoi_l_acompte_n_a_pas_de_montants(
     client, entetes_manage, etude, type_ce, lignes_hubspot
 ):

@@ -405,15 +405,16 @@ async def enregistrer(
     elements_client: Sequence[ElementClientCorrigeIn] | None = None,
     hubspot_contact_id: str | None = None,
     livrable_id: str | None = None,
+    signataire_contact_id: str | None = None,
     document_parent_id: int | None = None,
     request: Any = None,
 ) -> Enregistrement:
     """Écrit les corrections de la fenêtre dans le JSON d'étude, puis rend l'aperçu recalculé.
 
-    `hubspot_contact_id`, `livrable_id`, `document_parent_id` : la cible de l'aperçu — ses
-    désignations et le document d'origine d'un avenant qui fait corriger les listes (le BC d'un
-    BC rectificatif) —, reprise par l'aperçu recalculé, comme pour l'acompte et le type de
-    client.
+    `hubspot_contact_id`, `livrable_id`, `signataire_contact_id`, `document_parent_id` : la
+    cible de l'aperçu — ses désignations et le document d'origine d'un avenant qui fait
+    corriger les listes (le BC d'un BC rectificatif) —, reprise par l'aperçu recalculé, comme
+    pour l'acompte et le type de client.
 
     Refus, tous avant l'écriture, dans cet ordre : `422` sur `confirmation` ; `404` étude ou
     type ; `400` type archivé ; `409` type sans template ; `422` sur une liste que l'aperçu ne
@@ -465,6 +466,7 @@ async def enregistrer(
         principal=principal,
         hubspot_contact_id=hubspot_contact_id,
         livrable_id=livrable_id,
+        signataire_contact_id=signataire_contact_id,
         document_parent_id=document_parent_id,
         request=request,
     )

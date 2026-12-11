@@ -127,6 +127,7 @@ export function CorrectionGeneration({
                   document_parent_id: apercu.cible.document_parent_id,
                   hubspot_contact_id: apercu.cible.hubspot_contact_id,
                   livrable_id: apercu.cible.livrable_id,
+                  signataire_contact_id: apercu.cible.signataire_contact_id,
                   confirmation: true,
                   ...corps,
                 },

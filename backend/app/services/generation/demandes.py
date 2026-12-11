@@ -9,7 +9,10 @@ Les sortes, dans l'ordre de la liste :
 
 1. les **désignations**, d'après la cible du type (MET-04 amendée, `core/natures.cible`) :
    `intervenant` (MET-16 : un RM, un RMAV — qui reprend celui de son RM, `avenants.verifier_parent`
-   —, ou un type libre de la famille `intervenant`) et `livrable` (MET-20 : le PVFR) ;
+   —, ou un type libre de la famille `intervenant`) et `livrable` (MET-20 : le PVFR), puis
+   `signataire` : le contact « Signataire » qui signe, quand plusieurs portent le libellé et
+   que le document en a besoin (`signataire_attendu`). Elle se lit dans HubSpot, donc après
+   le contexte, et n'arrête pas l'aperçu ;
 2. les **fenêtres qui écrivent le JSON** : le type de client (GEN-14, `type_client`), quand une
    condition du template l'interroge, et la synthèse d'une convention cadre (GEN-20,
    `synthese_cc`), quand son template en imprime la description ou les objectifs — les deux
@@ -24,7 +27,8 @@ Les sortes, dans l'ordre de la liste :
    en dernier : c'est l'ultime accord avant « Générer ».
 
 Une désignation se **répond dans la requête** de l'aperçu et de la génération
-(`hubspot_contact_id`, `livrable_id`), comme les deux accords (`sans_photo`, `confirmation`).
+(`hubspot_contact_id`, `livrable_id`, `signataire_contact_id`), comme les deux accords
+(`sans_photo`, `confirmation`).
 Une fenêtre qui écrit le JSON, elle, **s'enregistre à part, avant la génération**, par sa
 propre route, qui renvoie l'aperçu recalculé : un échec de la génération qui suit ne perd
 jamais une correction déjà enregistrée (décision du 2026-10-19, cahier §5.7). Elle n'a donc
@@ -46,11 +50,11 @@ from types import MappingProxyType
 from typing import Final
 
 from app.core import natures
-from app.core.constants import TYPES_AVEC_PHASAGE
+from app.core.constants import PROVENANCE_SIGNATAIRE, TYPES_AVEC_PHASAGE
 from app.models import Balise, TypeDocument
 from app.schemas.etude_json import EtudeJsonV7
 from app.schemas.etude_json.v7 import ElementClient, Livrable, Phase
-from app.services import acompte, etudes_json, type_client
+from app.services import acompte, etudes_json, roles_hubspot, type_client
 from app.services.acompte import MontantsAcompte, SansMontants
 from app.services.rendus.marqueurs import AnalyseDocs, AnalysePresentation
 from app.services.resolution_balises import (
@@ -58,6 +62,7 @@ from app.services.resolution_balises import (
     SOURCES_SYNTHESE_CC,
     DonneeManquante,
     livrables_numerotes,
+    provenance,
 )
 
 
@@ -75,6 +80,32 @@ class DemandeIntervenant:
     @property
     def repondue(self) -> bool:
         return self.hubspot_contact_id is not None
+
+
+@dataclass(frozen=True, slots=True)
+class OptionSignataire:
+    """Un contact qui porte le libellé « Signataire » : de quoi le reconnaître, lu dans HubSpot
+    au moment de l'aperçu et jamais conservé (MET-18)."""
+
+    hubspot_contact_id: str
+    nom_complet: str | None
+    email: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DemandeSignataire:
+    """Quel contact « Signataire » signe le document, quand plusieurs portent le libellé.
+
+    Établie après la lecture de HubSpot, elle n'arrête pas l'aperçu : non répondue, les balises
+    du signataire sont des données manquantes, et la génération la refuse
+    (`preparation._signataire_retenu`)."""
+
+    signataire_contact_id: str | None
+    options: tuple[OptionSignataire, ...]
+
+    @property
+    def repondue(self) -> bool:
+        return self.signataire_contact_id is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +237,7 @@ class DemandeElementsClient:
 Demande = (
     DemandeIntervenant
     | DemandeLivrable
+    | DemandeSignataire
     | DemandeTypeClient
     | DemandeSyntheseCc
     | DemandeAcompte
@@ -252,6 +284,34 @@ def designations(
     if type_document.cible == natures.CIBLE_LIVRABLE:
         return (DemandeLivrable(livrable_id=livrable_id, options=options_livrables(modele)),)
     return ()
+
+
+def signataire_attendu(
+    type_document: TypeDocument, cles_template: Iterable[str], balises: Iterable[Balise]
+) -> bool:
+    """Vrai si le document a besoin du contact « Signataire » : il s'envoie en signature et le
+    lui destine (`roles_hubspot.role_contrepartie`), ou son template en imprime une donnée."""
+    nature = type_document.nature
+    if (
+        natures.nature_signable(nature)
+        and roles_hubspot.role_contrepartie(nature) == roles_hubspot.ROLE_SIGNATAIRE
+    ):
+        return True
+    portees = set(cles_template)
+    return any(
+        balise.cle in portees and provenance((balise.source or "").strip()) == PROVENANCE_SIGNATAIRE
+        for balise in balises
+    )
+
+
+def demande_signataire(
+    candidats: tuple[OptionSignataire, ...], *, signataire_contact_id: str | None
+) -> tuple[Demande, ...]:
+    """Le choix du signataire d'un document qui en a besoin (`signataire_attendu`), si plusieurs
+    contacts portent le libellé — jamais de choix par défaut."""
+    if len(candidats) < 2:
+        return ()
+    return (DemandeSignataire(signataire_contact_id=signataire_contact_id, options=candidats),)
 
 
 def intervenants_a_repartir(modele: EtudeJsonV7) -> tuple[str, ...]:

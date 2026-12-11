@@ -168,6 +168,7 @@ export function apercuGeneration(
       type_document_id: 5,
       hubspot_contact_id: '101',
       livrable_id: null,
+      signataire_contact_id: null,
       document_parent_id: null,
     },
     type_document_id: 5,

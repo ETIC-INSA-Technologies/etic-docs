@@ -2797,3 +2797,139 @@ def test_nommage_le_rm_porte_le_numero_fige_de_son_intervenant(
     assert avenant.status_code == 201, avenant.text
     assert avenant.json()["nom_fichier"] == "0421 - RM2 AV1 - Avenant RMAV"
     assert docs_slides_simule.texte(avenant.json()["drive_file_id"]) == "0421/RM2/AV1 n° 2 (1)."
+
+
+# --- Plusieurs contacts « Signataire » : choisi à la génération ---------------------------
+
+AUTRE_SIGNATAIRE = "C-SIGNATAIRE-2"
+
+
+@pytest.fixture
+def deux_signataires(contacts_hubspot, db: Session, type_ce, drive_simule):
+    """Deux contacts portent le libellé « Signataire » ; le template de la CE imprime son nom."""
+    contacts_hubspot(
+        (
+            *CONTACTS,
+            (
+                AUTRE_SIGNATAIRE,
+                ("Signataire",),
+                {"firstname": "Lina", "lastname": "Roux", "email": "lina@client.test"},
+            ),
+        )
+    )
+    type_ce.template_drive_file_id = drive_simule.deposer_template(
+        "Modèle CE signataire", racine=RACINE_DRIVE, texte="Signé par {{signataire.nom_complet}}."
+    )
+    db.commit()
+    rattacher_balise(db, type_ce, "signataire.nom_complet", "signataire.nom_complet")
+
+
+def test_signataire_l_apercu_fait_choisir_sans_preselection(
+    client, entetes_manage, etude, type_ce, deux_signataires
+):
+    apercu = _simuler(client, entetes_manage, etude, type_ce).json()
+
+    (demande,) = [d for d in apercu["demandes"] if d["sorte"] == "signataire"]
+    assert demande == {
+        "sorte": "signataire",
+        "signataire_contact_id": None,
+        "options": [
+            {"hubspot_contact_id": SIGNATAIRE, "nom_complet": "Paul Durand", "email": None},
+            {
+                "hubspot_contact_id": AUTRE_SIGNATAIRE,
+                "nom_complet": "Lina Roux",
+                "email": "lina@client.test",
+            },
+        ],
+    }
+    assert apercu["generation_possible"] is False
+    (manquante,) = apercu["donnees_manquantes"]
+    assert manquante["message"].endswith("choisissez celui qui signe ce document.")
+
+
+def test_signataire_choisi_l_apercu_le_garde_et_la_generation_l_imprime_et_le_retient(
+    client, entetes_manage, etude, type_ce, deux_signataires, docs_slides_simule, db: Session
+):
+    apercu = _simuler(
+        client, entetes_manage, etude, type_ce, signataire_contact_id=AUTRE_SIGNATAIRE
+    ).json()
+    assert apercu["generation_possible"] is True
+    assert apercu["cible"]["signataire_contact_id"] == AUTRE_SIGNATAIRE
+
+    reponse = _generer(
+        client, entetes_manage, etude, type_ce, signataire_contact_id=AUTRE_SIGNATAIRE
+    )
+
+    assert reponse.status_code == 201, reponse.text
+    assert docs_slides_simule.texte(reponse.json()["drive_file_id"]) == "Signé par Lina ROUX."
+    document = db.get(Document, reponse.json()["id"])
+    assert document is not None
+    assert document.signataire_contact_id == AUTRE_SIGNATAIRE
+
+
+@pytest.mark.parametrize("forcer", [False, True])
+def test_signataire_non_choisi_la_generation_est_refusee_meme_forcee(
+    client, entetes_manage, etude, type_ce, deux_signataires, drive_simule, forcer
+):
+    details = _erreur(_generer(client, entetes_manage, etude, type_ce, forcer=forcer), 422)[
+        "details"
+    ]
+
+    assert details["errors"][0]["loc"] == ["body", "signataire_contact_id"]
+    assert details["errors"][0]["type"] == "signataire_obligatoire"
+    assert drive_simule.parametres("copy") == []
+
+
+def test_signataire_un_contact_sans_le_libelle_est_redemande_puis_refuse(
+    client, entetes_manage, etude, type_ce, deux_signataires
+):
+    """L'aperçu redemande un choix qui n'est plus valable ; la génération le refuse."""
+    apercu = _simuler(
+        client, entetes_manage, etude, type_ce, signataire_contact_id=INTERVENANT
+    ).json()
+    (demande,) = [d for d in apercu["demandes"] if d["sorte"] == "signataire"]
+    assert demande["signataire_contact_id"] is None
+    assert apercu["cible"]["signataire_contact_id"] is None
+
+    details = _erreur(
+        _generer(client, entetes_manage, etude, type_ce, signataire_contact_id=INTERVENANT), 422
+    )["details"]
+
+    assert details["errors"][0]["type"] == "signataire_inconnu"
+
+
+def test_signataire_non_choisi_la_generation_n_est_pas_forcable(
+    client, entetes_manage, etude, type_ce, deux_signataires
+):
+    apercu = _simuler(client, entetes_manage, etude, type_ce).json()
+
+    assert apercu["generation_forcable"] is False
+
+
+def test_signataire_un_type_libre_ne_le_demande_pas(
+    client, entetes_manage, etude, deux_signataires, make_type_document, drive_simule, db
+):
+    """Un type libre ne s'envoie pas en signature : sans balise du signataire, rien à choisir."""
+    type_libre = make_type_document(code="CR")
+    type_libre.template_drive_file_id = drive_simule.deposer_template(
+        "Modèle CR", racine=RACINE_DRIVE, texte="Compte rendu."
+    )
+    db.commit()
+
+    apercu = _simuler(client, entetes_manage, etude, type_libre).json()
+
+    assert [d for d in apercu["demandes"] if d["sorte"] == "signataire"] == []
+
+
+def test_signataire_unique_rien_a_choisir_et_le_document_le_retient(
+    client, entetes_manage, etude, type_ce, db: Session
+):
+    apercu = _simuler(client, entetes_manage, etude, type_ce).json()
+    assert [d for d in apercu["demandes"] if d["sorte"] == "signataire"] == []
+
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert reponse.status_code == 201, reponse.text
+    document = db.get(Document, reponse.json()["id"])
+    assert document is not None
+    assert document.signataire_contact_id == SIGNATAIRE

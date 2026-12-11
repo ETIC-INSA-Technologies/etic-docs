@@ -146,6 +146,7 @@ export type Regeneration = S["RegenerationOut"];
 export type DemandeGeneration = ApercuGeneration["demandes"][number];
 export type DemandeIntervenant = S["DemandeIntervenantOut"];
 export type DemandeLivrable = S["DemandeLivrableOut"];
+export type DemandeSignataire = S["DemandeSignataireOut"];
 export type DemandeConfirmation = S["DemandeConfirmationOut"];
 /** GEN-19 — les photos de membres que le template attend et qu'ETIC Members n'a pas. */
 export type DemandeSansPhoto = S["DemandeSansPhotoOut"];

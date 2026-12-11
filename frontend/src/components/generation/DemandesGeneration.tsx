@@ -32,7 +32,7 @@ import { useSaisieSignalee } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
 import { objectifsSaisis } from "../../lib/conventionCadre";
 import type { RefusConfirmation } from "../../lib/generation";
-import { nomsIndisponibles } from "../../lib/intervenants";
+import { libelleContactInconnu, nomsIndisponibles } from "../../lib/intervenants";
 import { libelleOptionDemande } from "../../lib/livrables";
 import { libelleRole } from "../../lib/libelles";
 import type {
@@ -43,6 +43,7 @@ import type {
   DemandeIntervenant as Intervenant,
   DemandeLivrable as Livrable,
   DemandeSansPhoto as SansPhoto,
+  DemandeSignataire as SignataireDemande,
   DemandeSyntheseCc as SyntheseCcDemande,
   DemandeTypeClient as TypeClientDemande,
   Regeneration,
@@ -53,7 +54,10 @@ import { BadgeStatutDocument } from "../documents/BadgeStatutDocument";
 import { CorrectionGeneration } from "./CorrectionGeneration";
 
 /** Réponse à une désignation : elle part avec la prochaine vérification. */
-export type ReponseDemande = { hubspot_contact_id: string } | { livrable_id: string };
+export type ReponseDemande =
+  | { hubspot_contact_id: string }
+  | { livrable_id: string }
+  | { signataire_contact_id: string };
 
 /**
  * Ce que la fenêtre de génération demande (§5.7), TEL QUE LE SERVEUR LE DÉCIDE : l'aperçu
@@ -148,6 +152,15 @@ export function DemandesGeneration({
                 demande={demande}
                 occupe={occupe}
                 onChoisir={(id) => onRepondre({ livrable_id: id })}
+              />
+            );
+          case "signataire":
+            return (
+              <DemandeSignataire
+                key={demande.sorte}
+                demande={demande}
+                occupe={occupe}
+                onChoisir={(id) => onRepondre({ signataire_contact_id: id })}
               />
             );
           case "type_client":
@@ -297,6 +310,35 @@ function DemandeLivrable({
       valeur={demande.livrable_id || null}
       placeholder="Choisir un livrable…"
       desactive={occupe || demande.options.length === 0}
+      onValeurChange={onChoisir}
+    />
+  );
+}
+
+/** Plusieurs contacts portent le libellé « Signataire » : lequel signe, sans présélection. */
+function DemandeSignataire({
+  demande,
+  occupe,
+  onChoisir,
+}: {
+  demande: SignataireDemande;
+  occupe: boolean;
+  onChoisir: (hubspotContactId: string) => void;
+}) {
+  return (
+    <SelectField
+      libelle="Signataire"
+      className="max-w-md"
+      options={demande.options.map((option) => {
+        const nom = option.nom_complet ?? libelleContactInconnu(option.hubspot_contact_id);
+        return {
+          valeur: option.hubspot_contact_id,
+          libelle: option.email ? `${nom} (${option.email})` : nom,
+        };
+      })}
+      valeur={demande.signataire_contact_id || null}
+      placeholder="Choisir le signataire…"
+      desactive={occupe}
       onValeurChange={onChoisir}
     />
   );

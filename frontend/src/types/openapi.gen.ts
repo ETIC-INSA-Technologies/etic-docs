@@ -3216,6 +3216,8 @@ export interface components {
              * @description Part du montant total hors taxe de l'étude, frais compris (30 pour 30 %), de 1 à 99 inclus, au centième, que l'acompte soit actif ou non — la plage du bloc `acompte` du JSON d'étude et du pourcentage par défaut des Paramètres. Refus : `pourcentage_hors_plage`, `pourcentage_au_centieme`. Désactivé, le pourcentage est conservé pour être proposé de nouveau.
              */
             pourcentage: number;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -3245,6 +3247,8 @@ export interface components {
              * @description Part du montant total hors taxe de l'étude, frais compris (30 pour 30 %), de 1 à 99 inclus, au centième, que l'acompte soit actif ou non — la plage du bloc `acompte` du JSON d'étude et du pourcentage par défaut des Paramètres. Refus : `pourcentage_hors_plage`, `pourcentage_au_centieme`. Désactivé, le pourcentage est conservé pour être proposé de nouveau.
              */
             pourcentage: number;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -3440,6 +3444,8 @@ export interface components {
             hubspot_deal_id: string;
             /** Livrable Id */
             livrable_id?: string | null;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -3459,7 +3465,7 @@ export interface components {
         ApercuGenerationOut: {
             cible: components["schemas"]["CibleGenerationOut"];
             /** Demandes */
-            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeSansPhotoOut"] | components["schemas"]["DemandeConfirmationOut"])[];
+            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeSignataireOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeSyntheseCcOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeSansPhotoOut"] | components["schemas"]["DemandeConfirmationOut"])[];
             /** Donnees Manquantes */
             donnees_manquantes: components["schemas"]["DonneeManquanteOut"][];
             /** Etude Id */
@@ -3955,6 +3961,8 @@ export interface components {
             hubspot_contact_id: string | null;
             /** Livrable Id */
             livrable_id: string | null;
+            /** Signataire Contact Id */
+            signataire_contact_id: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -4251,6 +4259,8 @@ export interface components {
             livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
             /** Phases */
             phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -4282,6 +4292,8 @@ export interface components {
             livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
             /** Phases */
             phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -4542,6 +4554,22 @@ export interface components {
              * @enum {string}
              */
             sorte: "sans_photo";
+        };
+        /**
+         * DemandeSignataireOut
+         * @description Quel contact « Signataire » signe le document, quand plusieurs portent le libellé.
+         *     Aucun n'est proposé par défaut ; la génération refuse tant qu'il n'est pas choisi.
+         */
+        DemandeSignataireOut: {
+            /** Options */
+            options: components["schemas"]["OptionSignataireOut"][];
+            /** Signataire Contact Id */
+            signataire_contact_id: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "signataire";
         };
         /**
          * DemandeSyntheseCcOut
@@ -5821,6 +5849,8 @@ export interface components {
              * @default false
              */
             sans_photo: boolean;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -5864,6 +5894,8 @@ export interface components {
              * @default false
              */
             sans_photo: boolean;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -5883,6 +5915,8 @@ export interface components {
             hubspot_contact_id?: string | null;
             /** Livrable Id */
             livrable_id?: string | null;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -6524,6 +6558,19 @@ export interface components {
             libelle: string;
             /** Valeur */
             valeur: string;
+        };
+        /**
+         * OptionSignataireOut
+         * @description Un contact qui porte le libellé « Signataire » : lu dans HubSpot pour l'aperçu, jamais
+         *     conservé (MET-18).
+         */
+        OptionSignataireOut: {
+            /** Email */
+            email: string | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nom Complet */
+            nom_complet: string | null;
         };
         /**
          * OptionsCorrespondanceOut
@@ -7480,6 +7527,8 @@ export interface components {
             livrable_id?: string | null;
             /** Objectifs */
             objectifs: string[];
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -7504,6 +7553,8 @@ export interface components {
             livrable_id?: string | null;
             /** Objectifs */
             objectifs: string[];
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -7751,6 +7802,8 @@ export interface components {
             hubspot_deal_id: string;
             /** Livrable Id */
             livrable_id?: string | null;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /**
              * Type Client
              * @enum {string}
@@ -7778,6 +7831,8 @@ export interface components {
             hubspot_contact_id?: string | null;
             /** Livrable Id */
             livrable_id?: string | null;
+            /** Signataire Contact Id */
+            signataire_contact_id?: string | null;
             /**
              * Type Client
              * @enum {string}

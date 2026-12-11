@@ -199,6 +199,7 @@ export type CorrectionGeneration = Schemas['CorrectionGenerationOut'];
 export type DemandeGeneration = ApercuGeneration['demandes'][number];
 export type DemandeIntervenant = Schemas['DemandeIntervenantOut'];
 export type DemandeLivrable = Schemas['DemandeLivrableOut'];
+export type DemandeSignataire = Schemas['DemandeSignataireOut'];
 export type DemandeTypeClient = Schemas['DemandeTypeClientOut'];
 /** Type de client d'une etude (GEN-14). */
 export type TypeClient = DemandeTypeClient['type_client'];

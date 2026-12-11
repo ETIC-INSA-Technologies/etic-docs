@@ -46,6 +46,11 @@ class Document(TimestampMixin, Base):
         ),
         # Même raison pour le livrable désigné (MET-20) : « aucun livrable » vaut `NULL`.
         sa.CheckConstraint("livrable_id IS NULL OR livrable_id <> ''", name="livrable_id"),
+        # Même raison pour le signataire retenu à la génération.
+        sa.CheckConstraint(
+            "signataire_contact_id IS NULL OR signataire_contact_id <> ''",
+            name="signataire_contact_id",
+        ),
         sa.CheckConstraint(check_in("origine", ORIGINES_DOCUMENT), name="origine"),
         # Même raison que ci-dessus : « pas de PDF exporté » n'a qu'une forme, `NULL`.
         sa.CheckConstraint(
@@ -130,6 +135,12 @@ class Document(TimestampMixin, Base):
     #: tous les autres. Un livrable qui disparaît ensuite du JSON laisse le document **orphelin** :
     #: signalé (`livrable_pvfr_orphelin`), pas effacé.
     livrable_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True, index=True)
+
+    #: Contact « Signataire » de la transaction retenu à la génération : identifiant de contact
+    #: HubSpot seul (MET-18). Choisi dans la fenêtre quand plusieurs contacts portent le
+    #: libellé, sinon le seul qui le porte ; nul pour un document qui ne lit pas le signataire,
+    #: ou importé. L'envoi en signature l'adresse à ce contact (SIG-02).
+    signataire_contact_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
     #: Identifiant Drive du **PDF exporté** du document (GEN-05), produit à la demande, à côté
     #: de lui et rattaché à lui. Une colonne plutôt qu'une seconde ligne : le PDF n'est pas un

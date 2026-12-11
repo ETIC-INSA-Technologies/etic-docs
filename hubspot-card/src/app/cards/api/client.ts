@@ -747,6 +747,7 @@ function corpsCible(hubspotDealId: string, cible: CibleGeneration) {
     type_document_id: cible.type_document_id,
     hubspot_contact_id: cible.hubspot_contact_id,
     livrable_id: cible.livrable_id,
+    signataire_contact_id: cible.signataire_contact_id,
     document_parent_id: cible.document_parent_id,
   };
 }

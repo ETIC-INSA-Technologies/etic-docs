@@ -10,6 +10,7 @@ import {
   Checkbox,
   Input,
   LoadingButton,
+  Select,
   StatusTag,
   Text,
   TextArea,
@@ -21,6 +22,7 @@ import type {
   ApercuGeneration,
   DemandeGeneration,
   DemandeSansPhoto,
+  DemandeSignataire,
 } from '../../api/types.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { Demandes } from './Demandes.tsx';
@@ -211,5 +213,58 @@ describe('photos ETIC Members absentes (GEN-19)', () => {
     const accord = rendu.find(Checkbox, { name: 'generation-sans-photo' });
     expect(accord.props.checked).toBe(true);
     expect(accord.props.readOnly).toBe(true);
+  });
+});
+
+describe('plusieurs contacts « Signataire »', () => {
+  const SIGNATAIRE: DemandeSignataire = {
+    sorte: 'signataire',
+    signataire_contact_id: null,
+    options: [
+      {
+        hubspot_contact_id: '11',
+        nom_complet: 'Alice MARTIN',
+        email: 'alice@client.fr',
+      },
+      { hubspot_contact_id: '12', nom_complet: null, email: null },
+    ],
+  };
+
+  it('fait choisir sans présélection, et relance la simulation sur le choix', () => {
+    const etat = generation(SIGNATAIRE, { choisirSignataire: vi.fn() });
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <Demandes
+        generation={etat}
+        nomsIntervenants={new Map()}
+        occupe={false}
+      />,
+    );
+
+    const liste = rendu.find(Select, { name: 'signataire' });
+    expect(liste.props.value).toBeUndefined();
+    expect(liste.props.options).toEqual([
+      { label: 'Alice MARTIN (alice@client.fr)', value: '11' },
+      { label: 'Contact 12', value: '12' },
+    ]);
+
+    liste.trigger('onChange', '12' as never);
+
+    expect(etat.choisirSignataire).toHaveBeenCalledWith('12');
+  });
+
+  it('montre le choix fait, en lecture seule pendant une écriture', () => {
+    const etat = generation(
+      { ...SIGNATAIRE, signataire_contact_id: '11' },
+      { choisirSignataire: vi.fn() },
+    );
+    const rendu = createRenderer('crm.record.sidebar');
+    rendu.render(
+      <Demandes generation={etat} nomsIntervenants={new Map()} occupe />,
+    );
+
+    const liste = rendu.find(Select, { name: 'signataire' });
+    expect(liste.props.value).toBe('11');
+    expect(liste.props.readOnly).toBe(true);
   });
 });

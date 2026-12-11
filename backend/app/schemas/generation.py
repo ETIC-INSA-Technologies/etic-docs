@@ -132,6 +132,30 @@ class DemandeIntervenantOut(BaseModel):
     options: list[str] = Field(default_factory=list)
 
 
+class OptionSignataireOut(BaseModel):
+    """Un contact qui porte le libellé « Signataire » : lu dans HubSpot pour l'aperçu, jamais
+    conservé (MET-18)."""
+
+    model_config = SORTIE_COMPLETE
+
+    hubspot_contact_id: str
+    nom_complet: str | None = None
+    email: str | None = None
+
+
+class DemandeSignataireOut(BaseModel):
+    """Quel contact « Signataire » signe le document, quand plusieurs portent le libellé.
+    Aucun n'est proposé par défaut ; la génération refuse tant qu'il n'est pas choisi."""
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["signataire"] = "signataire"
+    #: Contact retenu, tel que la requête l'a choisi ; `null` tant qu'il reste à choisir.
+    signataire_contact_id: str | None = None
+    #: Les contacts qui portent le libellé, dans l'ordre de HubSpot.
+    options: list[OptionSignataireOut] = Field(default_factory=list)
+
+
 class OptionLivrableOut(BaseModel):
     """Un livrable désignable (MET-20)."""
 
@@ -285,6 +309,7 @@ class DemandeSansPhotoOut(BaseModel):
 DemandeOut = Annotated[
     DemandeIntervenantOut
     | DemandeLivrableOut
+    | DemandeSignataireOut
     | DemandeTypeClientOut
     | DemandeSyntheseCcOut
     | DemandeAcompteOut
@@ -307,6 +332,7 @@ class CibleGenerationOut(BaseModel):
     type_document_id: int
     hubspot_contact_id: str | None
     livrable_id: str | None
+    signataire_contact_id: str | None
     document_parent_id: int | None
 
 
@@ -416,6 +442,9 @@ class _CibleIn(BaseModel):
     #: Livrable du document (MET-20) : obligatoire pour un type qui a le livrable pour cible,
     #: refusé pour tout autre. L'aperçu le **demande** quand il manque.
     livrable_id: str | None = Field(default=None, max_length=64)
+    #: Contact « Signataire » qui signe, quand plusieurs portent le libellé : l'aperçu le
+    #: **demande** (`DemandeSignataireOut`), la génération le refuse s'il manque.
+    signataire_contact_id: str | None = Field(default=None, max_length=128)
     document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
 
     @property
@@ -591,6 +620,8 @@ class CorrectionGenerationIn(CorrectionsIn):
     #: d'origine : l'intervenant (MET-16) et le livrable (MET-20) du document.
     hubspot_contact_id: str | None = Field(default=None, max_length=128)
     livrable_id: str | None = Field(default=None, max_length=64)
+    #: Le signataire choisi dans l'aperçu, repris par l'aperçu recalculé.
+    signataire_contact_id: str | None = Field(default=None, max_length=128)
     #: Le document d'origine de l'aperçu, pour un avenant qui fait corriger les listes (le BC
     #: d'un BC rectificatif) : contrôlé avant toute écriture, repris par l'aperçu recalculé.
     document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
@@ -605,6 +636,7 @@ class CorrectionGenerationCarteIn(CorrectionsIn):
     type_document_id: int = Field(ge=1)
     hubspot_contact_id: str | None = Field(default=None, max_length=128)
     livrable_id: str | None = Field(default=None, max_length=64)
+    signataire_contact_id: str | None = Field(default=None, max_length=128)
     document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
     confirmation: bool = False
 

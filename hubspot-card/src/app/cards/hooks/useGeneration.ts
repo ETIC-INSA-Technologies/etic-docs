@@ -116,6 +116,8 @@ export interface EtatGeneration {
   choisirIntervenant: (hubspotContactId: string) => void;
   /** Répond à la demande de livrable (MET-20), et resimule. */
   choisirLivrable: (livrableId: string) => void;
+  /** Répond à la demande de signataire, quand plusieurs contacts portent le libellé, et resimule. */
+  choisirSignataire: (hubspotContactId: string) => void;
   /** Relance la simulation sur la cible déjà choisie (après une correction dans HubSpot). */
   resimuler: () => void;
   /**
@@ -342,6 +344,7 @@ export function useGeneration(
         hubspot_contact_id:
           parentId === undefined ? intervenantDeLInstance : null,
         livrable_id: parentId === undefined ? livrableDeLInstance : null,
+        signataire_contact_id: null,
         document_parent_id: parentId ?? parentDeLInstance,
       });
     },
@@ -370,6 +373,18 @@ export function useGeneration(
     (livrableId: string) => {
       if (cibleCourante !== null) {
         void simuler({ ...cibleCourante, livrable_id: livrableId });
+      }
+    },
+    [cibleCourante, simuler],
+  );
+
+  const choisirSignataire = useCallback(
+    (hubspotContactId: string) => {
+      if (cibleCourante !== null) {
+        void simuler({
+          ...cibleCourante,
+          signataire_contact_id: hubspotContactId,
+        });
       }
     },
     [cibleCourante, simuler],
@@ -562,6 +577,7 @@ export function useGeneration(
     choisirType,
     choisirIntervenant,
     choisirLivrable,
+    choisirSignataire,
     resimuler,
     enregistrerAcompte,
     enregistrerTypeClient,

@@ -24,6 +24,7 @@ from app.schemas.generation import (
     DemandeLivrableOut,
     DemandeOut,
     DemandeSansPhotoOut,
+    DemandeSignataireOut,
     DemandeSyntheseCcOut,
     DemandeTypeClientOut,
     DocumentConcerneOut,
@@ -41,6 +42,7 @@ from app.services.generation.demandes import (
     DemandeLivrables,
     DemandePhases,
     DemandeSansPhoto,
+    DemandeSignataire,
     DemandeSyntheseCc,
     DemandeTypeClient,
 )
@@ -71,6 +73,7 @@ def avenant_out(regeneration: Regeneration) -> TypeAvenantOut | None:
 _SORTIES_DEMANDES: dict[type, type[BaseModel]] = {
     DemandeIntervenant: DemandeIntervenantOut,
     DemandeLivrable: DemandeLivrableOut,
+    DemandeSignataire: DemandeSignataireOut,
     DemandeTypeClient: DemandeTypeClientOut,
     DemandeSyntheseCc: DemandeSyntheseCcOut,
     DemandeAcompte: DemandeAcompteOut,
@@ -109,6 +112,7 @@ def apercu_out(apercu: Apercu) -> ApercuGenerationOut:
             type_document_id=type_document.id,
             hubspot_contact_id=apercu.hubspot_contact_id,
             livrable_id=apercu.livrable_id,
+            signataire_contact_id=apercu.signataire_contact_id,
             document_parent_id=apercu.document_parent_id,
         ),
         type_document_id=type_document.id,

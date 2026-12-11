@@ -272,10 +272,9 @@ def _intervenant_non_valide(prevu: SignatairePrevu, proprietes: dict[str, Any]) 
 
 
 async def _contrepartie(document: Document, hubspot: HubSpotClient) -> SignatairePrevu:
-    """Le second signataire (SIG-02) : le contact « Signataire » de la transaction, un et un seul,
-    ou l'intervenant que désigne le document."""
-    definition = natures.definition(document.type_document.nature)
-    role = roles_hubspot.ROLE_SIGNATAIRE if definition is None else definition.role_destinataire
+    """Le second signataire (SIG-02) : l'intervenant que désigne le document, le contact
+    « Signataire » retenu à sa génération, ou le contact du rôle, un et un seul."""
+    role = roles_hubspot.role_contrepartie(document.type_document.nature)
     if role == roles_hubspot.ROLE_INTERVENANT:
         contact_id = document.hubspot_contact_id
         if not contact_id:
@@ -302,7 +301,23 @@ async def _contrepartie(document: Document, hubspot: HubSpotClient) -> Signatair
         sans_email = "L'intervenant n'a pas d'adresse e-mail dans HubSpot"
     else:
         bruts = await hubspot.contacts_associes(document.etude.hubspot_deal_id)
-        trouve = resolution_balises.contact_unique(contexte_etude.contacts_par_role(bruts), role)
+        contacts = contexte_etude.contacts_par_role(bruts)
+        consigne = None
+        if role == roles_hubspot.ROLE_SIGNATAIRE:
+            consigne = resolution_balises.CONSIGNE_REGENERER_SIGNATAIRE
+            if retenu := document.signataire_contact_id:
+                if retenu not in {
+                    candidat.hubspot_contact_id
+                    for candidat in resolution_balises.candidats_signataire(contacts)
+                }:
+                    return SignatairePrevu(
+                        2,
+                        role,
+                        refus="Le signataire choisi à la génération ne porte plus le libellé "
+                        "« Signataire » sur la transaction : régénérez le document.",
+                    )
+                contacts = resolution_balises.avec_le_signataire(contacts, retenu)
+        trouve = resolution_balises.contact_unique(contacts, role, si_plusieurs=consigne)
         if isinstance(trouve, str):
             return SignatairePrevu(2, role, refus=trouve)
         proprietes = trouve.proprietes

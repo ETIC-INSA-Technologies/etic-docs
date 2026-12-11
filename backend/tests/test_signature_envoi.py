@@ -417,6 +417,62 @@ def test_sig02_contact_signataire_absent_en_double_ou_sans_email(
     assert document.statut == "brouillon"
 
 
+_AUTRE_SIGNATAIRE = ("C-AUTRE", ("Signataire",), {"email": "autre@client.test"})
+
+
+def _avec_signataire_retenu(db: Session, document: Document, contact_id: str) -> Document:
+    document.signataire_contact_id = contact_id
+    db.commit()
+    return document
+
+
+def test_sig02_plusieurs_signataires_l_envoi_va_au_contact_retenu_a_la_generation(
+    client, entetes_manage, db, pret, sources, document_genere, fournisseur_signature
+) -> None:
+    sources(contacts=(*CONTACTS, _AUTRE_SIGNATAIRE))
+    document = _avec_signataire_retenu(db, document_genere("CE"), "C-AUTRE")
+
+    reponse = _envoyer(client, entetes_manage, document)
+
+    assert reponse.status_code == 200, reponse.text
+    (dossier,) = _dossiers(db, document)
+    etat = fournisseur_signature._dossiers[dossier.dossier_externe_id]
+    assert [(s.role, s.email) for s in etat.signataires] == [
+        ("president", EMAIL_SIGNATURE_PRESIDENT),
+        ("signataire", "autre@client.test"),
+    ]
+
+
+def test_sig02_plusieurs_signataires_sans_choix_retenu_fait_regenerer(
+    client, entetes_manage, db, pret, sources, document_genere
+) -> None:
+    sources(contacts=(*CONTACTS, _AUTRE_SIGNATAIRE))
+    document = document_genere("CE")
+
+    reponse = _envoyer(client, entetes_manage, document)
+
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["message"].endswith(
+        "régénérez le document pour choisir celui qui signe."
+    )
+
+
+def test_sig02_le_signataire_retenu_n_a_plus_le_libelle(
+    client, entetes_manage, db, pret, sources, document_genere
+) -> None:
+    document = _avec_signataire_retenu(db, document_genere("CE"), "C-AUTRE")
+
+    reponse = _envoyer(client, entetes_manage, document)
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "signataire_manquant"
+    assert corps["message"] == (
+        "Le signataire choisi à la génération ne porte plus le libellé « Signataire » sur la "
+        "transaction : régénérez le document."
+    )
+
+
 def test_sig02_president_vacant(client, entetes_manage, db, pret, sources, document_genere):
     sources(president=None)
     document = document_genere("CE")

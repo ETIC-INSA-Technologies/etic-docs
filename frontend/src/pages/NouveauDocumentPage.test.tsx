@@ -24,6 +24,7 @@ const APERCU: ApercuGeneration = {
     type_document_id: TYPE_CE.id,
     hubspot_contact_id: null,
     livrable_id: null,
+    signataire_contact_id: null,
     document_parent_id: null,
   },
   incoherences_ouvertes: [],

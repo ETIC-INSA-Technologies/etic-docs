@@ -80,7 +80,8 @@ l'utilisateur avant de ne rien générer.
 Est manquante une donnée absente, mais aussi une chaîne vide (HubSpot rend une propriété non
 renseignée en chaîne vide, pas en `null`), une liste vide, un rôle que **personne** ne tient
 sur la transaction — et un rôle que **plusieurs** contacts tiennent, cas où choisir le
-premier enverrait une convention au mauvais destinataire.
+premier enverrait une convention au mauvais destinataire. Pour le signataire, la fenêtre de
+génération fait choisir (`demandes.DemandeSignataire`) : le contexte n'en garde alors qu'un.
 
 La phrase qui dit où corriger vient de la provenance (`libelles.ACTIONS_ORIGINE_DONNEE`) : ce
 module ne nomme aucun écran, aucune section de la carte.
@@ -807,14 +808,30 @@ def _contact(vue: _Vue, role: str) -> Any:
     """
     if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
         return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
-    trouve = contact_unique(vue.contexte.contacts, role)
+    # Plusieurs signataires : la fenêtre de génération fait choisir celui qui signe
+    # (`demandes.DemandeSignataire`), et le contexte ne garde que lui.
+    consigne = CONSIGNE_CHOISIR_SIGNATAIRE if role == roles_hubspot.ROLE_SIGNATAIRE else None
+    trouve = contact_unique(vue.contexte.contacts, role, si_plusieurs=consigne)
     return _Absence(ORIGINE_DONNEE_HUBSPOT, trouve) if isinstance(trouve, str) else trouve
 
 
-def contact_unique(contacts: Iterable[ContactHubSpot], role: str) -> ContactHubSpot | str:
+#: Ce que dit la génération quand plusieurs contacts portent le libellé « Signataire » et
+#: qu'aucun n'est choisi.
+CONSIGNE_CHOISIR_SIGNATAIRE: Final[str] = "choisissez celui qui signe ce document."
+#: Ce que dit l'envoi en signature d'un document sans signataire retenu, quand plusieurs
+#: contacts portent le libellé.
+CONSIGNE_REGENERER_SIGNATAIRE: Final[str] = "régénérez le document pour choisir celui qui signe."
+
+
+def contact_unique(
+    contacts: Iterable[ContactHubSpot], role: str, *, si_plusieurs: str | None = None
+) -> ContactHubSpot | str:
     """**La** règle « un contact et un seul » d'un rôle métier sur la transaction : le contact, ou
-    le message qui dit quoi corriger dans HubSpot — partagée par la génération (`_contact`) et
-    l'envoi en signature (`services/signature/envoi.py`), qui l'adresse au même contact."""
+    le message qui dit quoi corriger — partagée par la génération (`_contact`) et l'envoi en
+    signature (`services/signature/envoi.py`), qui l'adresse au même contact.
+
+    `si_plusieurs` : la consigne quand plusieurs contacts portent le libellé, à la place de
+    « n'en gardez qu'un dans HubSpot » — le signataire, que la génération fait choisir."""
     # Le libellé que HubSpot affiche (« Signataire »), pas le mot de l'interface : c'est lui
     # que l'utilisateur cherche dans la liste des associations.
     role_libelle = roles_hubspot.libelle_hubspot(role)
@@ -827,9 +844,32 @@ def contact_unique(contacts: Iterable[ContactHubSpot], role: str) -> ContactHubS
     if len(trouves) > 1:
         return (
             f"Plusieurs contacts associés à la transaction portent le libellé "
-            f"« {role_libelle} » : n'en gardez qu'un dans HubSpot."
+            f"« {role_libelle} » : {si_plusieurs or "n'en gardez qu'un dans HubSpot."}"
         )
     return trouves[0]
+
+
+def candidats_signataire(contacts: Iterable[ContactHubSpot]) -> tuple[ContactHubSpot, ...]:
+    """Les contacts qui portent le libellé « Signataire », un par identifiant, dans l'ordre
+    de HubSpot."""
+    vus: dict[str, ContactHubSpot] = {}
+    for contact in contacts:
+        if contact.role_metier == roles_hubspot.ROLE_SIGNATAIRE:
+            vus.setdefault(contact.hubspot_contact_id, contact)
+    return tuple(vus.values())
+
+
+def avec_le_signataire(
+    contacts: Iterable[ContactHubSpot], signataire_contact_id: str
+) -> list[ContactHubSpot]:
+    """Les contacts de la transaction, le rôle « Signataire » réduit au contact retenu : les
+    autres rôles des contacts écartés restent."""
+    return [
+        contact
+        for contact in contacts
+        if contact.role_metier != roles_hubspot.ROLE_SIGNATAIRE
+        or contact.hubspot_contact_id == signataire_contact_id
+    ]
 
 
 def _propriete_contact(role: str, propriete: str) -> Callable[[_Vue], Any]:

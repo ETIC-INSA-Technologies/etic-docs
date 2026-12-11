@@ -31,7 +31,13 @@ from app.core.constants import (
     ORIGINE_DONNEE_HUBSPOT,
     PERMISSION_MANAGE,
 )
-from app.core.errors import AppError, conflict, external_service_unavailable, invalid_request
+from app.core.errors import (
+    AppError,
+    champ_refuse,
+    conflict,
+    external_service_unavailable,
+    invalid_request,
+)
 from app.core.references import Designation
 from app.integrations.base import SERVICE_HUBSPOT
 from app.integrations.docs_slides import DocsSlidesClient, client_docs_slides_partage
@@ -173,6 +179,9 @@ class Preparation:
     #: la photo à la place de l'image qui porte la clé dans son texte alternatif
     #: (`generation/photos.py`).
     photos: dict[str, PhotoAPoser] = dataclasses.field(default_factory=dict)
+    #: Contact « Signataire » retenu : choisi dans la fenêtre, ou le seul qui porte le libellé ;
+    #: `None` si le document n'en a pas besoin. Le document le garde pour l'envoi en signature.
+    signataire_contact_id: str | None = None
 
     @property
     def livrable_id(self) -> str | None:
@@ -223,6 +232,9 @@ class Apercu:
     hubspot_contact_id: str | None = None
     livrable_id: str | None = None
     document_parent_id: int | None = None
+    #: Le signataire choisi dans la fenêtre ; `None` tant qu'il n'est pas choisi, ou s'il n'est
+    #: pas demandé.
+    signataire_contact_id: str | None = None
     #: Incohérences ouvertes qui refusent la génération, tolérées par l'aperçu (MET-10, GEN-17).
     incoherences_ouvertes: tuple[Incoherence, ...] = ()
     #: Le demandeur détient `eticdocs.manage`, seul droit qui force une génération.
@@ -245,6 +257,12 @@ class Apercu:
             and self.preparation is not None
             and self.preparation.forcable
             and not self.incoherences_ouvertes
+            # Le signataire à choisir n'est pas une donnée qu'on laisse en clair.
+            and all(
+                demande.repondue
+                for demande in self.demandes
+                if isinstance(demande, demandes.DemandeSignataire)
+            )
         )
 
 
@@ -913,6 +931,74 @@ def _photos_dans_le_texte(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Signataire:
+    """Le contact « Signataire » du document : retenu, et la demande s'il reste à choisir."""
+
+    #: Choisi, ou le seul qui porte le libellé ; `None` sinon, ou si le document n'en a pas
+    #: besoin.
+    retenu: str | None
+    demandes: tuple[Demande, ...]
+    #: Le contexte d'étude, le rôle « Signataire » réduit au contact choisi.
+    contexte: ContexteEtude
+
+
+def _signataire_retenu(
+    base: _ControlesBase,
+    sources: _Sources,
+    *,
+    signataire_contact_id: str | None,
+    exiger: bool,
+) -> _Signataire:
+    """Le signataire du document, quand plusieurs contacts portent le libellé « Signataire » :
+    celui que la fenêtre a choisi, jamais un choix par défaut.
+
+    À la génération (`exiger`), refus `422` sur `signataire_contact_id` : un contact choisi qui
+    ne porte pas le libellé (`signataire_inconnu`), ou un choix qui manque
+    (`signataire_obligatoire`) — y compris forcée : le document irait au mauvais contact.
+    L'aperçu, lui, tient un tel choix pour non répondu, et redemande."""
+    contexte = sources.lu.contexte
+    candidats = resolution_balises.candidats_signataire(contexte.contacts)
+    fourni = sans_blanc(signataire_contact_id)
+    identifiants = [candidat.hubspot_contact_id for candidat in candidats]
+    if fourni is not None and fourni not in identifiants:
+        if exiger:
+            raise champ_refuse(
+                "signataire_contact_id",
+                "Ce contact ne porte plus le libellé « Signataire » sur la transaction : "
+                "choisissez de nouveau celui qui signe.",
+                type_="signataire_inconnu",
+            )
+        fourni = None
+    attendu = demandes.signataire_attendu(base.type_document, sources.formes_template, base.balises)
+    if not attendu:
+        return _Signataire(retenu=None, demandes=(), contexte=contexte)
+    demande = demandes.demande_signataire(
+        tuple(
+            demandes.OptionSignataire(
+                hubspot_contact_id=candidat.hubspot_contact_id,
+                nom_complet=etudes.nom_contact(candidat.proprietes),
+                email=sans_blanc(candidat.proprietes.get("email")),
+            )
+            for candidat in candidats
+        ),
+        signataire_contact_id=fourni,
+    )
+    if exiger and fourni is None and demande:
+        raise champ_refuse(
+            "signataire_contact_id",
+            "Plusieurs contacts associés à la transaction portent le libellé « Signataire » : "
+            + resolution_balises.CONSIGNE_CHOISIR_SIGNATAIRE,
+            type_="signataire_obligatoire",
+        )
+    if fourni is not None:
+        contexte = contexte.model_copy(
+            update={"contacts": resolution_balises.avec_le_signataire(contexte.contacts, fourni)}
+        )
+    retenu = fourni or (identifiants[0] if len(identifiants) == 1 else None)
+    return _Signataire(retenu=retenu, demandes=demande, contexte=contexte)
+
+
 def _resoudre(base: _ControlesBase, sources: _Sources) -> tuple[Resolution, str | None]:
     """Résolution des balises (GEN-02) et dossier de l'intervenant : ce qui manque, et où le
     corriger (GEN-04) — un intervenant sans nom compris."""
@@ -1138,6 +1224,7 @@ async def preparer(
     principal: Principal,
     document_parent_id: int | None = None,
     livrable_id: str | None = None,
+    signataire_contact_id: str | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
     request: Any = None,
@@ -1185,7 +1272,14 @@ async def preparer(
     # Sans arrêt, les contrôles vont au bout, ou refusent.
     assert isinstance(base, _ControlesBase)
     return await _completer(
-        db, base, resynchronisation, hubspot=hubspot, drive=drive, docs_slides=docs_slides
+        db,
+        base,
+        resynchronisation,
+        hubspot=hubspot,
+        drive=drive,
+        docs_slides=docs_slides,
+        signataire_contact_id=signataire_contact_id,
+        exiger=True,
     )
 
 
@@ -1197,8 +1291,13 @@ async def _completer(
     hubspot: HubSpotClient,
     drive: DriveClient | None,
     docs_slides: DocsSlidesClient | None,
+    signataire_contact_id: str | None,
+    exiger: bool,
 ) -> Preparation:
-    """Étapes 3 à 5 de `preparer`, une fois la base lue et les désignations répondues."""
+    """Étapes 3 à 5 de `preparer`, une fois la base lue et les désignations répondues.
+
+    `exiger` (la génération) : le choix du signataire, s'il est demandé, est refusé quand il
+    manque (`_signataire_retenu`) ; l'aperçu le demande."""
     sources = await _lire_sources(
         db,
         base,
@@ -1206,6 +1305,12 @@ async def _completer(
         hubspot=hubspot,
         drive=drive or client_drive_partage(),
         docs_slides=docs_slides or client_docs_slides_partage(),
+    )
+    signataire = _signataire_retenu(
+        base, sources, signataire_contact_id=signataire_contact_id, exiger=exiger
+    )
+    sources = dataclasses.replace(
+        sources, lu=dataclasses.replace(sources.lu, contexte=signataire.contexte)
     )
     sources = await _avec_les_photos(base, sources)
     resolution, nom_dossier = _resoudre(base, sources)
@@ -1231,7 +1336,9 @@ async def _completer(
         parent=base.parent,
         rang_avenant=rang,
         numero_intervenant=base.nomme.numero_intervenant,
+        signataire_contact_id=signataire.retenu,
         demandes=base.designations
+        + signataire.demandes
         + demandes.demande_type_client(
             resynchronisation.modele,
             rendus=sources.rendus,
@@ -1278,6 +1385,7 @@ async def apercu(
     principal: Principal,
     document_parent_id: int | None = None,
     livrable_id: str | None = None,
+    signataire_contact_id: str | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
     hubspot: HubSpotClient | None = None,
@@ -1348,10 +1456,18 @@ async def apercu(
             hubspot_contact_id=base.contact,
             livrable_id=base.livrable_id,
             document_parent_id=None if base.parent is None else base.parent.id,
+            signataire_contact_id=sans_blanc(signataire_contact_id),
             incoherences_ouvertes=ouvertes,
         )
     preparation = await _completer(
-        db, base, resynchronisation, hubspot=hubspot, drive=drive, docs_slides=docs_slides
+        db,
+        base,
+        resynchronisation,
+        hubspot=hubspot,
+        drive=drive,
+        docs_slides=docs_slides,
+        signataire_contact_id=signataire_contact_id,
+        exiger=False,
     )
     return Apercu(
         etude=preparation.etude,
@@ -1362,6 +1478,16 @@ async def apercu(
         hubspot_contact_id=preparation.hubspot_contact_id,
         livrable_id=preparation.livrable_id,
         document_parent_id=None if preparation.parent is None else preparation.parent.id,
+        # Le choix de la fenêtre, s'il est encore valable : jamais le signataire unique, qui
+        # n'a pas été demandé.
+        signataire_contact_id=next(
+            (
+                demande.signataire_contact_id
+                for demande in preparation.demandes
+                if isinstance(demande, demandes.DemandeSignataire)
+            ),
+            None,
+        ),
         incoherences_ouvertes=ouvertes,
         droit_de_forcer=principal.a_permission(PERMISSION_MANAGE),
     )

@@ -1264,6 +1264,7 @@ async def generation_correction(
         elements_client=donnees.elements_client,
         hubspot_contact_id=donnees.hubspot_contact_id,
         livrable_id=donnees.livrable_id,
+        signataire_contact_id=donnees.signataire_contact_id,
         document_parent_id=donnees.document_parent_id,
         confirmation=donnees.confirmation,
         principal=principal,

@@ -58,6 +58,7 @@ function apercu(intervenants: string[]): ApercuGeneration {
       type_document_id: 3,
       hubspot_contact_id: null,
       livrable_id: null,
+      signataire_contact_id: null,
       document_parent_id: null,
     },
     type_document_id: 3,

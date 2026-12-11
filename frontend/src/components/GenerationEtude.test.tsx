@@ -83,10 +83,13 @@ function cibleServie(modifications: Partial<ApercuGeneration>): ApercuGeneration
   const demandes = modifications.demandes ?? [];
   const intervenant = demandes.find((demande) => demande.sorte === "intervenant");
   const livrable = demandes.find((demande) => demande.sorte === "livrable");
+  const signataire = demandes.find((demande) => demande.sorte === "signataire");
   return {
     type_document_id: modifications.type_document_id ?? TYPE_CE.id,
     hubspot_contact_id: intervenant?.sorte === "intervenant" ? intervenant.hubspot_contact_id : null,
     livrable_id: livrable?.sorte === "livrable" ? livrable.livrable_id : null,
+    signataire_contact_id:
+      signataire?.sorte === "signataire" ? signataire.signataire_contact_id : null,
     document_parent_id: null,
   };
 }
@@ -287,6 +290,7 @@ describe("choix du document à générer", () => {
       type_document_id: TYPE_RM.id,
       hubspot_contact_id: "101",
       livrable_id: null,
+      signataire_contact_id: null,
       document_parent_id: null,
     });
     await waitFor(() =>
@@ -349,6 +353,56 @@ describe("choix du document à générer", () => {
       type_document_id: TYPE_CE.id,
       hubspot_contact_id: null,
       livrable_id: "aaaa0002",
+      signataire_contact_id: null,
+      document_parent_id: null,
+    });
+  });
+
+  it("fait choisir le signataire, sans présélection, et l'envoie", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: (_url, init) => {
+          const envoye = corpsEnvoye(init);
+          corps.push(envoye);
+          const choisi = (envoye["signataire_contact_id"] as string | undefined) ?? null;
+          return reponseJson(
+            apercu({
+              generation_possible: choisi !== null,
+              demandes: [
+                {
+                  sorte: "signataire",
+                  signataire_contact_id: choisi,
+                  options: [
+                    {
+                      hubspot_contact_id: "11",
+                      nom_complet: "Alice MARTIN",
+                      email: "alice@client.fr",
+                    },
+                    { hubspot_contact_id: "12", nom_complet: "Bruno DURAND", email: null },
+                  ],
+                },
+              ],
+            }),
+          );
+        },
+      }),
+    );
+    await verifier(TYPE_CE);
+
+    const signataire = await screen.findByLabelText("Signataire");
+    expect(await optionsDe(signataire)).toEqual([
+      "Alice MARTIN (alice@client.fr)",
+      "Bruno DURAND",
+    ]);
+    await choisir(signataire, "Bruno DURAND");
+    await waitFor(() => expect(corps).toHaveLength(2));
+    expect(corps[1]).toEqual({
+      etude_id: 42,
+      type_document_id: TYPE_CE.id,
+      hubspot_contact_id: null,
+      livrable_id: null,
+      signataire_contact_id: "12",
       document_parent_id: null,
     });
   });
@@ -411,6 +465,7 @@ describe("type de client (GEN-14)", () => {
       type_document_id: TYPE_CE.id,
       hubspot_contact_id: null,
       livrable_id: null,
+      signataire_contact_id: null,
       document_parent_id: null,
       type_client: "entreprise",
     });
@@ -547,6 +602,7 @@ describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
       type_document_id: TYPE_CE.id,
       hubspot_contact_id: null,
       livrable_id: null,
+      signataire_contact_id: null,
       document_parent_id: null,
       actif: true,
       pourcentage: 40,
@@ -987,6 +1043,7 @@ describe("régénération (GEN-06)", () => {
       type_document_id: TYPE_CE.id,
       hubspot_contact_id: null,
       livrable_id: null,
+      signataire_contact_id: null,
       document_parent_id: null,
       confirmation: true,
     });

@@ -48,6 +48,7 @@ from __future__ import annotations
 
 from typing import Final
 
+from app.core import natures
 from app.core.constants import ROLES_METIER
 from app.core.errors import invalid_request
 
@@ -163,3 +164,11 @@ def role_metier_connu(libelle: str) -> str | None:
     synchronisation entière (NFR-06).
     """
     return _LIBELLE_VERS_ROLE.get(libelle)
+
+
+def role_contrepartie(nature: str | None) -> str:
+    """Rôle métier du second signataire d'un document de cette nature (SIG-02) : celui que la
+    nature destine, le contact « Signataire » pour un type libre. Partagé par l'envoi en
+    signature et la génération, qui fait choisir ce contact quand plusieurs le portent."""
+    definition = natures.definition(nature)
+    return ROLE_SIGNATAIRE if definition is None else definition.role_destinataire

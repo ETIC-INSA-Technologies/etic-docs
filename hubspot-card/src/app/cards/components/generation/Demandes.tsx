@@ -9,6 +9,8 @@
  *   liste des intervenants de l'étude ;
  * - `livrable` (MET-20, le PVFR) : rien à rendre quand la ligne de livrable d'où
  *   part la fenêtre l'a déjà désigné ; sinon la liste des livrables de l'étude ;
+ * - `signataire` : plusieurs contacts portent le libellé « Signataire », la liste fait choisir
+ *   celui qui signe, sans présélection ;
  * - `type_client` (GEN-14) : particulier ou entreprise, enregistré dès qu'il change, avant la
  *   génération — l'aperçu recalculé remplace le précédent ;
  * - `synthese_cc` (GEN-20, étude CC) : description et objectifs, un champ par objectif, enregistrés
@@ -51,6 +53,7 @@ import type {
   DemandeLivrables,
   DemandePhases,
   DemandeSansPhoto as SansPhoto,
+  DemandeSignataire as Signataire,
   DemandeSyntheseCc as SyntheseCc,
   DemandeTypeClient as TypeClientDemande,
   MontantsAcompte,
@@ -168,6 +171,14 @@ function UneDemande({
         <DemandeLivrable
           demande={demande}
           onChoisir={generation.choisirLivrable}
+          occupe={occupe}
+        />
+      );
+    case 'signataire':
+      return (
+        <DemandeSignataire
+          demande={demande}
+          onChoisir={generation.choisirSignataire}
           occupe={occupe}
         />
       );
@@ -291,6 +302,45 @@ function DemandeLivrable({
       }}
     />
   );
+}
+
+/**
+ * Plusieurs contacts portent le libellé « Signataire » : lequel signe ce document. Aucun n'est
+ * présélectionné ; le choix relance la simulation, et le document le garde pour l'envoi.
+ */
+function DemandeSignataire({
+  demande,
+  onChoisir,
+  occupe,
+}: {
+  demande: Signataire;
+  onChoisir: (hubspotContactId: string) => void;
+  occupe: boolean;
+}) {
+  return (
+    <Select
+      label="Signataire"
+      name="signataire"
+      placeholder="Choisir le signataire"
+      required
+      value={demande.signataire_contact_id ?? undefined}
+      readOnly={occupe}
+      options={demande.options.map((option) => ({
+        label: libelleSignataire(option),
+        value: option.hubspot_contact_id,
+      }))}
+      onChange={(valeur) => {
+        onChoisir(String(valeur));
+      }}
+    />
+  );
+}
+
+function libelleSignataire(option: Signataire['options'][number]): string {
+  const nom = nomIntervenant(option.nom_complet, option.hubspot_contact_id);
+  return option.email === null || option.email === undefined
+    ? nom
+    : `${nom} (${option.email})`;
 }
 
 /**

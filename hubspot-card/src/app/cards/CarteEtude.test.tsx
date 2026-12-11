@@ -2231,6 +2231,7 @@ describe('fenêtre de génération unique', () => {
         type_document_id: RM.id,
         hubspot_contact_id: '101',
         livrable_id: null,
+        signataire_contact_id: null,
         document_parent_id: null,
       }),
     );

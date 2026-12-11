@@ -555,6 +555,7 @@ def _referencer(
         document.drive_file_id = fichier.id
         document.nom_fichier = fichier.nom or preparation.nom_fichier
         document.pdf_drive_file_id = None
+        document.signataire_contact_id = preparation.signataire_contact_id
         # Le fichier est désormais le sien ; l'auteur précédent reste dans le journal d'audit.
         document.cree_par = principal.membre_id
         choix = "remplacement"
@@ -571,6 +572,7 @@ def _referencer(
             statut=statuts_document.statut_initial(),
             hubspot_contact_id=preparation.hubspot_contact_id,
             livrable_id=preparation.livrable_id,
+            signataire_contact_id=preparation.signataire_contact_id,
             origine=ORIGINE_DOCUMENT_GENERE,
             document_parent_id=None if preparation.parent is None else preparation.parent.id,
             cree_par=principal.membre_id,
@@ -614,6 +616,7 @@ def _referencer(
             "statut": document.statut,
             "hubspot_contact_id": document.hubspot_contact_id,
             "livrable_id": document.livrable_id,
+            "signataire_contact_id": document.signataire_contact_id,
             "document_parent_id": document.document_parent_id,
             "choix": choix,
             "drive_file_id_remplace": ancien_fichier,
@@ -702,6 +705,7 @@ async def generer(
     principal: Principal,
     document_parent_id: int | None = None,
     livrable_id: str | None = None,
+    signataire_contact_id: str | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
     request: Any = None,
@@ -729,6 +733,9 @@ async def generer(
       (marqueurs de rendu illisibles) ;
     - `422` sur `hubspot_contact_id` — intervenant absent d'un RM, posé sur un autre type, ou
       étranger à l'étude (MET-16) ;
+    - `422` sur `signataire_contact_id` — plusieurs contacts portent le libellé « Signataire »
+      et aucun n'est choisi (`signataire_obligatoire`, même forcée), ou le contact choisi ne le
+      porte pas (`signataire_inconnu`) ;
     - `409 donnees_manquantes` — la liste de GEN-04, avec l'endroit où corriger chacune, y
       compris ce que les éléments des listes laissent manquer à la composition, rejouée à blanc
       sur le template (`preparation.composer_a_blanc`) ;
@@ -767,6 +774,7 @@ async def generer(
         principal=principal,
         document_parent_id=document_parent_id,
         livrable_id=livrable_id,
+        signataire_contact_id=signataire_contact_id,
         drive=drive,
         docs_slides=docs_slides,
         request=request,
