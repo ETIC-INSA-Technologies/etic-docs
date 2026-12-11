@@ -30,7 +30,7 @@ from app.core.constants import (
     ORIGINE_DONNEE_PHASAGE,
     ORIGINE_DONNEE_RETRIBUTION,
 )
-from app.core.typographie import montant_document
+from app.core.typographie import INSECABLE, montant_document
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import SERVICE_ANNUAIRE
 from app.integrations.hubspot import PROPRIETE_CIVILITE_CONTACT
@@ -332,6 +332,86 @@ def test_un_livrable_est_livre_a_la_fin_de_sa_phase() -> None:
     )
     sans_phase = _etude(livrables=[{"nom": "Rapport"}])
     assert manque("livrables[1].semaine_livraison", FORMAT_BALISE_TEXTE, contexte=sans_phase)
+
+
+def test_le_repere_court_d_un_livrable_et_ceux_d_une_phase() -> None:
+    """« L3 » pour un livrable ; « L2, L3 » pour une phase, vide pour une phase sans livrable,
+    qui ne refuse rien (une case de tableau)."""
+    etude = _etude(
+        livrables=[
+            {"nom": "Rapport d'audit", "phase": 1},
+            {"nom": "Code source", "phase": 2},
+            {"nom": "Documentation", "phase": 2},
+        ]
+    )
+    assert valeur("livrables[].repere", FORMAT_BALISE_LISTE, contexte=etude) == "L1\nL2\nL3"
+    vue = _vue(etude)
+    assert texte_element("livrables", 2, "repere", vue) == "L3"
+    assert texte_element("phases", 0, "livrables_reperes_courts", vue) == "L1"
+    assert texte_element("phases", 1, "livrables_reperes_courts", vue) == "L2, L3"
+    assert texte_element("phases", 2, "livrables_reperes_courts", vue) == ""
+
+
+def test_un_element_client_donne_le_numero_de_sa_premiere_phase() -> None:
+    """La première dans l'ordre des phases, pas dans l'ordre où l'élément les cite."""
+    etude = _etude(elements_client=[{"nom": "Accès au serveur", "phases": [3, 2]}])
+    assert valeur("elements_client[1].premiere_phase", FORMAT_BALISE_TEXTE, contexte=etude) == "2"
+    assert texte_element("elements_client", 0, "premiere_phase", _vue(etude)) == "2"
+
+
+def _avec_phase_offerte() -> ContexteEtude:
+    """Les phases de `_phases_rm`, précédées d'une phase offerte."""
+    offerte = {"numero": 1, "titre": "Cadrage", "nb_jeh": 0, "offerte": True}
+    phases = [offerte] + [{**phase, "numero": phase["numero"] + 1} for phase in _phases_rm()]
+    return _etude(
+        phases=phases,
+        livrables=[
+            {"nom": "Note de cadrage", "phase": 1},
+            {"nom": "Rapport d'audit", "phase": 2},
+            {"nom": "Code source", "phase": 3},
+            {"nom": "Maquettes mobiles", "phase": 4},
+        ],
+    )
+
+
+def test_le_recapitulatif_compte_phases_et_livrables_hors_options() -> None:
+    """Une phase optionnelle n'entre dans aucun total (GEN-16), ni ses livrables ; une phase
+    offerte est réalisée et compte."""
+    assert valeur("etude.nb_phases", FORMAT_BALISE_TEXTE, contexte=_etude()) == "2"
+    assert valeur("etude.nb_livrables", FORMAT_BALISE_TEXTE, contexte=_etude()) == "2"
+    etude = _avec_phase_offerte()
+    assert valeur("etude.nb_phases", FORMAT_BALISE_TEXTE, contexte=etude) == "3"
+    assert valeur("etude.nb_livrables", FORMAT_BALISE_TEXTE, contexte=etude) == "3"
+
+
+def test_sans_phase_realisee_le_recapitulatif_est_manquant() -> None:
+    options = [{**phase, "optionnelle": True} for phase in _phases_rm() if phase["numero"] == 3]
+    for etude in (_etude(phases=[], livrables=[]), _etude(phases=options, livrables=[])):
+        for source in ("etude.nb_phases", "etude.nb_livrables"):
+            manquante = manque(source, FORMAT_BALISE_TEXTE, contexte=etude)
+            assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+
+
+def test_le_livrable_final_est_remis_a_la_fin_de_la_derniere_phase_non_optionnelle() -> None:
+    """Phase 2 (semaines 4 à 7) : la phase optionnelle qui suit ne compte pas, et la semaine
+    est la même qu'un livrable y soit rattaché ou non."""
+    source = "etude.semaine_livraison_finale"
+    assert valeur(source, FORMAT_BALISE_TEXTE, contexte=_etude()) == "7"
+    sans_livrable = _etude(livrables=[{"nom": "Rapport d'audit", "phase": 1}])
+    assert valeur(source, FORMAT_BALISE_TEXTE, contexte=sans_livrable) == "7"
+    phases = _phases_rm()
+    del phases[1]["semaine_debut"], phases[1]["semaine_fin"]
+    manquante = manque(source, FORMAT_BALISE_TEXTE, contexte=_etude(phases=phases))
+    assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+    assert manque(source, FORMAT_BALISE_TEXTE, contexte=_etude(phases=[], livrables=[]))
+
+
+def test_le_total_des_jeh_au_budget_porte_son_unite() -> None:
+    """4 + 6 JEH, l'option hors total."""
+    rendu = valeur("totaux.nb_jeh_total_budget", FORMAT_BALISE_TEXTE, contexte=_etude())
+    assert rendu == f"10{INSECABLE}JEH"
+    vide = _etude(phases=[], livrables=[])
+    assert manque("totaux.nb_jeh_total_budget", FORMAT_BALISE_TEXTE, contexte=vide)
 
 
 def test_la_recette_du_livrable_final_dure_la_duree_finale() -> None:

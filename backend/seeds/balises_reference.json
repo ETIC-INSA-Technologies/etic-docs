@@ -273,6 +273,13 @@
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
+    "cle": "etude.montant_ht_budget",
+    "source": "etude.montant_ht",
+    "format": "montant_court",
+    "titre": "Montant total HT, frais compris, au budget (sans centimes nuls)",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
     "cle": "etude.montant_ttc",
     "source": "etude.montant_ttc",
     "format": "montant",
@@ -280,10 +287,38 @@
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
+    "cle": "etude.montant_ttc_budget",
+    "source": "etude.montant_ttc",
+    "format": "montant_court",
+    "titre": "Montant total TTC, au budget (sans centimes nuls)",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
     "cle": "etude.montant_tva",
     "source": "etude.montant_tva",
     "format": "montant",
     "titre": "TVA (20 %) du montant total",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
+    "cle": "etude.montant_tva_budget",
+    "source": "etude.montant_tva",
+    "format": "montant_court",
+    "titre": "TVA (20 %) du montant total, au budget (sans centimes nuls)",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
+    "cle": "etude.nb_livrables",
+    "source": "etude.nb_livrables",
+    "format": "texte",
+    "titre": "Nombre de livrables (hors options)",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
+    "cle": "etude.nb_phases",
+    "source": "etude.nb_phases",
+    "format": "texte",
+    "titre": "Nombre de phases (hors options)",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
@@ -308,6 +343,13 @@
     "types": ["BC", "BCAV", "BCRE", "BCRU", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
+    "cle": "etude.semaine_livraison_finale",
+    "source": "etude.semaine_livraison_finale",
+    "format": "texte",
+    "titre": "Semaine de remise du livrable final, depuis la signature",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
     "cle": "etude.titre",
     "source": "etude.titre",
     "format": "texte",
@@ -317,7 +359,7 @@
   {
     "cle": "hubspot.entreprise.numero_de_siret",
     "source": "hubspot.entreprise.numero_de_siret",
-    "format": "texte",
+    "format": "siret",
     "titre": "Entreprise - propriété HubSpot « numero_de_siret »",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
   },
@@ -444,7 +486,7 @@
     "cle": "livrable.numero",
     "source": "livrable.numero",
     "format": "texte",
-    "titre": "Livrable désigné - numéro (L1, L2…)",
+    "titre": "Livrable désigné - numéro (1, 2…)",
     "types": ["PVFR"]
   },
   {
@@ -633,10 +675,24 @@
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
+    "cle": "totaux.nb_jeh_total_budget",
+    "source": "totaux.nb_jeh_total_budget",
+    "format": "texte",
+    "titre": "Nombre total de JEH au budget (« 12 JEH »)",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
     "cle": "totaux.prix_total",
     "source": "totaux.prix_total",
     "format": "montant",
     "titre": "Prix total des phases",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
+    "cle": "totaux.prix_total_budget",
+    "source": "totaux.prix_total",
+    "format": "montant_court",
+    "titre": "Prix total des phases, au budget (sans centimes nuls)",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
@@ -647,10 +703,24 @@
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {
+    "cle": "transaction.montant_eco_participation_budget",
+    "source": "transaction.montant_eco_participation",
+    "format": "montant_court",
+    "titre": "Éco-participation, au budget (sans centimes nuls)",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
     "cle": "transaction.montant_frais_gestion",
     "source": "transaction.montant_frais_gestion",
     "format": "montant",
     "titre": "Frais de gestion",
+    "types": ["PC", "CE", "BC", "BCRE"]
+  },
+  {
+    "cle": "transaction.montant_frais_gestion_budget",
+    "source": "transaction.montant_frais_gestion",
+    "format": "montant_court",
+    "titre": "Frais de gestion, au budget (sans centimes nuls)",
     "types": ["PC", "CE", "BC", "BCRE"]
   },
   {

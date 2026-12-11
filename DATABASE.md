@@ -115,7 +115,7 @@ erDiagram
         text cle UK
         text titre
         text source "chemin du catalogue ou hubspot.provenance.nom"
-        text format "texte, montant, montant_lettres, date, liste"
+        text format "texte, montant, montant_court, montant_lettres, date, liste, siret"
     }
     LIAISONS_COMPTE {
         bigint id PK
@@ -268,7 +268,7 @@ Référentiel **unique** des balises de template (cahier §8.3, §15.15). Une ba
 | `titre` | `text` | `NOT NULL`, `CHECK (titre <> '')` (`ck_balises_titre`) | **Nom lisible** de la balise (« Acompte - montant HT »), sous lequel l'admin la présente ; une ligne de 200 caractères au plus, sans espace en bord (vérifié à l'enregistrement). Repris de la description ou de la clé par la migration 0050 (§8) |
 | `description` | `text` | `NULL` | Explication facultative : ce que la balise affiche, où l'employer |
 | `source` | `text` | `NOT NULL`, `CHECK (source <> '')` (`ck_balises_source`) | Donnée affichée, toujours renseignée. Soit un **chemin du catalogue** des données préparées par ETIC Docs (`dates.signature`, `phases[1].titre`, `intervenant.nom`), soit une **propriété du portail HubSpot**, `hubspot.<provenance>.<nom interne>` (`hubspot.entreprise.name` ; provenances `transaction`, `entreprise`, `client`, `signataire`, `payeur`, `intervenant`). La base n'en vérifie que la non-vacuité : la grammaire des chemins vit dans le code (`services/resolution_balises.py`) et le portail fait autorité sur ses propriétés (vérifiées à l'enregistrement) — un `CHECK` ne pourrait que diverger. Seul le **nom** d'une propriété est en base, jamais sa valeur (§10) |
-| `format` | `text` | `NOT NULL DEFAULT 'texte'`, `CHECK (format IN ('texte','montant','montant_lettres','date','liste'))` | Format de rendu (GEN-18 pour `montant_lettres`). Le couple source + format est vérifié **à l'enregistrement**, pas à la génération où le template serait déjà copié sur le Drive. Une propriété du portail n'admet jamais `liste` |
+| `format` | `text` | `NOT NULL DEFAULT 'texte'`, `CHECK (format IN ('texte','montant','montant_court','montant_lettres','date','liste','siret'))` | Format de rendu (GEN-02 ; GEN-18 pour `montant_lettres`). Le couple source + format est vérifié **à l'enregistrement**, pas à la génération où le template serait déjà copié sur le Drive. Une propriété du portail n'admet jamais `liste` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
@@ -736,6 +736,7 @@ Ne sont pas semés les **paramètres** : un réglage vaut son défaut tant qu'il
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place, sans migration de données ;
   - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`) ;
   - la **dernière migration de version se joue sur des données** dans le job 5 de la CI et `scripts/tester-migration.sh` (étape `cycle-json` de `.github/scripts/migrations_postgres.py`) : payloads semés dans la version précédente (v6) en 0049, avant les migrations 0050 et 0051, relus par le schéma courant (v7) après `upgrade head`, retrouvés après `downgrade` ; la reprise des titres de balises (0050) y est éprouvée de même. Le semis suit la version courante : une migration de version qui s'y ajoute apporte son propre semis, sans quoi le contrôle refuse (version semée ≠ version précédente) ;
+  - la **migration 0061** (cahier GEN-02) admet `montant_court` et `siret` au `CHECK` de `balises.format`, sans toucher aux données. Son `downgrade` ramène ces balises à `montant` et à `texte` ;
   - la **migration 0060** (cahier §15.61) ajoute `documents.signataire_contact_id`, nullable, sans données : un document déjà généré n'a pas de signataire retenu. Son `downgrade` supprime la colonne ;
   - la **migration 0059** renomme la nature d'incohérence `phasage_incoherent` en `contenu_incoherent`, dans le `CHECK` de `incoherences.nature` et sur ses épisodes ;
   - la **migration 0058** (cahier GEN-16) met les payloads à la règle « offerte ⇔ 0 JEH » : toute phase non optionnelle offerte, à 0 JEH ou à un prix du JEH nul devient offerte, à 0 JEH, sans intervenant, son `prix_phase` à 0, et `totaux.nb_jeh_total` et `totaux.nb_jeh_factures` perdent les JEH retirés. Le JSON reste en version 7 : la règle s'applique aussi à la lecture. Les lignes HubSpot ne sont pas touchées ; une ligne remisée à 100 % se relit à 0 JEH, et la prochaine écriture des lignes la remet à 0. Son `downgrade` ne fait rien, les JEH et les intervenants retirés ne se retrouvant pas ;

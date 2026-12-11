@@ -296,9 +296,10 @@ TYPE_CLIENT_ENTREPRISE: Final[str] = "entreprise"
 TYPES_CLIENT: Final[tuple[str, ...]] = (TYPE_CLIENT_PARTICULIER, TYPE_CLIENT_ENTREPRISE)
 
 # Formats de rendu d'une balise de template (GEN-02, cahier §8.3) — miroir du `CHECK` de
-# `balises.format`. Cinq formats : `texte` (chaine telle quelle), `montant` (euros),
-# `montant_lettres` (euros en toutes lettres, GEN-18), `date` (date en francais), `liste` (une
-# ligne par element). Le format decide de la
+# `balises.format`. Sept formats : `texte` (chaine telle quelle), `montant` (euros, au centime),
+# `montant_court` (euros, centimes seulement s'il y en a : le budget), `montant_lettres` (euros
+# en toutes lettres, GEN-18), `date` (date en francais), `liste` (une ligne par element),
+# `siret` (14 chiffres groupes 3-3-3-5, sinon la valeur telle quelle). Le format decide de la
 # **presentation** dans un document contractuel ; il ne choisit pas la donnee, c'est la source
 # qui la designe.
 FORMAT_BALISE_TEXTE: Final[str] = "texte"
@@ -306,12 +307,16 @@ FORMAT_BALISE_MONTANT: Final[str] = "montant"
 FORMAT_BALISE_DATE: Final[str] = "date"
 FORMAT_BALISE_LISTE: Final[str] = "liste"
 FORMAT_BALISE_MONTANT_LETTRES: Final[str] = "montant_lettres"
+FORMAT_BALISE_MONTANT_COURT: Final[str] = "montant_court"
+FORMAT_BALISE_SIRET: Final[str] = "siret"
 FORMATS_BALISE: Final[tuple[str, ...]] = (
     FORMAT_BALISE_TEXTE,
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_COURT,
     FORMAT_BALISE_MONTANT_LETTRES,
     FORMAT_BALISE_DATE,
     FORMAT_BALISE_LISTE,
+    FORMAT_BALISE_SIRET,
 )
 
 # Provenance d'une donnee du contexte de generation (GEN-02, GEN-04) : c'est elle qui dit a

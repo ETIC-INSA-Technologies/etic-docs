@@ -118,7 +118,14 @@ def test_adm03_les_provenances_et_le_catalogue_sont_servis_a_l_editeur(client, e
         constants.OBJETS_HUBSPOT_PAR_PROVENANCE
     )
     assert provenances["annuaire"]["libelle"] == "Bureau"
-    assert corps["formats_propriete"] == ["texte", "montant", "montant_lettres", "date"]
+    assert corps["formats_propriete"] == [
+        "texte",
+        "montant",
+        "montant_court",
+        "montant_lettres",
+        "date",
+        "siret",
+    ]
 
     par_chemin = {source["chemin"]: source for source in corps["sources"]}
     assert par_chemin["dates.signature"]["format_defaut"] == "date"
@@ -134,9 +141,12 @@ def test_adm03_les_provenances_et_le_catalogue_sont_servis_a_l_editeur(client, e
     assert par_chemin["phases[].prix_phase"]["formats_admis"] == ["liste"]
     assert par_chemin["phases[].prix_phase"]["formats_admis_element"] == [
         "montant",
+        "montant_court",
         "montant_lettres",
     ]
     assert par_chemin["phases[].prix_phase"]["format_defaut_element"] == "montant"
+    # Une case du budget n'écrit pas de centimes nuls (« 3 000 € »).
+    assert par_chemin["phases[].prix_phase_budget"]["format_defaut_element"] == "montant_court"
     assert par_chemin["dates.signature"]["formats_admis_element"] == []
     assert par_chemin["dates.signature"]["format_defaut_element"] is None
     # Les propriétés du portail ne sont pas au catalogue : le portail les sert lui-même.

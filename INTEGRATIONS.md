@@ -284,9 +284,10 @@ seule.**
     bloquée. Les définitions lues avec succès sont gardées **5 minutes** par le processus : une
     option créée dans HubSpot s'imprime sous son libellé au plus tard 5 minutes après ; la liste
     servie à l'admin et les vérifications d'enregistrement lisent toujours le portail.
-  - **Formats** : texte, montant, montant en lettres (une propriété numérique arrive en chaîne,
-    lue comme un nombre), date (`AAAA-MM-JJ`, ISO 8601 ou millisecondes depuis l'époque, ramenés à
-    la date UTC). Jamais `liste`.
+  - **Formats** : texte, montant, montant sans centimes nuls, montant en lettres (une propriété
+    numérique arrive en chaîne, lue comme un nombre), date (`AAAA-MM-JJ`, ISO 8601 ou
+    millisecondes depuis l'époque, ramenés à la date UTC), SIRET (14 chiffres, espaces retirés,
+    groupés 3-3-3-5 ; toute autre valeur telle quelle). Jamais `liste`.
   - **Minimisation** (NFR-05, MET-18) : ces valeurs ne sont **ni persistées ni journalisées**, ni
     servies par aucune route ; elles ne vivent que le temps de la
     génération, puis dans le document produit (`DATABASE.md` §10). Absente ou vide : **donnée

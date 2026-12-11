@@ -44,6 +44,7 @@ PETITE_LISTE = [
     BaliseReference(
         cle="hubspot.entreprise.numero_de_siret",
         source="hubspot.entreprise.numero_de_siret",
+        format="siret",
         titre="SIRET",
         types=["CE", "NDA"],
     ),

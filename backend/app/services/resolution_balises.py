@@ -41,8 +41,8 @@ en Python.
 Les formats
 ------------------------------------------------------------------------------------------
 
-Les cinq formats, et rien d'autre : `texte`, `montant`, `montant_lettres` (GEN-18), `date`,
-`liste`. Chaque
+Les sept formats, et rien d'autre : `texte`, `montant`, `montant_court` (le budget),
+`montant_lettres` (GEN-18), `date`, `liste`, `siret`. Chaque
 entrée du catalogue déclare ceux qu'elle **admet** et celui qu'elle prend par défaut : un
 format qui ne convient pas à la source (une date sur une liste de phases) est refusé à
 l'enregistrement, comme une source inconnue.
@@ -117,7 +117,9 @@ from app.core.constants import (
     FORMAT_BALISE_DATE,
     FORMAT_BALISE_LISTE,
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_COURT,
     FORMAT_BALISE_MONTANT_LETTRES,
+    FORMAT_BALISE_SIRET,
     FORMAT_BALISE_TEXTE,
     MOTIF_NOM_PROPRIETE_HUBSPOT,
     OBJETS_HUBSPOT_PAR_PROVENANCE,
@@ -155,7 +157,9 @@ from app.core.typographie import (
     date_longue,
     entre_guillemets,
     enumeration,
+    jeh_avec_unite,
     montant_document,
+    montant_ecran,
     montant_en_lettres,
     nom_de_famille,
     nombre_francais,
@@ -413,10 +417,11 @@ _PRIX_OFFERT: Final[_Mention] = _Mention(LIBELLE_OFFERT)
 #: quand même, et manquante, elle refuserait la génération que le bloc devait permettre.
 _SANS_OBJET: Final[_Mention] = _Mention("")
 
-#: Une case du budget **vide par choix** : le coût par JEH et le nombre de JEH d'une phase
-#: offerte, dont le montant porte « OFFERT » (§15.26). Comme `_SANS_OBJET`, elle s'imprime
-#: vide sans être manquante ; elle n'a pas besoin, elle, d'un bloc conditionnel.
-_VIDE_OFFERT: Final[_Mention] = _Mention("")
+#: Les trois cases du budget d'une phase **offerte** — coût par JEH, nombre de JEH, montant —
+#: telles que les commerciaux les écrivent (§15.26). Pas une donnée manquante (GEN-04).
+#: L'estimation et `prix_phase` gardent « OFFERT » : des conditions de template en dépendent.
+LIBELLE_OFFERTE: Final[str] = "OFFERTE"
+_CASE_OFFERTE: Final[_Mention] = _Mention(LIBELLE_OFFERTE)
 
 #: Valeurs d'une donnée « Oui / Non », qu'une condition interroge (`{{#if acompte.actif is
 #: Oui}}`) : le catalogue des conditions reste celui de `rendus/conditions.py`.
@@ -460,10 +465,39 @@ def _rendre_montant(valeur: Any) -> str | None:
     nombre (`core/nombres.lire_nombre`), et toute autre chaîne reste manquante. Une `_Mention`
     s'imprime telle quelle.
     """
+    return _rendre_montant_avec(valeur, montant_document)
+
+
+def _rendre_montant_court(valeur: Any) -> str | None:
+    """Montant en euros du budget : `3 000 €`, `1 234,50 €` — centimes écrits seulement s'il y
+    en a (`montant_ecran`). Mêmes valeurs lues que `montant` ; une `_Mention` telle quelle."""
+    return _rendre_montant_avec(valeur, montant_ecran)
+
+
+def _rendre_montant_avec(valeur: Any, mise_en_forme: Callable[[float], str]) -> str | None:
+    """Lecture commune des formats de montant : une `_Mention` telle quelle, un nombre (ou une
+    chaîne numérique du portail) mis en forme, toute autre valeur manquante."""
     if isinstance(valeur, _Mention):
         return valeur.texte
     nombre = lire_nombre(valeur)
-    return None if nombre is None else montant_document(nombre)
+    return None if nombre is None else mise_en_forme(nombre)
+
+
+#: Chiffres d'un SIRET : SIREN (9) puis NIC (5).
+_CHIFFRES_SIRET: Final[int] = 14
+
+
+def _rendre_siret(valeur: Any) -> str | None:
+    """SIRET groupé 3-3-3-5 (`495 104 085 00016`) quand la valeur compte 14 chiffres, espaces
+    retirés ; toute autre valeur telle quelle (`_rendre_texte`) : ni refusée ni corrigée."""
+    texte = _rendre_texte(valeur)
+    if texte is None:
+        return None
+    chiffres = "".join(texte.split())
+    if len(chiffres) != _CHIFFRES_SIRET or not chiffres.isdigit():
+        return texte
+    groupes = (chiffres[:3], chiffres[3:6], chiffres[6:9], chiffres[9:])
+    return INSECABLE.join(groupes)
 
 
 def _rendre_montant_lettres(valeur: Any) -> str | None:
@@ -555,9 +589,11 @@ def _rendre_liste(valeurs: Any) -> str | None:
 _RENDUS: Final[dict[str, Callable[[Any], str | None]]] = {
     FORMAT_BALISE_TEXTE: _rendre_texte,
     FORMAT_BALISE_MONTANT: _rendre_montant,
+    FORMAT_BALISE_MONTANT_COURT: _rendre_montant_court,
     FORMAT_BALISE_MONTANT_LETTRES: _rendre_montant_lettres,
     FORMAT_BALISE_DATE: _rendre_date,
     FORMAT_BALISE_LISTE: _rendre_liste,
+    FORMAT_BALISE_SIRET: _rendre_siret,
 }
 
 
@@ -1279,13 +1315,29 @@ def _avenant(lecture: Callable[[ContexteAvenant], Any]) -> Callable[[_Vue], Any]
     return extraire
 
 
-def _montant_champ(libelle_champ: str, origine: str, extraire: Callable[[_Vue], Any]) -> _Champ:
+#: Formats d'un montant : au centime, sans centimes nuls (le budget), en lettres.
+_FORMATS_MONTANT: Final[tuple[str, ...]] = (
+    FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_COURT,
+    FORMAT_BALISE_MONTANT_LETTRES,
+)
+
+
+def _montant_champ(
+    libelle_champ: str,
+    origine: str,
+    extraire: Callable[[Any], Any],
+    *,
+    format_defaut: str = FORMAT_BALISE_MONTANT,
+) -> _Champ:
+    """Un montant. Une case du budget prend `montant_court` par défaut (« 3 000 € ») : c'est
+    le format qu'une balise d'élément, qui n'en choisit pas, imprime."""
     return _Champ(
         libelle=libelle_champ,
         origine=origine,
         extraire=extraire,
-        format_defaut=FORMAT_BALISE_MONTANT,
-        formats_admis=(FORMAT_BALISE_MONTANT, FORMAT_BALISE_MONTANT_LETTRES),
+        format_defaut=format_defaut,
+        formats_admis=_FORMATS_MONTANT,
     )
 
 
@@ -1497,6 +1549,40 @@ def _duree_etude_semaines(vue: _Vue) -> int | None:
         duree_recette_intermediaire=vue.generation.duree_recette_intermediaire_semaines,
         duree_recette_finale=vue.generation.duree_recette_finale_semaines,
     )
+
+
+def _nombre_de_phases(vue: _Vue) -> int | None:
+    """Phases réalisées, offertes comprises : une optionnelle n'entre dans aucun total (GEN-16).
+    Non renseigné sans phase réalisée, comme les totaux (`_total`)."""
+    payload = vue.payload
+    if not payload.phases_realisees:
+        return None
+    return sum(1 for phase in payload.phases if not phase.optionnelle)
+
+
+def _nombre_de_livrables(vue: _Vue) -> int | None:
+    """Livrables des phases réalisées : celui d'une phase optionnelle n'est livré que si elle est
+    commandée. Non renseigné sans phase réalisée."""
+    payload = vue.payload
+    if not payload.phases_realisees:
+        return None
+    optionnelles = {phase.numero for phase in payload.phases if phase.optionnelle}
+    return sum(1 for livrable in payload.livrables if livrable.phase not in optionnelles)
+
+
+def _semaine_livraison_finale(vue: _Vue) -> int | None:
+    """Semaine de remise du livrable final : la fin de la dernière phase non optionnelle
+    (`phase_finale`), qu'un livrable y soit rattaché ou non. Manquante sans phase non
+    optionnelle, ou si elle n'est pas planifiée en semaines."""
+    phases = vue.payload.phases
+    finale = phase_finale(phases)
+    return next((phase.semaine_fin for phase in phases if phase.numero == finale), None)
+
+
+def _nb_jeh_total_avec_unite(vue: _Vue) -> str | None:
+    """Le nombre total de JEH avec son unité, pour le budget : « 12 JEH »."""
+    total = _total("nb_jeh_total")(vue)
+    return None if total is None else jeh_avec_unite(total)
 
 
 def _date_validite_proposition(vue: _Vue) -> date:
@@ -1726,6 +1812,17 @@ CHAMPS: Final[dict[str, _Champ]] = {
         ORIGINE_DONNEE_PHASAGE,
         _duree_etude_semaines,
     ),
+    "etude.semaine_livraison_finale": _Champ(
+        "Semaine de remise du livrable final, depuis la signature",
+        ORIGINE_DONNEE_PHASAGE,
+        _semaine_livraison_finale,
+    ),
+    "etude.nb_phases": _Champ(
+        "Nombre de phases (hors options)", ORIGINE_DONNEE_PHASAGE, _nombre_de_phases
+    ),
+    "etude.nb_livrables": _Champ(
+        "Nombre de livrables (hors options)", ORIGINE_DONNEE_PHASAGE, _nombre_de_livrables
+    ),
     "synthese.description": _Champ(
         "Description de l'étude", ORIGINE_DONNEE_PHASAGE, _synthese("description")
     ),
@@ -1740,6 +1837,11 @@ CHAMPS: Final[dict[str, _Champ]] = {
     ),
     "totaux.nb_jeh_total": _Champ(
         "Nombre total de JEH", ORIGINE_DONNEE_PHASAGE, _total("nb_jeh_total")
+    ),
+    "totaux.nb_jeh_total_budget": _Champ(
+        "Nombre total de JEH au budget (« 12 JEH »)",
+        ORIGINE_DONNEE_PHASAGE,
+        _nb_jeh_total_avec_unite,
     ),
     # Les JEH des phases facturées, ni offertes ni optionnelles : ceux que l'acompte et le solde
     # d'une CE ou d'un BC se partagent (`acompte.nb_jeh`, `solde.nb_jeh`).
@@ -2012,6 +2114,11 @@ def livrables_numerotes(modele: EtudeJsonV7) -> list[ContexteLivrable]:
     ]
 
 
+def _repere(numerote: ContexteLivrable) -> str:
+    """Repère court d'un livrable, son numéro dans la liste : « L3 » (MET-20)."""
+    return f"L{numerote.numero}"
+
+
 def _duree_recette(numerote: ContexteLivrable, vue: _Vue) -> int:
     """Durée de la recette du livrable, en semaines : celle d'un livrable final ou celle d'un
     livrable intermédiaire, réglées dans les paramètres (ADM-04, décision du 2026-10-20)."""
@@ -2066,7 +2173,10 @@ def _du_livrable(lecture: Callable[[Any], Any]) -> Callable[[_LivrableLu], Any]:
 #: Champs d'un livrable, élément de `livrables` ou livrable désigné.
 _CHAMPS_LIVRABLE: Final[dict[str, _Champ]] = {
     "numero": _Champ(
-        "Livrable - numéro (L1, L2…)", ORIGINE_DONNEE_PHASAGE, lambda lu: lu.numerote.numero
+        "Livrable - numéro (1, 2…)", ORIGINE_DONNEE_PHASAGE, lambda lu: lu.numerote.numero
+    ),
+    "repere": _Champ(
+        "Livrable - repère (L1, L2…)", ORIGINE_DONNEE_PHASAGE, lambda lu: _repere(lu.numerote)
     ),
     **{
         nom: dataclasses.replace(champ, extraire=_du_livrable(champ.extraire))
@@ -2164,6 +2274,12 @@ _CHAMPS_ELEMENT_CLIENT: Final[dict[str, _Champ]] = {
         "Élément à fournir - semaine de livraison",
         ORIGINE_DONNEE_PHASAGE,
         _de_la_premiere_phase("semaine_debut"),
+    ),
+    # « 2 jours avant le début de la phase {{element_client.premiere_phase}} ».
+    "premiere_phase": _Champ(
+        "Élément à fournir - numéro de sa première phase",
+        ORIGINE_DONNEE_PHASAGE,
+        _de_la_premiere_phase("numero"),
     ),
 }
 
@@ -2334,13 +2450,18 @@ def _estimation(phase: Phase) -> Any:
     défaut."""
     if phase.offerte:
         return _PRIX_OFFERT
-    return f"{phase.nb_jeh}{INSECABLE}JEH"
+    return jeh_avec_unite(phase.nb_jeh)
 
 
 def _du_budget(lecture: Callable[[Phase], Any]) -> Callable[[Phase], Any]:
-    """Une case du budget (§15.26) : **vide** pour une phase offerte, dont le montant porte
-    « OFFERT » (`_prix_phase`), sinon la valeur de la phase."""
-    return lambda phase: _VIDE_OFFERT if phase.offerte else lecture(phase)
+    """Une case du budget (§15.26) : « OFFERTE » pour une phase offerte, sinon la valeur de la
+    phase."""
+    return lambda phase: _CASE_OFFERTE if phase.offerte else lecture(phase)
+
+
+def _nb_jeh_avec_unite(phase: Phase) -> str | None:
+    """« 12 JEH », « 1 JEH » (« JEH » invariable) ; `None` — manquant — sans nombre connu."""
+    return None if phase.nb_jeh is None else jeh_avec_unite(phase.nb_jeh)
 
 
 #: Les livrables d'une phase qui n'en a pas : une liste **vide**, pas manquante (décision du
@@ -2386,8 +2507,16 @@ def _reperes_des_livrables(lue: _PhaseLue) -> Any:
     if not lue.livrables:
         return _sans_livrable(lue)
     return enumeration(
-        [entre_guillemets(f"Livrable L{lu.numerote.numero}") for lu in lue.livrables]
+        [entre_guillemets(f"Livrable {_repere(lu.numerote)}") for lu in lue.livrables]
     )
+
+
+def _reperes_courts_des_livrables(lue: _PhaseLue) -> Any:
+    """Les repères des livrables de la phase, joints par « , » (« L3, L4 ») : une case de
+    tableau. Vide pour une phase sans livrable (`_AUCUN_LIVRABLE`), qui ne refuse rien."""
+    if not lue.livrables:
+        return _AUCUN_LIVRABLE
+    return ", ".join(_repere(lu.numerote) for lu in lue.livrables)
 
 
 def _de_la_phase(lecture: Callable[[Phase], Any]) -> Callable[[_PhaseLue], Any]:
@@ -2419,18 +2548,25 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
         "prix_phase": _montant_champ(
             f"{intitule} - prix", ORIGINE_DONNEE_PHASAGE, _de_la_phase(_prix_phase)
         ),
-        # Une phase offerte telle que les documents d'ETIC l'impriment (§15.26) : « OFFERT »
-        # pour estimation, et des cases vides au budget à côté de son montant « OFFERT ».
-        # `nb_jeh` et `prix_jeh` restent les valeurs brutes, qu'un RM imprime.
+        # Une phase offerte (§15.26) : « OFFERT » pour estimation, « OFFERTE » dans les trois
+        # cases du budget, dont les montants n'écrivent pas de centimes nuls. `nb_jeh`,
+        # `prix_jeh` et `prix_phase` restent les valeurs au centime, qu'un RM imprime.
         "estimation": champ("estimation (« 3 JEH », « OFFERT »)", _estimation),
         "nb_jeh_budget": champ(
-            "nombre de JEH au budget (vide si offerte)",
-            _du_budget(_lecture("nb_jeh")),
+            "nombre de JEH au budget (« 12 JEH », « OFFERTE »)",
+            _du_budget(_nb_jeh_avec_unite),
         ),
         "prix_jeh_budget": _montant_champ(
-            f"{intitule} - prix du JEH au budget (vide si offerte)",
+            f"{intitule} - prix du JEH au budget (« 370 € », « OFFERTE »)",
             ORIGINE_DONNEE_PHASAGE,
             _de_la_phase(_du_budget(_lecture("prix_jeh"))),
+            format_defaut=FORMAT_BALISE_MONTANT_COURT,
+        ),
+        "prix_phase_budget": _montant_champ(
+            f"{intitule} - prix au budget (« 3 000 € », « OFFERTE »)",
+            ORIGINE_DONNEE_PHASAGE,
+            _de_la_phase(_du_budget(_lecture("prix_phase"))),
+            format_defaut=FORMAT_BALISE_MONTANT_COURT,
         ),
         # Semaines comptées depuis la signature : l'échéancier d'une proposition commerciale,
         # quand la signature — donc les dates — n'est pas encore connue.
@@ -2457,6 +2593,11 @@ def _champs_phase(intitule: str) -> dict[str, _Champ]:
             f'{intitule} - repères de ses livrables (« "Livrable L2" et "Livrable L3" »)',
             ORIGINE_DONNEE_PHASAGE,
             _reperes_des_livrables,
+        ),
+        "livrables_reperes_courts": _Champ(
+            f"{intitule} - repères de ses livrables (« L3, L4 », vide sans livrable)",
+            ORIGINE_DONNEE_PHASAGE,
+            _reperes_courts_des_livrables,
         ),
     }
 
@@ -2912,12 +3053,15 @@ ROLE_PAR_PROVENANCE: Final[dict[str, str]] = {
 
 #: Formats admis par une propriété du portail : sa valeur est un texte, un nombre ou une date ;
 #: jamais une liste (une propriété à choix multiples s'imprime en une ligne, valeurs séparées
-#: par des virgules).
+#: par des virgules). `siret` : le portail porte le SIRET d'une entreprise sous le nom que
+#: chaque Junior lui a donné, et c'est la balise qui dit de le grouper.
 FORMATS_PROPRIETE: Final[tuple[str, ...]] = (
     FORMAT_BALISE_TEXTE,
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_COURT,
     FORMAT_BALISE_MONTANT_LETTRES,
     FORMAT_BALISE_DATE,
+    FORMAT_BALISE_SIRET,
 )
 
 
@@ -3444,8 +3588,9 @@ _LISTES_CORRIGEABLES: Final = frozenset(
 )
 
 
-#: Champs d'une phase que la correction ignore : son prix.
-_PRIX_DE_PHASE: Final = frozenset({"prix_jeh", "prix_phase", "prix_jeh_budget"})
+#: Champs d'une phase que la correction ignore : son prix, et ses formes du budget
+#: (`prix_jeh_budget`), reconnues à leur suffixe.
+_PRIX_DE_PHASE: Final = frozenset({"prix_jeh", "prix_phase"})
 
 
 def _se_corrige_sans_analyse(source: str) -> bool:
@@ -3453,7 +3598,8 @@ def _se_corrige_sans_analyse(source: str) -> bool:
     (MET-20) compris —, sauf la liste des phases entière (la correction ne crée pas de phase)
     et le prix d'une phase (elle l'ignore)."""
     chemin = source.strip()
-    if chemin == natures.LISTE_PHASES or chemin.rsplit(".", 1)[-1] in _PRIX_DE_PHASE:
+    champ = chemin.rsplit(".", 1)[-1].removesuffix("_budget")
+    if chemin == natures.LISTE_PHASES or champ in _PRIX_DE_PHASE:
         return False
     return _racine(chemin) in _LISTES_CORRIGEABLES or source_livrable(chemin)
 

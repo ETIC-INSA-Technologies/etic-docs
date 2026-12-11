@@ -30,7 +30,9 @@ from app.core.constants import (
     FORMAT_BALISE_DATE,
     FORMAT_BALISE_LISTE,
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_COURT,
     FORMAT_BALISE_MONTANT_LETTRES,
+    FORMAT_BALISE_SIRET,
     FORMAT_BALISE_TEXTE,
     ORIGINE_DONNEE_ANNUAIRE,
     ORIGINE_DONNEE_CONFIGURATION,
@@ -801,6 +803,7 @@ def test_adm03_le_catalogue_decrit_chaque_source_pour_l_ecran_de_configuration()
     assert catalogue["dates.signature"].format_defaut == FORMAT_BALISE_DATE
     assert catalogue["transaction.montant"].formats_admis == (
         FORMAT_BALISE_MONTANT,
+        FORMAT_BALISE_MONTANT_COURT,
         FORMAT_BALISE_MONTANT_LETTRES,
     )
     assert catalogue["phases"].liste
@@ -819,7 +822,11 @@ def test_adm03_le_catalogue_dit_quels_formats_admet_un_element_d_une_source_inde
     catalogue = {source.chemin: source for source in resolution_balises.catalogue()}
     prix = catalogue["phases[].prix_phase"]
     assert prix.formats_admis == (FORMAT_BALISE_LISTE,)
-    assert prix.formats_admis_element == (FORMAT_BALISE_MONTANT, FORMAT_BALISE_MONTANT_LETTRES)
+    assert prix.formats_admis_element == (
+        FORMAT_BALISE_MONTANT,
+        FORMAT_BALISE_MONTANT_COURT,
+        FORMAT_BALISE_MONTANT_LETTRES,
+    )
     assert prix.format_defaut_element == FORMAT_BALISE_MONTANT
     assert catalogue["phases"].formats_admis_element == (FORMAT_BALISE_TEXTE,)
     assert catalogue["dates.signature"].formats_admis_element == ()
@@ -1084,6 +1091,66 @@ def test_gen02_un_montant_du_portail_arrive_en_chaine_et_s_imprime_en_euros() ->
     assert montant("1800.5") == montant_document(1800.5)
     assert montant("1800.5").replace(" ", " ").replace("\xa0", " ") == "1 800,50 €"
     assert montant(" 42 ") == montant_document(42)
+
+
+@pytest.mark.parametrize(
+    ("brut", "attendu"),
+    [
+        ("370", "370 €"),
+        ("3000", "3 000 €"),
+        ("1110.0", "1 110 €"),
+        ("1234.5", "1 234,50 €"),
+        ("1080.25", "1 080,25 €"),
+    ],
+    ids=["entier", "milliers", "zero_centime", "non_entier", "centimes"],
+)
+def test_gen02_le_montant_court_n_ecrit_les_centimes_que_s_il_y_en_a(
+    brut: str, attendu: str
+) -> None:
+    portail = Portail(transaction={"budget": brut})
+    rendu = _du_portail("hubspot.transaction.budget", FORMAT_BALISE_MONTANT_COURT, portail)
+    assert rendu.replace(" ", " ").replace("\xa0", " ") == attendu
+
+
+def test_gen02_le_montant_court_et_le_montant_lisent_la_meme_source() -> None:
+    """Deux balises sur `etude.montant_ht` : le budget sans centimes nuls, le récapitulatif au
+    centime — aucun changement global."""
+    court = valeur("etude.montant_ht", FORMAT_BALISE_MONTANT_COURT)
+    assert court.replace(" ", " ").replace("\xa0", " ") == "4 205 €"
+    assert valeur("etude.montant_ht", FORMAT_BALISE_MONTANT) == montant_document(4205)
+    frais = valeur("transaction.montant_frais_gestion", FORMAT_BALISE_MONTANT_COURT)
+    assert frais.replace("\xa0", " ") == "200 €"
+    assert FORMAT_BALISE_MONTANT_COURT not in resolution_balises.formats_admis("etude.numero")
+
+
+@pytest.mark.parametrize(
+    ("brut", "attendu"),
+    [
+        ("49510408500016", "495 104 085 00016"),
+        ("495 104 085 00016", "495 104 085 00016"),
+        (" 4951 0408 5000 16 ", "495 104 085 00016"),
+        ("495104085", "495104085"),
+        ("4951040850001A", "4951040850001A"),
+        ("En cours d'immatriculation", "En cours d'immatriculation"),
+    ],
+    ids=["colle", "deja_groupe", "mal_groupe", "siren", "lettre", "texte"],
+)
+def test_gen02_le_format_siret_groupe_14_chiffres_et_laisse_le_reste(
+    brut: str, attendu: str
+) -> None:
+    portail = Portail(entreprise={"numero_siret": brut})
+    rendu = _du_portail("hubspot.entreprise.numero_siret", FORMAT_BALISE_SIRET, portail)
+    assert rendu.replace("\xa0", " ") == attendu
+
+
+def test_gen02_un_siret_vide_est_manquant_et_le_format_ne_vaut_que_pour_le_portail() -> None:
+    manque(
+        "hubspot.entreprise.numero_siret",
+        FORMAT_BALISE_SIRET,
+        portail=Portail(entreprise={"numero_siret": "  "}),
+    )
+    assert FORMAT_BALISE_SIRET in resolution_balises.FORMATS_PROPRIETE
+    assert FORMAT_BALISE_SIRET not in resolution_balises.formats_admis("entreprise.nom")
 
 
 def test_gen18_le_format_montant_lettres_ecrit_un_montant_en_toutes_lettres() -> None:

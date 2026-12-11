@@ -148,7 +148,8 @@ def montant_document(valeur: float) -> str:
 
     Les centimes sont écrits même nuls (`4,00 €`) : un prix contractuel s'écrit au centime, et
     un montant tronqué à l'euro dans une convention se lirait comme un arrondi consenti. Un
-    écran prend `montant_ecran`.
+    écran, et le tableau de budget d'un document (format `montant_court`), prennent
+    `montant_ecran`.
     """
     return f"{nombre_francais(float(valeur), decimales=2)}{INSECABLE}{SYMBOLE_EURO}"
 
@@ -157,7 +158,9 @@ def montant_ecran(valeur: float) -> str:
     """Montant d'un écran (message, comparaison, libellé servi par l'API) : `1 800 €` s'il est
     rond au centime, `1 234,50 €` sinon — la règle de `formaterMontant` (`@etic-insa/ui`).
 
-    Jamais dans un document généré : `montant_document` y garde les centimes.
+    Dans un document généré, seulement au format `montant_court`, que choisit une balise (le
+    tableau de budget) : rien n'y est arrondi, un montant non entier garde ses centimes.
+    Ailleurs, `montant_document` les écrit toujours.
     """
     return f"{nombre_ecran(valeur)}{INSECABLE}{SYMBOLE_EURO}"
 
@@ -177,6 +180,11 @@ _MOIS: Final[tuple[str, ...]] = (
     "novembre",
     "décembre",
 )
+
+
+def jeh_avec_unite(nombre: int) -> str:
+    """« 12 JEH », « 1 JEH » : « JEH » invariable, séparé par une espace insécable."""
+    return f"{nombre}{INSECABLE}JEH"
 
 
 def date_courte(jour: date) -> str:

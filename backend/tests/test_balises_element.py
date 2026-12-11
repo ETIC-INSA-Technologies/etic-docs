@@ -16,11 +16,12 @@ import pytest
 from app.core.constants import (
     FORMAT_BALISE_LISTE,
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_COURT,
     FORMAT_BALISE_MONTANT_LETTRES,
     ORIGINE_DONNEE_HUBSPOT,
     ORIGINE_DONNEE_PHASAGE,
 )
-from app.core.typographie import INSECABLE, montant_document
+from app.core.typographie import FINE_INSECABLE, INSECABLE, montant_document, montant_ecran
 from app.integrations.base import SERVICE_HUBSPOT
 from app.schemas.contexte import ContactHubSpot, ContexteEtude
 from app.services import resolution_balises
@@ -474,51 +475,80 @@ def test_gen16_une_phase_optionnelle_garde_son_prix() -> None:
 
 
 def test_15_26_une_phase_payante_porte_ses_jeh_en_estimation_et_au_budget() -> None:
+    """Au budget, les cases au format des commerciaux : « 4 JEH », « 400 € », « 1 600 € » ;
+    ailleurs, le prix de la phase garde ses centimes."""
     vue = _vue(_phases_gen16())
     assert texte_element("phases", 0, "estimation", vue) == f"4{INSECABLE}JEH"
-    assert texte_element("phases", 0, "nb_jeh_budget", vue) == "4"
-    assert texte_element("phases", 0, "prix_jeh_budget", vue) == montant_document(400.0)
+    assert texte_element("phases", 0, "nb_jeh_budget", vue) == f"4{INSECABLE}JEH"
+    assert texte_element("phases", 0, "prix_jeh_budget", vue) == montant_ecran(400.0)
+    assert texte_element("phases", 0, "prix_phase_budget", vue) == montant_ecran(1600.0)
+    assert montant_ecran(1600.0) == f"1{FINE_INSECABLE}600{INSECABLE}€"
+    assert texte_element("phases", 0, "prix_phase", vue) == montant_document(1600.0)
     # Une phase optionnelle est proposée à son prix : elle garde ses JEH et son prix du JEH.
     assert texte_element("phases", 2, "estimation", vue) == f"1{INSECABLE}JEH"
-    assert texte_element("phases", 2, "prix_jeh_budget", vue) == montant_document(300.0)
+    assert texte_element("phases", 2, "nb_jeh_budget", vue) == f"1{INSECABLE}JEH"
+    assert texte_element("phases", 2, "prix_jeh_budget", vue) == montant_ecran(300.0)
+    assert texte_element("phases", 2, "prix_phase_budget", vue) == montant_ecran(300.0)
 
 
-def test_15_26_une_phase_offerte_porte_offert_et_des_cases_vides_sans_donnee_manquante() -> None:
-    """Comme dans le BC de l'étude 3985 : « OFFERT » pour estimation, coût par JEH et nombre de
-    JEH vides au budget — des vides voulus, que la résolution ne compte pas comme manquants."""
+def test_budget_un_prix_non_entier_garde_ses_centimes() -> None:
+    etude = contexte(
+        payload=_payload(
+            phases=[{"numero": 1, "titre": "Réalisation", "nb_jeh": 3, "prix_jeh": 370.5}]
+        ),
+        contacts=_contacts(),
+    )
+    vue = _vue(etude)
+    assert texte_element("phases", 0, "prix_jeh_budget", vue) == f"370,50{INSECABLE}€"
+    assert texte_element("phases", 0, "prix_phase_budget", vue) == (
+        f"1{FINE_INSECABLE}111,50{INSECABLE}€"
+    )
+
+
+def test_15_26_une_phase_offerte_porte_offerte_au_budget_sans_donnee_manquante() -> None:
+    """« OFFERT » pour estimation ; « OFFERTE » dans les trois cases du budget, en tout format
+    de montant — pas une donnée manquante."""
     etude = _phases_gen16()
     resolution = resolution_balises.resoudre(
         etude,
         [
             Balise("estimation", "phases[2].estimation"),
             Balise("nb", "phases[2].nb_jeh_budget"),
-            Balise("prix", "phases[2].prix_jeh_budget", FORMAT_BALISE_MONTANT),
+            Balise("prix", "phases[2].prix_jeh_budget", FORMAT_BALISE_MONTANT_COURT),
             Balise("prix_lettres", "phases[2].prix_jeh_budget", FORMAT_BALISE_MONTANT_LETTRES),
+            Balise("montant", "phases[2].prix_phase_budget", FORMAT_BALISE_MONTANT),
         ],
         generation=contexte_generation(),
     )
 
     assert resolution.manquantes == ()
-    assert resolution.valeurs == {"estimation": "OFFERT", "nb": "", "prix": "", "prix_lettres": ""}
+    assert resolution.valeurs == {
+        "estimation": "OFFERT",
+        "nb": "OFFERTE",
+        "prix": "OFFERTE",
+        "prix_lettres": "OFFERTE",
+        "montant": "OFFERTE",
+    }
     fournisseur = resolution.fournisseur()
     assert fournisseur.texte("phases", 1, "estimation") == "OFFERT"
-    assert fournisseur.texte("phases", 1, "nb_jeh_budget") == ""
-    assert fournisseur.texte("phases", 1, "prix_jeh_budget") == ""
+    for champ in ("nb_jeh_budget", "prix_jeh_budget", "prix_phase_budget"):
+        assert fournisseur.texte("phases", 1, champ) == resolution_balises.LIBELLE_OFFERTE
     # La valeur brute reste celle de la phase : une offerte est à 0 JEH.
     assert fournisseur.texte("phases", 1, "nb_jeh") == "0"
+    assert fournisseur.texte("phases", 1, "prix_phase") == "OFFERT"
 
 
 def test_gen16_une_phase_a_0_jeh_s_imprime_offerte() -> None:
     """0 = offert (GEN-16) : une phase à 0 JEH est offerte, et s'imprime comme telle —
-    « OFFERT » pour estimation, cases du budget vides —, jamais « 0 JEH »."""
+    « OFFERT » pour estimation, « OFFERTE » au budget —, jamais « 0 JEH »."""
     etude = contexte(
         payload=_payload(phases=[{"numero": 1, "titre": "Cadrage", "nb_jeh": 0}]),
         contacts=_contacts(),
     )
     vue = _vue(etude)
     assert texte_element("phases", 0, "estimation", vue) == "OFFERT"
-    assert texte_element("phases", 0, "nb_jeh_budget", vue) == ""
-    assert texte_element("phases", 0, "prix_jeh_budget", vue) == ""
+    assert texte_element("phases", 0, "nb_jeh_budget", vue) == "OFFERTE"
+    assert texte_element("phases", 0, "prix_jeh_budget", vue) == "OFFERTE"
     resolution = resolution_balises.resoudre(
         etude, [Balise("liste", "phases", FORMAT_BALISE_LISTE)], generation=contexte_generation()
     )
@@ -533,7 +563,7 @@ def test_gen04_une_phase_sans_prix_du_jeh_connu_reste_manquante() -> None:
         contacts=_contacts(),
     )
     vue = _vue(etude)
-    for champ in ("prix_phase", "prix_jeh_budget"):
+    for champ in ("prix_phase", "prix_jeh_budget", "prix_phase_budget"):
         manquante = texte_element("phases", 0, champ, vue)
         assert isinstance(manquante, DonneeManquante), champ
         assert manquante.origine == ORIGINE_DONNEE_PHASAGE

@@ -127,9 +127,11 @@ FORMATS_BALISE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "texte": "Texte",
         "montant": "Montant en euros",
+        "montant_court": "Montant sans centimes nuls",
         "montant_lettres": "Montant en lettres",
         "date": "Date",
         "liste": "Liste",
+        "siret": "SIRET",
     }
 )
 

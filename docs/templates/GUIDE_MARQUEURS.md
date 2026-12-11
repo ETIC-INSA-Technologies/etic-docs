@@ -52,9 +52,9 @@ s'écrit `{{<élément>.<champ>}}`, l'élément au singulier :
 
 | Liste | Élément | Champs |
 |---|---|---|
-| `phases` | `phase` | `numero`, `titre`, `description`, `nb_jeh`, `prix_jeh`, `prix_phase`, `estimation`, `nb_jeh_budget`, `prix_jeh_budget`, `semaine_debut`, `semaine_fin`, `duree_semaines`, `duree`, `date_debut`, `date_fin`, `livrables`, `livrables_noms`, `livrables_reperes` |
-| `livrables` | `livrable` | `numero`, `nom`, `fonctionnalites`, `utilisation`, `ressources`, `format`, `phase`, `semaine_livraison`, `duree_recette`, `piece_validation` |
-| `elements_client` | `element_client` | `nom`, `fonctionnalites`, `utilisation`, `ressources`, `format`, `date_livraison`, `semaine_livraison` |
+| `phases` | `phase` | `numero`, `titre`, `description`, `nb_jeh`, `prix_jeh`, `prix_phase`, `estimation`, `nb_jeh_budget`, `prix_jeh_budget`, `prix_phase_budget`, `semaine_debut`, `semaine_fin`, `duree_semaines`, `duree`, `date_debut`, `date_fin`, `livrables`, `livrables_noms`, `livrables_reperes`, `livrables_reperes_courts` |
+| `livrables` | `livrable` | `numero`, `repere`, `nom`, `fonctionnalites`, `utilisation`, `ressources`, `format`, `phase`, `semaine_livraison`, `duree_recette`, `piece_validation` |
+| `elements_client` | `element_client` | `nom`, `fonctionnalites`, `utilisation`, `ressources`, `format`, `date_livraison`, `semaine_livraison`, `premiere_phase` |
 | `intervenants` | `intervenant` | `prenom`, `nom`, `nom_complet`, `email`, `telephone`, `civilite`, `civilite_longue`, `nb_jeh` |
 | `intervenant.phases` | `phase_intervenant` | ceux d'une `phase`, plus `jeh_intervenant` et `retribution` |
 
@@ -63,21 +63,25 @@ inconnu. Chaque valeur s'imprime dans le format de sa donnée : un montant en eu
 toutes lettres. Le `prix_phase` d'une phase **offerte** s'imprime « OFFERT », en chiffres comme
 en lettres ; une phase optionnelle garde son prix.
 
-**Phase offerte**, comme dans les documents d'ETIC :
+**Budget et phase offerte** :
 
 - sur la diapositive d'une phase, le cadre « Estimation » s'écrit `{{phase.estimation}}` puis,
   à la ligne, `{{phase.duree}}` : « 3 JEH » et « 2 semaines » pour une phase payante,
   « OFFERT » et « 1 semaine » pour une phase offerte ;
-- dans la ligne modèle du budget, le coût par JEH s'écrit `{{phase.prix_jeh_budget}}`, le
-  nombre de JEH `{{phase.nb_jeh_budget}}` et le montant `{{phase.prix_phase}}` : pour une
-  phase offerte, les deux premières cases restent **vides** et le montant porte « OFFERT ». Ces
-  vides sont voulus et ne refusent pas la génération ;
-- `phase.nb_jeh` et `phase.prix_jeh` gardent les valeurs de la phase, offerte ou non : un RM
-  les imprime. Une phase payante à 0 JEH ou sans prix du JEH refuse la génération, que la case
-  soit celle du budget ou l'estimation ;
-- ces champs s'emploient dans un modèle, case par case : une projection
-  `phases[].nb_jeh_budget` aurait une ligne vide pour la phase offerte, et une liste à ligne
-  vide refuse la génération.
+- dans la ligne modèle du budget, le coût par JEH s'écrit `{{phase.prix_jeh_budget}}`
+  (« 370 € »), le nombre de JEH `{{phase.nb_jeh_budget}}` (« 12 JEH », l'unité comprise) et le
+  montant `{{phase.prix_phase_budget}}` (« 3 000 € ») : sans centimes, sauf montant non entier
+  (« 1 234,50 € »). Pour une phase offerte, les trois cases portent « OFFERTE », sans refuser la
+  génération ;
+- `phase.nb_jeh`, `phase.prix_jeh` et `phase.prix_phase` gardent les valeurs de la phase, au
+  centime : un RM les imprime, et `phase.prix_phase` porte « OFFERT » pour une phase offerte.
+  Une phase payante à 0 JEH ou sans prix du JEH refuse la génération, que la case soit celle du
+  budget ou l'estimation ;
+- les lignes fixes du budget prennent des balises du référentiel au format « Montant sans
+  centimes nuls » : la même source qu'une balise au centime du texte, sous une autre clé (dans
+  la liste de référence, `etude.montant_ht_budget` à côté de `etude.montant_ht`, de même pour
+  la TVA, le TTC, le prix total et les frais), et `{{totaux.nb_jeh_total_budget}}`
+  (« 12 JEH »).
 
 Quelques champs se calculent :
 
@@ -93,6 +97,9 @@ Quelques champs se calculent :
   dans la liste des livrables de l'étude (« "Livrable L2" et "Livrable L3" »). Pour la
   phrase de recette (§1.3) ; une phase sans livrable refuse la génération si le modèle les
   imprime hors du bloc qui la garde ;
+- `phase.livrables_reperes_courts` : les mêmes repères, courts et joints par une virgule
+  (« L3, L4 »), pour une case de tableau ; vide pour une phase sans livrable, qui ne refuse
+  rien. `livrable.repere` : le repère d'un livrable (« L3 ») ;
 - `livrable.semaine_livraison` : la semaine de fin de sa phase ;
 - `livrable.duree_recette` : en semaines, celle du **livrable final** — rattaché à la dernière
   phase non optionnelle — ou celle d'un livrable intermédiaire (page Paramètres) ;
@@ -103,7 +110,8 @@ Quelques champs se calculent :
   pendant lesquelles il est nécessaire ; sa date de livraison est la date de début de la
   première de ces phases, dans l'ordre des phases, connue une fois la date de signature connue ;
 - `element_client.semaine_livraison` : avant la signature, la semaine de début de cette même
-  phase, comptée depuis la signature ;
+  phase, comptée depuis la signature ; `element_client.premiere_phase` : son numéro (« 2 jours
+  avant le début de la phase `{{element_client.premiere_phase}}` ») ;
 - `intervenant.phases` (RM, RMAV) : les phases où figure l'intervenant du document, sans les
   phases optionnelles. `phase_intervenant.nb_jeh` est celui de la phase, tous intervenants ;
   **ses** JEH sont `phase_intervenant.jeh_intervenant`, sa rétribution brute sur la phase

@@ -17,7 +17,9 @@ from app.services import resolution_balises
 
 #: Formats de rendu d'une balise (GEN-02, cahier §8.3). Miroir de
 #: `core/constants.FORMATS_BALISE`, lui-même miroir du `CHECK` de `balises.format`.
-FormatBalise = Literal["texte", "montant", "montant_lettres", "date", "liste"]
+FormatBalise = Literal[
+    "texte", "montant", "montant_court", "montant_lettres", "date", "liste", "siret"
+]
 
 #: Provenances d'une balise (`core/constants.PROVENANCES_BALISE`).
 ProvenanceBalise = Literal[

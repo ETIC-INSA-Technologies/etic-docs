@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from app.core import natures
 from app.core.constants import (
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_COURT,
     FORMAT_BALISE_MONTANT_LETTRES,
     ORIGINE_DONNEE_ACOMPTE,
     ORIGINE_DONNEE_HUBSPOT,
@@ -510,6 +511,7 @@ def test_gen18_le_catalogue_propose_les_montants_dans_les_deux_formats() -> None
     for source in ("acompte.montant_ht", "acompte.montant_ttc", "solde.montant_ht"):
         assert resolution_balises.formats_admis(source) == (
             FORMAT_BALISE_MONTANT,
+            FORMAT_BALISE_MONTANT_COURT,
             FORMAT_BALISE_MONTANT_LETTRES,
         )
     assert resolution_balises.provenance("solde.montant_ttc") == "etude"

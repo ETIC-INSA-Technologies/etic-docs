@@ -3582,7 +3582,7 @@ export interface components {
              * @default texte
              * @enum {string}
              */
-            format: "texte" | "montant" | "montant_lettres" | "date" | "liste";
+            format: "texte" | "montant" | "montant_court" | "montant_lettres" | "date" | "liste" | "siret";
             /**
              * Source
              * @description Donnée que la balise affiche : un chemin des données préparées par ETIC Docs, choisi dans « GET /balises/sources » (« dates.signature », « phases[1].titre »), ou une propriété du portail HubSpot, « hubspot.<provenance>.<nom interne> », choisie dans « GET /balises/proprietes-hubspot/{provenance} ». Une source qui ne désigne rien, une propriété inconnue du portail ou un format qu'elle n'admet pas est refusé (422).
@@ -3617,7 +3617,7 @@ export interface components {
              * Format
              * @enum {string}
              */
-            format: "texte" | "montant" | "montant_lettres" | "date" | "liste";
+            format: "texte" | "montant" | "montant_court" | "montant_lettres" | "date" | "liste" | "siret";
             /** Format Libelle */
             readonly format_libelle: string;
             /** Id */
@@ -7053,7 +7053,7 @@ export interface components {
              * Format Conseille
              * @enum {string}
              */
-            format_conseille: "texte" | "montant" | "montant_lettres" | "date" | "liste";
+            format_conseille: "texte" | "montant" | "montant_court" | "montant_lettres" | "date" | "liste" | "siret";
             /** Groupe */
             groupe?: string | null;
             /** Libelle */
@@ -7407,13 +7407,13 @@ export interface components {
              * Format Defaut
              * @enum {string}
              */
-            format_defaut: "texte" | "montant" | "montant_lettres" | "date" | "liste";
+            format_defaut: "texte" | "montant" | "montant_court" | "montant_lettres" | "date" | "liste" | "siret";
             /** Format Defaut Element */
-            format_defaut_element: ("texte" | "montant" | "montant_lettres" | "date" | "liste") | null;
+            format_defaut_element: ("texte" | "montant" | "montant_court" | "montant_lettres" | "date" | "liste" | "siret") | null;
             /** Formats Admis */
-            formats_admis: ("texte" | "montant" | "montant_lettres" | "date" | "liste")[];
+            formats_admis: ("texte" | "montant" | "montant_court" | "montant_lettres" | "date" | "liste" | "siret")[];
             /** Formats Admis Element */
-            formats_admis_element: ("texte" | "montant" | "montant_lettres" | "date" | "liste")[];
+            formats_admis_element: ("texte" | "montant" | "montant_court" | "montant_lettres" | "date" | "liste" | "siret")[];
             /** Indexable */
             indexable: boolean;
             /** Intervenant */
@@ -7441,7 +7441,7 @@ export interface components {
          */
         SourcesBalisesOut: {
             /** Formats Propriete */
-            formats_propriete: ("texte" | "montant" | "montant_lettres" | "date" | "liste")[];
+            formats_propriete: ("texte" | "montant" | "montant_court" | "montant_lettres" | "date" | "liste" | "siret")[];
             /** Provenances */
             provenances: components["schemas"]["ProvenanceOut"][];
             /** Sources */
