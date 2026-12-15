@@ -734,22 +734,25 @@ def test_nfr06_un_envoi_incertain_retrouve_se_termine(
 
 
 def test_nfr06_un_envoi_incertain_non_verifie_reste_ouvert(
-    client, entetes_manage, db, pret, document_genere, monkeypatch, fournisseur_signature
+    client, entetes_manage, db, pret, document_genere, monkeypatch, fournisseur_signature, caplog
 ) -> None:
     """Recherche en échec : le dossier reste ouvert sans identifiant (le balayage le reprendra),
-    et un `502` le dit."""
+    un `502` le dit, et la réponse du prestataire est au journal."""
     monkeypatch.setattr(fournisseur_signature, "envoyer", _envoi_perdu(fournisseur_signature))
 
     async def recherche_en_panne(reference: str) -> Any:
-        raise IntegrationError("signature", "http_503", "panne", 503)
+        raise IntegrationError("signature", "not_found", "Refus.", 404, motif="No route")
 
     monkeypatch.setattr(fournisseur_signature, "retrouver", recherche_en_panne)
     document = document_genere("CE")
 
-    reponse = _envoyer(client, entetes_manage, document)
+    with caplog.at_level("WARNING"):
+        reponse = _envoyer(client, entetes_manage, document)
 
     assert reponse.status_code == 502, reponse.text
     assert "Ne renvoyez pas le document" in erreur(reponse)["message"]
+    (ligne,) = [r for r in caplog.records if "demande non vérifiée" in r.getMessage()]
+    assert (ligne.status, ligne.motif_amont) == (404, "No route")
     (dossier,) = _dossiers(db, document)
     assert dossier.statut == "envoye"
     assert dossier.dossier_externe_id is None

@@ -712,16 +712,29 @@ async def test_retrouver_par_la_reference(fournisseur, auth, respx_router) -> No
     assert dossier.statut is StatutSignature.ENVOYE
 
 
-async def test_retrouver_une_reference_absente(fournisseur, auth, respx_router) -> None:
+@pytest.mark.parametrize("statut", [400, 404])
+async def test_retrouver_une_reference_absente(fournisseur, auth, respx_router, statut) -> None:
+    """Le `return_code` dit l'absence, quel que soit le statut HTTP qui le porte."""
     respx_router.get(f"{BASE}/request/status").mock(
-        return_value=httpx.Response(404, json={"return_code": 2, "description": "not found"})
+        return_value=httpx.Response(
+            statut, json={"return_code": 21, "description": "Error: request_id not exist"}
+        )
     )
 
     assert await fournisseur.retrouver("dossier-7") is None
 
 
 @pytest.mark.parametrize(
-    "reponse", [httpx.Response(503), httpx.Response(200, json={"request_status": 4})]
+    "reponse",
+    [
+        httpx.Response(503),
+        httpx.Response(200, json={"request_status": 4}),
+        # Un `404` ne dit pas l'absence : ni seul, ni d'un proxy, ni avec un autre code.
+        httpx.Response(404),
+        httpx.Response(404, text="<html>Not Found</html>"),
+        httpx.Response(404, json={"description": "request_id not exist"}),
+        httpx.Response(400, json={"return_code": 20, "description": "not valid format"}),
+    ],
 )
 async def test_retrouver_en_echec_ne_presume_pas_l_absence(
     fournisseur, auth, respx_router, reponse

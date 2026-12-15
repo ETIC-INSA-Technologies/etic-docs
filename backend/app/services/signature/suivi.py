@@ -61,6 +61,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.horloge import en_utc, maintenant
 from app.integrations import signature as integration_signature
+from app.integrations.base import IntegrationError
 from app.integrations.drive import MIME_PDF, DriveClient, client_drive_partage
 from app.integrations.signature.base import (
     ROLE_PRESIDENT,
@@ -689,6 +690,12 @@ def marquer_rappels_expiration(db: Session, fournisseur: str) -> list[int]:
     return marques
 
 
+def contexte_echec(exc: BaseException) -> dict[str, Any]:
+    """Ce que le service a répondu (statut, code, motif), pour le journal : c'est ce qui dit
+    pourquoi un dossier reste au balayage. Vide si l'échec ne vient pas d'un service."""
+    return exc.contexte_journal if isinstance(exc, IntegrationError) else {}
+
+
 def _envois_interrompus(db: Session, fournisseur: str) -> list[int]:
     return list(
         db.scalars(
@@ -743,7 +750,8 @@ async def balayer(
             except Exception as exc:
                 await run_in_threadpool(db.rollback)
                 logger.exception(
-                    "balayage : envoi interrompu non repris", extra={"dossier_id": dossier_id}
+                    "balayage : envoi interrompu non repris",
+                    extra={**contexte_echec(exc), "dossier_id": dossier_id},
                 )
                 _echec_du_balayage(dossier_id, exc)
             else:
@@ -756,7 +764,8 @@ async def balayer(
             except Exception as exc:
                 await run_in_threadpool(db.rollback)
                 logger.exception(
-                    "balayage : dossier de signature non relu", extra={"dossier_id": dossier_id}
+                    "balayage : dossier de signature non relu",
+                    extra={**contexte_echec(exc), "dossier_id": dossier_id},
                 )
                 _echec_du_balayage(dossier_id, exc)
             else:

@@ -689,9 +689,9 @@ async def _apres_echec_envoi(
             logger.warning(
                 "envoi en signature incertain : demande non vérifiée, le balayage reprendra",
                 extra={
-                    "dossier_id": dossier_id,
                     "service": SERVICE_SIGNATURE,
-                    "code": getattr(recherche, "code", None),
+                    **suivi.contexte_echec(recherche),
+                    "dossier_id": dossier_id,
                 },
             )
             raise deja_journalisee(
@@ -699,7 +699,7 @@ async def _apres_echec_envoi(
                     "Le prestataire de signature n'a pas confirmé l'envoi, et il n'a pas pu être "
                     "vérifié. Ne renvoyez pas le document : ETIC Docs vérifiera de lui-même, à "
                     "sa prochaine vérification automatique, si la demande est partie. Dans dix "
-                    "minutes, vous pourrez aussi annuler cet envoi.",
+                    "minutes, vous pourrez aussi annuler cet envoi, si la vérification aboutit.",
                     service=SERVICE_SIGNATURE,
                     document_id=document_id,
                 )

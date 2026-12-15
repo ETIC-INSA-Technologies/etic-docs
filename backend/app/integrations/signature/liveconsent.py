@@ -230,8 +230,9 @@ class FournisseurSignatureLiveConsent:
     async def retrouver(self, reference: str) -> DossierSignature | None:
         """`GET /request/status` par `unique_submit_id` → `request_id`, puis `statut()`.
 
-        `404` : aucune demande ne porte cette référence (`None`). Toute autre défaillance lève :
-        l'absence d'une demande n'est jamais présumée (`INTEGRATIONS.md` §7 n° 23).
+        `None` sur le seul `return_code` qui dit que la demande n'existe pas. Toute autre
+        défaillance lève, un `404` sans ce code compris : conclure à tort à l'absence ferait
+        renvoyer, et facturer, une demande déjà partie (`INTEGRATIONS.md` §4.5).
         """
         chemin = "/request/status"
         try:
@@ -241,7 +242,7 @@ class FournisseurSignatureLiveConsent:
                 entetes={"request_id": reference, "request_id_type": "unique_submit_id"},
             )
         except IntegrationError as exc:
-            if exc.status == 404:
+            if exc.details.get("code_service") == _CODE_LC_DEMANDE_INEXISTANTE:
                 return None
             raise
         request_id = _objet(reponse, chemin).get("request_id")
@@ -474,6 +475,8 @@ class FournisseurSignatureLiveConsent:
 #: `return_code` de LiveConsent pour un crédit insuffisant (table « Values and Description for
 #: Errors » ; `412` de `createrequest`, qui rend aussi la limite de brouillons, code 3).
 _CODE_LC_CREDIT_INSUFFISANT: Final[int] = 2
+#: `return_code` d'une demande qui n'existe pas (« request_id not exist », même table).
+_CODE_LC_DEMANDE_INEXISTANTE: Final[int] = 21
 
 
 def _return_code(exc: IntegrationError) -> int | None:
