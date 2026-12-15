@@ -6,6 +6,8 @@ génération (GEN-04, GEN-06) : le refus porte exactement ce que l'aperçu annon
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from pydantic import BaseModel
 
 from app.core import libelles
@@ -49,7 +51,7 @@ from app.services.generation.demandes import (
     DemandeTypeClient,
 )
 from app.services.generation.preparation import Apercu, Regeneration
-from app.services.resolution_balises import DonneeManquante
+from app.services.resolution_balises import DonneeManquante, regrouper_manquantes
 
 
 def donnee_manquante_out(manquante: DonneeManquante) -> DonneeManquanteOut:
@@ -61,6 +63,12 @@ def donnee_manquante_out(manquante: DonneeManquante) -> DonneeManquanteOut:
     premier champ ajouté à la résolution.
     """
     return DonneeManquanteOut.model_validate(manquante)
+
+
+def donnees_manquantes_out(manquantes: Iterable[DonneeManquante]) -> list[DonneeManquanteOut]:
+    """Une liste de données manquantes à afficher — aperçu, refus, génération forcée —, les
+    éléments d'une même liste réunis par champ (`regrouper_manquantes`)."""
+    return [donnee_manquante_out(manquante) for manquante in regrouper_manquantes(manquantes)]
 
 
 def avenant_out(regeneration: Regeneration) -> TypeAvenantOut | None:
@@ -130,7 +138,7 @@ def apercu_out(apercu: Apercu) -> ApercuGenerationOut:
         generation_forcable=apercu.generation_forcable,
         donnees_manquantes=[]
         if preparation is None
-        else [donnee_manquante_out(manquante) for manquante in preparation.donnees_manquantes],
+        else donnees_manquantes_out(preparation.donnees_manquantes),
         incoherences_ouvertes=[
             incoherences.annonce_ouverte(incoherence)
             for incoherence in apercu.incoherences_ouvertes

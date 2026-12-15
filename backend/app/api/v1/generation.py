@@ -310,7 +310,5 @@ async def generer_document(
         avertissements=[
             AvertissementGenerationOut.model_validate(a) for a in generee.avertissements
         ],
-        balises_non_remplacees=[
-            generation.donnee_manquante_out(m) for m in generee.balises_non_remplacees
-        ],
+        balises_non_remplacees=generation.donnees_manquantes_out(generee.balises_non_remplacees),
     )

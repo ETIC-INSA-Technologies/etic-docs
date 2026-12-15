@@ -268,6 +268,17 @@ class DefinitionBalise(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class ElementConcerne:
+    """L'élément de liste à qui un champ manque : le champ sans rang (« Livrable - utilisation »)
+    et l'élément par son nom (« Code source »), ou par son rang s'il n'en a pas. `index` : sa
+    place dans la liste — une composition relève les manques dans son propre ordre."""
+
+    champ: str
+    index: int
+    designation: str
+
+
+@dataclass(frozen=True, slots=True)
 class DonneeManquante:
     """Une donnée qu'une balise attendait et que le contexte ne porte pas (GEN-04).
 
@@ -284,6 +295,9 @@ class DonneeManquante:
     #: L'onglet où la corriger, posé par l'absence qui rédige son propre message
     #: (`_Absence.ou_corriger`) ; sinon déduit de la phrase d'action générique.
     ou_corriger: DestinationOut | None = None
+    #: L'élément de liste à qui elle manque ; `None` pour toute autre donnée. C'est par lui que
+    #: `regrouper_manquantes` réunit en une entrée le même champ de plusieurs éléments.
+    element: ElementConcerne | None = None
 
     @property
     def origine_libelle(self) -> str:
@@ -4023,7 +4037,65 @@ def texte_element(nom_liste: str, index: int, champ: str, vue: _Vue) -> str | Do
         source=f"{nom_liste}[{index + 1}].{champ}",
         format=entree.format_defaut,
     )
-    return _resoudre_une(vue, definition)
+    resultat = _resoudre_une(vue, definition)
+    if isinstance(resultat, DonneeManquante):
+        concerne = ElementConcerne(entree.libelle, index, _designation(collection, index, vue))
+        return dataclasses.replace(resultat, element=concerne)
+    return resultat
+
+
+#: Champs qui nomment un élément, selon sa liste : le premier que la liste déclare.
+_CHAMPS_DE_NOM: Final[tuple[str, ...]] = ("nom_complet", "titre", "nom")
+
+
+def _designation(collection: _Collection, index: int, vue: _Vue) -> str:
+    """« Code source » entre guillemets, ou « n° 2 » pour un élément sans nom."""
+    champ = next((collection.champs[c] for c in _CHAMPS_DE_NOM if c in collection.champs), None)
+    valeurs = collection.extraire(vue)
+    if champ is not None and not isinstance(valeurs, _Absence):
+        nom = champ.extraire(valeurs[index])
+        if isinstance(nom, str) and nom.strip():
+            return f"« {nom.strip()} »"
+    return f"n°{INSECABLE}{index + 1}"
+
+
+def regrouper_manquantes(manquantes: Iterable[DonneeManquante]) -> list[DonneeManquante]:
+    """Les données manquantes telles qu'elles s'affichent : le même champ qui manque à plusieurs
+    éléments d'une liste n'y fait qu'**une** entrée, qui les nomme tous et dit ce que le champ
+    attend (`libelles.EXPLICATIONS_ELEMENT`). Les autres données, et l'ordre, sont inchangés.
+
+    Deux éléments dont la phrase d'action diffère restent séparés : ils ne se corrigent pas au
+    même endroit.
+    """
+    groupes: dict[tuple[Any, ...], list[DonneeManquante]] = {}
+    for rang, manquante in enumerate(manquantes):
+        cle = (
+            (rang,)
+            if manquante.element is None
+            else (manquante.cle, manquante.origine, manquante.message)
+        )
+        groupes.setdefault(cle, []).append(manquante)
+    return [_entree_du_groupe(groupe) for groupe in groupes.values()]
+
+
+def _entree_du_groupe(groupe: Sequence[DonneeManquante]) -> DonneeManquante:
+    premiere = groupe[0]
+    if premiere.element is None:
+        return premiere
+    concernes = sorted((m.element for m in groupe if m.element is not None), key=lambda e: e.index)
+    noms = ", ".join(element.designation for element in concernes)
+    phrases = (
+        libelles.EXPLICATIONS_ELEMENT.get(premiere.cle),
+        f"Manque pour : {noms}.",
+        premiere.message,
+    )
+    return dataclasses.replace(
+        premiere,
+        libelle=premiere.element.champ,
+        message=" ".join(phrase for phrase in phrases if phrase),
+        # Lue dans la phrase d'action générique, que le message du groupe ne porte plus seule.
+        ou_corriger=premiere.destination,
+    )
 
 
 @dataclass(frozen=True, slots=True)

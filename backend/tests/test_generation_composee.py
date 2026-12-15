@@ -332,9 +332,50 @@ def test_gen04_un_livrable_reel_sans_valeur_requise_refuse_avant_toute_copie(
     assert corps["details"]["raison"] == "donnees_manquantes"
     (manquante,) = corps["details"]["donnees_manquantes"]
     assert manquante["cle"] == "livrable.utilisation"
-    assert "2" in manquante["libelle"]
+    assert "« Code »" in manquante["message"]
     assert drive_simule.parametres("copy") == []
     assert db.query(Document).count() == 0
+
+
+def test_gen04_un_champ_absent_de_plusieurs_livrables_fait_une_seule_entree(
+    client, entetes_manage, etude, type_pvf
+):
+    """L'aperçu nomme d'un coup tous les livrables concernés, champ par champ, et dit ce que le
+    champ attend ; le refus porte la même liste, et compte ses entrées."""
+    _ecrire_livrables(
+        client,
+        entetes_manage,
+        etude,
+        [{"nom": "Code"}, {"nom": "Maquettes", "utilisation": "Recette"}, {"nom": "Site"}],
+    )
+    type_document = type_pvf(
+        document(
+            paragraphe("PVF {{numero}}"),
+            tableau_docs(
+                [
+                    ["Livrable", "Usage", "Ressources"],
+                    ["{{livrable.nom}}", "{{livrable.utilisation}}", "{{livrable.ressources}}"],
+                ],
+                entete=1,
+            ),
+        )
+    )
+
+    apercu = _simuler(client, entetes_manage, etude, type_document).json()
+    corps = _erreur(_generer(client, entetes_manage, etude, type_document), 409)
+
+    ressources, utilisation = sorted(apercu["donnees_manquantes"], key=lambda d: d["libelle"])
+    assert utilisation["libelle"] == "Livrable - utilisation"
+    assert utilisation["message"] == (
+        "Ce à quoi le livrable servira au client, par exemple « former ses équipes ». "
+        "Manque pour : « Code », « Site ». Renseignez cette donnée dans la fenêtre de "
+        "génération ou dans l'onglet « Contenu » de la carte d'étude, ou appliquez une analyse "
+        "qui la renseigne."
+    )
+    assert ressources["libelle"] == "Livrable - ressources"
+    assert "« Code », « Maquettes », « Site »" in ressources["message"]
+    assert corps["details"]["donnees_manquantes"] == apercu["donnees_manquantes"]
+    assert "2 donnée(s)" in corps["message"]
 
 
 def test_gen04_un_livrable_sans_format_ne_bloque_pas_la_generation(

@@ -104,7 +104,7 @@ from app.services.generation.preparation import (
     types_generables,
 )
 from app.services.generation.recettes import enregistrer as enregistrer_recettes
-from app.services.generation.sorties import apercu_out, donnee_manquante_out
+from app.services.generation.sorties import apercu_out, donnees_manquantes_out
 from app.services.generation.synthese_cc import enregistrer as enregistrer_synthese_cc
 from app.services.generation.type_client import enregistrer as enregistrer_type_client
 
@@ -123,7 +123,7 @@ __all__ = [
     "Regeneration",
     "apercu",
     "apercu_out",
-    "donnee_manquante_out",
+    "donnees_manquantes_out",
     "enregistrer_acompte",
     "enregistrer_recettes",
     "enregistrer_synthese_cc",

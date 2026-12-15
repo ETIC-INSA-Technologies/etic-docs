@@ -219,8 +219,35 @@ ACTIONS_ORIGINE_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
 #: le client : ces listes, et elles seules parmi les données de l'analyse, se corrigent aussi
 #: sans nouvelle analyse.
 ACTION_LISTE_CORRIGEABLE: Final[str] = (
-    f"{ACTIONS_ORIGINE_DONNEE['phasage']} Elle se corrige aussi dans la fenêtre de génération "
-    "ou dans l'onglet « Contenu » de la carte d'étude."
+    "Renseignez cette donnée dans la fenêtre de génération ou dans l'onglet « Contenu » de la "
+    "carte d'étude, ou appliquez une analyse qui la renseigne."
+)
+
+#: Ce qu'attend un champ de livrable ou d'élément à fournir, par balise d'élément : son nom seul
+#: ne dit pas au commercial ce qu'il doit écrire.
+EXPLICATIONS_ELEMENT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "livrable.fonctionnalites": (
+            "Ce que fait ou contient le livrable, par exemple « export des ventes en un clic »."
+        ),
+        "livrable.utilisation": (
+            "Ce à quoi le livrable servira au client, par exemple « former ses équipes »."
+        ),
+        "livrable.ressources": (
+            "Ce qu'il faut pour produire ou utiliser le livrable, par exemple « un serveur web »."
+        ),
+        "element_client.fonctionnalites": (
+            "Ce que contient l'élément fourni par le client, par exemple « les ventes de 2025 »."
+        ),
+        "element_client.utilisation": (
+            "Ce à quoi l'élément fourni par le client servira pendant l'étude, par exemple "
+            "« tester l'application »."
+        ),
+        "element_client.ressources": (
+            "Ce qu'il faut pour exploiter l'élément fourni par le client, par exemple « un accès "
+            "administrateur »."
+        ),
+    }
 )
 
 #: Phrase d'action d'une donnée manquante de la synthèse (description, objectifs, limites) :

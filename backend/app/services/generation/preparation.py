@@ -1106,15 +1106,14 @@ def composer_a_blanc(
     l'intervenant — tels que les lignes modèles, les diapositives répétées, les grilles et
     l'échéancier les emploieront, et décident les blocs comme la copie les décidera. Ce
     qu'elles refusent devient une donnée manquante de la préparation : l'aperçu l'annonce, et
-    la génération refuse **sans créer de fichier** — un livrable sans format, une liste
+    la génération refuse **sans créer de fichier** — un livrable sans utilisation, une liste
     obligatoire vide, une semaine de phase manquante. Une étude trop longue pour la zone de son
     échéancier refuse le template (`409 template_mal_forme`), avant la copie elle aussi.
 
-    Sur une résolution complète, rejouée stricte : la première donnée qui manque suffit à
-    refuser. Sur une résolution incomplète, rejouée **tolérante** (`relever_a_blanc`) : ce que
-    la composition laisserait en clair s'ajoute à la liste, qui est alors celle d'une génération
-    forcée. La composition de la copie reste le garde-fou, sur le même fournisseur et les mêmes
-    valeurs.
+    Sur une résolution complète, rejouée stricte, pour savoir s'il faut refuser. Dès qu'une donnée
+    manque, rejouée **tolérante** (`relever_a_blanc`) : tout ce que la composition laisserait en
+    clair s'ajoute à la liste, qui est alors celle d'une génération forcée. La composition de la
+    copie reste le garde-fou, sur le même fournisseur et les mêmes valeurs.
     """
     if rendus is None or resolution.vue is None:
         return resolution
@@ -1129,12 +1128,18 @@ def composer_a_blanc(
     except ElementManquantError as erreur:
         # `manquante` est une `DonneeManquante` de la résolution (`rendus/elements.py`).
         manquante: Any = erreur.manquante
-        return resolution.avec_manquantes(manquante)
     except DonneeConditionManquanteError as erreur:
-        return resolution.avec_manquantes(manquante_condition(erreur))
+        manquante = manquante_condition(erreur)
     except GeometrieImpossibleError as erreur:
         raise refus_zone_trop_petite(type_document, erreur) from erreur
-    return resolution
+    else:
+        return resolution
+    # Le refus est acquis : la liste dit tout ce qui manque, pas la seule première donnée. Celle
+    # qui a refusé y reste toujours, même si la composition tolérante ne l'a pas relevée.
+    relevee = relever_a_blanc(resolution, rendus, echeancier)
+    if (manquante.cle, manquante.source) in {(m.cle, m.source) for m in relevee.manquantes}:
+        return relevee
+    return relevee.avec_manquantes(manquante)
 
 
 def manquantes_composees(

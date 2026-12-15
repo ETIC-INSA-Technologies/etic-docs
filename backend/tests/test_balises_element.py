@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.core import libelles
 from app.core.constants import (
     FORMAT_BALISE_LISTE,
     FORMAT_BALISE_MONTANT,
@@ -20,6 +21,7 @@ from app.core.constants import (
     FORMAT_BALISE_MONTANT_LETTRES,
     ORIGINE_DONNEE_HUBSPOT,
     ORIGINE_DONNEE_PHASAGE,
+    ORIGINE_DONNEE_RETRIBUTION,
 )
 from app.core.typographie import FINE_INSECABLE, INSECABLE, montant_document, montant_ecran
 from app.integrations.base import SERVICE_HUBSPOT
@@ -27,11 +29,13 @@ from app.schemas.contexte import ContactHubSpot, ContexteEtude
 from app.services import resolution_balises
 from app.services.resolution_balises import (
     DonneeManquante,
+    ElementConcerne,
     ElementManquantError,
     analyser_balise_element,
     champs_element,
     elements,
     manquante_liste_vide,
+    regrouper_manquantes,
     texte_element,
 )
 from tests.reglages_generation import contexte_generation
@@ -298,6 +302,38 @@ def test_gen04_un_element_sans_valeur_requise_est_une_donnee_manquante() -> None
     assert manquante.source == "livrables[2].utilisation"
     assert manquante.libelle == "Livrable - utilisation n° 2"
     assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+
+
+def test_gen04_les_manques_d_un_meme_champ_se_regroupent_dans_l_ordre_de_la_liste() -> None:
+    """Relevés dans n'importe quel ordre ; une donnée hors liste reste à part, à sa place."""
+    vue = _vue()
+    premier, second = (texte_element("livrables", rang, "utilisation", vue) for rang in (0, 1))
+    assert isinstance(premier, DonneeManquante)
+    assert isinstance(second, DonneeManquante)
+    vide = manquante_liste_vide("phases")
+
+    groupe, autre = regrouper_manquantes([second, vide, premier])
+
+    assert groupe.libelle == "Livrable - utilisation"
+    assert "Manque pour : « Maquettes », « Code source »." in groupe.message
+    assert autre == vide
+
+
+def test_gen08_un_groupe_garde_le_bouton_qui_mene_au_reglage() -> None:
+    """Le bouton se lit dans la phrase d'action, que le message du groupe ne porte plus seule."""
+    taux = DonneeManquante(
+        cle="phase_intervenant.retribution",
+        source="intervenant.phases[1].retribution",
+        libelle="Phase - rétribution n° 1",
+        origine=ORIGINE_DONNEE_RETRIBUTION,
+        message=libelles.ACTIONS_ORIGINE_DONNEE[ORIGINE_DONNEE_RETRIBUTION],
+        element=ElementConcerne("Phase - rétribution", 0, "« Étude »"),
+    )
+    assert taux.destination is not None
+
+    (groupe,) = regrouper_manquantes([taux])
+
+    assert groupe.destination == taux.destination
 
 
 @pytest.mark.parametrize("format_", [None, "", "  "])

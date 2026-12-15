@@ -163,7 +163,8 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # d'une correction d'incohérence proposée (`ACTIONS_CORRECTION`). Trente-six avec le titre
     # d'une incohérence des phases qu'un seul contrôle met en cause (`TITRES_CONTROLE_SEUL`).
     # Trente-sept avec les champs d'un livrable nommés autrement (`CHAMPS_LIVRABLE_PHASAGE`).
-    assert len(tables) == 37
+    # Trente-huit avec ce qu'attend un champ de livrable (`EXPLICATIONS_ELEMENT`).
+    assert len(tables) == 38
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

@@ -56,7 +56,11 @@ from app.services.generation.preparation import (
     preparer,
     refus_zone_trop_petite,
 )
-from app.services.generation.sorties import avenant_out, donnee_manquante_out
+from app.services.generation.sorties import (
+    avenant_out,
+    donnee_manquante_out,
+    donnees_manquantes_out,
+)
 from app.services.rendus.commun import GeometrieImpossibleError
 from app.services.rendus.conditions import DonneeConditionManquanteError
 from app.services.rendus.elements import ElementManquantError
@@ -109,14 +113,13 @@ def _refus_donnees_manquantes(
     """
     if manquantes is None:
         manquantes = preparation.donnees_manquantes
+    sorties = donnees_manquantes_out(manquantes)
     return conflict(
-        f"Ce document ne peut pas être généré : {len(manquantes)} donnée(s) manquante(s). "
+        f"Ce document ne peut pas être généré : {len(sorties)} donnée(s) manquante(s). "
         "Corrigez-les, puis relancez la génération.",
         raison=RAISON_DONNEES_MANQUANTES,
         type_code=preparation.type_document.code,
-        donnees_manquantes=[
-            donnee_manquante_out(manquante).model_dump() for manquante in manquantes
-        ],
+        donnees_manquantes=[sortie.model_dump() for sortie in sorties],
     )
 
 

@@ -1425,9 +1425,9 @@ async def generation_document(
     sortie.avertissements = [
         AvertissementGenerationOut.model_validate(a) for a in generee.avertissements
     ]
-    sortie.balises_non_remplacees = [
-        generation.donnee_manquante_out(m) for m in generee.balises_non_remplacees
-    ]
+    sortie.balises_non_remplacees = generation.donnees_manquantes_out(
+        generee.balises_non_remplacees
+    )
     return sortie
 
 
