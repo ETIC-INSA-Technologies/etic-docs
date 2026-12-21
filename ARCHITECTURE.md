@@ -935,7 +935,8 @@ d'interface** (R1 à R20, que suit toute page) : `frontend/README.md`.
   le routeur) constate la session par `GET /api/v1/auth/me` et l'efface sur un 401 signalé ;
   `ProtectedRoute` est un `SessionRequise` à trois états (chargement, panne avec
   « Réessayer », absence de session → `/login` en mémorisant la page) ; `useAuth` donne `me`,
-  `aPermission`, `estSuperadmin`, `seConnecter`, `deconnecter`, `theme` et `changerTheme`
+  `aPermission`, `estSuperadmin`, `seConnecter`, `changerDeCompte` (menu du compte : le choix se
+  fait dans ETIC Members et ne vaut que pour ETIC Docs), `deconnecter`, `theme` et `changerTheme`
   (`PATCH /api/v1/auth/preferences`) ; `LoginPage` rédige l'échec du SSO par
   `lireErreurConnexion`.
 - **Client HTTP unique** `api/client.ts` : `creerClientHttp` de la bibliothèque,

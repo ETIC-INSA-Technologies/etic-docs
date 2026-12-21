@@ -57,12 +57,12 @@ const APPLICATION = {
 
 /**
  * Coquille de l'admin (`AppShell` d'@etic-insa/ui) : navigation, menu du compte (thème,
- * déconnexion confirmée) et filet des erreurs de rendu de la page. Le filet est remonté à
+ * changement de compte, déconnexion confirmée) et filet des erreurs de rendu de la page. Le filet est remonté à
  * chaque changement de route (`cleReinitialisation`) : une page qui plante garde la
  * navigation, et la quitter efface l'erreur.
  */
 export function Layout() {
-  const { me, estSuperadmin, theme, changerTheme, deconnecter } = useAuth();
+  const { me, estSuperadmin, theme, changerTheme, changerDeCompte, deconnecter } = useAuth();
   const { pathname } = useLocation();
   const erreursOuvertes = useNombreErreursOuvertes().data ?? 0;
   const incoherencesOuvertes = useNombreIncoherencesOuvertes().data ?? 0;
@@ -93,6 +93,7 @@ export function Layout() {
         nom: libelle,
         detail: detail || undefined,
         initiales: initiales(me?.nom_affichage, me?.email),
+        onChangerDeCompte: () => changerDeCompte(),
         onSeDeconnecter: () => void deconnecter(),
       }}
       theme={{ valeur: theme, onValeurChange: changerTheme }}

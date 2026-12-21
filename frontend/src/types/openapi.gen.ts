@@ -87,7 +87,8 @@ export interface paths {
          * @description Retour du SSO : `state` vérifié **avant** l'échange, code échangé, statut du
          *     membre vérifié, session ouverte. Un échec renvoie à la page de connexion avec son
          *     seul code machine — l'écran est rédigé côté front, une chaîne venue de l'URL n'a
-         *     rien à y faire.
+         *     rien à y faire. La session remplacée (changement de compte) est révoquée chez ETIC
+         *     Members : plus personne n'en tient les jetons.
          */
         get: operations["callback_api_v1_auth_callback_get"];
         put?: never;
@@ -203,7 +204,8 @@ export interface paths {
         };
         /**
          * Login
-         * @description Envoie le navigateur vers ETIC Members, avec `state` et PKCE.
+         * @description Envoie le navigateur vers ETIC Members, avec `state` et PKCE. Une session déjà
+         *     ouverte le reste jusqu'au retour : renoncer à changer de compte ne déconnecte pas.
          */
         get: operations["login_api_v1_auth_login_get"];
         put?: never;
@@ -8793,6 +8795,8 @@ export interface operations {
             query?: {
                 /** @description Chemin relatif de retour. */
                 suivant?: string | null;
+                /** @description Faire choisir le compte, même déjà connecté. */
+                choisir_compte?: boolean;
             };
             header?: never;
             path?: never;

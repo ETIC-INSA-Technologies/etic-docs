@@ -329,4 +329,19 @@ describe("arborescence de routes", () => {
     ).toBeDefined();
     expect(screen.getByText("tresorier@etic-insa.com · Super administrateur")).toBeDefined();
   });
+
+  it("change de compte par le choix d'ETIC Members, avec retour sur la page", async () => {
+    simulerApi({ ...MEMBRE_MANAGE, nom_affichage: "Camille Trésorière" });
+    const partir = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+    window.history.replaceState(null, "", "/etudes?q=a");
+    rendreA("/etudes");
+
+    fireEvent.click(await screen.findByRole("button", { name: /menu du compte/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Changer de compte" }));
+    expect(partir).toHaveBeenCalledWith(
+      `/api/v1/auth/login?suivant=${encodeURIComponent("/etudes?q=a")}&choisir_compte=true`,
+    );
+    partir.mockRestore();
+    window.history.replaceState(null, "", "/");
+  });
 });
