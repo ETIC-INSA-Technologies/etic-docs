@@ -77,7 +77,7 @@ services:
   # le démarre. Voir l'en-tête du fichier pour les deux commandes.
   postgres:
     profiles: ["dev"]
-    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:19-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-eticdocs}
@@ -250,7 +250,7 @@ services:
   # documentées restent valables telles quelles.
   backup:
     profiles: ["dev"]
-    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:19-alpine}
     restart: unless-stopped
     depends_on:
       postgres:
